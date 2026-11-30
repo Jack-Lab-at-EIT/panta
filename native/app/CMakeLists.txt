@@ -170,7 +170,7 @@ if(BUILD_TESTING)
         LABELS
         "mesh-cli"
         ENVIRONMENT
-        "PANTA_MESH_TEST_APP=$<TARGET_FILE:panta_native_app>;PANTA_MESH_TEST_FIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/../../tests/fixtures/geometry"
+        "PANTA_MESH_TEST_APP=$<TARGET_FILE:panta_native_app>;PANTA_MESH_TEST_FIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/../../tests/fixtures/geometry;QT_FORCE_STDERR_LOGGING=1"
         TIMEOUT
         120)
 

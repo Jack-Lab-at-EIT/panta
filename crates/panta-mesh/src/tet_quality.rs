@@ -1,5 +1,5 @@
 //! 常驻四面体的内二面角与半径比，使用正四面体为基准。
-use crate::{TetMesh, sub};
+use crate::{TetMesh, cross, dot, norm, sub};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct QualityDistribution {
@@ -100,22 +100,6 @@ fn metrics(origin: [f64; 3], a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> Option<(f
     let inradius = volume6 / doubled_areas.iter().sum::<f64>();
     let ratio = circumradius / (3.0 * inradius);
     (angle.is_finite() && angle > 0.0 && ratio.is_finite() && ratio > 0.0).then_some((angle, ratio))
-}
-
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn norm(a: [f64; 3]) -> f64 {
-    a[0].hypot(a[1]).hypot(a[2])
 }
 
 fn distribution(values: &mut [f64]) -> QualityDistribution {

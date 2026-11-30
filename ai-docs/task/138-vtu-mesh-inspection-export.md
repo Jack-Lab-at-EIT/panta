@@ -22,3 +22,5 @@
 - [x] 未知修订、损坏 sidecar、无效输出路径或写入失败均返回可诊断错误。已有输出保持可用，失败候选不出现在目标路径。
 
 macOS arm64 的 `App.MeshCommands` 使用 `vtkXMLUnstructuredGridReader` 回读盒体与薄壁件，核对来源 SHA-256、修订、毫米单位、体积、11 个来源面和 4 mm² 的单一浇口顶面分组。Rust 测试验证对旧修订的导出，覆盖坏资产、未知 ID、写入失败和原子替换前取消。已安装的 macOS 应用通过 CLI 导出非空 VTU。
+
+[Windows Nightly](https://github.com/Yuki-Nagori/panta/actions/runs/46396643992/job/141772250271) 的完整测试与 sanitizer 均只有 `App.MeshCommands` 失败，CTest 未收到具体断言。原断言只接受 LF，Windows CRT 默认将 stdout 的换行转换为 CRLF。读取质量报告时统一两种行结束符，并沿用现有 Qt 测试的 stderr 日志设置。在 macOS arm64 转换 CLI 子进程输出为 CRLF 后，盒体和薄壁件用例均通过。远端 Windows 待复验。[Microsoft CRT 文本输出](https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/setmode?view=msvc-170)

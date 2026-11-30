@@ -43,6 +43,7 @@ Cargo 会按锁定清单自动获取 CMake、Ninja、Qt 和 native SDK 到 `targ
 | `cargo run --locked -- mesh list <工程文件.panta>` | 列出已提交的 STEP 网格资产 ID、修订号和来源摘要。 |
 | `cargo run --locked -- mesh quality <工程文件.panta> <资产ID>` | 报告体积、单元数量、最差单元 ID、最小内二面角和半径比分布。 |
 | `cargo run --locked -- mesh export-vtu <工程文件.panta> <资产ID> <输出.vtu>` | 导出指定修订的四面体、区域、边界三角形及来源面 ID，供独立读取器检查。 |
+| `cargo run --locked -- mesh section-vtu <工程文件.panta> <资产ID> <nx> <ny> <nz> <比例> <输出.vtu>` | 以法向和投影区间的 0 到 1 比例提取平面截面，输出含原四面体和区域编号的三角网格。 |
 | `cargo panta-package` | 生成当前 profile 的可搬迁安装目录，默认位于 `target/package/<profile>`。 |
 | `cargo panta-package /path/to/output` | 将安装目录写到指定路径。macOS 输出 `panta.app`，Windows/Linux 输出 `bin/panta[.exe]`。 |
 | `cargo test --locked --workspace` | 运行 Rust、native、QML 聚合测试。 |

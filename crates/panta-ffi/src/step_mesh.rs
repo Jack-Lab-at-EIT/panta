@@ -92,3 +92,18 @@ pub(super) fn step_mesh_export_vtu(
         .service
         .export_generated_step_mesh_vtu(asset_id, Path::new(output), || false)
 }
+
+pub(super) fn step_mesh_section_vtu(
+    service: &ProjectService,
+    asset_id: &str,
+    plane: bridge::MeshSectionPlane,
+    output: &str,
+) -> Result<(), ProjectError> {
+    service.service.export_generated_step_mesh_section_vtu(
+        asset_id,
+        [plane.normal_x, plane.normal_y, plane.normal_z],
+        plane.fraction,
+        Path::new(output),
+        || false,
+    )
+}
