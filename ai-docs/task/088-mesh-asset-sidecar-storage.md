@@ -5,7 +5,7 @@
 - 依赖：[063](063-stl-import-and-mesh-workspace.md)、[067](067-rust-mesh-domain-migration.md)、[073](073-fsm-dsl-and-import-state-machine.md)、[080](080-qml-viewport-document-tabs.md)
 - 优先级：P1
 - 负责人：Yuki
-- 创建 / 更新：2026-09-29 / 2026-10-20
+- 创建 / 更新：2026-09-29 / 2026-11-30
 
 ## 目标与背景
 
@@ -54,6 +54,8 @@ Mesh sidecar 的确定收益是工程保存独立于外部来源文件，并以�
 - 明确 sidecar 发布顺序：写入临时文件、校验并发布不可变资产，再提交引用它的新清单；崩溃留下未引用文件不得影响已提交工程。垃圾回收不删除当前或仍被任务引用的 revision。
 
 ## 本轮实施边界
+
+- 2026-11-30 nightly 修复：Ubuntu 依赖审计报告 Zstandard 依赖链的四条 RustSec 公告。升级 `zstd`、`zstd-safe`、`zstd-sys` 到含修复的版本，验证审计和现有 Mesh sidecar 编解码。
 
 - 当前工程仅读写 schema 4 和 ImportRecord v4；schema 1–3 明确报不支持，不做旧格式迁移。
 - 新导入从 `PreparedStl` 已解析并换算为毫米的 Mesh 生成 sidecar，不将来源 STL 复制到工程。来源绝对路径仅是可失效的诊断快照。
@@ -106,6 +108,8 @@ Mesh sidecar 的确定收益是工程保存独立于外部来源文件，并以�
 - [x] Cargo 构建、workspace 测试、格式、lint、CMake/native 测试和适用的真窗口加载验收通过；所有 task 与架构说明一致。
 
 ## 验证计划与结果
+
+- 2026-11-30，macOS arm64 / Rust 1.99.0。Cargo 离线锁定 `zstd 0.14.3`、`zstd-safe 8.2.0`、`zstd-sys 2.1.2+zstd.1.5.7`，镜像归档的 SHA256 与 crates.io 官方索引一致。`cargo test --locked -p panta-mesh` 的 19 项测试通过，4 项性能基准按约定跳过。`cargo audit` 的 advisories、bans、licenses、sources 均通过，修复 RUSTSEC-2026-0391、0398、0403、0410。
 
 实施已覆盖功能和架构验收。真实 `cover.STL` 与 608,218 面的 `Large_Earth_Elemental.stl` 编解码及工程级激活基准均已通过；压缩后体积显著低于 STL，但大型模型的 sidecar 解码慢于 STL 解析。工程级基准测量 manifest 打开 / 保存、首次激活、缓存命中、关闭释放、包内字节、进程 CPU 时间与 RSS；具体范围和限制见 [性能测试说明](../modules/performance.md)。CPU / 磁盘性能基准不作为普通 CI 时间门禁。
 
