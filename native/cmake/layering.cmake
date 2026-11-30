@@ -204,11 +204,12 @@ function(panta_verify_layering)
           panta_shell
           panta_shellplugin
           panta_i18n
+          panta_mesh
           panta_ffi
           panta_visualization
           panta_bridgeplugin
           panta_visualizationplugin)
-      set(_allowed_aliases panta::foundation panta::shell panta::i18n)
+      set(_allowed_aliases panta::foundation panta::shell panta::i18n panta::mesh)
     endif()
 
     set(_links)

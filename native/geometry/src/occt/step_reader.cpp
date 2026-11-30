@@ -3,6 +3,7 @@
 /// 见公共头与任务记录。坐标在 OCCT 模型空间内一律毫米。
 #include "shape_repository_internal.hpp"
 #include <BRepBndLib.hxx>
+#include <BRepCheck_Analyzer.hxx>
 #include <Bnd_Box.hxx>
 #include <IFSelect_ReturnStatus.hxx>
 #include <NCollection_Sequence.hxx>
@@ -16,6 +17,7 @@
 #include <cstdint>
 #include <exception>
 #include <filesystem>
+#include <istream>
 #include <mutex>
 #include <panta/geometry/step_import.hpp>
 #include <string_view>
@@ -169,32 +171,30 @@ void fill_geometry_summary(const TopoDS_Shape& shape, StepImportSummary& summary
     }
 }
 
-} // namespace
-
-StepImportResult import_step(const std::filesystem::path& file) {
+template <typename Read> StepImportResult read_step(Read read, bool require_solid) {
     StepImportResult result;
     const std::lock_guard<std::mutex> lock(occt_repository_mutex());
     try {
         // 读取器逐次新建：失败路径不残留会话状态，重复导入互不影响。
         STEPControl_Reader reader;
-        switch (reader.ReadFile(file.string().c_str())) {
+        switch (read(reader)) {
         case IFSelect_RetDone:
             break;
         case IFSelect_RetVoid:
             result.status = StepImportStatus::kEmptyModel;
-            result.detail = "ReadFile completed without producing a model";
+            result.detail = "STEP reading completed without producing a model";
             return result;
         case IFSelect_RetError:
             result.status = StepImportStatus::kFileUnreadable;
-            result.detail = "ReadFile rejected the input";
+            result.detail = "STEP reader rejected the input";
             return result;
         case IFSelect_RetFail:
             result.status = StepImportStatus::kParseFailed;
-            result.detail = "ReadFile ran but failed to parse the input";
+            result.detail = "STEP reader failed to parse the input";
             return result;
         case IFSelect_RetStop:
             result.status = StepImportStatus::kParseFailed;
-            result.detail = "ReadFile stopped before producing a complete model";
+            result.detail = "STEP reader stopped before producing a complete model";
             return result;
         }
 
@@ -229,6 +229,11 @@ StepImportResult import_step(const std::filesystem::path& file) {
         fill_geometry_summary(shape, result.summary, result_shape_faces);
         if (result.status != StepImportStatus::kNone)
             return result;
+        if (require_solid && (result.summary.solids != 1 || !BRepCheck_Analyzer(shape).IsValid())) {
+            result.status = StepImportStatus::kInvalidSolid;
+            result.detail = "STEP volume meshing requires one valid closed solid";
+            return result;
+        }
         result.shape = store_shape(shape, result_shape_faces, result.summary);
         if (result.shape.id == 0) {
             result.status = StepImportStatus::kInternalFailure;
@@ -249,6 +254,20 @@ StepImportResult import_step(const std::filesystem::path& file) {
         result.detail = "unknown exception while importing STEP";
         return result;
     }
+}
+
+} // namespace
+
+StepImportResult import_step(const std::filesystem::path& file) {
+    return read_step(
+        [&file](STEPControl_Reader& reader) { return reader.ReadFile(file.string().c_str()); },
+        false);
+}
+
+StepImportResult import_step_solid(std::istream& source) {
+    return read_step(
+        [&source](STEPControl_Reader& reader) { return reader.ReadStream("source.step", source); },
+        true);
 }
 
 ShapeSummaryResult query_shape_summary(ShapeRef shape) {

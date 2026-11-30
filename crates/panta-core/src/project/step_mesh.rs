@@ -1,0 +1,353 @@
+//! 已冻结的 STEP 内容、工程网格发布和只读检查入口。
+use super::model::{MeshAssetRef, next_revision};
+use super::repository::WriteLease;
+use super::{ProjectError, ProjectService, mesh_assets, resolve_asset_path};
+use crate::fsm::open_saved_stl::ActivationCoordinator;
+use panta_mesh::{
+    MESH_ASSET_FORMAT_VERSION, MeshAsset, TetMesh, TetQuality, VtuProvenance,
+    decode_mesh_asset_with_digest, encode_mesh_asset_ref, orient_cavity_boundary, tet_quality,
+    validate_tet_mesh, write_tet_vtu,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
+use std::sync::Arc;
+
+#[derive(Debug)]
+pub struct PreparedStepMesh {
+    project: Arc<ActivationCoordinator>,
+    generation: u64,
+    project_revision: u64,
+    bytes: Vec<u8>,
+    source_digest: String,
+    source_name: String,
+    max_length_mm: f64,
+}
+
+impl PreparedStepMesh {
+    pub fn source(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    pub fn max_length_mm(&self) -> f64 {
+        self.max_length_mm
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(super) struct StepGeneration {
+    pub source_name: String,
+    pub source_size_bytes: u64,
+    pub max_length_mm: f64,
+    pub source_face_count: u32,
+    pub boundary_group_face_ids: Vec<u32>,
+}
+
+impl StepGeneration {
+    pub(super) fn is_valid(&self) -> bool {
+        !self.source_name.is_empty()
+            && self.source_size_bytes != 0
+            && valid_size(self.max_length_mm)
+            && self.mapping_is_complete()
+    }
+
+    fn mapping_is_complete(&self) -> bool {
+        self.source_face_count != 0
+            && self.boundary_group_face_ids.len() == self.source_face_count as usize
+            && self
+                .boundary_group_face_ids
+                .iter()
+                .all(|&face| face < self.source_face_count)
+            && self
+                .boundary_group_face_ids
+                .iter()
+                .collect::<BTreeSet<_>>()
+                .len()
+                == self.boundary_group_face_ids.len()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct GeneratedStepMesh {
+    pub id: String,
+    pub revision: u64,
+    pub source_digest: String,
+    generation: StepGeneration,
+}
+
+impl ProjectService {
+    /// 冻结实际交给 OCCT 的字节及当前工程会话。丢弃请求可取消尚未提交的生成。
+    pub fn prepare_step_mesh(
+        &self,
+        source: &Path,
+        max_length_mm: f64,
+    ) -> Result<PreparedStepMesh, ProjectError> {
+        self.ensure_project_writable()?;
+        let current = self.current.as_ref().ok_or(ProjectError::NoProject)?;
+        next_revision(current.revision)?;
+        if !valid_size(max_length_mm) {
+            return Err(invalid(
+                "maximum mesh size must be finite and positive in millimeters",
+            ));
+        }
+        if !extension_is(source, "step") && !extension_is(source, "stp") {
+            return Err(invalid("choose a .step or .stp source"));
+        }
+        if !source.is_file() {
+            return Err(ProjectError::FileMissing(source.display().to_string()));
+        }
+        let bytes = fs::read(source).map_err(|error| io_error(source, error))?;
+        if bytes.is_empty() {
+            return Err(invalid("STEP source is empty"));
+        }
+        Ok(PreparedStepMesh {
+            project: Arc::clone(&self.activation),
+            generation: self.session_generation()?,
+            project_revision: current.revision,
+            source_digest: panta_import::source_digest(&bytes),
+            source_name: source
+                .file_name()
+                .ok_or_else(|| invalid("STEP source has no filename"))?
+                .to_string_lossy()
+                .into_owned(),
+            max_length_mm,
+            bytes,
+        })
+    }
+
+    /// 仅在工程会话、修订和提交裁决都有效时发布新的不可变网格资产。
+    pub fn commit_step_mesh(
+        &mut self,
+        request: PreparedStepMesh,
+        mut mesh: TetMesh,
+        source_face_count: u32,
+        boundary_group_face_ids: Vec<u32>,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<GeneratedStepMesh, ProjectError> {
+        self.ensure_project_writable()?;
+        let current = self.current.as_ref().ok_or(ProjectError::NoProject)?;
+        if !Arc::ptr_eq(&request.project, &self.activation)
+            || request.generation != self.session_generation()?
+            || request.project_revision != current.revision
+        {
+            return Err(invalid("STEP mesh request has a stale project revision"));
+        }
+        if cancelled() {
+            return Err(invalid("STEP mesh commit cancelled"));
+        }
+        let generation = StepGeneration {
+            source_name: request.source_name,
+            source_size_bytes: request.bytes.len() as u64,
+            max_length_mm: request.max_length_mm,
+            source_face_count,
+            boundary_group_face_ids,
+        };
+        drop(request.bytes);
+        if mesh.region_count != 1
+            || mesh.boundary_group_count as usize != generation.boundary_group_face_ids.len()
+            || !generation.mapping_is_complete()
+        {
+            return Err(invalid(
+                "expected one volume region and complete STEP face mapping",
+            ));
+        }
+        // 连接校验仍由 sidecar 编码执行，先确认外表面完整并统一法向。
+        orient_cavity_boundary(&mut mesh).map_err(ProjectError::CommandInvalid)?;
+        let (bytes, digest) = encode_mesh_asset_ref(panta_mesh::MeshAssetRef::Volume(&mesh))
+            .map_err(|error| invalid(format!("invalid generated mesh: {error}")))?;
+
+        let mut candidate = current.clone();
+        candidate.revision = next_revision(current.revision)?;
+        candidate.dirty = false;
+        let lease = WriteLease::acquire(current)?;
+        let base_id = format!("mesh-step-r{}", candidate.revision);
+        let project_root = candidate
+            .path
+            .parent()
+            .ok_or_else(|| invalid("project has no package directory"))?;
+
+        for attempt in 0..32 {
+            let id = if attempt == 0 {
+                base_id.clone()
+            } else {
+                format!("{base_id}-recovery-{attempt}")
+            };
+            if candidate.mesh_assets.contains_key(&id) {
+                continue;
+            }
+            let relative_path = format!("assets/meshes/{id}.pmesh");
+            let path = resolve_asset_path(project_root, &relative_path)?;
+            let Some(created) = mesh_assets::write_mesh_bytes_or_reuse(&path, &bytes)? else {
+                continue;
+            };
+            let mut published = mesh_assets::MeshAssetPublication {
+                path,
+                created,
+                committed: false,
+            };
+            let record = GeneratedStepMesh {
+                id: id.clone(),
+                revision: candidate.revision,
+                source_digest: request.source_digest.clone(),
+                generation: generation.clone(),
+            };
+            candidate.mesh_assets.insert(
+                id.clone(),
+                MeshAssetRef {
+                    id,
+                    revision: record.revision,
+                    format_version: MESH_ASSET_FORMAT_VERSION,
+                    kind: "volume".to_owned(),
+                    relative_path,
+                    digest,
+                    units: "millimeters".to_owned(),
+                    source_revision: Some(request.source_digest),
+                    step_generation: Some(generation),
+                },
+            );
+            lease.commit_with_before_replace(&mut candidate, || {
+                if cancelled() {
+                    Err(invalid("STEP mesh commit cancelled"))
+                } else {
+                    Ok(())
+                }
+            })?;
+            published.committed = true;
+            self.current = Some(candidate);
+            return Ok(record);
+        }
+        Err(ProjectError::Io(
+            "STEP mesh asset recovery path limit reached".to_owned(),
+        ))
+    }
+
+    pub fn generated_step_meshes(&self) -> Result<Vec<GeneratedStepMesh>, ProjectError> {
+        let state = self.current.as_ref().ok_or(ProjectError::NoProject)?;
+        let mut records: Vec<_> = state.mesh_assets.values().filter_map(step_record).collect();
+        records.sort_unstable_by_key(|record| record.revision);
+        Ok(records)
+    }
+
+    /// 返回已保存的同一网格修订与其完整体网格。
+    pub fn read_generated_step_mesh(
+        &self,
+        asset_id: &str,
+    ) -> Result<(GeneratedStepMesh, TetMesh), ProjectError> {
+        let state = self.current.as_ref().ok_or(ProjectError::NoProject)?;
+        let (asset, record) = state
+            .mesh_assets
+            .get(asset_id)
+            .and_then(|asset| step_record(asset).map(|record| (asset, record)))
+            .ok_or_else(|| invalid(format!("unknown generated mesh asset {asset_id}")))?;
+        let root = state
+            .path
+            .parent()
+            .ok_or_else(|| invalid("project has no package directory"))?;
+        let path = resolve_asset_path(root, &asset.relative_path)?;
+        let bytes = fs::read(&path).map_err(|error| io_error(&path, error))?;
+        let (mesh, digest) = decode_mesh_asset_with_digest(&bytes)
+            .map_err(|error| invalid(format!("cannot read mesh asset {asset_id}: {error}")))?;
+        let MeshAsset::Volume(mesh) = mesh else {
+            return Err(invalid(format!("mesh asset {asset_id} is not a volume")));
+        };
+        if asset.digest != digest
+            || mesh.region_count != 1
+            || mesh.boundary_group_count as usize != record.generation.boundary_group_face_ids.len()
+        {
+            return Err(invalid(format!(
+                "mesh asset {asset_id} does not match the manifest"
+            )));
+        }
+        Ok((record, mesh))
+    }
+
+    pub fn generated_step_mesh_quality(
+        &self,
+        asset_id: &str,
+    ) -> Result<(TetQuality, f64, usize), ProjectError> {
+        let (_, mesh) = self.read_generated_step_mesh(asset_id)?;
+        let volume = validate_tet_mesh(&mesh).volume_mm3;
+        let quality = tet_quality(&mesh).map_err(ProjectError::CommandInvalid)?;
+        Ok((quality, volume, mesh.tets.len()))
+    }
+
+    pub fn export_generated_step_mesh_vtu(
+        &self,
+        asset_id: &str,
+        output: &Path,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<(), ProjectError> {
+        if !extension_is(output, "vtu") {
+            return Err(invalid("choose a .vtu output file"));
+        }
+        let check_cancelled = || {
+            if cancelled() {
+                return Err(invalid("VTU export cancelled"));
+            }
+            Ok(())
+        };
+        check_cancelled()?;
+        let (record, mesh) = self.read_generated_step_mesh(asset_id)?;
+        let digest =
+            decode_digest(&record.source_digest).ok_or_else(|| invalid("invalid STEP digest"))?;
+        let provenance = VtuProvenance {
+            mesh_revision: record.revision,
+            source_sha256: &digest,
+            boundary_group_face_ids: &record.generation.boundary_group_face_ids,
+        };
+        mesh_assets::publish_file(
+            output,
+            |writer| write_tet_vtu(writer, &mesh, &provenance),
+            check_cancelled,
+        )
+    }
+
+    fn session_generation(&self) -> Result<u64, ProjectError> {
+        self.runtime_context()
+            .map(crate::runtime::RuntimeContext::generation)
+            .ok_or(ProjectError::NoProject)
+    }
+}
+
+fn valid_size(value: f64) -> bool {
+    value.is_finite() && value > 0.0
+}
+
+fn extension_is(path: &Path, expected: &str) -> bool {
+    path.extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|value| value.eq_ignore_ascii_case(expected))
+}
+
+fn step_record(asset: &MeshAssetRef) -> Option<GeneratedStepMesh> {
+    Some(GeneratedStepMesh {
+        id: asset.id.clone(),
+        revision: asset.revision,
+        source_digest: asset.source_revision.clone()?,
+        generation: asset.step_generation.clone()?,
+    })
+}
+
+fn decode_digest(value: &str) -> Option<[u8; 32]> {
+    let hex = value.strip_prefix("sha256:")?;
+    if hex.len() != 64 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut bytes = [0; 32];
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[index * 2..index * 2 + 2], 16).ok()?;
+    }
+    Some(bytes)
+}
+
+fn invalid(detail: impl Into<String>) -> ProjectError {
+    ProjectError::CommandInvalid(detail.into())
+}
+
+fn io_error(path: &Path, error: std::io::Error) -> ProjectError {
+    ProjectError::Io(format!("{}: {error}", path.display()))
+}
+
+#[cfg(test)]
+mod tests;

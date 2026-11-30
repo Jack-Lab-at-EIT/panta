@@ -58,7 +58,7 @@ pub(super) struct ProjectManifest {
 }
 
 /// `.panta` 中独立的权威 Mesh 索引项；来源文件元数据仍留在 ImportRecord。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct MeshAssetRef {
     pub(super) id: String,
     pub(super) revision: u64,
@@ -69,6 +69,8 @@ pub(super) struct MeshAssetRef {
     pub(super) units: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) source_revision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) step_generation: Option<super::step_mesh::StepGeneration>,
 }
 
 pub(super) fn validate_name(name: &str) -> Result<(), ProjectError> {

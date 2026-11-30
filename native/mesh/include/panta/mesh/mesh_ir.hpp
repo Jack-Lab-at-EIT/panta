@@ -14,6 +14,10 @@
 #include <string>
 #include <vector>
 
+namespace panta::ffi {
+struct TetMeshData;
+}
+
 namespace panta::mesh {
 
 /// 节点/单元/分组共用的索引类型。
@@ -51,5 +55,8 @@ struct RustMeshValidationResult {
 
 /// 将 native DTO 编码并交给 Rust 领域校验；诊断顺序保持确定。
 RustMeshValidationResult validate_native_mesh_with_rust(const NativeTetMeshDto& mesh);
+
+/// 网格领域校验和工程发布复用同一份 CXX 批量映射。
+panta::ffi::TetMeshData to_rust_tet_mesh_data(const NativeTetMeshDto& mesh);
 
 } // namespace panta::mesh

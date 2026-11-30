@@ -298,9 +298,28 @@ fn native_module_change_selects_registered_label_closure() -> Result<(), Box<dyn
             "ffi".into(),
             "bridge".into(),
             "app".into(),
+            "mesh-cli".into(),
             "qml".into(),
         ])
     );
+    Ok(())
+}
+
+#[test]
+fn step_mesh_changes_select_cli_round_trip() -> Result<(), Box<dyn Error>> {
+    let root = repository_root()?;
+    for path in [
+        "native/app/mesh_commands.cpp",
+        "native/geometry/src/occt/step_reader.cpp",
+        "native/mesh/src/netgen/netgen_mesher.cpp",
+        "crates/panta-core/src/project/step_mesh.rs",
+        "crates/panta-ffi/src/step_mesh.rs",
+        "crates/panta-mesh/src/tet_quality.rs",
+        "tests/cpp/app/mesh_commands_test.cpp",
+    ] {
+        let plan = make_plan(&[path.into()], &root)?;
+        assert!(plan.native_labels.contains("mesh-cli"), "{path}: {plan:?}");
+    }
     Ok(())
 }
 

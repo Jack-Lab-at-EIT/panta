@@ -6,7 +6,6 @@
 #include <rust/cxx.h>
 #include <stdexcept>
 #include <string>
-#include <utility>
 #include <vector>
 
 namespace panta::mesh {
@@ -21,7 +20,7 @@ std::size_t checked_size(std::size_t count, std::size_t width) {
 
 } // namespace
 
-RustMeshValidationResult validate_native_mesh_with_rust(const NativeTetMeshDto& mesh) {
+panta::ffi::TetMeshData to_rust_tet_mesh_data(const NativeTetMeshDto& mesh) {
     panta::ffi::TetMeshData data;
     data.nodes.reserve(checked_size(mesh.nodes.size(), 3));
     for (const auto& node : mesh.nodes) {
@@ -47,9 +46,12 @@ RustMeshValidationResult validate_native_mesh_with_rust(const NativeTetMeshDto& 
     }
     data.region_count = mesh.region_count;
     data.boundary_group_count = mesh.boundary_group_count;
+    return data;
+}
 
+RustMeshValidationResult validate_native_mesh_with_rust(const NativeTetMeshDto& mesh) {
     const panta::ffi::TetMeshValidation native_report =
-        panta::ffi::mesh_validate_tet(std::move(data));
+        panta::ffi::mesh_validate_tet(to_rust_tet_mesh_data(mesh));
     RustMeshValidationResult report;
     report.issues.reserve(native_report.issues.size());
     for (const auto& issue : native_report.issues) {

@@ -2,38 +2,41 @@
 use crate::bridge;
 
 pub(super) fn mesh_validate_tet(data: bridge::TetMeshData) -> bridge::TetMeshValidation {
+    match tet_mesh_from_data(data) {
+        Ok(mesh) => {
+            let report = panta_mesh::validate_tet_mesh(&mesh);
+            bridge::TetMeshValidation {
+                issues: report.issues,
+                volume_mm3: report.volume_mm3,
+            }
+        }
+        Err(error) => bridge::TetMeshValidation {
+            issues: vec![error],
+            volume_mm3: 0.0,
+        },
+    }
+}
+
+pub(super) fn tet_mesh_from_data(data: bridge::TetMeshData) -> Result<panta_mesh::TetMesh, String> {
     if !data.nodes.len().is_multiple_of(3)
         || !data.tets.len().is_multiple_of(4)
         || !data.boundary.len().is_multiple_of(3)
         || data.tet_regions.len() != data.tets.len() / 4
         || data.boundary_groups.len() != data.boundary.len() / 3
     {
-        return bridge::TetMeshValidation {
-            issues: vec!["invalid mesh DTO layout".to_owned()],
-            volume_mm3: 0.0,
-        };
+        return Err("invalid mesh DTO layout".to_owned());
     }
     let mut nodes = Vec::new();
     let mut tets = Vec::new();
     let mut boundary = Vec::new();
-    if let Err(error) = nodes.try_reserve_exact(data.nodes.len() / 3) {
-        return bridge::TetMeshValidation {
-            issues: vec![format!("cannot allocate mesh nodes: {error}")],
-            volume_mm3: 0.0,
-        };
-    }
-    if let Err(error) = tets.try_reserve_exact(data.tets.len() / 4) {
-        return bridge::TetMeshValidation {
-            issues: vec![format!("cannot allocate tetrahedra: {error}")],
-            volume_mm3: 0.0,
-        };
-    }
-    if let Err(error) = boundary.try_reserve_exact(data.boundary.len() / 3) {
-        return bridge::TetMeshValidation {
-            issues: vec![format!("cannot allocate boundary triangles: {error}")],
-            volume_mm3: 0.0,
-        };
-    }
+    nodes
+        .try_reserve_exact(data.nodes.len() / 3)
+        .map_err(|error| format!("cannot allocate mesh nodes: {error}"))?;
+    tets.try_reserve_exact(data.tets.len() / 4)
+        .map_err(|error| format!("cannot allocate tetrahedra: {error}"))?;
+    boundary
+        .try_reserve_exact(data.boundary.len() / 3)
+        .map_err(|error| format!("cannot allocate boundary triangles: {error}"))?;
     nodes.extend(
         data.nodes
             .as_chunks::<3>()
@@ -63,18 +66,13 @@ pub(super) fn mesh_validate_tet(data: bridge::TetMeshData) -> bridge::TetMeshVal
                 group,
             }),
     );
-    let mesh = panta_mesh::TetMesh {
+    Ok(panta_mesh::TetMesh {
         nodes,
         tets,
         boundary,
         region_count: data.region_count,
         boundary_group_count: data.boundary_group_count,
-    };
-    let report = panta_mesh::validate_tet_mesh(&mesh);
-    bridge::TetMeshValidation {
-        issues: report.issues,
-        volume_mm3: report.volume_mm3,
-    }
+    })
 }
 
 /// SurfaceMesh → 扁平坐标缓冲；分配失败的上下文由调用方配上稳定诊断码。

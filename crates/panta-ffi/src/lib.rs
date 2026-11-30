@@ -86,6 +86,11 @@ pub use display::MeshDisplayInput;
 use display::{prepare_mesh_display, project_service_mesh_display_input};
 mod mesh;
 use mesh::{mesh_coordinates, mesh_validate_tet};
+mod step_mesh;
+use step_mesh::{
+    PreparedStepMesh, mesh_cli_open_project, prepared_step_mesh_size, prepared_step_mesh_source,
+    step_mesh_commit, step_mesh_export_vtu, step_mesh_list, step_mesh_prepare, step_mesh_quality,
+};
 
 const MAX_REPEAT: u32 = 8;
 /// 句柄标签按 UTF-8 字节数设界，与请求文本的有界策略一致。
@@ -789,6 +794,29 @@ pub mod bridge {
         ) -> Vec<ActivationOutcome>;
         fn project_service_drain_workspace_activations(service: &mut ProjectService);
         fn mesh_validate_tet(data: TetMeshData) -> TetMeshValidation;
+        type PreparedStepMesh;
+        fn mesh_cli_open_project(path: &str) -> Result<Box<ProjectService>>;
+        fn step_mesh_prepare(
+            service: &ProjectService,
+            source: &str,
+            size_mm: &str,
+        ) -> Result<Box<PreparedStepMesh>>;
+        fn prepared_step_mesh_source(request: &PreparedStepMesh) -> &[u8];
+        fn prepared_step_mesh_size(request: &PreparedStepMesh) -> f64;
+        fn step_mesh_commit(
+            service: &mut ProjectService,
+            request: Box<PreparedStepMesh>,
+            data: TetMeshData,
+            source_face_count: u32,
+            face_ids: Vec<u32>,
+        ) -> Result<String>;
+        fn step_mesh_list(service: &ProjectService) -> Result<String>;
+        fn step_mesh_quality(service: &ProjectService, asset_id: &str) -> Result<String>;
+        fn step_mesh_export_vtu(
+            service: &ProjectService,
+            asset_id: &str,
+            output: &str,
+        ) -> Result<()>;
 
         /// QML 服务销毁、事件循环退出后等待已接受写入；禁止在写入 worker 调用。
         fn finish_background_writes();
