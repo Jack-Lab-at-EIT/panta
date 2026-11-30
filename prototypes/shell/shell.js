@@ -268,6 +268,7 @@ shellTemplate.innerHTML = `
       </div>
       <template data-slot="viewport"></template>
     </div>
+    <template data-slot="section"></template>
     <template data-slot="logs"></template>
     <div class="tabs tabs-bottom document-tabs">
       <div class="document-tab-list" role="tablist" aria-label="Viewport documents">

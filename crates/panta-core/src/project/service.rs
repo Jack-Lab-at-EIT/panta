@@ -33,6 +33,7 @@ pub struct ProjectService {
     pub(super) preview_request: u64,
     pub(super) pending_import: Option<super::import::PendingImport>,
     pub(super) import_request: u64,
+    pub(super) step_mesh_sections: super::step_mesh::section::StepMeshSections,
     pub(super) execution: crate::execution::ProjectExecution,
     pub(super) workspace: DocumentWorkspace,
     pub(super) runtime_context: Option<crate::runtime::RuntimeContext>,
@@ -101,6 +102,7 @@ impl ProjectService {
     ) -> Result<ProjectSnapshot, ProjectError> {
         self.current = Some(prepared.state);
         self.clear_stl_preview();
+        self.release_generated_step_mesh_section();
         self.mesh_cache.clear();
         self.activation_attempts.clear();
         let generation = self.activation.advance_generation();

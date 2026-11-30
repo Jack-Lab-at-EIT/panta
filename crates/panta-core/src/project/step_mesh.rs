@@ -11,8 +11,10 @@ use panta_mesh::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+pub(super) mod section;
 
 #[derive(Debug)]
 pub struct PreparedStepMesh {
@@ -83,6 +85,38 @@ impl GeneratedStepMesh {
             source_sha256: digest,
             boundary_group_face_ids: &self.generation.boundary_group_face_ids,
         }
+    }
+}
+
+/// 已保存资产的读取条件。查找记录与后台打开文件分开。
+#[derive(Debug)]
+struct StepMeshSource {
+    root: PathBuf,
+    relative_path: String,
+    digest: String,
+    record: GeneratedStepMesh,
+}
+
+impl StepMeshSource {
+    fn read(&self) -> Result<TetMesh, ProjectError> {
+        let asset_id = &self.record.id;
+        let path = resolve_asset_path(&self.root, &self.relative_path)?;
+        let bytes = fs::read(&path).map_err(|error| io_error(&path, error))?;
+        let (mesh, digest) = decode_mesh_asset_with_digest(&bytes)
+            .map_err(|error| invalid(format!("cannot read mesh asset {asset_id}: {error}")))?;
+        let MeshAsset::Volume(mesh) = mesh else {
+            return Err(invalid(format!("mesh asset {asset_id} is not a volume")));
+        };
+        if self.digest != digest
+            || mesh.region_count != 1
+            || mesh.boundary_group_count as usize
+                != self.record.generation.boundary_group_face_ids.len()
+        {
+            return Err(invalid(format!(
+                "mesh asset {asset_id} does not match the manifest"
+            )));
+        }
+        Ok(mesh)
     }
 }
 
@@ -244,6 +278,12 @@ impl ProjectService {
         &self,
         asset_id: &str,
     ) -> Result<(GeneratedStepMesh, TetMesh), ProjectError> {
+        let source = self.generated_step_mesh_source(asset_id)?;
+        let mesh = source.read()?;
+        Ok((source.record, mesh))
+    }
+
+    fn generated_step_mesh_source(&self, asset_id: &str) -> Result<StepMeshSource, ProjectError> {
         let state = self.current.as_ref().ok_or(ProjectError::NoProject)?;
         let (asset, record) = state
             .mesh_assets
@@ -254,22 +294,12 @@ impl ProjectService {
             .path
             .parent()
             .ok_or_else(|| invalid("project has no package directory"))?;
-        let path = resolve_asset_path(root, &asset.relative_path)?;
-        let bytes = fs::read(&path).map_err(|error| io_error(&path, error))?;
-        let (mesh, digest) = decode_mesh_asset_with_digest(&bytes)
-            .map_err(|error| invalid(format!("cannot read mesh asset {asset_id}: {error}")))?;
-        let MeshAsset::Volume(mesh) = mesh else {
-            return Err(invalid(format!("mesh asset {asset_id} is not a volume")));
-        };
-        if asset.digest != digest
-            || mesh.region_count != 1
-            || mesh.boundary_group_count as usize != record.generation.boundary_group_face_ids.len()
-        {
-            return Err(invalid(format!(
-                "mesh asset {asset_id} does not match the manifest"
-            )));
-        }
-        Ok((record, mesh))
+        Ok(StepMeshSource {
+            root: root.to_path_buf(),
+            relative_path: asset.relative_path.clone(),
+            digest: asset.digest.clone(),
+            record,
+        })
     }
 
     pub fn generated_step_mesh_quality(

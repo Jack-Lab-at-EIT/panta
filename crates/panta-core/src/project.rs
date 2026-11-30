@@ -51,6 +51,7 @@ pub use material::{MaterialDefinition, MaterialProperty, default_material};
 mod import;
 mod mesh_assets;
 mod step_mesh;
+pub use step_mesh::section::StepMeshSectionCompletion;
 pub use step_mesh::{GeneratedStepMesh, PreparedStepMesh};
 mod preview;
 mod storage;

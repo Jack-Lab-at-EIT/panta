@@ -6,7 +6,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>panta 2027 · Project '01'</title>
   <link rel="stylesheet" href="../shell.css">
+  <link rel="stylesheet" href="cutting-plane.css">
   <script src="../shell.js" defer></script>
+  <script src="cutting-plane.js" defer></script>
 </head>
 <body class="project-workspace imported-project-workspace">
 <template id="page-menu">
@@ -187,8 +189,8 @@
     </div>
     <div class="ribbon-group view-cutting-plane">
       <div class="ribbon-tools view-small-stack">
-        <button type="button" disabled class="view-compact-button" aria-label="Edit Cutting Plane"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-view-edit"/></svg><span>Edit</span></button>
-        <button type="button" disabled class="view-compact-button" aria-label="Move Cutting Plane"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-view-move"/></svg><span>Move</span></button>
+        <button type="button" disabled class="view-compact-button" data-section-edit aria-label="Edit Cutting Plane" aria-controls="cutting-plane-controls" aria-expanded="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-view-edit"/></svg><span>Edit</span></button>
+        <button type="button" disabled class="view-compact-button" data-section-move aria-label="Move Cutting Plane" aria-controls="cutting-plane-controls" aria-expanded="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-view-move"/></svg><span>Move</span></button>
       </div>
       <span class="ribbon-label">Cutting Plane</span>
     </div>
@@ -265,6 +267,7 @@
       <div class="task-tree" role="tree" aria-label="Imported project tasks">
         <button type="button" class="tree-node tree-root" role="treeitem" aria-expanded="true"><svg class="tree-caret icon" aria-hidden="true" focusable="false"><use href="#i-caret"/></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-project-folder"/></svg><span>Project '01'</span></button>
         <div class="tree-children project-studies" role="group" aria-label="Imported studies">
+          <button type="button" class="tree-node study-node part-node" role="treeitem" aria-selected="false" data-section-example data-import-id="section-example" data-study-name="Sample cavity" data-source-name="Sample cavity" hidden><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-mesh"/></svg><span>Sample cavity</span></button>
           <button type="button" class="tree-node study-node part-node" role="treeitem" aria-selected="true" data-import-id="import-1" data-study-name="iPhone17_Pro_TPU_Case_study" data-source-name="iPhone17_Pro_TPU_Case.stl"><svg class="tree-caret icon" aria-hidden="true" focusable="false"><use href="#i-caret"/></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-stl-file"/></svg><span>iPhone17_Pro_TPU_Case_study</span></button>
           <button type="button" class="tree-node study-node part-node" role="treeitem" aria-selected="false" data-import-id="import-2" data-study-name="housing_study" data-source-name="housing.stl"><svg class="tree-caret icon" aria-hidden="true" focusable="false"><use href="#i-caret"/></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-stl-file"/></svg><span>housing_study</span></button>
           <button type="button" class="tree-node study-node part-node" role="treeitem" aria-selected="false" data-import-id="import-3" data-study-name="bracket_study" data-source-name="bracket.stl"><svg class="tree-caret icon" aria-hidden="true" focusable="false"><use href="#i-caret"/></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-stl-file"/></svg><span>bracket_study</span></button>
@@ -279,7 +282,7 @@
         </div>
         <div class="inspector-list" data-inspector-list role="list">
           <div class="inspector-row" role="listitem"><svg class="status-icon icon" aria-hidden="true" focusable="false"><use href="#i-status-ok"/></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-stl-file"/></svg><span class="inspector-part-name">Part (iPhone17_Pro_TPU_Case.stl)</span></div>
-          <button type="button" class="inspector-row" role="listitem" aria-label="Create Mesh" data-demo-navigate="../mesh-tool/mesh-tool.html"><span class="status-placeholder" aria-hidden="true"></span><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-mesh"/></svg><span>Mesh (Dual Domain)</span></button>
+          <button type="button" class="inspector-row" role="listitem" aria-label="Create Mesh" data-demo-navigate="../mesh-tool/mesh-tool.html"><span class="status-placeholder" aria-hidden="true"></span><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-mesh"/></svg><span data-section-mesh-description>Mesh (Dual Domain)</span></button>
           <button type="button" class="inspector-row" data-dialog="analysis-sequence" aria-label="Select Analysis Sequence"><svg class="status-icon icon" aria-hidden="true" focusable="false"><use href="#i-status-ok"/></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-analysis-sequence"/></svg><span data-analysis-sequence-current>Fill</span></button>
           <button type="button" class="inspector-row" data-dialog="material" aria-label="Select Material"><svg class="status-icon icon" data-material-status data-completed="false" aria-hidden="true" focusable="false"><use href="#i-status-ok"/></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-material"/></svg><span data-material-current>Material Data</span></button>
           <div class="inspector-row" role="listitem"><span class="status-placeholder" aria-hidden="true"></span><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-injection"/></svg><span>Set Injection Locations...</span></div>
@@ -319,8 +322,27 @@
       <span class="model-facet facet-two"></span>
       <span class="model-hole"></span>
     </div>
+    <canvas class="section-demo-model" data-section-model width="640" height="400" role="img" aria-label="Sample cavity with cutting plane" hidden></canvas>
     <span class="viewport-caption" data-viewport-caption></span>
   </div>
+</template>
+
+<template id="page-section">
+  <section id="cutting-plane-controls" class="section-controls" aria-label="Cutting Plane" hidden>
+    <strong>Cutting Plane</strong>
+    <div class="section-normal" role="group" aria-label="Plane normal">
+      <button type="button" data-section-axis="0" aria-pressed="false" aria-label="Normal preset X">X</button>
+      <button type="button" data-section-axis="1" aria-pressed="false" aria-label="Normal preset Y">Y</button>
+      <button type="button" data-section-axis="2" aria-pressed="true" aria-label="Normal preset Z">Z</button>
+      <input type="number" step="any" value="0" aria-label="Normal X" data-section-normal>
+      <input type="number" step="any" value="0" aria-label="Normal Y" data-section-normal>
+      <input type="number" step="any" value="1" aria-label="Normal Z" data-section-normal>
+    </div>
+    <label class="section-position" for="section-offset">Position <input type="range" id="section-offset" min="0" max="100" value="50"></label>
+    <output for="section-offset" data-section-offset>50%</output>
+    <button type="button" data-section-close>Close</button>
+    <span class="section-error" data-section-error role="status" hidden>Enter a finite, nonzero plane normal.</span>
+  </section>
 </template>
 
 <template id="page-dialog">

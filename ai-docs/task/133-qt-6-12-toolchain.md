@@ -35,5 +35,8 @@
 | 2026-11-30，GitHub | [PR #96](https://github.com/Yuki-Nagori/panta/pull/96)、[主分支 CI](https://github.com/Yuki-Nagori/panta/actions/runs/46382875797) | PR 的 11 项常规检查均通过，合并提交为 `fb30a8a`。该提交的主分支 CI 通过。 |
 | 2026-11-30，GitHub | [三平台打包](https://github.com/Yuki-Nagori/panta/actions/runs/46396646122) | 包含 Qt 升级的主分支 `2dafaba` 在 Linux x86_64、Windows x86_64、macOS arm64 的打包均通过。 |
 | 2026-11-30，GitHub | [Nightly 复验](https://github.com/Yuki-Nagori/panta/actions/runs/46396643992) | `2dafaba` 上 12 项作业中 9 项通过，含 Linux 与 macOS 完整测试、sanitizer 和 Linux 完整质量门禁。Windows 的完整测试与 sanitizer 各只有 `App.MeshCommands` 失败，日志未包含具体断言。Miri 遇到任务 135 新增用例的原生 Zstd 调用。 |
+| 2026-11-30，GitHub | [#100 后 Nightly](https://github.com/Yuki-Nagori/panta/actions/runs/46401249879) | `565d513` 上 12 项中 11 项通过，包含 Windows 全量测试及 Ubuntu Miri。唯一失败是 [Windows ASan](https://github.com/Yuki-Nagori/panta/actions/runs/46401249879/job/141788005265) 的 `App.MeshCommands`。它启动的桌面进程在 `main` 前的 `qInitResources_panta_shell_raw_qml_0_extra_qmldirs` 内，经预编译 `Qt6Core.dll` 报 `bad-free`。 |
 
-验收仍待 Qt 升级后的远端 Nightly 完整通过。Windows CLI 失败登记在 [138](138-vtu-mesh-inspection-export.md)，Miri 适用范围修正登记在 [135](135-step-volume-mesh-for-molding.md)。
+沿用 [042](042-unified-llvm-toolchain.md) 和 [049](049-ci-mesh-sigill-windows-asan.md) 已验证的未插桩 Qt 运行时边界，Windows ASan 精确排除会启动该桌面进程的 `App.MeshCommands`。各平台常规测试及 Linux/macOS ASan/UBSan 继续运行此用例。验收待修正后的远端 Windows ASan 和 Nightly 结果。
+
+macOS arm64 上 `cargo test --locked -p panta-tests --bin panta-tests sanitize::tests` 三项通过。使用 CTest 的实际枚举比较原有和新过滤，新增排除项只有 `App.MeshCommands`，Netgen 和 FFI 用例保留。独立复审核对日志及平台范围，无阻断问题。

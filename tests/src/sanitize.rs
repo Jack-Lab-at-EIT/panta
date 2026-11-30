@@ -89,8 +89,8 @@ fn sanitize_profile(profile: SanitizerProfile) -> Result<(), Box<dyn Error>> {
     // ASan/UBSan 与 Rust 侧 Miri 覆盖。
     // QML 测试栈（Qt/glib/系统库）连续三轮仅产出第三方噪声，无自有信号。
     // macOS 仅额外排除一个经未插桩 Qt QFuture/QPromise 内部同步的用例。
-    // Windows asan 下未插桩 Qt DLL 走 ucrt/RTL 堆而 ASan 用自有分配器，
-    // QML 引擎跨模块对象生命周期触发 bad-free。
+    // Windows ASan 下未插桩 Qt DLL 的分配器边界可触发 bad-free。
+    // App.MeshCommands 启动桌面程序，QML 资源在 main 前注册（任务 133）。
     let exclude = sanitizer_test_exclude(profile, sanitizer_platform());
     run_ctest_in(
         &native,
@@ -142,7 +142,7 @@ const TSAN_LINUX_PROJECT_VIEW_MODEL_EXCLUDES: &[&str] = &[
     "ClosingLastTabFlipsPlaceholderVisibility",
 ];
 
-/// 只排除 TSan 无法观察同步边界的具体用例；普通 CTest 和 ASan/UBSan 仍覆盖全部测试。
+/// 按平台排除有已知第三方运行时或同步边界的用例。普通 CTest 仍运行这些用例。
 fn sanitizer_test_exclude(
     profile: SanitizerProfile,
     platform: SanitizerPlatform,
@@ -166,7 +166,7 @@ fn sanitizer_test_exclude(
             ))
         }
         SanitizerProfile::Address if platform == SanitizerPlatform::Windows => {
-            Some("^Qml\\.".to_owned())
+            Some(r"^Qml\.|^App\.MeshCommands$".to_owned())
         }
         _ => None,
     }
@@ -296,7 +296,7 @@ mod tests {
         assert_eq!(
             sanitizer_test_exclude(SanitizerProfile::Address, SanitizerPlatform::Windows)
                 .as_deref(),
-            Some("^Qml\\.")
+            Some(r"^Qml\.|^App\.MeshCommands$")
         );
         assert_eq!(
             sanitizer_test_exclude(SanitizerProfile::Address, SanitizerPlatform::Linux),
