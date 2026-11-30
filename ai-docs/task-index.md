@@ -114,7 +114,7 @@
 | 127 | [Rust 与 Qt 职责边界收尾](task/127-rust-qt-boundary-followup.md) | Rust 架构整理 | 057, 080, 088, 092, 107, 117, 124 | done |
 | 128 | [冗余代码与状态收敛](task/128-dead-code-and-redundancy-cleanup.md) | Rust 架构整理 | 008, 029, 056, 109, 117, 127 | done |
 | 131 | [影响范围选择器的质量域路由](task/131-test-scope-domain-routing.md) | 验证基础 | 119, 120 | done |
-| 133 | [Qt 6.12.1 托管工具链](task/133-qt-6-12-toolchain.md) | 验证基础 | 005, 013, 074 | in-progress |
+| 133 | [Qt 6.12.1 托管工具链](task/133-qt-6-12-toolchain.md) | 验证基础 | 005, 013, 074 | done |
 | 134 | [注塑模型视口几何转换优化](task/134-molding-viewport-geometry-conversion.md) | CAE 领域模块迁移 | 007, 080, 127 | done |
 | 135 | [STEP 注塑型腔四面体网格](task/135-step-volume-mesh-for-molding.md) | CAE 领域模块迁移 | 067, 088, 121, 126 | done |
 | 136 | [3D 充填求解器网格交接](task/136-molding-solver-mesh-handoff.md) | CAE 领域模块迁移 | 135 | planned |
