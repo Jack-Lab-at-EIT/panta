@@ -1,0 +1,27 @@
+.section-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 7px 10px;
+  border-top: 1px solid var(--color-panel-line);
+  background: var(--color-chrome);
+}
+.section-normal, .section-position { display: flex; align-items: center; gap: 4px; }
+.section-position { flex: 1 1 150px; min-width: 0; }
+.section-position input { width: 100%; min-width: 70px; accent-color: var(--color-focus); }
+.section-controls button, .section-normal input {
+  min-height: var(--control-height);
+  border: 1px solid var(--color-panel-line);
+  border-radius: var(--radius);
+  background: var(--color-panel);
+}
+.section-controls button { padding: 0 8px; }
+.section-controls button[aria-pressed="true"] {
+  background: var(--color-selected);
+  border-color: var(--color-focus);
+}
+.section-normal input { width: 50px; padding: 0 3px; text-align: center; }
+.section-controls output { min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
+.section-error { flex: 1 0 100%; color: var(--color-text); }
+.section-demo-model { position: relative; width: min(75%, 540px); height: auto; }

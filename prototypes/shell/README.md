@@ -27,6 +27,8 @@ JavaScript。可直接打开 HTML；复制参考件时应保留整个目录结�
 不执行 STL 读取、解析或真实 VTK 渲染。
 `mesh-tool` 用相同 Shell 组合 Mesh Tool 页面；从 Plan tasks 点击 Create Mesh 后，上方页签选中 Tools，原 Tasks 页的工程树和 Plan tasks 一并切换为工具内容。Cancel 返回导入工程。截图只作为控件与分区参考，页面样式沿用当前 Shell。
 
+[切片原型](imported-project/imported-project.html?cutting-plane) 打开合成四面体型腔。View 的 Cutting Plane 分组打开下方控制条，可选择轴向、编辑法向或移动位置。切换文档和关闭控制条会清除截面。待迁移范围见 [任务 140](../../ai-docs/task/140-resident-mesh-section-scheduling.md)。
+
 ## 工作流
 
 1. 取目标页面截图，确定布局与视觉语言；品牌、导航与文案全部使用 panta

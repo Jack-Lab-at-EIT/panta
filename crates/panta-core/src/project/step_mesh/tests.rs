@@ -5,7 +5,7 @@ use std::cell::Cell;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-fn unit_mesh() -> TetMesh {
+pub(super) fn unit_mesh() -> TetMesh {
     TetMesh {
         nodes: vec![
             [0.0, 0.0, 0.0],
