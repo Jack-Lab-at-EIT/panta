@@ -2,7 +2,8 @@ Checks: >-
   -*,
   clang-analyzer-*,
   bugprone-*,
-  performance-*
+  performance-*,
+  misc-include-cleaner
 WarningsAsErrors: '*'
 HeaderFilterRegex: '(^|/)(native|tests/(cpp|qml|performance|support)|crates/panta-ffi)/'
 # target 中的 Qt/CXX 生成头属于构建输入，不对其应用自有代码告警。

@@ -37,17 +37,24 @@ fn main() -> ExitCode {
             Some("native") => coverage::native_coverage(),
             Some(other) => Err(format!("未知 coverage 类型：{other}").into()),
         },
-        Some("sanitize") => sanitize::sanitize(),
+        Some("sanitize") => sanitize::sanitize(&arguments.collect::<Vec<_>>()),
         // 对外叫 ub-check：别名 `miri` 会遮蔽 cargo-miri 外部子命令。
-        Some("ub-check") => miri::miri(),
+        Some("ub-check") => miri::miri(&arguments.collect::<Vec<_>>()),
         Some("toolchain") => toolchain::run(arguments.collect()),
         Some("lint") => {
             let mut rest: Vec<String> = arguments.collect();
             let check = take_check_flag(&mut rest);
             let changed = take_flag(&mut rest, "--changed");
+            let skip_qmllint = take_flag(&mut rest, "--skip-qmllint");
             let tool = rest.first().map(String::as_str);
             let tool_args = rest.get(1..).unwrap_or_default();
-            lint::lint(tool, check, changed, tool_args)
+            if skip_qmllint && (tool.is_some() || !check || changed) {
+                Err("--skip-qmllint 仅用于 cargo lint --check 全量检查".into())
+            } else if skip_qmllint {
+                lint::lint_all(check, false)
+            } else {
+                lint::lint(tool, check, changed, tool_args)
+            }
         }
         Some(command) => Err(format!(
             "未知命令 '{command}'；可用：quality、verify-changed、test、test-plan、test-scope、audit、lint、format、coverage、sanitize、\

@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::build::run_ctest_in;
+use crate::build::{qmllint_in, run_ctest_in};
 use crate::command::{ensure_cargo_tool, run as run_command};
 use crate::paths::{repository_root, target_root};
 
@@ -388,7 +388,7 @@ pub(super) fn native_coverage() -> Result<(), Box<dyn Error>> {
     ])
     .arg(format!("-output-dir={}", report_dir.join("html").display()));
     run_command("native HTML coverage report", html)?;
-    Ok(())
+    qmllint_in(&native)
 }
 
 fn native_llvm_cov_command(

@@ -55,6 +55,8 @@ Qt 缓存为 `.toolchain/deps/qt/staging`，跨 profile 共享。所有归档成
 
 `panta-build` 的 [assets.rs](../../crates/panta-build/src/assets.rs) 与 [install.rs](../../crates/panta-build/src/install.rs) 统一固定资产、校验、加锁及安装。uv / hyperfine 与 LLVM 等工具按版本和摘要隔离在 `.toolchain/tools/`；Cargo 安装的质量工具也写入该目录，编译临时输出仍在 `target/cargo-build/`。`cargo hyperfine` 按需安装，命令见[性能模块](../modules/performance.md)。Python 解释器版本见 [python.rs](../../crates/panta-build/src/python.rs)，工具锁见 [pyproject.toml](../../pyproject.toml) / [uv.lock](../../uv.lock)，禁止源码安装回退。Cppcheck 是仅开发 / CI 使用的 GPL-3.0 工具，不链接进应用；工具及解释器许可证沿分发包保留。质量入口见[质量工具链](../modules/quality-tooling.md)。
 
-CI 仅缓存 Cargo registry/git 与 `.toolchain/tools`、`.toolchain/deps` 中可校验的工具 / SDK 资产；不缓存 `target/native` 或 Cargo 编译产物，避免旧配置、编译数据库和对象泄漏。键包含布局版本、平台、架构、工具版本与供给清单；回退命中仍需目录内版本及摘要校验，Windows LLVM 安装目录同样适用。
+CI 的依赖缓存保存 Cargo registry/git 和 `.toolchain/` 中可校验的工具与 SDK。键包含布局版本、平台、架构、工具版本与供给清单，回退命中仍需校验版本及摘要。Nightly 每个系统仅由一个 job 写入共享依赖缓存，精确命中的条目直接复用。
+
+常规构建、编译型 lint 和 Nightly CPU 基准的构建阶段使用固定版本的 sccache，复用按编译输入寻址的 Rust 和 C/C++ 对象。Windows clang-cl 使用嵌入式调试信息 `/Z7`。PR 使用只读缓存，main 可写入。即使 main push 复用 PR 结果，Nightly 的 CPU 基准构建也会补充 Ubuntu 正常编译对象，性能采样在构建之后执行。Miri、sanitizer 和覆盖率各用独立的构建目录。CI 每次从干净的 Cargo 与 CMake 构建树配置和生成产物。版本及实测记录见[任务 144](../task/144-ci-nightly-optimization.md)。
 
 工具下载由父进程限制含重试的总耗时 30 分钟，解包 / Windows 安装上限 20 分钟；超时回收直接子进程，不发布 `.complete`，临时目录留待下次持锁清理。安装各阶段有日志，长操作每 30 秒报告耗时。不能只用 curl `--max-time` 代替总预算：每次重试会重置该计时，`--retry-max-time` 也不截断在途传输。依据见 [curl 手册](https://curl.se/docs/manpage.html#--max-time)，实跑诊断见任务 [044](../task/044-windows-ci.md)。

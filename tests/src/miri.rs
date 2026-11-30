@@ -25,20 +25,54 @@ fn miri_test(args: &[&str]) -> Result<(), Box<dyn Error>> {
 /// 因此关闭隔离放行宿主文件操作。压缩 sidecar 依赖 Miri 不支持的 zstd FFI，
 /// 相关用例不纳入 Miri；项目和激活集成测试仅挑选不访问 Mesh sidecar 的用例。
 /// Cargo 构建夹具单独运行，其子进程用例在 Miri 下显式忽略。
-pub(super) fn miri() -> Result<(), Box<dyn Error>> {
-    let mut install = Command::new("rustup");
-    install.args(["toolchain", "install", MIRI_NIGHTLY]).args([
-        "--profile",
-        "minimal",
-        "--component",
-        "miri",
-        "--no-self-update",
-    ]);
-    run("安装 Miri 工具链", install)?;
+pub(super) fn miri(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    let focused = match arguments {
+        [] => false,
+        [profile] if profile == "focused" => true,
+        [profile] if profile == "full" => false,
+        _ => return Err("用法：cargo ub-check [focused|full]".into()),
+    };
+    let available = Command::new("cargo")
+        .arg(format!("+{MIRI_NIGHTLY}"))
+        .args(["miri", "--version"])
+        .output()?
+        .status
+        .success();
+    if !available {
+        let mut install = Command::new("rustup");
+        install.args(["toolchain", "install", MIRI_NIGHTLY]).args([
+            "--profile",
+            "minimal",
+            "--component",
+            "miri",
+            "--no-self-update",
+        ]);
+        run("安装 Miri 工具链", install)?;
+    }
+    miri_test(&["-p", "panta-foundation"])?;
+    if focused {
+        miri_test(&[
+            "-p",
+            "panta-core",
+            "--lib",
+            "--",
+            "execution::",
+            "project::variable_document::tests::background_",
+            "project::variable_document::tests::atomically_replaces_existing_document",
+            "project::tests::replacing_project_cancels_old_runtime_scope",
+        ])?;
+        return Ok(());
+    }
     miri_test(&["-p", "panta-core", "--lib"])?;
     miri_test(&["-p", "panta-core", "--test", "fsm_build"])?;
     // 这些工程元数据用例不构造或读取 Mesh sidecar，可在 Miri 下完整执行。
-    for test in [
+    miri_test(&[
+        "-p",
+        "panta-core",
+        "--test",
+        "project",
+        "--",
+        "--exact",
         "accepts_only_panta_project_files",
         "asynchronous_preview_rejects_replaced_cancelled_and_old_project_requests",
         "create_command_save_open_and_model_command_round_trip",
@@ -53,17 +87,7 @@ pub(super) fn miri() -> Result<(), Box<dyn Error>> {
         "rejects_unsupported_manifest_schema",
         "reports_empty_or_relative_locations_and_missing_project_state",
         "validates_platform_names_and_command_failures",
-    ] {
-        miri_test(&[
-            "-p",
-            "panta-core",
-            "--test",
-            "project",
-            test,
-            "--",
-            "--exact",
-        ])?;
-    }
+    ])?;
     // 此用例只检查工程和记录缺失时的同步错误，不启动资产解码。
     miri_test(&[
         "-p",
@@ -74,5 +98,5 @@ pub(super) fn miri() -> Result<(), Box<dyn Error>> {
         "--",
         "--exact",
     ])?;
-    miri_test(&["-p", "panta-dsl-core", "-p", "panta-foundation"])
+    miri_test(&["-p", "panta-dsl-core"])
 }

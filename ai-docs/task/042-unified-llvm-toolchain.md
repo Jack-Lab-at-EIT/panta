@@ -39,7 +39,7 @@
 | Linux x86_64、macOS arm64 | ASan+UBSan；独立 TSan |
 | Windows x64 | ASan |
 
-TSan 不支持 Windows，clang-cl 的 UBSan 能力不满足本仓库完整矩阵；TSan 不能与其他 sanitizer 组合。插桩范围是自有 native CMake C++，不包含 Rust、Cargo CXX 桥接和预编译 Qt/SDK。Windows ASan 排除 `Qml.*` 和会启动桌面程序并在 `main` 前注册 QML 资源的 `App.MeshCommands`（[133](133-qt-6-12-toolchain.md)）。TSan 按 runner 中的精确过滤排除无法观察未插桩 Rust/Qt 同步的测试。常规 CTest 仍运行这些用例。以 [Clang ASan](https://clang.llvm.org/docs/AddressSanitizer.html)、[UBSan](https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html)、[TSan 支持平台](https://clang.llvm.org/docs/ThreadSanitizer.html#supported-platforms)文档及 runner 实际过滤为准。
+TSan 不支持 Windows，clang-cl 的 UBSan 能力不满足本仓库完整矩阵；TSan 不能与其他 sanitizer 组合。插桩范围是自有 native CMake C++，不包含 Rust、Cargo CXX 桥接和预编译 Qt/SDK。Windows ASan 排除 `Qml.*` 和会启动桌面程序并在 `main` 前注册 QML 资源的 `App.MeshCommands`（[133](133-qt-6-12-toolchain.md)）。Linux TSan 过滤未插桩 Rust/Qt 同步和第三方栈噪声相关的测试，macOS TSan 按[任务 144](144-ci-nightly-optimization.md)恢复全部用例。常规 CTest 仍运行所有用例。支持范围以 [Clang ASan](https://clang.llvm.org/docs/AddressSanitizer.html)、[UBSan](https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html) 和 [TSan](https://clang.llvm.org/docs/ThreadSanitizer.html#supported-platforms)文档为准。
 
 ## 验收结果
 

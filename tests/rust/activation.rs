@@ -206,7 +206,7 @@ fn project_switch_invalidates_in_flight_results() -> Result<(), Box<dyn std::err
     // 切换工程（新会话代次）：旧 attempt 立即失效，结果不跨会话发布。
     reopened.create(&fixture.root, "Other")?;
     assert!(reopened.drain_asset_activations().is_empty());
-    std::thread::sleep(Duration::from_millis(if cfg!(miri) { 2_000 } else { 200 }));
+    std::thread::sleep(Duration::from_millis(200));
     assert!(
         reopened.drain_asset_activations().is_empty(),
         "迟到成功不得覆盖新工程会话"

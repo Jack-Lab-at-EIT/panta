@@ -1,0 +1,60 @@
+# 144 — CI 与 Nightly 耗时优化
+
+- 状态：implemented
+- 阶段：验证基础
+- 依赖：[012](012-ci-reproducibility.md), [042](042-unified-llvm-toolchain.md), [120](120-pr-affected-test-selection.md)
+- 优先级：P1
+- 负责人：待分配
+- 创建 / 更新：2026-11-30 / 2026-11-30
+
+## 目标与背景
+
+[GitHub issue #105](https://github.com/Yuki-Nagori/panta/issues/105) 以 `58d3d88` 为基线记录了重复编译、重复静态分析和串行动态检查的耗时。缩短 PR 和日常 Nightly 的关键路径，保留完整诊断和明确的回退路径。
+
+## 范围
+
+- 每日 Miri 聚焦基础库与并发、文件系统路径，定期和手动执行完整 Miri。拆分 sanitizer 组合，检查 CTest 并发与 TSan 排除。
+- 合并 LLVM 扫描，CI 常规门禁将 analyzer 留给 Nightly。静态分析只准备编译数据库和生成输入。
+- 复用编译缓存和既有测试 job，去掉重复的 `cargo check`，避免同一 OS 重复保存资产缓存。只有通过检查且输入等价时才复用 PR 结果。
+- 优化测试夹具等待与 sanitizer 断言。这些变化不涉及 QML 页面或可见行为，无需 HTML 原型。
+
+## 验收与验证
+
+- 检查 CI 路由、缓存作用域、Nightly 矩阵和拒绝条件。
+- 检查干净质量构建树和正常构建、CTest、Miri 的实际结果，记录平台可用性和测量边界。
+- 完成独立评审并复验修复。远端耗时与各宿主覆盖以 GitHub Actions 实测为准。
+
+## 设计决策
+
+- PR 输入以 GitHub 已检出合并提交的第一父提交及树对象记录。main 只复用同仓 PR 的已成功 run，且 `before` 和树都一致。快速合并时仍在执行的 PR、来自 fork 的 PR 和 API 查询失败均由 main 执行门禁。
+- PR 复用脚本与 apt 安装只在 Ubuntu 执行。`windows-2022` 的 `shell: bash` 由 GitHub 托管镜像中的 Git for Windows 提供，用于工具链准备与调用 Cargo。[Actions shell 规则](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idstepsshell)
+- 使用固定 sccache action v0.0.11 与 sccache v0.20.1。PR 只读，常规 main 构建及 Nightly CPU 基准的构建阶段提供未插桩缓存。Windows 的 CMake 编译通过 CMP0141 选择 `/Z7`。SDK 缓存保存已校验的资产。[sccache action](https://github.com/Mozilla-Actions/sccache-action/releases/tag/v0.0.11) · [sccache](https://github.com/mozilla/sccache/releases/tag/v0.20.1) · [CMake CMP0141](https://cmake.org/cmake/help/latest/policy/CMP0141.html)
+- Ubuntu Nightly 用两类 coverage job 承接完整 Rust/native/QML 测试，补跑构建工具、launcher、runner 与 doctest。qmllint 在已生成覆盖率报告后使用同一树。macOS/Windows 保留 workspace 矩阵。共享 SDK 缓存每系统只由一个 Nightly job 保存，并跳过精确命中。
+- C++ 静态分析使用独立 CMake 树及 AUTOMOC 聚合前置。Qt `all_qmllint` 会带入真实编译和链接，故在测试作业复用已构建的树。
+- 恢复 macOS TSan 的 21 个排除用例。Linux 保留现有过滤，复查条件是在 Ubuntu 对被排除用例重复执行并区分自有代码和未插桩依赖边界。Windows ASan 使用原过滤设置。
+
+## 本地验证结果
+
+环境为仓库根目录，macOS 27.2.1 arm64、Rust 1.99.0、托管 LLVM 22.1.7、CMake 4.4.3 与 Qt 6.12.1。
+
+| 场景 | 结果 |
+|---|---|
+| `cargo test-plan`、`cargo verify-changed` | 选择器因公共构建改动扩大范围。格式、Clippy、完整 LLVM 检查、Cppcheck、分层、qmllint 和受影响测试通过，常规 CTest 92/92。 |
+| 全新质量树执行 `cargo lint native --check` | clang-tidy 和 Cppcheck 通过，扫描 66 个自有翻译单元，包含手动基准的 moc 输入。质量树只有 CMake 编译器探针对象。 |
+| `cargo ub-check focused` | `panta-foundation` 与 11 个 `panta-core` 测试通过，核心子集在本机执行 38.98 秒。完整 `panta-core --lib` 执行 728.61 秒，141 项通过，9 项按既有条件忽略。 |
+| `cargo ub-check full` | 242 项通过，17 项按既有条件忽略。合并调用的 `project` 套件选中并通过 14 项。 |
+| macOS `CTEST_PARALLEL_LEVEL=3 cargo sanitize tsan` | 原排除的 21 个用例各通过三轮，恢复后的完整并行套件 92/92，CTest 83.08 秒。设置存储用例在允许写入其临时偏好条目的环境通过。 |
+| macOS `cargo sanitize asan-ubsan` | 同一台机器、同一构建树，`CTEST_PARALLEL_LEVEL=1` 与 `3` 均 92/92。CTest 用时分别为 69.58 秒与 28.80 秒，单次本地对照。 |
+| `cargo coverage native`、`panta-tests toolchain --coverage` | CTest 92/92，成功生成覆盖率报告并运行 qmllint，通过覆盖率构建树工具链核验。macOS 本机 LLVM 报告出现 64 个函数的数据不匹配警告，Ubuntu 报告口径以远端实测为准。 |
+| Nightly 合并后的单项入口 | Objective-C++ 扫描 4 个翻译单元通过。分层夹具、构建工具、launcher、runner 与 workspace doctest 通过。 |
+| 本机 sccache 0.19.0 | 临时 Cargo/CMake 冷、热构建分别观察到 Rust 和 C++ 各一次缓存命中。GitHub 后端和 Windows `/Z7` 需要远端验证。 |
+| Actions 静态检查、复用脚本和 apt 分支 | `actionlint`、`shellcheck`、`git diff --check` 通过。复用脚本夹具覆盖匹配、指纹不符、分类 job 失败、run 失败、fork、API 错误和强推。apt 夹具覆盖前置已安装、现有索引可安装、索引过期后回退更新。 |
+
+## 工作记录
+
+- 2026-11-30：登记任务。基线 CI 与 Nightly 耗时见 issue #105。
+- 2026-11-30：独立评审核对 Linux 覆盖等价性、sanitizer 并发隔离、复用失败回退和 Windows 编译参数。按评审补上 Ubuntu 常规 native 缓存写入路径，避免成功 PR 复用后缺少可用对象缓存。
+
+## 远端验收
+
+待分支进入 GitHub Actions 后核对 Windows sccache 和 `/Z7`、Ubuntu 覆盖率与 sanitizer、真实 PR 复用、缓存命中率，以及 CI 与 Nightly 的端到端用时。

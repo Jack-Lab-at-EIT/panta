@@ -3,12 +3,20 @@
 use std::error::Error;
 use std::path::Path;
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::build::{build_benchmark_moc, build_launcher, run_qmllint};
-use crate::command::{cargo, cargo_scanner, run, run_scanner};
+use crate::build::{build_launcher, native_quality_dir, prepare_native_quality, run_qmllint};
+use crate::command::{cargo_command, cargo_scanner, run, run_scanner};
 use crate::format::run_cmake_tool;
 use crate::paths::{native_build_dir, repository_root, target_root};
 use crate::test_scope::{NativeLintScope, is_cmake_path};
+
+#[derive(Clone, Copy)]
+enum LlvmChecks {
+    Full,
+    WithoutAnalyzer,
+    IncludesOnly,
+}
 
 pub(super) fn lint(
     tool: Option<&str>,
@@ -16,42 +24,24 @@ pub(super) fn lint(
     changed: bool,
     arguments: &[String],
 ) -> Result<(), Box<dyn Error>> {
-    let objcxx_only = match arguments {
-        [] => false,
-        [argument] if argument == "--objcxx-only" => true,
-        _ => return Err("lint 仅接受工具名及 --check、--changed、--objcxx-only".into()),
+    let objcxx_only = match (tool, arguments) {
+        (_, []) => false,
+        (Some("clang-tidy" | "includes"), [argument])
+            if cfg!(target_os = "macos") && argument == "--objcxx-only" =>
+        {
+            true
+        }
+        _ => {
+            return Err(
+                "--objcxx-only 仅用于 macOS 的 clang-tidy/includes；其他工具不接受额外参数".into(),
+            );
+        }
     };
-    if objcxx_only
-        && (!matches!(tool, Some("clang-tidy" | "includes")) || !cfg!(target_os = "macos"))
-    {
-        return Err("--objcxx-only 仅用于 macOS 的 clang-tidy/includes".into());
-    }
     match tool {
         None if changed => lint_changed(check),
-        None => {
-            eprintln!("cargo lint [1/9] Rust Clippy");
-            lint(Some("clippy"), check, false, &[])?;
-            eprintln!("cargo lint [2/9] unused Cargo dependencies");
-            lint(Some("machete"), check, false, &[])?;
-            eprintln!("cargo lint [3/9] CMake format and lint");
-            lint(Some("cmake"), check, false, &[])?;
-            eprintln!("cargo lint [4/9] Rust/CMake layering");
-            crate::layering::check()?;
-            eprintln!("cargo lint [5/9] native build and QML metadata");
-            build_launcher()?;
-            eprintln!("cargo lint [6/9] qmllint");
-            run_qmllint()?;
-            build_benchmark_moc()?;
-            eprintln!("cargo lint [7/9] clang-tidy");
-            scan_clang_tidy(false, check, &NativeLintScope::All, false)?;
-            eprintln!("cargo lint [8/9] include-cleaner");
-            scan_clang_tidy(true, check, &NativeLintScope::All, false)?;
-            eprintln!("cargo lint [9/9] cppcheck");
-            scan_cppcheck()
-        }
+        None => lint_all(check, true),
         Some("clippy") if changed => run_changed_clippy(check),
-        Some("clippy") if check => cargo(
-            "clippy",
+        Some("clippy") if check => run_clippy(
             [
                 "--locked",
                 "--workspace",
@@ -64,8 +54,7 @@ pub(super) fn lint(
         ),
         // 修复模式先应用机器可修复建议，再落回检查模式确认剩余问题。
         Some("clippy") => {
-            cargo(
-                "clippy",
+            run_clippy(
                 [
                     "--fix",
                     "--locked",
@@ -80,19 +69,48 @@ pub(super) fn lint(
         Some("cmake") if changed => run_changed_cmake_lint(),
         Some("cmake") => run_cmake_lint(),
         Some("layering") => crate::layering::run_lint(),
+        Some("layering-fixtures") if check => crate::layering::check(),
         Some("qmllint") => {
             build_launcher()?;
             run_qmllint()
         }
-        Some("clang-tidy") => run_clang_tidy(false, check, changed, objcxx_only),
-        Some("includes") => run_clang_tidy(true, check, changed, objcxx_only),
+        Some("clang-tidy") => run_clang_tidy(LlvmChecks::Full, check, changed, objcxx_only),
+        Some("includes") => run_clang_tidy(LlvmChecks::IncludesOnly, check, changed, objcxx_only),
+        Some("native") if check => run_native_lint(changed),
         Some("cppcheck") => run_cppcheck(changed),
         Some(other) => Err(format!(
             "未知 lint 工具 '{other}'；可用：clippy、machete、cmake、layering、qmllint、clang-tidy、\
-             includes、cppcheck；--check 只检查不修复"
+             includes、cppcheck、native --check、layering-fixtures --check；--check 只检查不修复"
         )
         .into()),
     }
+}
+
+pub(super) fn lint_all(check: bool, qmllint: bool) -> Result<(), Box<dyn Error>> {
+    eprintln!("cargo lint: Rust Clippy");
+    lint(Some("clippy"), check, false, &[])?;
+    eprintln!("cargo lint: unused Cargo dependencies");
+    lint(Some("machete"), check, false, &[])?;
+    eprintln!("cargo lint: CMake format and lint");
+    lint(Some("cmake"), check, false, &[])?;
+    eprintln!("cargo lint: Rust/CMake layering");
+    crate::layering::check()?;
+    prepare_native_quality()?;
+    eprintln!("cargo lint: clang-tidy");
+    scan_clang_tidy(
+        &native_quality_dir(),
+        LlvmChecks::Full,
+        check,
+        &NativeLintScope::All,
+        false,
+    )?;
+    eprintln!("cargo lint: cppcheck");
+    scan_cppcheck()?;
+    if qmllint {
+        eprintln!("cargo lint: qmllint");
+        lint(Some("qmllint"), check, false, &[])?;
+    }
+    Ok(())
 }
 
 fn lint_changed(check: bool) -> Result<(), Box<dyn Error>> {
@@ -127,22 +145,29 @@ fn lint_changed(check: bool) -> Result<(), Box<dyn Error>> {
     let qml_changed = crate::test_scope::qml_lint_needed()?;
     let cpp_lint = crate::test_scope::cpp_lint_needed()?;
 
-    if (cpp_lint && !native_scope.is_empty()) || qml_changed {
-        // 当前平台共用一次构建；没有静态分析输入时不准备 LLVM/编译数据库。
-        build_launcher()?;
-    }
     if cpp_lint && !native_scope.is_empty() {
-        build_benchmark_moc()?;
-        scan_clang_tidy(false, check, &native_scope, false)?;
-        scan_clang_tidy(true, check, &native_scope, false)?;
+        prepare_native_quality()?;
+        scan_clang_tidy(
+            &native_quality_dir(),
+            LlvmChecks::Full,
+            check,
+            &native_scope,
+            false,
+        )?;
         // unusedFunction 依赖跨翻译单元信息，源文件集合或共享输入变化均完整检查。
         scan_cppcheck()?;
     }
 
     if qml_changed {
-        run_qmllint()?;
+        lint(Some("qmllint"), check, false, &[])?;
     }
     Ok(())
+}
+
+fn run_clippy(args: impl IntoIterator<Item = &'static str>) -> Result<(), Box<dyn Error>> {
+    let (description, mut command) = cargo_command("clippy", args)?;
+    command.env("PANTA_NATIVE_QUALITY", "1");
+    run(&description, command)
 }
 
 fn run_changed_clippy(check: bool) -> Result<(), Box<dyn Error>> {
@@ -152,15 +177,14 @@ fn run_changed_clippy(check: bool) -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
 
-    let mut command = Command::new("cargo");
-    command.args(["clippy", "--locked", "--all-targets"]);
+    let (_, mut command) = cargo_command("clippy", ["--locked", "--all-targets"])?;
+    command.env("PANTA_NATIVE_QUALITY", "1");
     if !check {
         command.args(["--fix", "--allow-dirty"]);
     }
     for package in &packages {
         command.arg("--package").arg(package);
     }
-    command.arg("--target-dir").arg(target_root());
     if check {
         command.args(["--", "-D", "warnings"]);
     }
@@ -221,7 +245,7 @@ fn active_native_scope(mut scope: NativeLintScope, objcxx_only: bool) -> NativeL
 }
 
 fn run_clang_tidy(
-    includes_only: bool,
+    checks: LlvmChecks,
     check: bool,
     changed: bool,
     objcxx_only: bool,
@@ -238,11 +262,13 @@ fn run_clang_tidy(
         println!("LLVM 变更检查：没有当前平台的静态分析输入，跳过构建");
         return Ok(());
     }
-    build_launcher()?;
-    if !objcxx_only {
-        build_benchmark_moc()?;
+    if objcxx_only {
+        // Nightly 在 workspace 测试之后复用应用及平台测试的编译数据库。
+        build_launcher()?;
+        return scan_clang_tidy(native_build_dir(), checks, check, &scope, true);
     }
-    scan_clang_tidy(includes_only, check, &scope, objcxx_only)
+    prepare_native_quality()?;
+    scan_clang_tidy(&native_quality_dir(), checks, check, &scope, false)
 }
 
 /// 输入已由共享影响规则分类；已有源码无法映射到编译图时保守扩大扫描。
@@ -288,12 +314,13 @@ fn select_native_commands(
 }
 
 fn scan_clang_tidy(
-    includes_only: bool,
+    native_dir: &Path,
+    checks: LlvmChecks,
     check: bool,
     scope: &NativeLintScope,
     objcxx_only: bool,
 ) -> Result<(), Box<dyn Error>> {
-    let directory = native_build_dir().join("quality");
+    let directory = native_dir.join("quality");
     let commands = select_native_commands(
         panta_build::database::read(&directory.join("compile_commands.json"))?,
         scope,
@@ -311,30 +338,33 @@ fn scan_clang_tidy(
         .join("bin")
         .join(panta_build::exe_name("clang-tidy"));
     let env = panta_build::native_test_env(target_root(), env!("PANTA_TEST_HOST"))?;
-    // TU 之间相互独立、--fix 也只写各自源文件，按核数分片并行缩短最重
-    // 门禁（单遍串行要数分钟）；单 TU 失败不短路，聚合后原样转发完整
-    // 诊断。
-    let workers = std::thread::available_parallelism()
-        .map(|count| count.get())
-        .unwrap_or(1)
-        .clamp(1, 8);
-    let chunk_size = commands.len().div_ceil(workers);
+    // 翻译单元的分析耗时不同，按完成顺序领取下一项。修复可能写入共用头文件。
+    let workers = if check {
+        std::thread::available_parallelism()
+            .map_or(1, std::num::NonZero::get)
+            .clamp(1, 8)
+    } else {
+        1
+    };
+    let next = AtomicUsize::new(0);
     let failures: Vec<String> = std::thread::scope(|scope| {
-        let handles: Vec<_> = commands
-            .chunks(chunk_size)
-            .map(|chunk| {
-                let tool = &tool;
-                let env = &env;
-                let directory = &directory;
-                scope.spawn(move || -> Vec<String> {
+        let handles: Vec<_> = (0..workers.min(commands.len()))
+            .map(|_| {
+                scope.spawn(|| -> Vec<String> {
                     let mut local = Vec::new();
-                    for entry in chunk {
+                    while let Some(entry) = commands.get(next.fetch_add(1, Ordering::Relaxed)) {
                         let file = entry.source();
-                        let mut command = Command::new(tool);
-                        command.envs(env.clone());
-                        command.arg("-p").arg(directory).arg("-quiet");
-                        if includes_only {
-                            command.arg("--checks=-*,misc-include-cleaner");
+                        let mut command = Command::new(&tool);
+                        command.envs(env.iter().map(|(key, value)| (key, value)));
+                        command.arg("-p").arg(&directory).arg("-quiet");
+                        match checks {
+                            LlvmChecks::Full => {}
+                            LlvmChecks::WithoutAnalyzer => {
+                                command.arg("--checks=-clang-analyzer-*");
+                            }
+                            LlvmChecks::IncludesOnly => {
+                                command.arg("--checks=-*,misc-include-cleaner");
+                            }
                         }
                         if !check {
                             command.arg("--fix");
@@ -371,13 +401,33 @@ fn run_cppcheck(changed: bool) -> Result<(), Box<dyn Error>> {
         println!("Cppcheck 变更检查：没有静态分析输入，跳过构建");
         return Ok(());
     }
-    build_launcher()?;
-    build_benchmark_moc()?;
+    prepare_native_quality()?;
+    scan_cppcheck()
+}
+
+fn run_native_lint(changed: bool) -> Result<(), Box<dyn Error>> {
+    let scope = if changed {
+        active_native_scope(crate::test_scope::native_lint_scope()?, false)
+    } else {
+        NativeLintScope::All
+    };
+    if scope.is_empty() {
+        println!("C++ 变更检查：没有当前平台的静态分析输入，跳过构建");
+        return Ok(());
+    }
+    prepare_native_quality()?;
+    scan_clang_tidy(
+        &native_quality_dir(),
+        LlvmChecks::WithoutAnalyzer,
+        true,
+        &scope,
+        false,
+    )?;
     scan_cppcheck()
 }
 
 fn scan_cppcheck() -> Result<(), Box<dyn Error>> {
-    let database = native_build_dir().join("quality/cppcheck.json");
+    let database = native_quality_dir().join("quality/cppcheck.json");
     let mut entries = panta_build::database::read(&database)?;
     let root = repository_root()?;
     // Qt 的编译器宏超出 Cppcheck 解析能力，Cppcheck 使用 Qt 库模型，LLVM 检查真实头文件。
