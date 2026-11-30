@@ -645,23 +645,25 @@ bool ProjectViewModel::beginVariableDocument(const std::string& source, bool sav
                                              quint64 expectedGeneration, quint64 expectedRevision) {
     using Request = rust::Box<panta::ffi::VariableDocumentRequest>;
     using Completion = rust::Box<panta::ffi::VariableDocumentCompletion>;
-    using Result = std::shared_ptr<Completion>;
-    using Watcher = QFutureWatcher<Result>;
+    using Watcher = QFutureWatcher<void>;
     const auto input = std::make_shared<std::promise<std::optional<Request>>>();
     const auto ready = std::make_shared<std::future<std::optional<Request>>>(input->get_future());
-    const auto result = std::make_shared<QPromise<Result>>();
+    // Qt future 只负责通知。后台通过标准库 future 交付拥有式结果，使结果的读取及
+    // 析构不依赖预编译 Qt 的内部同步。
+    const auto output = std::make_shared<std::promise<std::optional<Completion>>>();
+    const auto finished = std::make_shared<QPromise<void>>();
     auto watcher = std::make_unique<Watcher>();
-    result->start();
-    watcher->setFuture(result->future());
+    finished->start();
+    watcher->setFuture(finished->future());
     connect(watcher.get(), &Watcher::finished, watcher.get(), &QObject::deleteLater);
     connect(
         watcher.get(), &Watcher::finished, this,
-        [this, future = result->future(), expectedGeneration] {
+        [this, future = output->get_future(), expectedGeneration]() mutable {
             // Rust 准入被拒绝时等待线程只有退出回执，没有变量结果。
-            if (future.resultCount() == 0) {
+            auto completion = future.get();
+            if (!completion) {
                 return;
             }
-            const auto completion = future.result();
             const auto document = panta::ffi::project_service_finish_variable_document(
                 *m_service, std::move(*completion));
             const bool succeeded =
@@ -672,19 +674,20 @@ bool ProjectViewModel::beginVariableDocument(const std::string& source, bool sav
     try {
         // 先确保等待线程存在，再准入可能写盘的 Rust 请求。gate 不持有 QObject/服务。
         // std::thread 构造失败会抛异常；Qt 的 QThread::start 则可能仅 warning 且永不发 finished。
-        startBackgroundWaiter([ready, result] {
+        startBackgroundWaiter([ready, output, finished] {
             auto request = ready->get();
+            std::optional<Completion> completion;
             if (request) {
-                result->addResult(std::make_shared<Completion>(
-                    panta::ffi::variable_document_wait(std::move(*request))));
+                completion.emplace(panta::ffi::variable_document_wait(std::move(*request)));
             }
-            result->finish();
+            output->set_value(std::move(completion));
+            finished->finish();
         });
     } catch (const std::system_error& error) {
         return fail(QStringLiteral("project.io"), QStringLiteral("io"),
                     QString::fromUtf8(error.what()));
     }
-    // watcher 归 ViewModel，销毁会撤销回调；后台只持有 future 状态，GUI 不 join。
+    // watcher 归 ViewModel，销毁会撤销回调；后台独立完成，GUI 无需 join。
     watcher.release()->setParent(this);
     auto request = panta::ffi::project_service_begin_variable_document(
         *m_service, static_cast<std::uint64_t>(expectedGeneration),
@@ -708,21 +711,21 @@ bool ProjectViewModel::beginProjectOperation(panta::ffi::ProjectOperationInput i
     }
     using Request = rust::Box<panta::ffi::ProjectOperationRequest>;
     using Completion = rust::Box<panta::ffi::ProjectOperationCompletion>;
-    using Result = std::shared_ptr<Completion>;
-    using Watcher = QFutureWatcher<Result>;
+    using Watcher = QFutureWatcher<void>;
     const auto gate = std::make_shared<std::promise<std::optional<Request>>>();
     const auto ready = std::make_shared<std::future<std::optional<Request>>>(gate->get_future());
-    const auto result = std::make_shared<QPromise<Result>>();
+    const auto output = std::make_shared<std::promise<std::optional<Completion>>>();
+    const auto finished = std::make_shared<QPromise<void>>();
     auto watcher = std::make_unique<Watcher>();
-    result->start();
-    watcher->setFuture(result->future());
+    finished->start();
+    watcher->setFuture(finished->future());
     connect(watcher.get(), &Watcher::finished, watcher.get(), &QObject::deleteLater);
     connect(
         watcher.get(), &Watcher::finished, this,
-        [this, future = result->future(), operation] {
-            if (future.resultCount() == 0)
+        [this, future = output->get_future(), operation]() mutable {
+            auto completion = future.get();
+            if (!completion)
                 return;
-            const auto completion = future.result();
             const auto snapshot =
                 panta::ffi::project_service_finish_operation(*m_service, std::move(*completion));
             bool succeeded = applySnapshot(snapshot);
@@ -755,12 +758,14 @@ bool ProjectViewModel::beginProjectOperation(panta::ffi::ProjectOperationInput i
         Qt::QueuedConnection);
     try {
         // 等待线程先启动，避免 Rust 已接受持久化命令后无人消费终态。
-        startBackgroundWaiter([ready, result] {
+        startBackgroundWaiter([ready, output, finished] {
             auto request = ready->get();
-            if (request)
-                result->addResult(std::make_shared<Completion>(
-                    panta::ffi::project_operation_wait(std::move(*request))));
-            result->finish();
+            std::optional<Completion> completion;
+            if (request) {
+                completion.emplace(panta::ffi::project_operation_wait(std::move(*request)));
+            }
+            output->set_value(std::move(completion));
+            finished->finish();
         });
     } catch (const std::system_error& error) {
         return fail(QStringLiteral("project.io"), QStringLiteral("io"),
@@ -797,49 +802,49 @@ void ProjectViewModel::prepareActiveMesh() {
         std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> mesh;
         panta::ffi::ProjectDiagnostic error;
     };
-    using Result = std::shared_ptr<Prepared>;
-    using Watcher = QFutureWatcher<Result>;
+    using Watcher = QFutureWatcher<void>;
     const auto gate = std::make_shared<std::promise<Input>>();
     const auto ready = std::make_shared<std::future<Input>>(gate->get_future());
-    const auto result = std::make_shared<QPromise<Result>>();
+    const auto output = std::make_shared<std::promise<Prepared>>();
+    const auto finished = std::make_shared<QPromise<void>>();
     auto watcher = std::make_unique<Watcher>();
-    result->start();
-    watcher->setFuture(result->future());
+    finished->start();
+    watcher->setFuture(finished->future());
     connect(watcher.get(), &Watcher::finished, watcher.get(), &QObject::deleteLater);
     const auto selection = m_meshSelection;
     const auto generation = m_variableGeneration;
     connect(
         watcher.get(), &Watcher::finished, this,
-        [this, future = result->future(), selection, generation] {
+        [this, future = output->get_future(), selection, generation]() mutable {
             m_meshPreparationPending = false;
-            const auto prepared = future.result();
+            auto prepared = future.get();
             if (selection != m_meshSelection || generation != m_variableGeneration) {
-                prepared->mesh.reset();
+                prepared.mesh.reset();
                 prepareActiveMesh();
                 return;
             }
-            if (!prepared->error.code.empty()) {
-                fail(prepared->error);
+            if (!prepared.error.code.empty()) {
+                fail(prepared.error);
                 return;
             }
             const auto current = panta::ffi::project_service_current(*m_service);
             if (!current.error.code.empty())
                 return;
-            if (prepared->mesh && prepared->mesh->project_revision != current.value.revision) {
-                prepared->mesh.reset();
+            if (prepared.mesh && prepared.mesh->project_revision != current.value.revision) {
+                prepared.mesh.reset();
                 prepareActiveMesh();
                 return;
             }
-            m_activeMesh = std::move(prepared->mesh);
+            m_activeMesh = std::move(prepared.mesh);
             emit meshChanged();
         },
         Qt::QueuedConnection);
     try {
-        startBackgroundWaiter([ready, result] {
-            auto prepared = std::make_shared<Prepared>();
+        startBackgroundWaiter([ready, output, finished] {
+            Prepared prepared{};
             auto source = panta::ffi::prepare_mesh_display(ready->get());
-            prepared->error = std::move(source.error);
-            if (prepared->error.code.empty()) {
+            prepared.error = std::move(source.error);
+            if (prepared.error.code.empty()) {
                 try {
                     auto mesh = std::make_shared<panta::visualization::SurfaceMeshSnapshot>();
                     mesh->project_revision = source.value.revision;
@@ -850,14 +855,14 @@ void ProjectViewModel::prepareActiveMesh() {
                                                   source.value.coordinates[offset + 1],
                                                   source.value.coordinates[offset + 2]});
                     }
-                    prepared->mesh = std::move(mesh);
+                    prepared.mesh = std::move(mesh);
                 } catch (const std::exception& error) {
-                    prepared->error = {rust::String("project.mesh_allocation_failed"),
-                                       rust::String("resource"), rust::String(error.what())};
+                    prepared.error = {rust::String("project.mesh_allocation_failed"),
+                                      rust::String("resource"), rust::String(error.what())};
                 }
             }
-            result->addResult(prepared);
-            result->finish();
+            output->set_value(std::move(prepared));
+            finished->finish();
         });
     } catch (const std::system_error& error) {
         fail(QStringLiteral("project.io"), QStringLiteral("io"), QString::fromUtf8(error.what()));

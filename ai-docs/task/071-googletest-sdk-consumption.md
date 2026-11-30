@@ -5,7 +5,7 @@
 - 依赖：[070 GoogleTest 三平台 SDK 制品 CI](070-googletest-sdk-ci.md)、[031 预编译 native 依赖](031-prebuilt-native-dependencies.md)
 - 优先级：P1
 - 负责人：Yuki
-- 创建 / 更新：2026-09-24 / 2026-10-25
+- 创建 / 更新：2026-09-24 / 2026-11-30
 
 ## 目标与背景
 
@@ -25,6 +25,7 @@
 
 ## 范围与非目标
 
+- [Issue #95](https://github.com/Yuki-Nagori/panta/issues/95) 的文档修订以现行 manifest 为固定摘要来源，并补记 2026-10-25 重产后的消费端结果。
 - 在 `sdk-provision.cmake` 登记 GoogleTest v1.18.0 与三平台 Release URL/SHA256，统一通过 `panta_require_sdk(googletest ...)` 下载、校验、解包与缓存。
 - 仅 `BUILD_TESTING=ON` 时请求该 SDK，并消费导出的 `GTest::gtest` / `GTest::gtest_main` targets。
 - 移除 `native/CMakeLists.txt` 中旧 FetchContent 获取方式及对应选项；不保留源码克隆回退。
@@ -33,10 +34,7 @@
 
 ## 前置条件与待决策
 
-- 当前 manifest 使用 [sdk-packaging 的 `sdk-googletest-1.18.0` Release](https://github.com/Jack-Lab-at-EIT/sdk-packaging/releases/tag/sdk-googletest-1.18.0)。2026-10-24 三平台归档 SHA256 与 sidecar、Release API digest 一致：
-  - macOS arm64：`67ab330555df2de5241fc71a98c281113565f13ae638f7a83f99f5f9c44b5785`
-  - Linux x86_64：`715edc457e936f24e1f51146dff308f02f0c69fd7fd1333ff2bdf3961c38215b`
-  - Windows x86_64：`1a3e7acfd6c227979dd5f1a97e97cb6a992fad0c268ae04f4800e83bfe79bb3a`
+- 三平台归档的固定 URL 和 SHA256 见 [SDK manifest](../../native/cmake/sdk-provision.cmake) 的 `googletest` 条目。当前使用 [sdk-packaging 的 `sdk-googletest-1.18.0` Release](https://github.com/Jack-Lab-at-EIT/sdk-packaging/releases/tag/sdk-googletest-1.18.0)，资产由 2026-10-25 的 [run 40164986409](https://github.com/Jack-Lab-at-EIT/sdk-packaging/actions/runs/40164986409) 按 Ubuntu 24.04 / GCC 13 基线重产。
 - 归档内包含 `GTestConfig.cmake`、静态库、headers、`panta-sdk.json` 和 BSD-3-Clause license。
 
 ## 实施步骤
@@ -93,6 +91,8 @@
 | 2026-10-14 | `/tmp` 下载三平台全部 SDK 归档和 sidecar；逐包计算 SHA256、核对 sidecar/manifest，并运行 `tar -tzf` | 12 个归档的字节摘要与 sidecar、manifest 一致，归档目录表可读取 | 通过；VTK、OCCT、Netgen、GoogleTest 共 12 个归档全部匹配；消费端构建与测试后由 run 38516903553 验收通过 |
 | 2026-10-14 | macOS：`CARGO_TARGET_DIR=/tmp/panta-sdk-validation-target cargo test --locked --workspace` | 更新后的 manifest 消费 GoogleTest SDK，Rust、native 与 QML 聚合测试通过 | 通过；75/75 native CTest、Rust workspace 与 QML 检查通过；临时 target 已清理 |
 | 2026-10-14 | GitHub Actions main CI run [38516903553](https://github.com/Yuki-Nagori/panta/actions/runs/38516903553)，commit `d11442e` | 三平台消费更新后的 SDK manifest；Cargo 构建与测试、Rust/native/QML 及适用质量门禁通过 | 全绿；macOS arm64、Linux x86_64、Windows x86_64 均通过构建和 `cargo test --locked --workspace`。Windows 安装包阶段另有失败，属于任务 013 的部署规则，不影响 GoogleTest 消费验收 |
+| 2026-10-25 | Panta 消费端 CI [run 40169893498](https://github.com/Yuki-Nagori/panta/actions/runs/40169893498) | Ubuntu 24.04 消费重产后的 SDK | 当次 Ubuntu 构建、Rust L1/L2 测试和 native/QML CTest 均通过，见 [031 验证记录](031-prebuilt-native-dependencies.md)。 |
+| 2026-11-30 | [Issue #95](https://github.com/Yuki-Nagori/panta/issues/95) 文档修订，使用 `gh release view` 核对现行 Release API | 三个平台归档的 API digest 等于 manifest 固定的 SHA256 | macOS arm64、Linux x86_64、Windows x86_64 三项均匹配。 |
 
 ## 风险与回退
 

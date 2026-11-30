@@ -35,11 +35,10 @@ foreach(_kind cpu gpu)
     target_compile_definitions(panta_qml_${_kind}_benchmark PRIVATE PANTA_TEST_WITH_BRIDGE=1)
   endif()
 endforeach()
-find_package(Qt6 6.11 REQUIRED COMPONENTS GuiPrivate)
+find_package(Qt6 ${PANTA_QT_VERSION} EXACT REQUIRED COMPONENTS GuiPrivate)
 target_link_libraries(panta_qml_gpu_benchmark PRIVATE Qt6::GuiPrivate)
 
 if(PANTA_ENABLE_BRIDGE_MODULE)
-  panta_require_sdk("vtk" _performance_vtk_staging)
   target_link_libraries(panta_benchmark_support_test PRIVATE VTK::CommonCore)
   target_compile_definitions(panta_benchmark_support_test PRIVATE PANTA_TEST_WITH_VTK=1)
   panta_performance_target(panta_viewport_navigation_cpu_benchmark

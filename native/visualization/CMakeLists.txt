@@ -1,9 +1,7 @@
 # VTK 原生视口模块（任务 007）：Panta.Visualization 静态 QML 模块。
 # CaeViewport（应用/QML 面，零第三方类型）在 include/panta/visualization/；
 # VTK 专属代码收敛在 src/vtk/ 适配器（standards/vtk.md：VTK 不是公共 API）。
-# VTK 消费走 031 固定供给（panta_require_sdk，三平台同源，禁止源码回退）；
-# 模块链接显式最小集，其余依赖经 imported target 传递。
-panta_require_sdk("vtk" _vtk_staging)
+# VTK targets 由 native 根目录供给；模块链接显式最小集，其余依赖经 imported target 传递。
 
 # 先声明 STATIC 库，qt_add_qml_module 才会生成静态 plugin（与 bridge 同型）。
 # qt_add_qml_module 按 URI 自动创建别名 panta::visualization，无需手动。

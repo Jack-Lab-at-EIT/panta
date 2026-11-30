@@ -6,8 +6,32 @@ use std::process::Command;
 
 use crate::paths::toolchain_root;
 
-/// Qt 与 macOS 原生 SDK 制品共同支持的最低部署版本。
-pub const MACOS_DEPLOYMENT_TARGET: &str = "13.0";
+const MACOS_DEPLOYMENT_TARGET: &str = "14.4";
+
+/// 解析 Cargo 的 macOS 部署目标。CXX 与 CMake 共用托管 Qt 的最低版本。
+pub fn macos_deployment_target() -> Result<String, String> {
+    let version = match std::env::var("MACOSX_DEPLOYMENT_TARGET") {
+        Ok(version) => version,
+        Err(std::env::VarError::NotPresent) => return Ok(MACOS_DEPLOYMENT_TARGET.to_owned()),
+        Err(error) => return Err(format!("读取 MACOSX_DEPLOYMENT_TARGET：{error}")),
+    };
+    let parsed = macos_version(&version)
+        .ok_or_else(|| format!("无效的 MACOSX_DEPLOYMENT_TARGET={version}"))?;
+    if Some(parsed) < macos_version(MACOS_DEPLOYMENT_TARGET) {
+        return Err(format!(
+            "MACOSX_DEPLOYMENT_TARGET={version} 低于托管 Qt 的最低部署版本 {MACOS_DEPLOYMENT_TARGET}"
+        ));
+    }
+    Ok(version)
+}
+
+fn macos_version(version: &str) -> Option<(u32, u32, u32)> {
+    let mut parts = version.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next().unwrap_or("0").parse().ok()?;
+    let patch = parts.next().unwrap_or("0").parse().ok()?;
+    parts.next().is_none().then_some((major, minor, patch))
+}
 
 pub fn use_system_tools() -> bool {
     matches!(
@@ -169,6 +193,18 @@ fn output_root(out: &Path, host: &str, target: &str) -> Result<PathBuf, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn macos_version_orders_deployment_components_numerically() {
+        let minimum = macos_version(MACOS_DEPLOYMENT_TARGET);
+        assert_eq!(minimum, Some((14, 4, 0)));
+        assert!(macos_version("14.3.9") < minimum);
+        assert_eq!(macos_version("14.4.0"), minimum);
+        assert!(macos_version("14.10") > minimum);
+        assert!(macos_version("15") > minimum);
+        assert_eq!(macos_version("14.4beta"), None);
+        assert_eq!(macos_version("14.4.0.0"), None);
+    }
 
     #[test]
     fn windows_sdk_dll_dirs_only_keeps_windows_triples_with_bin() -> Result<(), String> {
