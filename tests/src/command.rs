@@ -48,14 +48,14 @@ pub(super) fn cargo_command(
         command
     };
     if env!("PANTA_TEST_BUILD_TYPE") == "Release"
-        && matches!(subcommand, "build" | "test" | "clippy")
+        && matches!(subcommand, "build" | "check" | "test" | "clippy")
         && !args.contains(&"--release")
     {
         command.arg("--release");
     }
     let mut inserted_target_dir = false;
     let mut passthrough = false;
-    let needs_target = matches!(subcommand, "build" | "test" | "clippy");
+    let needs_target = matches!(subcommand, "build" | "check" | "test" | "clippy");
     for arg in args {
         if arg == "--" && !passthrough {
             // Cargo 参数必须位于测试 / 子命令透传参数之前。

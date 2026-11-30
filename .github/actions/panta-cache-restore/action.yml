@@ -13,10 +13,18 @@ inputs:
     description: 是否恢复 .toolchain 工具与依赖安装
     required: false
     default: "true"
+outputs:
+  cargo_home_hit:
+    description: Cargo home 精确缓存命中
+    value: ${{ steps.cargo-home.outputs.cache-hit }}
+  tools_deps_hit:
+    description: 托管工具与 SDK 精确缓存命中
+    value: ${{ steps.tools-deps.outputs.cache-hit }}
 runs:
   using: composite
   steps:
-    - if: inputs.cargo_home == 'true'
+    - id: cargo-home
+      if: inputs.cargo_home == 'true'
       uses: actions/cache/restore@v4
       with:
         path: |
@@ -28,7 +36,8 @@ runs:
         restore-keys: |
           cargo-home-${{ runner.os }}-${{ runner.arch }}-
 
-    - if: inputs.tools_deps == 'true'
+    - id: tools-deps
+      if: inputs.tools_deps == 'true'
       uses: actions/cache/restore@v4
       with:
         path: |

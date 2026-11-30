@@ -3,13 +3,13 @@
 # linux-gl-prereqs、panta-cache-restore / panta-cache-save（cargo-home 与 SDK 缓存，
 # 仅 check 在 main push 保存）、panta-cargo-tool-cache（质量工具独立缓存）。
 # - changes：按变更路径拆分触发，未知路径一律保守触发全量检查并输出测试闭包；
-# - check：Ubuntu 执行 check/build/工具核验和受影响测试；
+# - check：Ubuntu 执行 build/工具核验、受影响测试与 qmllint；Clippy 检查 Rust targets；
 # - lint：Ubuntu 上每个工具独立成一个矩阵检查，失败项可直接定位，按域触发；
 # - Objective-C++ 完整检查与 macOS/Windows 平台验收由 nightly.yml 承担；
 # - format：Ubuntu 上通过 cargo format --check 检查 Rust、C++/CXX、CMake、QML 和 `.pa`；
 # - dependency-audit：仅在依赖清单/审计配置变更时运行；
 # - 完整 Rust/native coverage 与长时动态检查由 nightly.yml 每日运行；
-#   PR 与 main push 都按影响范围测试；nightly 独占完整测试与 coverage。
+#   main push 可复用已经通过且基线与树一致的 PR 检查。
 name: CI
 
 on:
@@ -50,7 +50,12 @@ jobs:
     name: detect changed paths (ubuntu)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
     outputs:
+      reused: ${{ steps.reuse.outputs.reused }}
       code: ${{ steps.filter.outputs.code }}
       cargo_deps: ${{ steps.filter.outputs.cargo_deps }}
       rust: ${{ steps.filter.outputs.rust }}
@@ -81,14 +86,33 @@ jobs:
         with:
           fetch-depth: 0
 
+      - id: reuse
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! bash .github/actions/changed-paths/reuse-pr-ci.sh; then
+            echo "No matching successful PR CI; checking this push."
+          fi
+
       - uses: ./.github/actions/panta-toolchain
+        if: steps.reuse.outputs.reused != 'true'
 
       - uses: ./.github/actions/panta-cache-restore
+        if: steps.reuse.outputs.reused != 'true'
         with:
           tools_deps: "false"
 
       - id: filter
+        if: steps.reuse.outputs.reused != 'true'
         uses: ./.github/actions/changed-paths
+
+      # Actions 的 jobs API 会保留这条成功步骤的名称，供 main push 核对。
+      - name: CI inputs ${{ steps.filter.outputs.base }} ${{ steps.filter.outputs.tree }}
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: echo "Recorded the exact inputs checked by this PR run."
 
   dependency-audit:
     name: cargo audit (ubuntu)
@@ -122,7 +146,7 @@ jobs:
   lint-clippy:
     name: cargo lint (clippy, ubuntu)
     needs: [changes]
-    if: needs.changes.outputs.rust_lint_packages != '[]'
+    if: needs.changes.outputs.reused != 'true' && (needs.changes.outputs.full_tests == 'true' || needs.changes.outputs.rust_lint_packages != '[]')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -130,9 +154,10 @@ jobs:
 
       - uses: ./.github/actions/panta-toolchain
         with:
-          components: "rustfmt,clippy"
+          components: "clippy"
+          compiler_cache: "true"
 
-      - if: runner.os == 'Linux'
+      - if: needs.changes.outputs.full_tests == 'true' || contains(fromJSON(needs.changes.outputs.rust_lint_packages), 'panta-launcher')
         uses: ./.github/actions/linux-gl-prereqs
 
       - uses: ./.github/actions/panta-cache-restore
@@ -141,21 +166,26 @@ jobs:
         shell: bash
         env:
           PANTA_CHANGED_PATHS_JSON: ${{ needs.changes.outputs.changed_paths }}
-        run: cargo lint clippy --changed --check
+        run: |
+          if [[ "${{ needs.changes.outputs.full_tests }}" == "true" ]]; then
+            cargo lint clippy --check
+          else
+            cargo lint clippy --changed --check
+          fi
 
   lint-native:
     name: cargo lint (clang-tidy, includes, cppcheck, ubuntu)
     needs: [changes]
     if: needs.changes.outputs.cpp_lint == 'true'
     runs-on: ubuntu-24.04
-    # 冷启动需供给 LLVM/Qt 并构建 native 树；上限防传输停滞拖满平台上限。
+    # 冷启动需供给 LLVM/Qt 和生成分析前置文件。
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
       - uses: ./.github/actions/panta-toolchain
         with:
-          components: "rustfmt,clippy"
+          compiler_cache: "true"
 
       # 这些工具都经由 launcher 构建脚本触发 native 配置；供给 Qt 的
       # find_package(Gui) 经 WrapOpenGL 强依赖宿主 GL 开发文件。
@@ -168,17 +198,14 @@ jobs:
         shell: bash
         env:
           PANTA_CHANGED_PATHS_JSON: ${{ needs.changes.outputs.changed_paths }}
-        run: |
-          cargo lint clang-tidy --changed --check
-          cargo lint includes --changed --check
-          cargo lint cppcheck --changed --check
+        run: cargo lint native --changed --check
 
   # machete 只读 Rust 清单与源码，不进 native 构建图：按 rust 域触发，
   # 且不需要托管工具/依赖缓存。
   lint-machete:
     name: cargo lint (machete, ubuntu)
     needs: [changes]
-    if: needs.changes.outputs.rust_lint_packages != '[]'
+    if: needs.changes.outputs.reused != 'true' && needs.changes.outputs.rust_lint_packages != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -229,40 +256,20 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.layering == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 
       - uses: ./.github/actions/panta-toolchain
 
-      - uses: ./.github/actions/linux-gl-prereqs
-
       - uses: ./.github/actions/panta-cache-restore
+        with:
+          tools_deps: "false"
 
-      - name: Check Rust and configured CMake dependency layers
+      # CMake 宿主工具仍由 Cargo 供给，使用已恢复的固定版本。
+      - name: Check Rust layers and CMake graph fixtures
         shell: bash
-        run: cargo lint layering --check
-
-  # QML 静态检查按 QML 源或 bridge/type-info 依赖显式触发。
-  lint-qmllint:
-    name: cargo lint (qmllint, ubuntu)
-    needs: [changes]
-    if: needs.changes.outputs.qml_lint == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: ./.github/actions/panta-toolchain
-
-      - if: runner.os == 'Linux'
-        uses: ./.github/actions/linux-gl-prereqs
-
-      - uses: ./.github/actions/panta-cache-restore
-
-      - name: Run qmllint
-        shell: bash
-        run: cargo lint qmllint --check
+        run: cargo lint layering-fixtures --check
 
   format:
     name: cargo format (ubuntu)
@@ -305,7 +312,7 @@ jobs:
         run: cargo test --locked --package panta-tests --bin panta-tests
 
   check:
-    name: cargo check and build (ubuntu)
+    name: cargo build and test (ubuntu)
     needs: [changes]
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
@@ -317,37 +324,17 @@ jobs:
 
       - uses: ./.github/actions/panta-toolchain
         with:
-          components: "rustfmt,clippy"
+          compiler_cache: "true"
 
-      - if: runner.os == 'Linux'
+      - if: needs.changes.outputs.native_labels != '[]' || needs.changes.outputs.qml_lint == 'true'
         uses: ./.github/actions/linux-gl-prereqs
 
-      - uses: ./.github/actions/panta-cache-restore
-
-      - name: Check workspace and all aggregated targets
-        if: needs.changes.outputs.full_tests == 'true'
-        run: cargo check --locked --workspace --all-targets
+      - id: caches
+        uses: ./.github/actions/panta-cache-restore
 
       - name: Build workspace and native targets
         if: needs.changes.outputs.full_tests == 'true'
         run: cargo build --locked --workspace
-
-      - name: Check affected Rust packages and targets
-        if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.full_tests != 'true'
-        shell: bash
-        env:
-          TEST_PACKAGES: ${{ needs.changes.outputs.test_packages }}
-        run: |
-          selected=()
-          while IFS= read -r -d '' package; do
-            [[ -n "$package" ]] || continue
-            selected+=(--package "$package")
-          done < <(jq -j '.[] | ., "\u0000"' <<< "$TEST_PACKAGES")
-          if (( ${#selected[@]} == 0 )); then
-            echo "Rust changes did not select any Cargo packages" >&2
-            exit 1
-          fi
-          cargo check --locked --all-targets "${selected[@]}"
 
       - name: Build affected Rust packages and native dependencies
         if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.full_tests != 'true'
@@ -369,7 +356,13 @@ jobs:
       - name: Verify Cargo-provisioned toolchain
         if: needs.changes.outputs.native_labels != '[]'
         shell: bash
-        run: cargo run --locked --package panta-tests -- toolchain
+        run: |
+          # 仅修改 C++/QML 或 runner 时，Rust 构建步骤可能没有选中 launcher。
+          if [[ "${{ needs.changes.outputs.full_tests }}" != "true" &&
+                "${{ contains(fromJSON(needs.changes.outputs.test_packages), 'panta-launcher') }}" != "true" ]]; then
+            cargo build --locked --package panta-launcher
+          fi
+          cargo run --locked --package panta-tests -- toolchain
 
       - name: Test L1 Rust packages
         if: needs.changes.outputs.rust == 'true'
@@ -424,7 +417,7 @@ jobs:
         shell: bash
         env:
           NATIVE_LABELS: ${{ needs.changes.outputs.native_labels }}
-          PANTA_TEST_QML_LINT: "false"
+          PANTA_TEST_QML_LINT: ${{ needs.changes.outputs.qml_lint }}
         run: |
           if [[ "${{ needs.changes.outputs.full_tests }}" == "true" ]]; then
             cargo test --locked --package panta-tests --test native
@@ -434,5 +427,14 @@ jobs:
             cargo test --locked --package panta-tests --test native
           fi
 
+      - name: Run qmllint if no CTest labels were selected
+        if: needs.changes.outputs.qml_lint == 'true' && needs.changes.outputs.native_labels == '[]'
+        shell: bash
+        run: cargo lint qmllint --check
+
       - uses: ./.github/actions/panta-cache-save
+        if: github.event_name == 'push' && needs.changes.outputs.native_labels != '[]'
+        with:
+          cargo_home_hit: ${{ steps.caches.outputs.cargo_home_hit }}
+          tools_deps_hit: ${{ steps.caches.outputs.tools_deps_hit }}
 

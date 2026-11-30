@@ -46,7 +46,11 @@ tests/
 
 ## 命令与 CI
 
-PR 测试耗时优化由[任务 120](../task/120-pr-affected-test-selection.md)实施：CI L1 运行直接受影响的 Rust package，L2 沿 Cargo 与跨语言消费边运行受影响的 Rust/native/QML 测试；它们是测试范围，不是[架构分层](layering.md)的层号。选择逻辑由 `panta-tests` Rust 实现，CI 与本地 `cargo test-plan` / `cargo test-scope l1|l2|all` 共用。公共接口、构建图、共享夹具与无法分类的变更升级到完整矩阵。PR 与 main push 都按影响范围运行测试，同时保留三平台 workspace 检查/构建和相关 lint；完整 workspace 测试、Rust/native coverage 与全量 lint 由 nightly 定时执行并归档覆盖率报告。
+CI L1 运行直接受影响的 Rust package，L2 沿 Cargo 与跨语言消费边运行受影响的 Rust/native/QML 测试。`panta-tests` 为 CI 与本地 `cargo test-plan` / `cargo test-scope l1|l2|all` 提供共同的选择规则。公共接口、构建图、共享夹具与无法分类的变更扩大测试范围。相关记录见[任务 120](../task/120-pr-affected-test-selection.md)。
+
+PR 和 main push 默认执行受影响的构建与测试。Clippy 用 `--all-targets` 检查受影响 Rust 包，完整回退时检查 workspace。qmllint 复用 native 测试构建。常规 CI 在同一遍 clang-tidy 中执行 bugprone、performance 和 include-cleaner，Nightly 加入 clang analyzer。clang-tidy 和 Cppcheck 使用独立 `target/native/<profile>-quality` 树，由 `panta_quality_prereqs` 生成 moc 等编译输入和数据库。CMake 配置审计实际分层图，CI 独立分层 job 检查 Cargo 图和 CMake 回归夹具。
+
+main push 可复用本仓库已完成且成功的 PR CI。PR 检出的树和比较基线都须与 push 一致。直接 push、强推、合并时 PR 尚未成功以及 API 不可用均执行正常门禁。实测记录见[任务 144](../task/144-ci-nightly-optimization.md)。
 
 本地日常入口：
 
@@ -61,12 +65,14 @@ cargo format     # Rust、C++/Objective-C++/CXX、CMake、QML 与 .pa 格式
 cargo lint       # Clippy、machete、cmake-lint、layering、qmllint、Clang-Tidy、include-cleaner、Cppcheck
 cargo audit      # cargo-deny 依赖、许可证和 RustSec 审计
 cargo coverage   # cargo-llvm-cov Rust 覆盖率门禁
+cargo sanitize   # 当前平台全部 sanitizer 组合，可指定 asan、asan-ubsan 或 tsan
+cargo ub-check   # 完整 Miri 范围，可指定 focused 运行基础库和并发/I/O 子集
 ```
 
-PR 与 main 的 check job 按受影响范围运行测试；workspace 全量测试、lint 与覆盖率在 nightly 执行。Rust coverage nightly 门槛为函数 / 行各 85%；native coverage 仅归档报告。性能基准不设 CI 失败阈值。
+Nightly 在上海时间 02:17 调度。周日和手动运行使用完整 Miri，其余日期使用聚焦范围。macOS 和 Windows 运行完整 workspace 测试，macOS 同一 job 检查 Objective-C++。Ubuntu 将 workspace 测试分配到 Rust coverage、native coverage 与补充的构建工具、runner 和 doctest 步骤。Rust coverage 门槛为函数 / 行各 85%，native coverage 归档报告。每个 sanitizer 组合独立构建和测试，CTest 并发度为 3。性能基准不设 CI 失败阈值。
 
 `cargo test-scope` 默认将工作树与 `origin/main` 的 merge-base 比较；可传 `--base <ref>` 选择其他基线。运行 native 范围时，命令会先准备 launcher/native 构建树，再只构建并执行所选 CTest labels。
 
-`cargo lint <tool>` 用于单项定位。CI 对构建、测试、格式、每个 lint 工具、依赖审计和覆盖率分别建检查；CI 命令追加 `--locked`，确保 `Cargo.lock` 与 manifests 漂移时立即失败。`cargo quality` 只作为本地全量聚合入口，不作为 CI 的唯一检查名。
+`cargo lint <tool>` 用于单项定位。`cargo lint clang-tidy --check` 包含 analyzer 和 include-cleaner，`cargo lint includes --check` 可独立定位头文件诊断。`cargo quality` 是本地全量聚合入口。CI 命令锁定依赖，确保 `Cargo.lock` 与 manifests 漂移时立即失败。
 
 测试迁移必须同时更新 CMake source path、Cargo manifest、根 aliases、README、task 和索引，并用 `rg` 清理旧目录引用；禁止保留同一测试的双份实现。

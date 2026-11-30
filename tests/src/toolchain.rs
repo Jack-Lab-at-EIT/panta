@@ -10,6 +10,9 @@ use crate::paths::{native_build_dir, target_root};
 pub(super) fn run(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
     match arguments.split_first() {
         Some((command, args)) if command == "hyperfine" => run_hyperfine(args),
+        Some((command, [])) if command == "--coverage" => {
+            verify_toolchain_in(&target_root().join("native/debug-coverage"))
+        }
         Some((command, _)) => Err(format!("未知 toolchain 命令：{command}").into()),
         None => verify_toolchain(),
     }
@@ -25,8 +28,11 @@ fn run_hyperfine(arguments: &[String]) -> Result<(), Box<dyn Error>> {
 }
 
 pub(super) fn verify_toolchain() -> Result<(), Box<dyn Error>> {
+    verify_toolchain_in(native_build_dir())
+}
+
+fn verify_toolchain_in(native_dir: &Path) -> Result<(), Box<dyn Error>> {
     let target_root = target_root();
-    let native_dir = native_build_dir();
     let cmake = panta_build::resolve_cmake(target_root)?;
     let llvm = panta_build::resolve_llvm_compilers(target_root)?;
     let clang_format = &llvm.clang_format;

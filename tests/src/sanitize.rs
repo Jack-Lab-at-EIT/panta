@@ -61,8 +61,23 @@ fn sanitizer_profiles(platform: SanitizerPlatform) -> &'static [SanitizerProfile
     }
 }
 
-pub(super) fn sanitize() -> Result<(), Box<dyn Error>> {
-    for profile in sanitizer_profiles(sanitizer_platform()) {
+fn selected_profiles<'a>(
+    arguments: &[String],
+    supported: &'a [SanitizerProfile],
+) -> Result<&'a [SanitizerProfile], Box<dyn Error>> {
+    match arguments {
+        [] => Ok(supported),
+        [name] => supported
+            .iter()
+            .find(|profile| profile.name() == name)
+            .map(std::slice::from_ref)
+            .ok_or_else(|| format!("当前平台不支持 sanitizer '{name}'").into()),
+        _ => Err("用法：cargo sanitize [asan|asan-ubsan|tsan]".into()),
+    }
+}
+
+pub(super) fn sanitize(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    for profile in selected_profiles(arguments, sanitizer_profiles(sanitizer_platform()))? {
         sanitize_profile(*profile)?;
     }
     Ok(())
@@ -75,7 +90,12 @@ pub(super) fn sanitize() -> Result<(), Box<dyn Error>> {
 fn sanitize_profile(profile: SanitizerProfile) -> Result<(), Box<dyn Error>> {
     let root = repository_root()?;
     let target = target_root();
-    let build = sanitizer_build_command(root, target, profile.flags());
+    let mut build = Command::new("cargo");
+    build
+        .current_dir(root)
+        .args(["build", "--locked", "-p", "panta-launcher", "--target-dir"])
+        .arg(target)
+        .env("PANTA_NATIVE_SANITIZER", profile.flags());
     run(&format!("sanitizer {} build", profile.name()), build)?;
     let native = target.join("native").join(format!(
         "debug-sanitizer-{}",
@@ -84,11 +104,9 @@ fn sanitize_profile(profile: SanitizerProfile) -> Result<(), Box<dyn Error>> {
     if !native.is_dir() {
         return Err(format!("sanitizer 构建树不存在：{}", native.display()).into());
     }
-    // 组合级排除（边界登记 042）：当前仅插桩 C++，TSan 无法识别 Rust std
-    // 同步关系（rust-lang/rust#110485），相关异步结果测试仍由普通 CTest、
-    // ASan/UBSan 与 Rust 侧 Miri 覆盖。
-    // QML 测试栈（Qt/glib/系统库）连续三轮仅产出第三方噪声，无自有信号。
-    // macOS 仅额外排除一个经未插桩 Qt QFuture/QPromise 内部同步的用例。
+    // Linux TSan 无法识别未插桩 Rust std 的同步关系（rust-lang/rust#110485），
+    // QML 测试栈也存在 Qt/glib 运行时噪声。普通 CTest 和 ASan/UBSan 仍覆盖这些用例。
+    // macOS 恢复全部用例的验证记录见任务 144。
     // Windows ASan 下未插桩 Qt DLL 的分配器边界可触发 bad-free。
     // App.MeshCommands 启动桌面程序，QML 资源在 main 前注册（任务 133）。
     let exclude = sanitizer_test_exclude(profile, sanitizer_platform());
@@ -102,7 +120,7 @@ fn sanitize_profile(profile: SanitizerProfile) -> Result<(), Box<dyn Error>> {
     )
 }
 
-const TSAN_PROJECT_VIEW_MODEL_SHARED_EXCLUDES: &[&str] = &[
+const TSAN_LINUX_PROJECT_VIEW_MODEL_EXCLUDES: &[&str] = &[
     "ConfirmedImportCompletesThroughBackgroundViewModelRequest",
     "DuplicateImportOrdinalsFollowImportOrderAcrossActivationAndClose",
     "ReopenLoadsWelcomeOnlyAndActivatesSavedRecordOnDemand",
@@ -112,12 +130,7 @@ const TSAN_PROJECT_VIEW_MODEL_SHARED_EXCLUDES: &[&str] = &[
     "PreviewsImportsAndPersistsLatestRecord",
     "PreviewCancellationReplacementAndProjectSwitchIgnoreOldResults",
     "PreviewNotificationsCanReplaceOrCancelTheCompletedRequest",
-];
-
-const TSAN_PROJECT_VIEW_MODEL_CROSS_PLATFORM_EXCLUDES: &[&str] =
-    &["ImportInteractionStateMachineGatesAndSerializesCommands"];
-
-const TSAN_LINUX_PROJECT_VIEW_MODEL_EXCLUDES: &[&str] = &[
+    "ImportInteractionStateMachineGatesAndSerializesCommands",
     "CreatesOpensRenamesAndSavesThroughRustService",
     "ProjectCommandsReturnAdmissionAndPublishWithoutBlockingGuiEvents",
     "ProjectWaiterStartupFailureNeverAdmitsFilesystemWork",
@@ -147,25 +160,12 @@ fn sanitizer_test_exclude(
     profile: SanitizerProfile,
     platform: SanitizerPlatform,
 ) -> Option<String> {
-    match profile {
-        SanitizerProfile::Thread => {
-            let platform_excludes = match platform {
-                SanitizerPlatform::Linux => TSAN_LINUX_PROJECT_VIEW_MODEL_EXCLUDES,
-                SanitizerPlatform::MacOs => &[],
-                SanitizerPlatform::Windows => return None,
-            };
-            let names = TSAN_PROJECT_VIEW_MODEL_SHARED_EXCLUDES
-                .iter()
-                .chain(TSAN_PROJECT_VIEW_MODEL_CROSS_PLATFORM_EXCLUDES)
-                .chain(platform_excludes)
-                .copied()
-                .collect::<Vec<_>>();
-            Some(format!(
-                "^(Ffi|Qml)\\.|^ProjectViewModelTest\\.({})$",
-                names.join("|")
-            ))
-        }
-        SanitizerProfile::Address if platform == SanitizerPlatform::Windows => {
+    match (profile, platform) {
+        (SanitizerProfile::Thread, SanitizerPlatform::Linux) => Some(format!(
+            "^(Ffi|Qml)\\.|^ProjectViewModelTest\\.({})$",
+            TSAN_LINUX_PROJECT_VIEW_MODEL_EXCLUDES.join("|")
+        )),
+        (SanitizerProfile::Address, SanitizerPlatform::Windows) => {
             Some(r"^Qml\.|^App\.MeshCommands$".to_owned())
         }
         _ => None,
@@ -216,16 +216,6 @@ fn sanitizer_test_env(
     Ok(environment)
 }
 
-fn sanitizer_build_command(root: &Path, target: &Path, flags: &str) -> Command {
-    let mut build = Command::new("cargo");
-    build
-        .current_dir(root)
-        .args(["build", "--locked", "-p", "panta-launcher", "--target-dir"])
-        .arg(target)
-        .env("PANTA_NATIVE_SANITIZER", flags);
-    build
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -263,31 +253,15 @@ mod tests {
 
         let linux = sanitizer_test_exclude(SanitizerProfile::Thread, SanitizerPlatform::Linux)
             .unwrap_or_default();
-        let macos = sanitizer_test_exclude(SanitizerProfile::Thread, SanitizerPlatform::MacOs)
-            .unwrap_or_default();
         let linux_names = project_view_model_names(&linux);
-        let macos_names = project_view_model_names(&macos);
-        for exclude in [&linux, &macos] {
-            assert!(exclude.starts_with("^(Ffi|Qml)\\.|^ProjectViewModelTest\\.("));
-            assert!(exclude.ends_with(")$"));
-        }
-        assert_eq!(TSAN_PROJECT_VIEW_MODEL_SHARED_EXCLUDES.len(), 9);
-        assert_eq!(TSAN_PROJECT_VIEW_MODEL_CROSS_PLATFORM_EXCLUDES.len(), 1);
-        assert_eq!(TSAN_LINUX_PROJECT_VIEW_MODEL_EXCLUDES.len(), 22);
-        assert_eq!(linux_names.len(), 32);
-        assert_eq!(macos_names.len(), 10);
-        for name in TSAN_PROJECT_VIEW_MODEL_SHARED_EXCLUDES {
-            assert!(linux_names.contains(name));
-            assert!(macos_names.contains(name));
-        }
-        for name in TSAN_PROJECT_VIEW_MODEL_CROSS_PLATFORM_EXCLUDES {
-            assert!(linux_names.contains(name));
-            assert!(macos_names.contains(name));
-        }
-        for name in TSAN_LINUX_PROJECT_VIEW_MODEL_EXCLUDES {
-            assert!(linux_names.contains(name));
-            assert!(!macos_names.contains(name));
-        }
+        assert!(linux.starts_with("^(Ffi|Qml)\\.|^ProjectViewModelTest\\.("));
+        assert!(linux.ends_with(")$"));
+        assert!(linux_names.contains(&"ConfirmedImportCompletesThroughBackgroundViewModelRequest"));
+        assert!(linux_names.contains(&"DestroyingVariableRequestOwnerDoesNotWaitForQtCompletion"));
+        assert_eq!(
+            sanitizer_test_exclude(SanitizerProfile::Thread, SanitizerPlatform::MacOs),
+            None
+        );
 
         assert_eq!(
             sanitizer_test_exclude(SanitizerProfile::AddressUndefined, SanitizerPlatform::Linux),
@@ -309,34 +283,17 @@ mod tests {
     }
 
     #[test]
-    fn build_command_preserves_locked_target_and_sanitizer_flags() {
-        let root = Path::new("repository with spaces");
-        let target = Path::new("target with spaces");
-        let command = sanitizer_build_command(root, target, "address,undefined");
-        assert_eq!(command.get_program(), "cargo");
-        assert_eq!(command.get_current_dir(), Some(root));
-        let args = command
-            .get_args()
-            .map(std::ffi::OsStr::to_os_string)
-            .collect::<Vec<_>>();
+    fn selects_one_profile_or_rejects_an_unsupported_combination() -> Result<(), Box<dyn Error>> {
+        let linux = sanitizer_profiles(SanitizerPlatform::Linux);
+        let windows = sanitizer_profiles(SanitizerPlatform::Windows);
+        assert_eq!(selected_profiles(&[], linux)?, linux);
         assert_eq!(
-            args,
-            [
-                "build",
-                "--locked",
-                "-p",
-                "panta-launcher",
-                "--target-dir",
-                "target with spaces"
-            ]
-            .map(std::ffi::OsString::from)
+            selected_profiles(&["tsan".to_owned()], linux)?,
+            &[SanitizerProfile::Thread]
         );
-        assert_eq!(
-            command.get_envs().collect::<Vec<_>>(),
-            vec![(
-                std::ffi::OsStr::new("PANTA_NATIVE_SANITIZER"),
-                Some(std::ffi::OsStr::new("address,undefined"))
-            )]
-        );
+        assert!(selected_profiles(&["tsan".to_owned()], windows).is_err());
+        assert!(selected_profiles(&["typo".to_owned()], linux).is_err());
+        assert!(selected_profiles(&["tsan".to_owned(), "asan".to_owned()], linux).is_err());
+        Ok(())
     }
 }

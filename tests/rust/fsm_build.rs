@@ -1,12 +1,10 @@
 //! 073 消费者 build.rs 的输入生命周期与失败清理回归。
 
 use std::error::Error;
-use std::fs;
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::thread;
-use std::time::Duration;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[allow(dead_code)]
 #[path = "../../crates/panta-core/build.rs"]
@@ -150,39 +148,65 @@ fn cargo_rebuilds_changed_inputs_and_fails_when_required_input_is_deleted()
         "mod generated { include!(concat!(env!(\"OUT_DIR\"), \"/fsm/open_saved_stl.rs\")); }\n",
     )?;
     write_fsm(&inputs, "open-saved-stl", "advance")?;
+    let added = inputs.join("added.pa");
+    let baseline = SystemTime::now() - Duration::from_secs(60);
+    let changed = SystemTime::now() + Duration::from_secs(3600);
+    set_mtime(&inputs, baseline)?;
 
     // 仅首次锁定 fixture 包自身；所有 FSM 变更构建都使用该锁文件。
     assert_cargo_check_succeeds(&package, &target, false)?;
     let output_dir = fixture_output_dir(&target)?;
     assert!(output_dir.join("open_saved_stl.rs").is_file());
 
-    thread::sleep(Duration::from_secs(1));
     write_fsm(&inputs, "added", "advance")?;
+    set_mtime(&inputs, changed)?;
     assert_cargo_check_succeeds(&package, &target, true)?;
     assert!(output_dir.join("added.rs").is_file());
+    set_mtime(&inputs, baseline)?;
 
-    thread::sleep(Duration::from_secs(1));
     write_fsm(&inputs, "added", "continue")?;
+    set_mtime(&added, changed)?;
     assert_cargo_check_succeeds(&package, &target, true)?;
     let generated = fs::read_to_string(output_dir.join("added.rs"))?;
     assert!(generated.contains("Continue"));
 
-    thread::sleep(Duration::from_secs(1));
-    fs::remove_file(inputs.join("added.pa"))?;
+    // 删除会移除已经推进的文件时间。后续变更由目录自身的时间触发。
+    fs::remove_file(&added)?;
+    set_mtime(&inputs, changed)?;
     assert_cargo_check_succeeds(&package, &target, true)?;
     assert!(!output_dir.join("added.rs").exists());
+    set_mtime(&inputs, baseline)?;
 
-    thread::sleep(Duration::from_secs(1));
     write_fsm(&inputs, "survivor", "advance")?;
+    set_mtime(&inputs, changed)?;
     assert_cargo_check_succeeds(&package, &target, true)?;
     assert!(output_dir.join("survivor.rs").is_file());
+    set_mtime(&inputs, baseline)?;
 
-    thread::sleep(Duration::from_secs(1));
     fs::remove_file(inputs.join("open-saved-stl.pa"))?;
+    set_mtime(&inputs, changed)?;
     let output = run_fixture_cargo_check(&package, &target, true)?;
     assert!(!output.status.success(), "missing required input must fail");
     assert!(!output_dir.join("open_saved_stl.rs").exists());
     Ok(())
+}
+
+fn set_mtime(path: &Path, time: SystemTime) -> std::io::Result<()> {
+    #[cfg(windows)]
+    let file = {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        // Windows 需要显式允许打开目录，并申请更新时间戳的权限。
+        File::options()
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)?
+    };
+    #[cfg(not(windows))]
+    let file = File::open(path)?;
+    file.set_modified(time)
 }
 
 fn write_fsm(directory: &Path, name: &str, event: &str) -> Result<(), Box<dyn Error>> {

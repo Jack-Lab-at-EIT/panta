@@ -6,7 +6,7 @@ use std::process::Command;
 
 use serde_json::Value;
 
-use crate::build::build_launcher;
+use crate::build::prepare_native_quality;
 use crate::command::run;
 use crate::paths::{repository_root, target_root};
 
@@ -40,7 +40,7 @@ const ALLOWED_RUST_EDGES: &[(&str, &[&str])] = &[
 
 pub(super) fn run_lint() -> Result<(), Box<dyn Error>> {
     check()?;
-    build_launcher()?;
+    prepare_native_quality()?;
     Ok(())
 }
 

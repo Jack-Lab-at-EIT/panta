@@ -3,7 +3,8 @@ name: Nightly diagnostics
 
 on:
   schedule:
-    - cron: "0 18 * * *" # 每天 UTC 18:00 / 上海 02:00
+    - cron: "17 18 * * 0-5" # UTC 18:17 / 上海 02:17，周一至周六
+    - cron: "17 18 * * 6"   # 上海周日，全量 Miri
   workflow_dispatch:
 
 permissions:
@@ -19,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-24.04, windows-2022]
+        os: [macos-latest, windows-2022]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     env:
@@ -28,11 +29,11 @@ jobs:
       - uses: actions/checkout@v7
 
       - uses: ./.github/actions/panta-toolchain
+        with:
+          compiler_cache: "true"
 
-      - if: runner.os == 'Linux'
-        uses: ./.github/actions/linux-gl-prereqs
-
-      - uses: ./.github/actions/panta-cache-restore
+      - id: caches
+        uses: ./.github/actions/panta-cache-restore
 
       - name: Run complete Rust, native and QML test suites
         shell: bash
@@ -42,8 +43,15 @@ jobs:
         shell: bash
         run: cargo run --locked --package panta-tests -- toolchain
 
+      - name: Check all handwritten Objective-C++ translation units
+        if: runner.os == 'macOS'
+        shell: bash
+        run: cargo lint clang-tidy --objcxx-only --check
+
       - uses: ./.github/actions/panta-cache-save
-        if: always()
+        with:
+          cargo_home_hit: ${{ steps.caches.outputs.cargo_home_hit }}
+          tools_deps_hit: ${{ steps.caches.outputs.tools_deps_hit }}
 
   full-lint:
     name: full quality checks (ubuntu)
@@ -57,6 +65,7 @@ jobs:
       - uses: ./.github/actions/panta-toolchain
         with:
           components: "rustfmt,clippy"
+          compiler_cache: "true"
 
       - uses: ./.github/actions/linux-gl-prereqs
 
@@ -74,7 +83,7 @@ jobs:
         shell: bash
         run: |
           cargo format --check
-          cargo lint --check
+          cargo lint --check --skip-qmllint
           cargo audit
 
       - uses: ./.github/actions/panta-cargo-tool-cache
@@ -88,31 +97,6 @@ jobs:
         with:
           tool: cargo-deny
           mode: save
-
-      - uses: ./.github/actions/panta-cache-save
-        if: always()
-
-  objcxx-lint:
-    name: full Objective-C++ checks (macOS)
-    runs-on: macos-latest
-    timeout-minutes: 60
-    env:
-      CMAKE_GENERATOR: Ninja
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: ./.github/actions/panta-toolchain
-
-      - uses: ./.github/actions/panta-cache-restore
-
-      - name: Check all handwritten Objective-C++ translation units
-        shell: bash
-        run: |
-          cargo lint clang-tidy --objcxx-only --check
-          cargo lint includes --objcxx-only --check
-
-      - uses: ./.github/actions/panta-cache-save
-        if: always()
 
   rust-coverage:
     name: full Rust coverage gate (ubuntu)
@@ -163,11 +147,31 @@ jobs:
 
       - uses: ./.github/actions/linux-gl-prereqs
 
-      - uses: ./.github/actions/panta-cache-restore
+      - id: caches
+        uses: ./.github/actions/panta-cache-restore
 
-      - name: Run native coverage and full QML/native tests
+      - name: Run native coverage, qmllint and full QML/native tests
         shell: bash
         run: cargo coverage native
+
+      # Rust coverage 排除了构建工具与聚合 runner，且不执行 doctests。
+      - name: Run Rust build-tool, runner and documentation tests
+        shell: bash
+        env:
+          PANTA_NATIVE_COVERAGE: "1"
+        run: |
+          cargo test --locked -p panta-build -p panta-launcher
+          cargo test --locked -p panta-tests --bin panta-tests
+          cargo test --locked --doc --workspace --exclude panta-build --exclude panta-launcher --exclude panta-tests
+
+      - name: Verify resolved platform toolchain paths
+        shell: bash
+        run: cargo run --locked --package panta-tests -- toolchain --coverage
+
+      - uses: ./.github/actions/panta-cache-save
+        with:
+          cargo_home_hit: ${{ steps.caches.outputs.cargo_home_hit }}
+          tools_deps_hit: ${{ steps.caches.outputs.tools_deps_hit }}
 
       - name: Upload native coverage reports
         if: always()
@@ -194,18 +198,26 @@ jobs:
 
       - name: Run Miri on pure Rust crates
         shell: bash
-        run: cargo ub-check
+        env:
+          MIRI_PROFILE: ${{ (github.event_name == 'workflow_dispatch' || github.event.schedule == '17 18 * * 6') && 'full' || 'focused' }}
+        run: cargo ub-check "$MIRI_PROFILE"
 
   sanitize:
-    name: sanitizer matrix (${{ matrix.os }})
+    name: sanitizer ${{ matrix.profile }} (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-24.04, windows-2022]
+        include:
+          - { os: macos-latest, profile: asan-ubsan }
+          - { os: macos-latest, profile: tsan }
+          - { os: ubuntu-24.04, profile: asan-ubsan }
+          - { os: ubuntu-24.04, profile: tsan }
+          - { os: windows-2022, profile: asan }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:
       CMAKE_GENERATOR: Ninja
+      CTEST_PARALLEL_LEVEL: 3
     steps:
       - uses: actions/checkout@v7
 
@@ -218,7 +230,9 @@ jobs:
 
       - name: Build and test with sanitizers
         shell: bash
-        run: cargo sanitize
+        env:
+          SANITIZER_PROFILE: ${{ matrix.profile }}
+        run: cargo sanitize "$SANITIZER_PROFILE"
 
   cpu-performance:
     name: CPU performance sample (ubuntu)
@@ -230,6 +244,9 @@ jobs:
       - uses: actions/checkout@v7
 
       - uses: ./.github/actions/panta-toolchain
+        with:
+          # 正常 Ubuntu native 编译为只读的 PR 缓存供给对象。计时仍在构建之后。
+          compiler_cache: "true"
 
       - uses: ./.github/actions/linux-gl-prereqs
 

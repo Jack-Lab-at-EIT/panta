@@ -6,7 +6,7 @@
 
 质量命令由 `panta-tests` 调度，Cargo 是统一入口，CMake 管理 native 构建与测试图。Rust、C++/Objective-C++、CXX、CMake、QML 与 `.pa` 的格式和 lint 命令，以及 L1/L2 受影响范围，统一记录在[测试规范](../standards/testing.md)；工具版本和供给方式见[技术基线](../standards/baseline.md)及[依赖获取规范](../standards/dependency-acquisition.md)。本页不重复维护命令清单或缓存细节。
 
-PR 与 main 的检查按变更影响范围运行测试和适用 lint，公共构建边界或无法分类的路径会扩大范围。Nightly 运行完整 workspace 测试、全量 lint、Rust/native coverage 与动态检查。Rust coverage 门槛为函数/行各 85%，仅 nightly 阻断；native coverage 上传报告，不设百分比门槛。日常 CPU 性能采样也在 nightly 收集，但不设性能阈值；GPU 基准单独运行。
+PR 与 main 的检查按变更影响范围运行测试和适用 lint，公共构建边界或无法分类的路径会扩大范围。Nightly 覆盖完整 workspace、全量 lint、Rust/native coverage 与动态检查。Rust coverage 门槛为函数/行各 85%，仅 Nightly 阻断。Native coverage 上传报告。Nightly 收集无硬性阈值的 CPU 性能样本，GPU 基准单独运行。
 
 ## 当前边界与后续
 

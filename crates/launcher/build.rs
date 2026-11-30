@@ -47,6 +47,10 @@ const RERUN_ENVS: &[&str] = &[
     "CMAKE_GENERATOR",
     "CMAKE_GENERATOR_PLATFORM",
     "CMAKE_PREFIX_PATH",
+    "CMAKE_C_COMPILER_LAUNCHER",
+    "CMAKE_CXX_COMPILER_LAUNCHER",
+    "CMAKE_OBJCXX_COMPILER_LAUNCHER",
+    "PANTA_NATIVE_QUALITY",
     "PANTA_NATIVE_COVERAGE",
     "PANTA_NATIVE_SANITIZER",
     "DEVELOPER_DIR",
@@ -92,8 +96,16 @@ fn orchestrate() -> Result<PathBuf, String> {
     let target_root = provision::target_root(Path::new(&out_dir))?;
     // 覆盖率与 sanitizer（任务 042）各自使用独立构建树，避免插桩产物与
     // 普通产物互相覆盖；组合非法由 build-policy.cmake 在 configure 期拒绝。
-    let sanitizer = std::env::var("PANTA_NATIVE_SANITIZER").unwrap_or_default();
-    let mut native_profile = if std::env::var("PANTA_NATIVE_COVERAGE").as_deref() == Ok("1") {
+    let quality_only = std::env::var("PANTA_NATIVE_QUALITY").as_deref() == Ok("1");
+    let coverage = !quality_only && std::env::var("PANTA_NATIVE_COVERAGE").as_deref() == Ok("1");
+    let sanitizer = if quality_only {
+        String::new()
+    } else {
+        std::env::var("PANTA_NATIVE_SANITIZER").unwrap_or_default()
+    };
+    let mut native_profile = if quality_only {
+        format!("{profile}-quality")
+    } else if coverage {
         format!("{profile}-coverage")
     } else {
         profile.clone()
@@ -142,6 +154,10 @@ fn orchestrate() -> Result<PathBuf, String> {
         .arg("-G")
         .arg("Ninja")
         .arg(format!("-DCMAKE_BUILD_TYPE={build_type}"))
+        .arg(format!(
+            "-DPANTA_QUALITY_ONLY={}",
+            if quality_only { "ON" } else { "OFF" }
+        ))
         .arg(format!("-DPANTA_ENABLE_BRIDGE_MODULE={bridge_module}"))
         .arg("-DPANTA_ENABLE_FFI_TEST=ON")
         .arg(format!("-DPANTA_FFI_INCLUDE_DIR={}", ffi_include.display()))
@@ -187,14 +203,30 @@ fn orchestrate() -> Result<PathBuf, String> {
         ))
         .arg(format!(
             "-DPANTA_ENABLE_COVERAGE={}",
-            if std::env::var("PANTA_NATIVE_COVERAGE").as_deref() == Ok("1") {
-                "ON"
-            } else {
-                "OFF"
-            }
+            if coverage { "ON" } else { "OFF" }
         ))
         // 每次显式传 sanitizer 组合（可为空），避免上次插桩配置残留 CMakeCache。
         .arg(format!("-DPANTA_SANITIZER={sanitizer}"));
+    for language in ["C", "CXX", "OBJCXX"] {
+        if language == "OBJCXX" && !cfg!(target_os = "macos") {
+            continue;
+        }
+        let key = format!("CMAKE_{language}_COMPILER_LAUNCHER");
+        let value = std::env::var(&key).unwrap_or_default();
+        configure.arg(format!("-D{key}={value}"));
+    }
+    if cfg!(windows) {
+        let embedded =
+            std::env::var_os("CMAKE_CXX_COMPILER_LAUNCHER").is_some_and(|value| !value.is_empty());
+        let format = if embedded {
+            "Embedded"
+        } else {
+            "ProgramDatabase"
+        };
+        configure.arg(format!(
+            "-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=$<$<CONFIG:Debug,RelWithDebInfo>:{format}>"
+        ));
+    }
     if let Some(sdk) = provision::macos_sdk()? {
         configure.arg(format!("-DCMAKE_OSX_SYSROOT={}", sdk.display()));
         let deployment = provision::macos_deployment_target()?;
@@ -220,6 +252,9 @@ fn orchestrate() -> Result<PathBuf, String> {
         .arg(&binary_dir)
         .arg("--config")
         .arg(build_type);
+    if quality_only {
+        build.args(["--target", "panta_quality_prereqs"]);
+    }
     run_step("build", &mut build)?;
 
     let ffi_database = PathBuf::from(required_var("DEP_PANTA_FFI_COMPILE_DATABASE")?);
@@ -260,6 +295,10 @@ fn orchestrate() -> Result<PathBuf, String> {
     );
     println!("cargo:rustc-env=PANTA_NATIVE_BUILD_TYPE={build_type}");
 
+    if quality_only {
+        // 这个模式只由 cargo check / clippy 调用，不生成可执行的 launcher。
+        return Ok(binary_dir.join("panta"));
+    }
     let exe_name = if cfg!(windows) { "panta.exe" } else { "panta" };
     locate_product(&binary_dir, build_type, exe_name)
 }

@@ -349,7 +349,7 @@ fn success_publishes_snapshot_once_and_consumes_attempt() {
 }
 
 #[test]
-fn fail_and_cancel_paths_publish_distinct_outcomes() {
+fn fail_and_cancel_paths_publish_distinct_outcomes() -> Result<(), &'static str> {
     let (coordinator, attempt) = coordinator_with_request();
     coordinator.complete(
         attempt.attempt,
@@ -365,11 +365,28 @@ fn fail_and_cancel_paths_publish_distinct_outcomes() {
     assert_eq!(outcomes[0].code, "project.asset_missing");
     assert_eq!(outcomes[0].category, "missing");
 
-    let (coordinator, attempt) = coordinator_with_request();
-    coordinator.complete(attempt.attempt, Event::CancelAcknowledged);
+    // 保留待执行作业，在 worker 检查取消标志之前发出取消请求。
+    let mut queued = None;
+    let attempt = coordinator.begin_with(
+        "import-1",
+        ActivationRequest {
+            project_root: PathBuf::new(),
+            relative_path: String::new(),
+            expected_digest: String::new(),
+        },
+        |coordinator, attempt, request, cancelled| {
+            queued = Some((coordinator, attempt, request, cancelled));
+            Ok(())
+        },
+    )?;
+    assert!(coordinator.cancel(attempt.attempt));
+    let (worker, id, request, cancelled) = queued.ok_or("missing queued activation")?;
+    run_attempt(worker, id, request, cancelled);
     let outcomes = coordinator.drain();
     assert_eq!(outcomes.len(), 1);
     assert_eq!(outcomes[0].kind, OutcomeKind::Cancelled);
+    assert!(!coordinator.cancel(attempt.attempt));
+    Ok(())
 }
 
 #[test]

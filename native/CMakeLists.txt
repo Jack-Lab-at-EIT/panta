@@ -2,6 +2,9 @@
 # 任务 004 的 launcher 诊断将依赖这一致性。3.22 是本树用到的 presets
 # schema 3（build/test presets）所需的最低版本，不随在线文档的最新版浮动。
 cmake_minimum_required(VERSION 3.22)
+if(POLICY CMP0141)
+  cmake_policy(SET CMP0141 NEW)
+endif()
 if(CMAKE_HOST_APPLE
    AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET
    AND "$ENV{MACOSX_DEPLOYMENT_TARGET}" STREQUAL "")
@@ -30,6 +33,11 @@ endif()
 option(PANTA_ENABLE_FFI_TEST "Build the CXX Rust/C++ boundary smoke test supplied by Cargo" OFF)
 option(PANTA_ENABLE_BRIDGE_MODULE "Build and register the Panta.Bridge QML module" ON)
 option(PANTA_ENABLE_COVERAGE "Instrument native C++ targets for LLVM coverage" OFF)
+option(PANTA_QUALITY_ONLY "Prepare the native static analysis inputs" OFF)
+if(PANTA_QUALITY_ONLY)
+  # moc 需要源码与生成头；完整目标的链接依赖由普通构建验证。
+  set(CMAKE_AUTOGEN_ORIGIN_DEPENDS OFF)
+endif()
 option(PANTA_USE_SYSTEM_TOOLS "Use explicitly selected host tools instead of Cargo-managed tools"
        OFF)
 set(PANTA_LLVM_VERSION
@@ -134,13 +142,6 @@ add_subdirectory(geometry)
 # Mesh IR 与 Netgen 适配（任务 010）：netgen 侧依赖 OCCT targets，
 # 在 geometry 之后加入构建图。
 add_subdirectory(mesh)
-# lint 的 moc 前置聚合（任务 082）：EXCLUDE_FROM_ALL 的手动基准目标不进默认
-# 构建，但 clang-tidy / cppcheck 的编译数据库引用其 AUTOMOC 产物；各基准
-# 定义处必须把对应 _autogen 目标登记到 panta_benchmark_moc，否则 standalone
-# lint 在未构建基准的工作树上缺 moc 失败。
-if(BUILD_TESTING)
-  add_custom_target(panta_benchmark_moc COMMENT "生成手动基准 AUTOMOC 产物")
-endif()
 # VTK 原生视口核心（任务 007）：bridge 经 Panta.Bridge 注册 CaeViewport；
 # 诊断构建（AppNoBridge）不带 VTK。
 if(PANTA_ENABLE_BRIDGE_MODULE)
@@ -254,5 +255,29 @@ install(FILES "${CMAKE_BINARY_DIR}/cmake/panta-native-config.cmake"
 install(SCRIPT "${PANTA_NATIVE_QML_DEPLOY_SCRIPT}" COMPONENT Runtime)
 
 # 等 Qt 的延迟目标创建完成后审计，包括 plugin_init/resource object targets。
+if(PANTA_QUALITY_ONLY)
+  add_custom_target(panta_quality_prereqs COMMENT "生成静态分析需要的 AUTOMOC 产物")
+
+  function(panta_add_quality_autogen directory)
+    get_property(
+      _targets
+      DIRECTORY "${directory}"
+      PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(_target IN LISTS _targets)
+      get_target_property(_automoc "${_target}" AUTOMOC)
+      if(_automoc)
+        add_dependencies(panta_quality_prereqs "${_target}_autogen")
+      endif()
+    endforeach()
+    get_property(
+      _children
+      DIRECTORY "${directory}"
+      PROPERTY SUBDIRECTORIES)
+    foreach(_child IN LISTS _children)
+      panta_add_quality_autogen("${_child}")
+    endforeach()
+  endfunction()
+  cmake_language(DEFER CALL panta_add_quality_autogen "${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
 cmake_language(DEFER CALL panta_verify_msvc_abi "${CMAKE_CURRENT_SOURCE_DIR}")
 cmake_language(DEFER CALL panta_verify_layering)

@@ -8,7 +8,15 @@ runs:
   steps:
     - shell: bash
       run: |
+        packages=(libgl-dev libegl1 libxkbcommon-dev libxkbcommon0 libgl1-mesa-dri libwayland-dev
+                  wayland-protocols)
+        # Hosted runner 镜像已有完整前置时无需更新 apt 索引或重复安装。
+        if status=$(dpkg-query -W -f='${db:Status-Status}\n' "${packages[@]}" 2>/dev/null) &&
+           [[ $(grep -cx installed <<< "$status") == "${#packages[@]}" ]]; then
+          exit 0
+        fi
+        if sudo apt-get install -y --no-install-recommends "${packages[@]}"; then
+          exit 0
+        fi
         sudo apt-get update
-        sudo apt-get install -y --no-install-recommends \
-          libgl-dev libegl1 libxkbcommon-dev libxkbcommon0 libgl1-mesa-dri libwayland-dev \
-          wayland-protocols
+        sudo apt-get install -y --no-install-recommends "${packages[@]}"

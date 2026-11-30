@@ -7,6 +7,10 @@ inputs:
     description: 逗号分隔的附加 rustup 组件
     required: false
     default: ""
+  compiler_cache:
+    description: 是否使用 sccache 缓存常规 Rust 与 native 编译单元
+    required: false
+    default: "false"
 runs:
   using: composite
   steps:
@@ -23,3 +27,25 @@ runs:
           done
         fi
         rustup toolchain install "$channel" "${args[@]}"
+
+    - if: inputs.compiler_cache == 'true'
+      uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      with:
+        version: v0.20.1
+
+    - if: inputs.compiler_cache == 'true'
+      shell: bash
+      env:
+        CACHE_RW_MODE: ${{ github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
+      run: |
+        {
+          echo 'SCCACHE_GHA_ENABLED=true'
+          echo "SCCACHE_GHA_RW_MODE=$CACHE_RW_MODE"
+          echo 'RUSTC_WRAPPER=sccache'
+          echo 'CARGO_INCREMENTAL=0'
+          echo 'CMAKE_C_COMPILER_LAUNCHER=sccache'
+          echo 'CMAKE_CXX_COMPILER_LAUNCHER=sccache'
+          if [[ "$RUNNER_OS" == 'macOS' ]]; then
+            echo 'CMAKE_OBJCXX_COMPILER_LAUNCHER=sccache'
+          fi
+        } >> "$GITHUB_ENV"
