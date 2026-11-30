@@ -3,10 +3,10 @@ use super::model::{MeshAssetRef, next_revision};
 use super::{ImportRecord, ProjectError, ProjectService, StlImportPreview, mesh_assets};
 use panta_import::{CheckedReadError, StlImportSession};
 use panta_import::{ImportError, ImportOptions};
+use std::path::Path;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::{fs, path::Path};
 
 const IMPORT_RUNNING: u8 = 0;
 const IMPORT_COMMITTING: u8 = 1;
@@ -211,7 +211,7 @@ fn commit_import(
         .mesh_assets
         .insert(asset_reference.id.clone(), asset_reference);
     candidate.imports.push(record.clone());
-    let mut asset = ImportAsset {
+    let mut asset = mesh_assets::MeshAssetPublication {
         path: asset_path,
         created,
         committed: false,
@@ -231,20 +231,6 @@ fn commit_import(
     asset.committed = true;
     phase.store(IMPORT_COMMITTED, Ordering::Release);
     Ok((candidate.clone(), record, prepared.mesh))
-}
-
-struct ImportAsset {
-    path: std::path::PathBuf,
-    created: bool,
-    committed: bool,
-}
-
-impl Drop for ImportAsset {
-    fn drop(&mut self) {
-        if self.created && !self.committed {
-            let _ = fs::remove_file(&self.path);
-        }
-    }
 }
 
 fn write_import_mesh_asset(
@@ -268,8 +254,11 @@ fn write_import_mesh_asset(
         let asset_path =
             super::service::resolve_asset_path(project_root, &asset_reference.relative_path)
                 .map_err(|error| ProjectError::ImportAssetWriteFailed(error.to_string()))?;
-        let write_result = mesh_assets::write_surface_mesh_asset_or_reuse(&asset_path, mesh)
-            .map_err(|error| ProjectError::ImportAssetWriteFailed(error.to_string()))?;
+        let write_result = mesh_assets::write_mesh_asset_or_reuse(
+            &asset_path,
+            panta_mesh::MeshAssetRef::Surface(mesh),
+        )
+        .map_err(|error| ProjectError::ImportAssetWriteFailed(error.to_string()))?;
         if let Some((digest, created)) = write_result {
             asset_reference.digest = digest;
             return Ok((asset_reference, asset_path, created));
@@ -367,6 +356,7 @@ fn new_surface_asset_ref(record: &ImportRecord, units: &str) -> MeshAssetRef {
         digest: String::new(),
         units: units.to_owned(),
         source_revision: record.source_digest.clone(),
+        step_generation: None,
     }
 }
 

@@ -1,0 +1,209 @@
+/// 以正常 CLI 生成资产，再用独立 VTK XML reader 核对其体单元和边界。
+#include "panta_ffi.h"
+#include <QByteArray>
+#include <QCryptographicHash>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonValue>
+#include <QObject>
+#include <QProcess>
+#include <QString>
+#include <QStringList>
+#include <QTemporaryDir>
+#include <QtCore/qcontainerfwd.h>
+#include <QtCore/qtmetamacros.h>
+#include <QtTest/qtest.h>
+#include <QtTest/qtestcase.h>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <qtenvironmentvariables.h>
+#include <rust/cxx.h>
+#include <set>
+#include <string>
+#include <vtkCellData.h>
+#include <vtkCellType.h>
+#include <vtkDataArray.h>
+#include <vtkErrorCode.h>
+#include <vtkFieldData.h>
+#include <vtkIdList.h>
+#include <vtkNew.h>
+#include <vtkPoints.h>
+#include <vtkTetra.h>
+#include <vtkTriangle.h>
+#include <vtkType.h>
+#include <vtkUnstructuredGrid.h>
+#include <vtkXMLUnstructuredGridReader.h>
+
+namespace {
+
+struct Response {
+    int exit_code;
+    QByteArray output;
+    QByteArray errors;
+};
+
+Response run(const QStringList& arguments) {
+    QProcess command;
+    command.start(qEnvironmentVariable("PANTA_MESH_TEST_APP"), arguments);
+    if (!command.waitForFinished(30'000) || command.exitStatus() != QProcess::NormalExit) {
+        return {-1, command.readAllStandardOutput(),
+                command.errorString().toUtf8() + command.readAllStandardError()};
+    }
+    return {command.exitCode(), command.readAllStandardOutput(), command.readAllStandardError()};
+}
+
+QByteArray read(const QString& path) {
+    QFile file(path);
+    return file.open(QFile::ReadOnly) ? file.readAll() : QByteArray{};
+}
+
+} // namespace
+
+class MeshCommandsTest final : public QObject {
+    Q_OBJECT
+  private slots:
+    void vtu_round_trip_data() {
+        QTest::addColumn<QString>("fixture");
+        QTest::addColumn<QString>("max_size");
+        QTest::addColumn<int>("face_count");
+        QTest::addColumn<double>("volume");
+        QTest::newRow("box") << QStringLiteral("box_mm.step") << QStringLiteral("8") << 6 << 6000.0;
+        QTest::newRow("thin-gate")
+            << QStringLiteral("thin_gate_mm.step") << QStringLiteral("2") << 11 << 364.0;
+    }
+
+    void vtu_round_trip() {
+        QFETCH(QString, fixture);
+        QFETCH(QString, max_size);
+        QFETCH(int, face_count);
+        QFETCH(double, volume);
+        const QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        auto service = panta::ffi::project_service_new();
+        const auto project = panta::ffi::project_service_create(
+            *service, rust::String(temporary.path().toStdString()), rust::String("Cavity"));
+        QVERIFY2(project.error.code.empty(), std::string(project.error.detail).c_str());
+        const auto path = QString::fromStdString(std::string(project.value.path));
+        const auto original_manifest = read(path);
+        QVERIFY(!original_manifest.isEmpty());
+        const auto fixtures = qEnvironmentVariable("PANTA_MESH_TEST_FIXTURES");
+        const auto invalid = run({QStringLiteral("mesh"), QStringLiteral("generate"), path,
+                                  fixtures + QStringLiteral("/invalid_text.step"), max_size});
+        QVERIFY2(invalid.exit_code == 2, invalid.errors.constData());
+        QCOMPARE(read(path), original_manifest);
+
+        const auto source = fixtures + QStringLiteral("/") + fixture;
+        const auto created =
+            run({QStringLiteral("mesh"), QStringLiteral("generate"), path, source, max_size});
+        QVERIFY2(created.exit_code == 0, created.errors.constData());
+        QVERIFY(created.output.contains("mesh_asset=mesh-step-r1"));
+        const auto committed_manifest = read(path);
+        QVERIFY(committed_manifest != original_manifest);
+
+        const auto asset_id = QStringLiteral("mesh-step-r1");
+        const auto mapping = QJsonDocument::fromJson(committed_manifest)
+                                 .object()
+                                 .value(QStringLiteral("mesh_assets"))
+                                 .toObject()
+                                 .value(asset_id)
+                                 .toObject()
+                                 .value(QStringLiteral("step_generation"))
+                                 .toObject()
+                                 .value(QStringLiteral("boundary_group_face_ids"))
+                                 .toArray();
+        QCOMPARE(mapping.size(), face_count);
+        const auto listed = run({QStringLiteral("mesh"), QStringLiteral("list"), path});
+        QVERIFY2(listed.exit_code == 0, listed.errors.constData());
+        const auto sha = QCryptographicHash::hash(read(source), QCryptographicHash::Sha256);
+        QVERIFY(listed.output.contains("mesh-step-r1\t1\tsha256:" + sha.toHex()));
+        const auto quality =
+            run({QStringLiteral("mesh"), QStringLiteral("quality"), path, asset_id});
+        QVERIFY2(quality.exit_code == 0, quality.errors.constData());
+        QVERIFY(quality.output.contains("min_dihedral_deg min="));
+        QVERIFY(quality.output.contains("radius_ratio min="));
+        const auto output = temporary.filePath(QStringLiteral("inspection.vtu"));
+        const auto exported =
+            run({QStringLiteral("mesh"), QStringLiteral("export-vtu"), path, asset_id, output});
+        QVERIFY2(exported.exit_code == 0, exported.errors.constData());
+        QCOMPARE(read(path), committed_manifest);
+
+        vtkNew<vtkXMLUnstructuredGridReader> reader;
+        reader->SetFileName(QFile::encodeName(output).constData());
+        reader->Update();
+        QCOMPARE(reader->GetErrorCode(), vtkErrorCode::NoError);
+        auto* mesh = reader->GetOutput();
+        QVERIFY(mesh->GetPoints() != nullptr);
+        QCOMPARE(mesh->GetPoints()->GetDataType(), VTK_DOUBLE);
+        auto* cell_data = mesh->GetCellData();
+        auto* regions = cell_data->GetArray("region_id");
+        auto* groups = cell_data->GetArray("boundary_group_id");
+        auto* faces = cell_data->GetArray("source_face_id");
+        auto* digest = mesh->GetFieldData()->GetArray("panta_source_sha256");
+        auto* length_unit = mesh->GetFieldData()->GetArray("panta_mm_per_unit");
+        auto* revision = mesh->GetFieldData()->GetArray("panta_mesh_revision");
+        QVERIFY(regions != nullptr && groups != nullptr && faces != nullptr);
+        QVERIFY(digest != nullptr && length_unit != nullptr && revision != nullptr);
+        QCOMPARE(digest->GetNumberOfTuples(), 32);
+        for (vtkIdType index = 0; index < digest->GetNumberOfTuples(); ++index) {
+            QCOMPARE(digest->GetTuple1(index), static_cast<unsigned char>(sha.at(index)));
+        }
+        QCOMPARE(length_unit->GetTuple1(0), 1.0);
+        QCOMPARE(revision->GetTuple1(0), 1.0);
+        vtkNew<vtkIdList> ids;
+        std::set<double> face_ids;
+        std::set<double> inlet_groups;
+        vtkIdType tetrahedra = 0;
+        double actual_volume = 0.0;
+        double inlet_area = 0.0;
+        for (vtkIdType index = 0; index < mesh->GetNumberOfCells(); ++index) {
+            mesh->GetCellPoints(index, ids);
+            std::array<double, 3> a{};
+            std::array<double, 3> b{};
+            std::array<double, 3> c{};
+            QVERIFY(ids->GetNumberOfIds() >= 3);
+            mesh->GetPoint(ids->GetId(0), a.data());
+            mesh->GetPoint(ids->GetId(1), b.data());
+            mesh->GetPoint(ids->GetId(2), c.data());
+            if (mesh->GetCellType(index) == VTK_TETRA) {
+                QCOMPARE(ids->GetNumberOfIds(), 4);
+                QCOMPARE(regions->GetTuple1(index), 0.0);
+                QCOMPARE(groups->GetTuple1(index), -1.0);
+                QCOMPARE(faces->GetTuple1(index), -1.0);
+                std::array<double, 3> d{};
+                mesh->GetPoint(ids->GetId(3), d.data());
+                const auto cell_volume =
+                    vtkTetra::ComputeVolume(a.data(), b.data(), c.data(), d.data());
+                QVERIFY(cell_volume > 0.0);
+                actual_volume += cell_volume;
+                ++tetrahedra;
+                continue;
+            }
+            QCOMPARE(mesh->GetCellType(index), VTK_TRIANGLE);
+            QCOMPARE(ids->GetNumberOfIds(), 3);
+            QCOMPARE(regions->GetTuple1(index), -1.0);
+            const auto group = groups->GetTuple1(index);
+            QVERIFY(group >= 0.0 && group < static_cast<double>(mapping.size()) &&
+                    group == std::trunc(group));
+            QCOMPARE(faces->GetTuple1(index), mapping.at(static_cast<int>(group)).toInt(-1));
+            face_ids.insert(faces->GetTuple1(index));
+            if (std::abs(a[2] - 2.5) < 1e-8 && std::abs(b[2] - 2.5) < 1e-8 &&
+                std::abs(c[2] - 2.5) < 1e-8) {
+                inlet_groups.insert(groups->GetTuple1(index));
+                inlet_area += vtkTriangle::TriangleArea(a.data(), b.data(), c.data());
+            }
+        }
+        QCOMPARE(face_ids.size(), static_cast<std::size_t>(face_count));
+        QVERIFY(std::abs(actual_volume - volume) < 1e-6);
+        QVERIFY(quality.output.contains("tetrahedra=" + QByteArray::number(tetrahedra) + '\n'));
+        if (face_count == 11) {
+            QCOMPARE(inlet_groups.size(), 1U);
+            QVERIFY(std::abs(inlet_area - 4.0) < 1e-6);
+        }
+    }
+};
+
+QTEST_GUILESS_MAIN(MeshCommandsTest)
+#include "mesh_commands_test.moc"

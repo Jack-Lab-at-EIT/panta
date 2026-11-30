@@ -1,7 +1,7 @@
 //! Mesh sidecar 的工程内发布与安全读取边界。
 
 use super::ProjectError;
-use panta_mesh::{MeshAssetRef, SurfaceMesh, encode_mesh_asset_ref};
+use panta_mesh::{MeshAssetRef, encode_mesh_asset_ref};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -10,13 +10,20 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
 
 /// 崩溃后重试可复用内容完全相同的孤立 sidecar；不同内容不得覆盖不可变路径。
-pub(super) fn write_surface_mesh_asset_or_reuse(
+pub(super) fn write_mesh_asset_or_reuse(
     path: &Path,
-    mesh: &SurfaceMesh,
+    mesh: MeshAssetRef<'_>,
 ) -> Result<Option<(String, bool)>, ProjectError> {
-    let (bytes, digest) = encode_mesh_asset_ref(MeshAssetRef::Surface(mesh)).map_err(|error| {
+    let (bytes, digest) = encode_mesh_asset_ref(mesh).map_err(|error| {
         ProjectError::ImportAssetWriteFailed(format!("encode mesh asset: {error}"))
     })?;
+    write_mesh_bytes_or_reuse(path, &bytes).map(|written| written.map(|created| (digest, created)))
+}
+
+pub(super) fn write_mesh_bytes_or_reuse(
+    path: &Path,
+    bytes: &[u8],
+) -> Result<Option<bool>, ProjectError> {
     if path.exists() {
         let existing_len = fs::metadata(path)
             .map_err(|error| ProjectError::Io(format!("{}: {error}", path.display())))?
@@ -25,13 +32,13 @@ pub(super) fn write_surface_mesh_asset_or_reuse(
             let existing = fs::read(path)
                 .map_err(|error| ProjectError::Io(format!("{}: {error}", path.display())))?;
             if existing == bytes {
-                return Ok(Some((digest, false)));
+                return Ok(Some(false));
             }
         }
         return Ok(None);
     }
-    publish_mesh_bytes(path, &bytes)?;
-    Ok(Some((digest, true)))
+    publish_mesh_bytes(path, bytes)?;
+    Ok(Some(true))
 }
 
 fn publish_mesh_bytes(path: &Path, bytes: &[u8]) -> Result<(), ProjectError> {
@@ -40,28 +47,48 @@ fn publish_mesh_bytes(path: &Path, bytes: &[u8]) -> Result<(), ProjectError> {
         .ok_or_else(|| ProjectError::Io("mesh asset has no parent directory".to_owned()))?;
     fs::create_dir_all(parent)
         .map_err(|error| ProjectError::Io(format!("{}: {error}", parent.display())))?;
-    let temporary = create_temporary(path)?;
+    publish_file(
+        path,
+        |writer| writer.write_all(bytes),
+        || {
+            if path.exists() {
+                return Err(ProjectError::Io(format!(
+                    "immutable mesh asset already exists: {}",
+                    path.display()
+                )));
+            }
+            Ok(())
+        },
+    )
+}
+
+/// 在目标目录写完并同步候选文件，经提交裁决后原子发布。
+pub(super) fn publish_file(
+    target: &Path,
+    write_content: impl FnOnce(&mut std::io::BufWriter<&mut File>) -> std::io::Result<()>,
+    before_replace: impl FnOnce() -> Result<(), ProjectError>,
+) -> Result<(), ProjectError> {
+    let (path, file) = create_temporary(target)?;
     let mut guard = TemporaryAsset {
-        path: temporary.0.clone(),
-        file: Some(temporary.1),
+        path,
+        file: Some(file),
         committed: false,
     };
     let file = guard
         .file
         .as_mut()
         .ok_or_else(|| ProjectError::Io("mesh staging file closed".to_owned()))?;
-    file.write_all(bytes)
-        .and_then(|()| file.sync_all())
-        .map_err(|error| ProjectError::Io(format!("{}: {error}", guard.path.display())))?;
-    drop(guard.file.take());
-    if path.exists() {
-        return Err(ProjectError::Io(format!(
-            "immutable mesh asset already exists: {}",
-            path.display()
-        )));
+    let error = |error| ProjectError::Io(format!("{}: {error}", target.display()));
+    {
+        let mut writer = std::io::BufWriter::new(&mut *file);
+        write_content(&mut writer)
+            .and_then(|()| writer.flush())
+            .map_err(error)?;
     }
-    fs::rename(&guard.path, path)
-        .map_err(|error| ProjectError::Io(format!("{}: {error}", path.display())))?;
+    file.sync_all().map_err(error)?;
+    drop(guard.file.take());
+    before_replace()?;
+    fs::rename(&guard.path, target).map_err(error)?;
     guard.committed = true;
     Ok(())
 }
@@ -93,6 +120,20 @@ struct TemporaryAsset {
     path: PathBuf,
     file: Option<File>,
     committed: bool,
+}
+
+pub(super) struct MeshAssetPublication {
+    pub(super) path: PathBuf,
+    pub(super) created: bool,
+    pub(super) committed: bool,
+}
+
+impl Drop for MeshAssetPublication {
+    fn drop(&mut self) {
+        if self.created && !self.committed {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
 }
 
 impl Drop for TemporaryAsset {

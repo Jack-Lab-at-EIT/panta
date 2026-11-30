@@ -1,5 +1,5 @@
 # 桌面入口（任务 005）：链接 QML 模块与 ViewModel 模块。
-qt_add_executable(panta_native_app MANUAL_FINALIZATION main.cpp)
+qt_add_executable(panta_native_app MANUAL_FINALIZATION main.cpp mesh_commands.cpp mesh_commands.hpp)
 set_target_properties(panta_native_app PROPERTIES OUTPUT_NAME panta EXPORT_NAME native-app)
 if(WIN32)
   # Qt 6.11.1+ 负责生成清单及 Windows 兼容/长路径声明，并禁用链接器默认清单。
@@ -24,6 +24,7 @@ target_link_libraries(
           panta::shell
           panta_shellplugin
           panta::i18n
+          panta::mesh
           "${PANTA_FFI_STATIC_LIB}"
           Qt6::Gui
           Qt6::Qml
@@ -149,6 +150,30 @@ if(BUILD_TESTING)
             Qt6::QuickDialogs2
             Qt6::Test)
   if(PANTA_ENABLE_BRIDGE_MODULE)
+    add_executable(panta_mesh_commands_test ../../tests/cpp/app/mesh_commands_test.cpp)
+    panta_native_defaults(panta_mesh_commands_test)
+    target_include_directories(
+      panta_mesh_commands_test PRIVATE "${PANTA_FFI_INCLUDE_DIR}"
+                                       "${CMAKE_SOURCE_DIR}/../crates/panta-ffi/include")
+    target_link_libraries(panta_mesh_commands_test PRIVATE "${PANTA_FFI_STATIC_LIB}" Qt6::Test
+                                                           VTK::IOXML)
+    if(UNIX)
+      target_link_libraries(panta_mesh_commands_test PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+    elseif(WIN32)
+      target_link_libraries(panta_mesh_commands_test PRIVATE ws2_32 userenv ntdll)
+    endif()
+    add_dependencies(panta_mesh_commands_test panta_native_app)
+    add_test(NAME App.MeshCommands COMMAND panta_mesh_commands_test)
+    set_tests_properties(
+      App.MeshCommands
+      PROPERTIES
+        LABELS
+        "mesh-cli"
+        ENVIRONMENT
+        "PANTA_MESH_TEST_APP=$<TARGET_FILE:panta_native_app>;PANTA_MESH_TEST_FIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/../../tests/fixtures/geometry"
+        TIMEOUT
+        120)
+
     target_link_libraries(
       panta_qml_shell_module_test PRIVATE panta::bridge panta::visualization panta_bridgeplugin
                                           panta_visualizationplugin)

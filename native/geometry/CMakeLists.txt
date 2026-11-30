@@ -17,8 +17,7 @@ panta_native_defaults(panta_geometry)
 # （TKBRep/TKTopAlgo/TKMath）经其 imported target 传递依赖解析。
 target_link_libraries(panta_geometry PRIVATE TKernel TKDESTEP)
 
-# 冒烟阶段不进安装导出集：消费方（工程存储/导入业务任务）接入时再按
-# foundation 模式补 install(TARGETS) 与 package 配置。
+# 私有静态适配器编入应用，通过应用依赖扫描交付运行库。
 if(BUILD_TESTING)
   # 夹具根（可分发 STEP 样例，来源/单位/预期见 tests/fixtures/geometry/）。
   get_filename_component(_panta_geometry_fixture_dir

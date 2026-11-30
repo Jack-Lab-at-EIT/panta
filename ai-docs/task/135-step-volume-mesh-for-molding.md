@@ -1,6 +1,6 @@
 # 135 — STEP 注塑型腔四面体网格
 
-- 状态：ready
+- 状态：done
 - 阶段：CAE 领域模块迁移
 - 依赖：[067](067-rust-mesh-domain-migration.md)、[088](088-mesh-asset-sidecar-storage.md)、[121](121-rust-gui-cli-command-layer.md)、[126](126-native-shape-repository-and-netgen-reuse.md)
 - 优先级：P1
@@ -23,10 +23,17 @@
 
 首次接入覆盖正常生成、重复生成、非法输入、工程切换、边界组回读与重开工程。用 source revision 验证浇口关联和旧网格依赖失效。
 
+135、137、138 在同一实现分支交付。先用现有 Cargo launcher 调用无窗口网格命令，复用已有 OCCT/Netgen 适配器；工程事务、质量和导出仍由 Rust 拥有。本轮只新增 CLI 行为，跳过 HTML 原型。
+
 ## 验收标准
 
-- [ ] 应用命令与 CLI 生成有效四面体资产，关闭后重新打开工程仍可加载相同体单元和边界映射。
-- [ ] 参数无效、输入几何不支持、工程修订变化、磁盘提交失败和取消时，上一份资产仍可加载。
-- [ ] 重复生成产生可区分的网格修订，原始 STEP、旧修订及其面分组引用可追溯。
+- [x] 应用命令与 CLI 生成有效四面体资产，关闭后重新打开工程仍可加载相同体单元和边界映射。
+- [x] 参数无效、输入几何不支持、工程修订变化、磁盘提交失败和取消时，上一份资产仍可加载。
+- [x] 重复生成产生可区分的网格修订，原始 STEP、旧修订及其面分组引用可追溯。
 
-macOS arm64 本地基线用 `ctest --test-dir target/native/debug -R '^NetgenMesher\.' --output-on-failure` 通过 6 项 native 测试，包括闭合盒体的六个 CAD 面映射、尺寸细化、无效句柄和失败后重试。工程级事务待实施。
+## 实现与验证
+
+- `mesh generate` 所用 STEP 字节和 SHA-256 来自同一快照。入口使用 OCCT 流读取复用 shape，Rust 比较工程会话、清单修订和磁盘修订，验证唯一体区域和完整的外向边界后提交。临时文件和 sidecar 回收复用现有工程写入流程。
+- macOS arm64 本地的 `App.MeshCommands` 与 6 项 `NetgenMesher` 回归均通过。盒体体积 6000 mm³，薄壁带浇口件体积 364 mm³。双实体 STEP 被 CLI 拒绝，工程清单逐字节保持一致。
+- Rust 事务测试覆盖来源变更、重开工程、两会话竞争同一磁盘修订、各类无效候选、提交裁决时取消和清单 staging 写入失败。已打包的 macOS 应用可生成、检查并导出工程网格。
+- macOS arm64 的 `cargo verify-changed` 通过格式、lint、Rust 测试和 92 项 native/QML CTest。影响范围选择器包含 `mesh-cli`。独立评审复核事务、结构边界、质量和 VTU，补齐了逐边界来源面映射和双会话写入竞争回归，复验通过。

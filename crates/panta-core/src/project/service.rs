@@ -781,6 +781,17 @@ pub(super) fn validate_schema_four_mesh_assets(
             || !is_sha256_digest(&asset.digest)
             || asset.units != "millimeters"
             || !matches!(asset.kind.as_str(), "surface" | "volume")
+            || asset.step_generation.as_ref().is_some_and(|generation| {
+                asset.kind != "volume"
+                    || Path::new(&asset.relative_path)
+                        .extension()
+                        .is_none_or(|ext| ext != "pmesh")
+                    || !asset
+                        .source_revision
+                        .as_deref()
+                        .is_some_and(is_sha256_digest)
+                    || !generation.is_valid()
+            })
         {
             return Err(ProjectError::ManifestInvalid(
                 "schema 4 mesh asset index contains an invalid entry".to_owned(),

@@ -13,14 +13,21 @@ const NATIVE_LABELS: &[(&str, &[&str])] = &[
     ("i18n", &["i18n", "qt-adapter", "bridge", "app", "qml"]),
     (
         "geometry",
-        &["geometry", "mesh", "ffi", "bridge", "app", "qml"],
+        &[
+            "geometry", "mesh", "ffi", "bridge", "app", "mesh-cli", "qml",
+        ],
     ),
-    ("mesh", &["geometry", "mesh", "ffi", "bridge", "app", "qml"]),
+    (
+        "mesh",
+        &[
+            "geometry", "mesh", "ffi", "bridge", "app", "mesh-cli", "qml",
+        ],
+    ),
     ("qt-adapter", &["qt-adapter", "bridge", "app", "qml"]),
     ("visualization", &["visualization", "bridge", "app", "qml"]),
     ("bridge", &["bridge", "app", "qml"]),
-    ("app", &["app", "qml"]),
-    ("ffi", &["ffi", "bridge", "app", "qml"]),
+    ("app", &["app", "mesh-cli", "qml"]),
+    ("ffi", &["ffi", "bridge", "app", "mesh-cli", "qml"]),
 ];
 
 // Rust package 的直接消费端可能跨过 CXX/构建脚本进入 native 测试。
@@ -28,14 +35,32 @@ const NATIVE_LABELS: &[(&str, &[&str])] = &[
 const RUST_NATIVE_LABELS: &[(&str, &[&str])] = &[
     (
         "panta-dsl-core",
-        &["i18n", "qt-adapter", "bridge", "app", "qml"],
+        &["i18n", "qt-adapter", "bridge", "app", "mesh-cli", "qml"],
     ),
-    ("panta-mesh", &["mesh", "ffi", "bridge", "app", "qml"]),
-    ("panta-ffi", &["mesh", "ffi", "bridge", "app", "qml"]),
-    ("panta-foundation", &["mesh", "ffi", "bridge", "app", "qml"]),
-    ("panta-import", &["mesh", "ffi", "bridge", "app", "qml"]),
-    ("panta-core", &["mesh", "ffi", "bridge", "app", "qml"]),
-    ("panta-launcher", &["i18n", "qt-adapter", "app", "qml"]),
+    (
+        "panta-mesh",
+        &["mesh", "ffi", "bridge", "app", "mesh-cli", "qml"],
+    ),
+    (
+        "panta-ffi",
+        &["mesh", "ffi", "bridge", "app", "mesh-cli", "qml"],
+    ),
+    (
+        "panta-foundation",
+        &["mesh", "ffi", "bridge", "app", "mesh-cli", "qml"],
+    ),
+    (
+        "panta-import",
+        &["mesh", "ffi", "bridge", "app", "mesh-cli", "qml"],
+    ),
+    (
+        "panta-core",
+        &["mesh", "ffi", "bridge", "app", "mesh-cli", "qml"],
+    ),
+    (
+        "panta-launcher",
+        &["i18n", "qt-adapter", "app", "mesh-cli", "qml"],
+    ),
 ];
 
 #[derive(Debug, Default)]
@@ -1001,8 +1026,8 @@ fn is_document_path(path: &str) -> bool {
 fn all_native_labels() -> BTreeSet<String> {
     NATIVE_LABELS
         .iter()
-        .map(|(label, _)| (*label).to_owned())
-        .chain(["build".into(), "qml".into()])
+        .flat_map(|(_, labels)| labels.iter().map(|label| (*label).to_owned()))
+        .chain(["build".into()])
         .collect()
 }
 

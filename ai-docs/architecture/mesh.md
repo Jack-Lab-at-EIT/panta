@@ -29,7 +29,7 @@ Rust 拥有资产身份、来源 revision、转换 / 网格任务策略、领域
 
 场景 C 的 STL 路径仍按明确 `SurfaceMesh` revision 与参数快照规划。固定 SDK Netgen 6.2.2604 的 `nglib.h` 提供 `Ng_STL_NewGeometry` / `Ng_STL_AddTriangle` / `Ng_STL_InitSTLGeometry` 接收三角面、`Ng_STL_GenerateSurfaceMesh` 生成表面网格，再由 `Ng_GenerateVolumeMesh` 生成体网格的 API 路径；这证明 C++ adapter 有直接传入三角面数据的 API 边界，但不证明任意 STL 都闭合、可定向或可成功生成体网格，需通过真实失败样例验收。Netgen 只在 C++ adapter 中运行；输出经 native DTO 交 Rust `panta-mesh` 校验，再按新资产 revision 提交为体 Mesh。
 
-现有 STEP 冒烟路径由任务 126 建立：geometry adapter 一次读取并保留运行期 `TopoDS_Shape`，Netgen adapter 通过 `ShapeRef` 使用同一对象完成 OCC 体网格生成；Mesh DTO 另带连续边界组到导入 revision 内 `FaceId` 的映射。`ShapeRef` / `FaceId` 当前仅限 native 进程和该次导入，不是工程持久身份，Rust 资产服务接入前不能写入 `.panta`。当前领域体网格类型为 `TetMesh`，不维护第二份 Mesh IR。所有网格操作都不能覆盖其来源资产。
+STEP 路径复用任务 126 的运行期 shape 仓库。任务 135 冻结 STEP 内容和生成参数，geometry adapter 从同一份字节导入一次。Netgen 通过 `ShapeRef` 生成四面体，Rust 校验唯一体区域、完整外边界和边界组映射，并提交 `TetMesh`。工程持久化边界组到来源面序号的映射，关联来源 SHA-256 与生成修订。每次重导入重新建立面映射，`ShapeRef` 由当前进程释放。
 
 Netgen API 依据：[v6.2.2604 `nglib.h`](https://github.com/NGSolve/netgen/blob/v6.2.2604/nglib/nglib.h)。最终能否对特定输入直接体网格化，仍由未来网格任务的封闭性、方向、容差及失败诊断测试决定。
 
@@ -37,7 +37,7 @@ Mesh IR 的旁置持久化和页签按需读取由 [088](../task/088-mesh-asset-
 
 ## 生成流程
 
-首期工程级路线见 [135 STEP 注塑型腔四面体网格](../task/135-step-volume-mesh-for-molding.md)。优先为常规单型腔生成可追溯的体网格，用代表薄壁件验收边界分组和厚度方向分辨情况。实际注射位置与目标网格修订的绑定由 [136 3D 充填求解器网格交接](../task/136-molding-solver-mesh-handoff.md) 定义。
+首期工程级生成从 CLI 接收一个闭合单型腔 STEP，发布可追溯的网格修订。参见 [135 STEP 注塑型腔四面体网格](../task/135-step-volume-mesh-for-molding.md)。实际注射位置与目标网格修订的绑定由 [136 3D 充填求解器网格交接](../task/136-molding-solver-mesh-handoff.md) 定义。
 
 应用服务确认几何有效，冻结输入修订和网格参数，创建后台任务，再由 Netgen 适配器生成输出。完成后转换为 Mesh IR、检查有效性并一次性提交网格资产。质量摘要引用已发布的网格修订。
 
@@ -49,7 +49,7 @@ Mesh IR 的旁置持久化和页签按需读取由 [088](../task/088-mesh-asset-
 
 至少检查连接索引范围、非有限坐标、重复/退化单元、单元方向、区域分组完整性，以及适用于目标分析的体积或面积条件。质量指标及阈值必须声明适用单元类型，不能用一个未定义的“quality”数字覆盖所有网格。
 
-[137 四面体网格质量统计](../task/137-tetrahedral-mesh-quality.md) 规划对已提交网格计算最小内二面角和半径比，并用薄壁代表件核对厚度方向分辨率。[138 VTU 检查导出](../task/138-vtu-mesh-inspection-export.md) 规划用工程修订导出单元、区域和边界分组，供独立读取器核对。
+[137 四面体网格质量统计](../task/137-tetrahedral-mesh-quality.md) 对已提交网格计算最小内二面角、半径比和最差单元编号。[138 VTU 检查导出](../task/138-vtu-mesh-inspection-export.md) 可导出指定修订的四面体、外向边界三角形及其区域和分组。VTU 的 `region_id`、`boundary_group_id` 与 `source_face_id` 在对应单元有效，`-1` 表示不适用。字段数据保存网格修订、毫米换算和 32 字节来源 SHA-256。
 
 几何到网格的边界映射是分析配置的关键资产。记录每个分组对应的几何实体和网格实体；转换后验证分组没有意外丢失。生成完成不等于适合所有求解器，还需经过求解器能力和单元支持检查。
 

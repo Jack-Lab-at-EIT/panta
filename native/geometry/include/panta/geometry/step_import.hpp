@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <iosfwd>
 #include <string>
 #include <vector>
 
@@ -65,6 +66,8 @@ enum class StepImportStatus : std::uint8_t {
     kEmptyResult,
     /// OCCT 异常或其他内部失败；detail 携带上下文。
     kInternalFailure,
+    /// 体网格路径要求一个拓扑有效的闭合实体。
+    kInvalidSolid,
 };
 
 /// 一次成功导入的自有摘要：单位、包围盒与去重拓扑计数。
@@ -131,6 +134,9 @@ struct ShapeFacesResult {
 /// 内有效。释放与内部借用由同一把锁串行，释放返回时已完成先前借用且句柄已移除。
 /// 所有 OCCT 访问由适配器串行化。
 StepImportResult import_step(const std::filesystem::path& file);
+
+/// 从冻结的 STEP 内容读取单个有效实体，返回由调用方释放的 shape。
+StepImportResult import_step_solid(std::istream& source);
 
 /// 按完整句柄查询已缓存的形状摘要，不重新遍历几何。已释放或未知 ID 返回
 /// kNotFound，旧 revision 返回 kRevisionMismatch；查询不转移仓库所有权。

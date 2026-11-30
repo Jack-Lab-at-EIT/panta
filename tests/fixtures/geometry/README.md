@@ -7,6 +7,7 @@
 |---|---|---|---|
 | `box_mm.step` | `BRepPrimAPI_MakeBox(0,0,0 → 10,20,30)` 经 OCCT 8.0.1 `STEPControl_Writer`（`STEPControl_AsIs`，`write.step.unit=MM`）写出 | `SI_UNIT(.MILLI.,.METRE.)` | source_unit=Millimetre、系数 1、bbox `(0,0,0)-(10,20,30)`、solids=1、faces=6、edges=12、候选根全部转移 |
 | `box_metre.step` | 同上，尺寸 `1000×1000×1000`，`write.step.unit=M` | `SI_UNIT($,.METRE.)` | source_unit=Metre、系数 1000、bbox `(0,0,0)-(1000,1000,1000)`、solids=1、faces=6、edges=12、候选根全部转移 |
+| `thin_gate_mm.step` | 合成件，OCCT 8.0.1 融合 `20×12×1.5` 的板与从 `(9,5,1.5)` 起的 `2×2×1` 浇口，简化共面边后以 `STEPControl_AsIs` 写出 | `SI_UNIT(.MILLI.,.METRE.)` | 单实体、11 个面、体积 364 mm³，浇口顶面 `z=2.5`、面积 4 mm²。由任务 135/137/138 的工程网格与 VTU 测试共用 |
 | `empty.step` | 手写零字节文件 | 无 | 导入返回 kParseFailed；只读夹具，不使用共享临时路径 |
 | `invalid_text.step` | 手写纯文本（非 STEP） | 无 | 导入返回结构化失败（kParseFailed），进程不得异常退出 |
 

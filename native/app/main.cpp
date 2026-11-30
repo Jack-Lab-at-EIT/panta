@@ -1,16 +1,18 @@
 /// Qt 桌面入口（任务 005）：加载 Panta.Shell 模块并运行主窗口。
 ///
-/// 启动序列：先处理 --version（不进事件循环），再把剩余参数交给
+/// 启动序列：先处理 CLI 网格命令与 --version，再把剩余参数交给
 /// QGuiApplication（支持 --platform 等标准参数）；QML 加载失败时引擎经
 /// qWarning 输出全部错误，本入口以 69（EX_UNAVAILABLE）退出，不静默降级。
 /// 窗口生命周期归 QML（ApplicationWindow visible: true），退出走关闭事件。
 
+#include "mesh_commands.hpp"
 #include "panta_ffi.h"
 #include <QCoreApplication>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QObject>
 #include <QQmlApplicationEngine>
+#include <QString>
 #include <QtCore/qnamespace.h>
 #include <QtQml/qqmlextensionplugin.h>
 #include <QtQuickControls2/qquickstyle.h>
@@ -94,6 +96,10 @@ int main(int argc, char* argv[]) {
         diagnostic.append(error.what());
         diagnostic.push_back('\n');
         write_stderr_utf8(diagnostic);
+    }
+    if (argc > 1 && std::string_view(argv[1]) == "mesh") {
+        const QCoreApplication command_app(argc, argv);
+        return panta::run_mesh_commands(QCoreApplication::arguments());
     }
     for (int index = 1; index < argc; ++index) {
         const std::string_view argument = argv[index];

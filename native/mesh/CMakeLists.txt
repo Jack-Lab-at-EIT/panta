@@ -68,8 +68,7 @@ elseif(WIN32)
   target_link_libraries(panta_mesh PRIVATE ws2_32 userenv ntdll)
 endif()
 
-# 冒烟阶段不进安装导出集：消费方（网格业务任务）接入时再按 foundation
-# 模式补 install(TARGETS) 与 package 配置。
+# 私有静态适配器编入应用，通过应用依赖扫描交付运行库。
 if(BUILD_TESTING)
   # 生成冒烟夹具复用 tests/fixtures/geometry 的 box_mm.step（来源/单位/
   # 预期见其 README.md）；裸路径宏的取舍见 009 同型说明。
