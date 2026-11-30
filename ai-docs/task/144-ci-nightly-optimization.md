@@ -1,6 +1,6 @@
 # 144 — CI 与 Nightly 耗时优化
 
-- 状态：implemented
+- 状态：done
 - 阶段：验证基础
 - 依赖：[012](012-ci-reproducibility.md), [042](042-unified-llvm-toolchain.md), [120](120-pr-affected-test-selection.md)
 - 优先级：P1
@@ -60,7 +60,9 @@
 ## 远端验收
 
 - [PR #106 首轮 CI](https://github.com/Yuki-Nagori/panta/actions/runs/46429486397) 10 项作业全部通过，端到端 8 分 32 秒。C++ lint 作业 3 分 01 秒，其中合并的分析步骤 2 分 19 秒。Ubuntu CTest 91/91，关键路径移至构建与测试作业。
-- [分支 Nightly](https://github.com/Yuki-Nagori/panta/actions/runs/46429511713) 的 11 个非 Miri 作业全部通过。Windows workspace CTest 89/89、ASan 78/78，macOS TSan 92/92，Ubuntu native coverage CTest 91/91。Ubuntu full-lint 5 分 46 秒。完整 Miri 与运行总用时见同一运行。
-- 首轮 sccache 为冷缓存，编译及测试通过，日志显示读取错误为 0。只读存储拒绝写入，sccache 将拒写计入 `Cache write errors`。主分支首次写入与后续命中率需要在常规运行中观察。[sccache 只读实现](https://github.com/mozilla/sccache/blob/v0.20.1/src/cache/readonly.rs)
-- [首次 main push](https://github.com/Yuki-Nagori/panta/actions/runs/46434661183) 执行完整门禁。真实 API 在同时传入 `head_sha` 和 `status=success` 时返回空列表，只按 SHA 和事件查询可找到对应成功运行。改为在本地核对返回的状态、结论、提交和仓库，再随修复验证 main 的复用路径。
-- 使用首次 main 的真实事件基线和合入树重放脚本。旧查询回退，修复后匹配到 PR CI `46433121182` 并输出 `reused=true`，强推仍回退。完整 [分支 Nightly](https://github.com/Yuki-Nagori/panta/actions/runs/46429511713) 也已全部通过，含完整 Miri。
+- [分支 Nightly](https://github.com/Yuki-Nagori/panta/actions/runs/46429511713) 12 项全部通过，手动全量运行 28 分 51 秒。Windows workspace CTest 89/89、ASan 78/78，macOS TSan 92/92，Ubuntu native coverage CTest 91/91。Ubuntu full-lint 5 分 46 秒。每日聚焦运行的端到端用时随常规调度观察。
+- 首轮 sccache 为冷缓存，编译及测试通过，日志显示读取错误为 0。只读存储的拒写计入 `Cache write errors`。[sccache 只读实现](https://github.com/mozilla/sccache/blob/v0.20.1/src/cache/readonly.rs)
+- 取消测试修复后的 [#106 最终 PR CI](https://github.com/Yuki-Nagori/panta/actions/runs/46433121182) 10 项全部通过，端到端 5 分 16 秒。
+- [首次 main push](https://github.com/Yuki-Nagori/panta/actions/runs/46434661183) 回退到完整门禁并通过，用时 6 分 29 秒。真实 API 在同时传入 `head_sha` 和 `status=success` 时返回空列表，只按 SHA 和事件查询可找到对应成功运行。
+- [PR #107](https://github.com/Yuki-Nagori/panta/pull/107) 将成功状态核对放到脚本内。首次 main 事件用真实 API 重放后复用 `46433121182`，强推继续回退。[#107 CI](https://github.com/Yuki-Nagori/panta/actions/runs/46435470035) 全部通过，用时 3 分 16 秒，构建与测试作业观察到 473 次 sccache 命中，命中率 91.84%。
+- [最终 main CI](https://github.com/Yuki-Nagori/panta/actions/runs/46436310938) 核对基线及树指纹后复用 `46435470035`，11 秒通过。九项下游作业跳过。
