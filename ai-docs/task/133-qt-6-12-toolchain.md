@@ -32,5 +32,8 @@
 | 2026-11-30，macOS arm64 | `cargo verify-changed` | 公共构建边界触发完整受影响范围。格式、lint（含 Qt 6.12.1 的 qmllint）、Rust 测试和 91 项 native/QML CTest 均通过。 |
 | 2026-11-30，macOS arm64 / LLVM 22.1.7 | `cargo sanitize` | ASan/UBSan 91/91、TSan 70/70 通过，TSan 覆盖原 nightly 失败用例。 |
 | 2026-11-30 | 独立只读评审（`gpt-6.1-sol`, medium） | 已审查完整 diff，复核 Qt kit/QML 格式入口、Shell 名称解析和 VTK 发现作用域更新，无阻断问题。 |
+| 2026-11-30，GitHub | [PR #96](https://github.com/Yuki-Nagori/panta/pull/96)、[主分支 CI](https://github.com/Yuki-Nagori/panta/actions/runs/46382875797) | PR 的 11 项常规检查均通过，合并提交为 `fb30a8a`。该提交的主分支 CI 通过。 |
+| 2026-11-30，GitHub | [三平台打包](https://github.com/Yuki-Nagori/panta/actions/runs/46396646122) | 包含 Qt 升级的主分支 `2dafaba` 在 Linux x86_64、Windows x86_64、macOS arm64 的打包均通过。 |
+| 2026-11-30，GitHub | [Nightly 复验](https://github.com/Yuki-Nagori/panta/actions/runs/46396643992) | `2dafaba` 上 12 项作业中 9 项通过，含 Linux 与 macOS 完整测试、sanitizer 和 Linux 完整质量门禁。Windows 的完整测试与 sanitizer 各只有 `App.MeshCommands` 失败，日志未包含具体断言。Miri 遇到任务 135 新增用例的原生 Zstd 调用。 |
 
-三平台构建、打包及修复版远端 Nightly 待分支发布后复验。
+验收仍待 Qt 升级后的远端 Nightly 完整通过。Windows CLI 失败登记在 [138](138-vtu-mesh-inspection-export.md)，Miri 适用范围修正登记在 [135](135-step-volume-mesh-for-molding.md)。

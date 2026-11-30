@@ -60,6 +60,77 @@ QByteArray read(const QString& path) {
     return file.open(QFile::ReadOnly) ? file.readAll() : QByteArray{};
 }
 
+void check_box_sections(const QTemporaryDir& temporary, const QString& path, vtkIdType tetrahedra,
+                        const QString& asset) {
+    const auto output = temporary.filePath(QStringLiteral("section.vtu"));
+    const auto manifest = read(path);
+    const auto command =
+        QStringList{QStringLiteral("mesh"), QStringLiteral("section-vtu"), path, asset};
+    struct Cut {
+        int nx;
+        double level;
+        double area;
+    };
+    for (const Cut cut : {Cut{0, 15.0, 200.0}, Cut{1, 20.0, 200.0 * std::sqrt(2.0)}}) {
+        const auto section =
+            run(command + QStringList{QString::number(cut.nx), QStringLiteral("0"),
+                                      QStringLiteral("1"), QStringLiteral("0.5"), output});
+        QVERIFY2(section.exit_code == 0, section.errors.constData());
+        vtkNew<vtkXMLUnstructuredGridReader> reader;
+        reader->SetFileName(QFile::encodeName(output).constData());
+        reader->Update();
+        QCOMPARE(reader->GetErrorCode(), vtkErrorCode::NoError);
+        auto* mesh = reader->GetOutput();
+        QVERIFY(mesh->GetNumberOfCells() > 0);
+        auto* regions = mesh->GetCellData()->GetArray("region_id");
+        auto* sources = mesh->GetCellData()->GetArray("source_tetrahedron_id");
+        auto* normal = mesh->GetFieldData()->GetArray("panta_section_normal");
+        auto* fraction = mesh->GetFieldData()->GetArray("panta_section_fraction");
+        if (regions == nullptr || sources == nullptr || normal == nullptr || fraction == nullptr) {
+            QFAIL("Section is missing required VTU arrays");
+        }
+        QCOMPARE(fraction->GetTuple1(0), 0.5);
+        QCOMPARE(normal->GetNumberOfTuples(), 3);
+        const double vector_length = std::hypot(static_cast<double>(cut.nx), 1.0);
+        QVERIFY(std::abs(normal->GetTuple1(0) - cut.nx / vector_length) < 1e-12);
+        QVERIFY(std::abs(normal->GetTuple1(2) - 1.0 / vector_length) < 1e-12);
+        for (vtkIdType point = 0; point < mesh->GetNumberOfPoints(); ++point) {
+            std::array<double, 3> position{};
+            mesh->GetPoint(point, position.data());
+            QVERIFY(std::abs(cut.nx * position[0] + position[2] - cut.level) < 1e-8);
+        }
+        vtkNew<vtkIdList> ids;
+        double area = 0.0;
+        for (vtkIdType index = 0; index < mesh->GetNumberOfCells(); ++index) {
+            QCOMPARE(mesh->GetCellType(index), VTK_TRIANGLE);
+            QCOMPARE(regions->GetTuple1(index), 0.0);
+            const double source = sources->GetTuple1(index);
+            QVERIFY(source >= 0.0 && source < static_cast<double>(tetrahedra));
+            mesh->GetCellPoints(index, ids);
+            QCOMPARE(ids->GetNumberOfIds(), 3);
+            std::array<double, 3> a{};
+            std::array<double, 3> b{};
+            std::array<double, 3> c{};
+            mesh->GetPoint(ids->GetId(0), a.data());
+            mesh->GetPoint(ids->GetId(1), b.data());
+            mesh->GetPoint(ids->GetId(2), c.data());
+            const double normal_x = (b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]);
+            const double normal_z = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+            QVERIFY(cut.nx * normal_x + normal_z > 0.0);
+            area += vtkTriangle::TriangleArea(a.data(), b.data(), c.data());
+        }
+        QVERIFY(std::abs(area - cut.area) < 1e-6);
+    }
+    const auto previous_output = read(output);
+    QVERIFY(!previous_output.isEmpty());
+    const auto invalid =
+        run(command + QStringList{QStringLiteral("0"), QStringLiteral("0"), QStringLiteral("0"),
+                                  QStringLiteral("0.5"), output});
+    QCOMPARE(invalid.exit_code, 2);
+    QCOMPARE(read(output), previous_output);
+    QCOMPARE(read(path), manifest);
+}
+
 } // namespace
 
 class MeshCommandsTest final : public QObject {
@@ -197,10 +268,15 @@ class MeshCommandsTest final : public QObject {
         }
         QCOMPARE(face_ids.size(), static_cast<std::size_t>(face_count));
         QVERIFY(std::abs(actual_volume - volume) < 1e-6);
-        QVERIFY(quality.output.contains("tetrahedra=" + QByteArray::number(tetrahedra) + '\n'));
+        auto quality_report = quality.output;
+        quality_report.replace("\r\n", "\n");
+        QVERIFY(quality_report.contains("tetrahedra=" + QByteArray::number(tetrahedra) + '\n'));
         if (face_count == 11) {
             QCOMPARE(inlet_groups.size(), 1U);
             QVERIFY(std::abs(inlet_area - 4.0) < 1e-6);
+        }
+        if (fixture == QStringLiteral("box_mm.step")) {
+            check_box_sections(temporary, path, tetrahedra, asset_id);
         }
     }
 };

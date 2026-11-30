@@ -5,8 +5,8 @@ use super::{ProjectError, ProjectService, mesh_assets, resolve_asset_path};
 use crate::fsm::open_saved_stl::ActivationCoordinator;
 use panta_mesh::{
     MESH_ASSET_FORMAT_VERSION, MeshAsset, TetMesh, TetQuality, VtuProvenance,
-    decode_mesh_asset_with_digest, encode_mesh_asset_ref, orient_cavity_boundary, tet_quality,
-    validate_tet_mesh, write_tet_vtu,
+    decode_mesh_asset_with_digest, encode_mesh_asset_ref, orient_cavity_boundary, section_tet_mesh,
+    tet_quality, validate_tet_mesh, write_section_vtu, write_tet_vtu,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -74,6 +74,16 @@ pub struct GeneratedStepMesh {
     pub revision: u64,
     pub source_digest: String,
     generation: StepGeneration,
+}
+
+impl GeneratedStepMesh {
+    fn vtu_provenance<'a>(&'a self, digest: &'a [u8; 32]) -> VtuProvenance<'a> {
+        VtuProvenance {
+            mesh_revision: self.revision,
+            source_sha256: digest,
+            boundary_group_face_ids: &self.generation.boundary_group_face_ids,
+        }
+    }
 }
 
 impl ProjectService {
@@ -278,29 +288,47 @@ impl ProjectService {
         output: &Path,
         cancelled: impl Fn() -> bool,
     ) -> Result<(), ProjectError> {
+        let (record, mesh, digest) = self.step_mesh_vtu_input(asset_id, output, &cancelled)?;
+        mesh_assets::publish_file(
+            output,
+            |writer| write_tet_vtu(writer, &mesh, &record.vtu_provenance(&digest)),
+            || check_vtu_cancelled(&cancelled),
+        )
+    }
+
+    /// 提取已保存网格的截面，原子写出 VTU 并保留其来源修订。
+    pub fn export_generated_step_mesh_section_vtu(
+        &self,
+        asset_id: &str,
+        normal: [f64; 3],
+        fraction: f64,
+        output: &Path,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<(), ProjectError> {
+        let (record, mesh, digest) = self.step_mesh_vtu_input(asset_id, output, &cancelled)?;
+        let section = section_tet_mesh(&mesh, normal, fraction, &cancelled)
+            .map_err(ProjectError::CommandInvalid)?;
+        mesh_assets::publish_file(
+            output,
+            |writer| write_section_vtu(writer, &section, &record.vtu_provenance(&digest)),
+            || check_vtu_cancelled(&cancelled),
+        )
+    }
+
+    fn step_mesh_vtu_input(
+        &self,
+        asset_id: &str,
+        output: &Path,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<(GeneratedStepMesh, TetMesh, [u8; 32]), ProjectError> {
         if !extension_is(output, "vtu") {
             return Err(invalid("choose a .vtu output file"));
         }
-        let check_cancelled = || {
-            if cancelled() {
-                return Err(invalid("VTU export cancelled"));
-            }
-            Ok(())
-        };
-        check_cancelled()?;
+        check_vtu_cancelled(cancelled)?;
         let (record, mesh) = self.read_generated_step_mesh(asset_id)?;
         let digest =
             decode_digest(&record.source_digest).ok_or_else(|| invalid("invalid STEP digest"))?;
-        let provenance = VtuProvenance {
-            mesh_revision: record.revision,
-            source_sha256: &digest,
-            boundary_group_face_ids: &record.generation.boundary_group_face_ids,
-        };
-        mesh_assets::publish_file(
-            output,
-            |writer| write_tet_vtu(writer, &mesh, &provenance),
-            check_cancelled,
-        )
+        Ok((record, mesh, digest))
     }
 
     fn session_generation(&self) -> Result<u64, ProjectError> {
@@ -308,6 +336,13 @@ impl ProjectService {
             .map(crate::runtime::RuntimeContext::generation)
             .ok_or(ProjectError::NoProject)
     }
+}
+
+fn check_vtu_cancelled(cancelled: &impl Fn() -> bool) -> Result<(), ProjectError> {
+    if cancelled() {
+        return Err(invalid("VTU export cancelled"));
+    }
+    Ok(())
 }
 
 fn valid_size(value: f64) -> bool {

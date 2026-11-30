@@ -90,6 +90,7 @@ mod step_mesh;
 use step_mesh::{
     PreparedStepMesh, mesh_cli_open_project, prepared_step_mesh_size, prepared_step_mesh_source,
     step_mesh_commit, step_mesh_export_vtu, step_mesh_list, step_mesh_prepare, step_mesh_quality,
+    step_mesh_section_vtu,
 };
 
 const MAX_REPEAT: u32 = 8;
@@ -351,6 +352,14 @@ pub mod bridge {
     pub struct TetMeshValidation {
         pub issues: Vec<String>,
         pub volume_mm3: f64,
+    }
+
+    /// 法向和投影区间比例由 Rust 网格领域校验。
+    pub struct MeshSectionPlane {
+        pub normal_x: f64,
+        pub normal_y: f64,
+        pub normal_z: f64,
+        pub fraction: f64,
     }
 
     /// 工程模型命令种类；新增值必须同步 Rust 映射与失败测试。
@@ -815,6 +824,12 @@ pub mod bridge {
         fn step_mesh_export_vtu(
             service: &ProjectService,
             asset_id: &str,
+            output: &str,
+        ) -> Result<()>;
+        fn step_mesh_section_vtu(
+            service: &ProjectService,
+            asset_id: &str,
+            plane: MeshSectionPlane,
             output: &str,
         ) -> Result<()>;
 

@@ -8,6 +8,7 @@ use std::fmt::{Display, Formatter};
 
 mod asset;
 mod cavity_boundary;
+mod section;
 mod tet_quality;
 mod vtu;
 pub use asset::{
@@ -16,8 +17,9 @@ pub use asset::{
     mesh_asset_encoded_len, surface_mesh_expanded_bytes,
 };
 pub use cavity_boundary::orient_cavity_boundary;
+pub use section::{TetSection, TetSectionTriangle, section_tet_mesh};
 pub use tet_quality::{QualityDistribution, TetQuality, tet_quality};
-pub use vtu::{VtuProvenance, write_tet_vtu};
+pub use vtu::{VtuProvenance, write_section_vtu, write_tet_vtu};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SurfaceMesh {
@@ -398,6 +400,22 @@ pub fn validate_tet_mesh(mesh: &TetMesh) -> MeshValidationReport {
 
 fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     std::array::from_fn(|axis| a[axis] - b[axis])
+}
+
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn norm(a: [f64; 3]) -> f64 {
+    a[0].hypot(a[1]).hypot(a[2])
 }
 
 #[cfg(test)]

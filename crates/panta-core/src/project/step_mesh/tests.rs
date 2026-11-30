@@ -49,6 +49,10 @@ fn commit(
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "commits a compressed mesh sidecar through zstd native FFI"
+)]
 fn generated_mesh_reopens_from_frozen_step_and_exports_older_revisions() -> TestResult {
     let temp = Fixture::new()?;
     let source = temp.root.join("part.step");
@@ -123,6 +127,10 @@ fn generated_mesh_reopens_from_frozen_step_and_exports_older_revisions() -> Test
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "commits a compressed mesh sidecar through zstd native FFI"
+)]
 fn cancelled_stale_or_invalid_candidates_and_commit_failure_keep_the_existing_asset() -> TestResult
 {
     let temp = Fixture::new()?;

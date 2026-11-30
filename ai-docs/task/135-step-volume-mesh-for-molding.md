@@ -37,3 +37,4 @@
 - macOS arm64 本地的 `App.MeshCommands` 与 6 项 `NetgenMesher` 回归均通过。盒体体积 6000 mm³，薄壁带浇口件体积 364 mm³。双实体 STEP 被 CLI 拒绝，工程清单逐字节保持一致。
 - Rust 事务测试覆盖来源变更、重开工程、两会话竞争同一磁盘修订、各类无效候选、提交裁决时取消和清单 staging 写入失败。已打包的 macOS 应用可生成、检查并导出工程网格。
 - macOS arm64 的 `cargo verify-changed` 通过格式、lint、Rust 测试和 92 项 native/QML CTest。影响范围选择器包含 `mesh-cli`。独立评审复核事务、结构边界、质量和 VTU，补齐了逐边界来源面映射和双会话写入竞争回归，复验通过。
+- [主分支 Nightly](https://github.com/Yuki-Nagori/panta/actions/runs/46396643992/job/141772250266) 中，两个 STEP 事务单测调用了 Miri 无法解释执行的 `ZSTD_createCCtx`。沿用任务 032 的适用范围，仅在 Miri 下忽略这两个调用原生压缩库的用例。macOS arm64 上，固定版本 `nightly-2026-09-15` 的 Miri 定向测试确认两项均按原因跳过，`cargo test --locked -p panta-core project::step_mesh::tests` 两项均通过。远端 Ubuntu Miri 待复验。

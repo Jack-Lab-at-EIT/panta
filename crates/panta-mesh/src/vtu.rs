@@ -1,5 +1,5 @@
 //! 实际四面体及边界三角形的 VTU 检查输出。
-use crate::TetMesh;
+use crate::{TetMesh, TetSection};
 use std::io::{self, Write};
 
 pub struct VtuProvenance<'a> {
@@ -25,33 +25,8 @@ pub fn write_tet_vtu(
         ));
     }
     let cells = mesh.tets.len() + mesh.boundary.len();
-    writeln!(writer, r#"<?xml version="1.0"?>"#)?;
-    writeln!(
-        writer,
-        r#"<VTKFile type="UnstructuredGrid" version="1.0" byte_order="LittleEndian">"#
-    )?;
-    writeln!(writer, "<UnstructuredGrid><FieldData>")?;
-    array(
-        writer,
-        "UInt64",
-        "panta_mesh_revision",
-        Some(1),
-        [provenance.mesh_revision],
-    )?;
-    array(writer, "Float64", "panta_mm_per_unit", Some(1), [1])?;
-    array(
-        writer,
-        "UInt8",
-        "panta_source_sha256",
-        Some(32),
-        provenance.source_sha256.iter().copied(),
-    )?;
-    writeln!(writer, "</FieldData>")?;
-    writeln!(
-        writer,
-        r#"<Piece NumberOfPoints="{}" NumberOfCells="{cells}">"#,
-        mesh.nodes.len()
-    )?;
+    begin_field_data(writer, provenance)?;
+    begin_piece(writer, mesh.nodes.len(), cells)?;
     writeln!(writer, "<CellData>")?;
     let no_boundary = std::iter::repeat_n(-1, mesh.boundary.len());
     let no_volume = std::iter::repeat_n(-1, mesh.tets.len());
@@ -86,14 +61,8 @@ pub fn write_tet_vtu(
         ),
     )?;
     writeln!(writer, "</CellData>")?;
-    writeln!(
-        writer,
-        r#"<Points><DataArray type="Float64" NumberOfComponents="3" format="ascii">"#
-    )?;
-    for [x, y, z] in &mesh.nodes {
-        writeln!(writer, "{x:e} {y:e} {z:e}")?;
-    }
-    writeln!(writer, "</DataArray></Points><Cells>")?;
+    write_points(writer, &mesh.nodes)?;
+    writeln!(writer, "<Cells>")?;
     array(
         writer,
         "Int64",
@@ -123,6 +92,117 @@ pub fn write_tet_vtu(
         std::iter::repeat_n(10, mesh.tets.len()).chain(std::iter::repeat_n(5, mesh.boundary.len())),
     )?;
     writeln!(writer, "</Cells></Piece></UnstructuredGrid></VTKFile>")
+}
+
+/// 截面单元保留来源四面体编号与区域，所有点仍使用毫米坐标。
+pub fn write_section_vtu(
+    writer: &mut impl Write,
+    section: &TetSection,
+    provenance: &VtuProvenance<'_>,
+) -> io::Result<()> {
+    let count = section.triangles.len();
+    begin_field_data(writer, provenance)?;
+    array(
+        writer,
+        "Float64",
+        "panta_section_normal",
+        Some(3),
+        section.normal,
+    )?;
+    array(
+        writer,
+        "Float64",
+        "panta_section_fraction",
+        Some(1),
+        [section.fraction],
+    )?;
+    begin_piece(writer, section.points.len(), count)?;
+    writeln!(writer, "<CellData>")?;
+    array(
+        writer,
+        "UInt32",
+        "region_id",
+        None,
+        section.triangles.iter().map(|triangle| triangle.region),
+    )?;
+    array(
+        writer,
+        "UInt64",
+        "source_tetrahedron_id",
+        None,
+        section
+            .triangles
+            .iter()
+            .map(|triangle| triangle.source_tetrahedron),
+    )?;
+    writeln!(writer, "</CellData>")?;
+    write_points(writer, &section.points)?;
+    writeln!(writer, "<Cells>")?;
+    array(
+        writer,
+        "Int64",
+        "connectivity",
+        None,
+        section.triangles.iter().flat_map(|triangle| triangle.nodes),
+    )?;
+    array(
+        writer,
+        "Int64",
+        "offsets",
+        None,
+        (1..=count as u64).map(|row| row * 3),
+    )?;
+    array(
+        writer,
+        "UInt8",
+        "types",
+        None,
+        std::iter::repeat_n(5, count),
+    )?;
+    writeln!(writer, "</Cells></Piece></UnstructuredGrid></VTKFile>")
+}
+
+fn begin_field_data(writer: &mut impl Write, provenance: &VtuProvenance<'_>) -> io::Result<()> {
+    writeln!(writer, r#"<?xml version="1.0"?>"#)?;
+    writeln!(
+        writer,
+        r#"<VTKFile type="UnstructuredGrid" version="1.0" byte_order="LittleEndian">"#
+    )?;
+    writeln!(writer, "<UnstructuredGrid><FieldData>")?;
+    array(
+        writer,
+        "UInt64",
+        "panta_mesh_revision",
+        Some(1),
+        [provenance.mesh_revision],
+    )?;
+    array(writer, "Float64", "panta_mm_per_unit", Some(1), [1])?;
+    array(
+        writer,
+        "UInt8",
+        "panta_source_sha256",
+        Some(32),
+        provenance.source_sha256.iter().copied(),
+    )
+}
+
+fn begin_piece(writer: &mut impl Write, points: usize, cells: usize) -> io::Result<()> {
+    writeln!(writer, "</FieldData>")?;
+    writeln!(
+        writer,
+        r#"<Piece NumberOfPoints="{points}" NumberOfCells="{cells}">"#
+    )
+}
+
+fn write_points(writer: &mut impl Write, points: &[[f64; 3]]) -> io::Result<()> {
+    writeln!(
+        writer,
+        r#"<Points><DataArray type="Float64" NumberOfComponents="3" format="ascii">"#
+    )?;
+    for [x, y, z] in points {
+        writeln!(writer, "{x:e} {y:e} {z:e}")?;
+    }
+    writeln!(writer, "</DataArray></Points>")
 }
 
 fn array(
