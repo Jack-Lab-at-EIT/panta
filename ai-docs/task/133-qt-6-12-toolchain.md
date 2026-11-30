@@ -1,6 +1,6 @@
 # 133 — Qt 6.12.1 托管工具链
 
-- 状态：in-progress
+- 状态：done
 - 阶段：验证基础
 - 依赖：[005](005-qt-qml-shell.md)、[013](013-desktop-deployment-smoke.md)、[074](074-qt-interaction-state-machine.md)
 - 优先级：P1
@@ -36,7 +36,12 @@
 | 2026-11-30，GitHub | [三平台打包](https://github.com/Yuki-Nagori/panta/actions/runs/46396646122) | 包含 Qt 升级的主分支 `2dafaba` 在 Linux x86_64、Windows x86_64、macOS arm64 的打包均通过。 |
 | 2026-11-30，GitHub | [Nightly 复验](https://github.com/Yuki-Nagori/panta/actions/runs/46396643992) | `2dafaba` 上 12 项作业中 9 项通过，含 Linux 与 macOS 完整测试、sanitizer 和 Linux 完整质量门禁。Windows 的完整测试与 sanitizer 各只有 `App.MeshCommands` 失败，日志未包含具体断言。Miri 遇到任务 135 新增用例的原生 Zstd 调用。 |
 | 2026-11-30，GitHub | [#100 后 Nightly](https://github.com/Yuki-Nagori/panta/actions/runs/46401249879) | `565d513` 上 12 项中 11 项通过，包含 Windows 全量测试及 Ubuntu Miri。唯一失败是 [Windows ASan](https://github.com/Yuki-Nagori/panta/actions/runs/46401249879/job/141788005265) 的 `App.MeshCommands`。它启动的桌面进程在 `main` 前的 `qInitResources_panta_shell_raw_qml_0_extra_qmldirs` 内，经预编译 `Qt6Core.dll` 报 `bad-free`。 |
+| 2026-11-30，GitHub | [#102 后 Nightly](https://github.com/Yuki-Nagori/panta/actions/runs/46406958056) | `758ea71` 的 12 项作业全部通过。[Windows ASan](https://github.com/Yuki-Nagori/panta/actions/runs/46406958056/job/141807694464) 的 CTest 78/78 通过，含 `Ffi.RustCppBoundary`。[普通 Windows CTest](https://github.com/Yuki-Nagori/panta/actions/runs/46406958056/job/141807694351) 89/89 通过，含 `App.MeshCommands`。Ubuntu Miri 通过，macOS ASan/UBSan 92/92、TSan 71/71 通过。 |
 
-沿用 [042](042-unified-llvm-toolchain.md) 和 [049](049-ci-mesh-sigill-windows-asan.md) 已验证的未插桩 Qt 运行时边界，Windows ASan 精确排除会启动该桌面进程的 `App.MeshCommands`。各平台常规测试及 Linux/macOS ASan/UBSan 继续运行此用例。验收待修正后的远端 Windows ASan 和 Nightly 结果。
+沿用 [042](042-unified-llvm-toolchain.md) 和 [049](049-ci-mesh-sigill-windows-asan.md) 已验证的未插桩 Qt 运行时边界，Windows ASan 精确排除会启动该桌面进程的 `App.MeshCommands`。各平台常规测试及 Linux/macOS ASan/UBSan 继续运行此用例。
 
 macOS arm64 上 `cargo test --locked -p panta-tests --bin panta-tests sanitize::tests` 三项通过。使用 CTest 的实际枚举比较原有和新过滤，新增排除项只有 `App.MeshCommands`，Netgen 和 FFI 用例保留。独立复审核对日志及平台范围，无阻断问题。
+
+## 完成摘要
+
+三平台托管工具链已升级至 Qt 6.12.1，macOS 最低部署版本为 14.4。三平台打包和 #102 合并后的完整 Nightly 均通过，满足验收条件。
