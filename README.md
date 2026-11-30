@@ -24,7 +24,7 @@ Cargo 会按锁定清单自动获取 CMake、Ninja、Qt 和 native SDK 到 `targ
 
 | 平台 | 需要预装 |
 |---|---|
-| macOS（arm64；目标基线 13.0） | git、[rustup](https://rustup.rs)、Apple 命令行工具（`xcode-select --install`） |
+| macOS（arm64；最低 14.4） | git、[rustup](https://rustup.rs)、Apple 命令行工具（`xcode-select --install`） |
 | Linux | git、[rustup](https://rustup.rs)、C 编译器及 OpenGL/Wayland 前置；Debian/Ubuntu 需要 `pkg-config`、`libgl-dev`、`libegl1`、`libxkbcommon0`、`libxkbcommon-dev`、`libwayland-dev`、`wayland-protocols`，运行 QML 另需 `libgl1-mesa-dri`。Qt 本身要求 glibc ≥ 2.34；当前 native SDK 的构建基线为 Ubuntu 24.04 / glibc 2.39。 |
 | Windows | git、[rustup](https://rustup.rs)、Visual Studio Build Tools 2022（MSVC） |
 

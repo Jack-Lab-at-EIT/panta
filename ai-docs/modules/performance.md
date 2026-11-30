@@ -142,7 +142,7 @@ QT_QPA_PLATFORM=offscreen target/native/debug/performance/panta_qml_cpu_benchmar
 
 QML GPU 基准默认使用 `QQuickRenderControl` 渲染到硬件纹理，不显示窗口；仍需要可用的 GPU 和平台插件。共享辅助类位于 `tests/performance/support/offscreen_quick_renderer.hpp`，管理纹理、深度/模板缓冲、帧完成计时与 GPU 时间戳；场景、预热和统计由基准负责。默认模式按 60Hz 逻辑帧推进动画，每场景预热 30 帧，再采样 3 × 60 帧。报告 CPU 更新至离屏帧完成的耗时，以及本帧 GPU 时间戳；不包含显示器刷新等待。默认离屏模式要求可识别的硬件设备；设备初始化失败、丢失或任一正式样本无有效 GPU 时间戳均失败，不回退到软件渲染。内容尺寸显式匹配目标逻辑尺寸；虚拟列表行数在预热后统计，并断言已实现可视行，避免用尚未完成布局的元数据描述正式负载。
 
-实现依据：[Qt RenderControl RHI 示例](https://doc.qt.io/qt-6/qtquick-rendercontrol-rendercontrol-rhi-example.html)。`QRhi` 通过 `Qt6::GuiPrivate` 使用，按仓库 Qt 6.11 基线编译。窗口类不放入离屏控件夹具，窗口创建和行为由已有弹窗测试覆盖。
+实现依据：[Qt RenderControl RHI 示例](https://doc.qt.io/qt-6/qtquick-rendercontrol-rendercontrol-rhi-example.html)。`QRhi` 通过 `Qt6::GuiPrivate` 使用，按仓库[技术基线](../standards/baseline.md)中的 Qt 版本编译。窗口类不放入离屏控件夹具，窗口创建和行为由已有弹窗测试覆盖。
 
 ```sh
 cmake --build target/native/debug --target panta_qml_gpu_benchmark --parallel 4

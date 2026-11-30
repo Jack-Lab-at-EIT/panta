@@ -6,7 +6,7 @@ import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
 import Panta.Bridge
-import Panta.Shell as Shell
+import Panta.Shell
 
 ApplicationWindow {
     id: shellWindow
@@ -30,7 +30,7 @@ ApplicationWindow {
     property alias settingsRouter: settingsPageRouter
     color: Theme.colorPanel
     onClosing: event => {
-        if (projectModel.materialConfirmationPending || projectModel.fillSettingsConfirmationPending || projectModel.gateLocationSettingsConfirmationPending)
+        if (projectViewModel.materialConfirmationPending || projectViewModel.fillSettingsConfirmationPending || projectViewModel.gateLocationSettingsConfirmationPending)
             event.accepted = false;
         else
             Settings.saveWindowState(Qt.size(lastWindowedWidth, lastWindowedHeight), lastRestorableMaximized);
@@ -70,10 +70,10 @@ ApplicationWindow {
         ownerWindow: shellWindow
         settingsService: Settings
     }
-    readonly property bool projectOpen: projectModel.currentPath.length > 0
+    readonly property bool projectOpen: projectViewModel.currentPath.length > 0
     readonly property real nativeControlsLeftInset: WindowChromeMetrics.leadingSystemControlsInset
     readonly property bool layersDockShown: layersPanel.dockOpen
-    readonly property string statusMessage: projectModel.error.length > 0 ? projectModel.error : Settings.settingsError.length > 0 ? qsTranslate("App", "Some application preferences could not be applied. (%1)").arg(Settings.settingsError.split(":")[0]) : ""
+    readonly property string statusMessage: projectViewModel.error.length > 0 ? projectViewModel.error : Settings.settingsError.length > 0 ? qsTranslate("App", "Some application preferences could not be applied. (%1)").arg(Settings.settingsError.split(":")[0]) : ""
     // 展示状态独立于工程快照，浏览开始页不卸载工程或视口。
     property string activeRibbonTab: "start-learn"
 
@@ -83,14 +83,14 @@ ApplicationWindow {
         shellWindow.height = Settings.windowHeight;
         shellWindow.visibility = Settings.windowMaximized ? Window.Maximized : Window.Windowed;
         WindowChromeMetrics.observeWindow(shellWindow);
-        Shell.ThemeViewModel.selectTheme(Settings.themeId);
+        ThemeViewModel.selectTheme(Settings.themeId);
     }
 
     Connections {
-        target: Shell.ThemeViewModel
+        target: ThemeViewModel
         function onActiveThemeChanged() {
-            if (!Settings.setThemeId(Shell.ThemeViewModel.activeTheme))
-                Shell.ThemeViewModel.selectTheme(Settings.themeId);
+            if (!Settings.setThemeId(ThemeViewModel.activeTheme))
+                ThemeViewModel.selectTheme(Settings.themeId);
         }
     }
 
@@ -101,7 +101,7 @@ ApplicationWindow {
     }
 
     ProjectViewModel {
-        id: projectModel
+        id: projectViewModel
         objectName: "projectModel"
         // 仅成功创建 / 打开时导航；改名、保存和失败不打断当前页签。
         onProjectCreated: path => {
@@ -134,65 +134,65 @@ ApplicationWindow {
     Connections {
         target: Settings
         function onLanguageChanged() {
-            projectModel.retranslateError();
+            projectViewModel.retranslateError();
         }
     }
 
     NewProjectDialog {
         id: newProjectDialog
         ownerWindow: shellWindow
-        projectModel: projectModel
+        projectModel: projectViewModel
     }
 
     ImportDialog {
         id: importDialog
         ownerWindow: shellWindow
-        projectModel: projectModel
+        projectModel: projectViewModel
     }
 
     AnalysisSequenceDialog {
         id: analysisSequenceDialog
         ownerWindow: shellWindow
-        sequences: projectModel.analysisSequences
-        planSettings: projectModel.planSettings
-        errorText: projectModel.error
-        saving: projectModel.projectOperationPending
+        sequences: projectViewModel.analysisSequences
+        planSettings: projectViewModel.planSettings
+        errorText: projectViewModel.error
+        saving: projectViewModel.projectOperationPending
         onSelectionRequested: (path, revision, importId, sequenceId) => {
-            projectModel.setAnalysisSequence(path, revision, importId, sequenceId);
+            projectViewModel.setAnalysisSequence(path, revision, importId, sequenceId);
         }
     }
 
     GateLocationSettingsDialog {
         id: gateLocationSettingsDialog
         ownerWindow: shellWindow
-        planSettings: projectModel.planSettings
-        validationModel: projectModel
-        saving: projectModel.gateLocationSettingsConfirmationPending
-        errorText: projectModel.error
-        onSettingsRequested: (path, revision, importId, settings) => projectModel.setGateLocationSettings(path, revision, importId, settings)
+        planSettings: projectViewModel.planSettings
+        validationModel: projectViewModel
+        saving: projectViewModel.gateLocationSettingsConfirmationPending
+        errorText: projectViewModel.error
+        onSettingsRequested: (path, revision, importId, settings) => projectViewModel.setGateLocationSettings(path, revision, importId, settings)
     }
 
     FillProcessSettingsDialog {
         id: fillSettingsDialog
         ownerWindow: shellWindow
-        planSettings: projectModel.planSettings
-        validationModel: projectModel
-        saving: projectModel.fillSettingsConfirmationPending
-        errorText: projectModel.error
+        planSettings: projectViewModel.planSettings
+        validationModel: projectViewModel
+        saving: projectViewModel.fillSettingsConfirmationPending
+        errorText: projectViewModel.error
         onSettingsRequested: (path, revision, importId, settings) => {
-            projectModel.setFillSettings(path, revision, importId, settings);
+            projectViewModel.setFillSettings(path, revision, importId, settings);
         }
     }
 
     MaterialSelectionDialog {
         id: materialDialog
         ownerWindow: shellWindow
-        material: projectModel.defaultMaterial
-        planSettings: projectModel.planSettings
-        errorText: projectModel.error
-        saving: projectModel.materialConfirmationPending
+        material: projectViewModel.defaultMaterial
+        planSettings: projectViewModel.planSettings
+        errorText: projectViewModel.error
+        saving: projectViewModel.materialConfirmationPending
         onSelectionRequested: (path, revision, importId, materialId) => {
-            projectModel.setMaterial(path, revision, importId, materialId);
+            projectViewModel.setMaterial(path, revision, importId, materialId);
         }
     }
 
@@ -200,11 +200,11 @@ ApplicationWindow {
         id: openProjectFileDialog
         objectName: "openProjectFileDialog"
         title: qsTranslate("IconActionOpenProject", "Open Project")
-        currentFolder: projectModel.defaultLocationUrl
+        currentFolder: projectViewModel.defaultLocationUrl
         fileMode: FileDialog.OpenFile
         nameFilters: [qsTranslate("ProjectFileDialog", "Panta project files (*.panta)")]
         onAccepted: {
-            projectModel.openProjectUrl(selectedFile);
+            projectViewModel.openProjectUrl(selectedFile);
         }
     }
 
@@ -215,7 +215,7 @@ ApplicationWindow {
         TopChromePanel {
             objectName: "titleChromePanel"
             Layout.fillWidth: true
-            caption: shellWindow.projectOpen ? "panta 2027 · " + projectModel.currentName : "panta 2027"
+            caption: shellWindow.projectOpen ? "panta 2027 · " + projectViewModel.currentName : "panta 2027"
             projectOpen: shellWindow.projectOpen
             activeRibbonTab: shellWindow.activeRibbonTab
             nativeControlsLeftInset: shellWindow.nativeControlsLeftInset
@@ -225,7 +225,7 @@ ApplicationWindow {
             onMenuRequested: key => shellWindow.selectRibbonTab(key)
             onNewProjectRequested: newProjectDialog.open()
             onOpenProjectRequested: openProjectFileDialog.open()
-            onRecentProjectRequested: path => projectModel.openProject(path)
+            onRecentProjectRequested: path => projectViewModel.openProject(path)
             onSettingsRequested: settingsPageRouter.openPage("general")
             onExitRequested: shellWindow.close()
         }
@@ -267,39 +267,39 @@ ApplicationWindow {
                     Layout.fillHeight: !shellWindow.layersDockShown
                     Layout.preferredHeight: shellWindow.layersDockShown ? leftColumn.panelContentHeight * (1 - Theme.layersPanelRatio) : 0
                     projectOpen: shellWindow.projectOpen
-                    projectName: projectModel.currentName
+                    projectName: projectViewModel.currentName
                     logsOpen: viewportPane.logsOpen
                     logRunCount: viewportPane.logRunCount
                     resultRun: viewportPane.selectedLogRun
                     onLogsRequested: viewportPane.logsOpen = !viewportPane.logsOpen
-                    importedPartNames: projectModel.importedPartNames
-                    importedPartIds: projectModel.importedPartIds
-                    activeDocumentId: projectModel.activeDocumentId
-                    activeDocumentTitle: projectModel.activeDocumentTitle
-                    analysisSequenceText: qsTranslate("AnalysisSequence", projectModel.planSettings.sequenceSourceText ?? "")
-                    analysisSequenceId: projectModel.planSettings.sequenceId ?? ""
-                    materialText: qsTranslate("Material", projectModel.planSettings.materialSourceText ?? "")
-                    materialId: projectModel.planSettings.materialId ?? ""
-                    fillSettingsConfirmed: projectModel.planSettings.fillSettingsConfirmed ?? false
-                    gateLocationSettingsConfirmed: projectModel.planSettings.gateLocationSettingsConfirmed ?? false
+                    importedPartNames: projectViewModel.importedPartNames
+                    importedPartIds: projectViewModel.importedPartIds
+                    activeDocumentId: projectViewModel.activeDocumentId
+                    activeDocumentTitle: projectViewModel.activeDocumentTitle
+                    analysisSequenceText: qsTranslate("AnalysisSequence", projectViewModel.planSettings.sequenceSourceText ?? "")
+                    analysisSequenceId: projectViewModel.planSettings.sequenceId ?? ""
+                    materialText: qsTranslate("Material", projectViewModel.planSettings.materialSourceText ?? "")
+                    materialId: projectViewModel.planSettings.materialId ?? ""
+                    fillSettingsConfirmed: projectViewModel.planSettings.fillSettingsConfirmed ?? false
+                    gateLocationSettingsConfirmed: projectViewModel.planSettings.gateLocationSettingsConfirmed ?? false
                     onProcessSettingsRequested: {
-                        projectModel.clearError();
-                        if (projectModel.planSettings.sequenceId === "gate-location")
+                        projectViewModel.clearError();
+                        if (projectViewModel.planSettings.sequenceId === "gate-location")
                             gateLocationSettingsDialog.open();
                         else
                             fillSettingsDialog.open();
                     }
                     onMaterialRequested: {
-                        projectModel.clearError();
+                        projectViewModel.clearError();
                         materialDialog.open();
                     }
-                    meshType: projectModel.planSettings.meshType ?? ""
-                    meshTypes: projectModel.meshTypes
+                    meshType: projectViewModel.planSettings.meshType ?? ""
+                    meshTypes: projectViewModel.meshTypes
                     onAnalysisSequenceRequested: {
-                        projectModel.clearError();
+                        projectViewModel.clearError();
                         analysisSequenceDialog.open();
                     }
-                    onOpenImportRequested: recordId => projectModel.openImportRecord(recordId)
+                    onOpenImportRequested: recordId => projectViewModel.openImportRecord(recordId)
                     onCloseRequested: sidebarPanel.visible = false
                     onOpenProjectRequested: openProjectFileDialog.open()
                     onNewProjectRequested: newProjectDialog.open()
@@ -318,7 +318,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Layout.fillHeight: shellWindow.layersDockShown
                     Layout.preferredHeight: shellWindow.layersDockShown ? leftColumn.panelContentHeight * Theme.layersPanelRatio : 0
-                    importedPartNames: projectModel.importedPartNames
+                    importedPartNames: projectViewModel.importedPartNames
                     onCloseRequested: dockOpen = false
                 }
             }
@@ -336,9 +336,9 @@ ApplicationWindow {
             ViewportPane {
                 id: viewportPane
 
-                meshSource: projectModel
+                meshSource: projectViewModel
                 reducedMotion: Settings.reducedMotion
-                logContextId: projectModel.currentPath + ":" + (projectModel.planSettings.importId ?? "")
+                logContextId: projectViewModel.currentPath + ":" + (projectViewModel.planSettings.importId ?? "")
                 anchors.left: workspaceSplit.right
                 anchors.right: parent.right
                 anchors.top: parent.top

@@ -2,10 +2,21 @@
 # 任务 004 的 launcher 诊断将依赖这一致性。3.22 是本树用到的 presets
 # schema 3（build/test presets）所需的最低版本，不随在线文档的最新版浮动。
 cmake_minimum_required(VERSION 3.22)
+if(CMAKE_HOST_APPLE
+   AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET
+   AND "$ENV{MACOSX_DEPLOYMENT_TARGET}" STREQUAL "")
+  set(CMAKE_OSX_DEPLOYMENT_TARGET
+      "14.4"
+      CACHE STRING "macOS deployment target")
+endif()
 project(
   panta_native
   VERSION 0.1.0
   LANGUAGES C CXX)
+
+if(APPLE AND CMAKE_OSX_DEPLOYMENT_TARGET VERSION_LESS "14.4")
+  message(FATAL_ERROR "托管 Qt 要求 CMAKE_OSX_DEPLOYMENT_TARGET >= 14.4")
+endif()
 
 if(WIN32)
   # 使用与 Windows SDK 资源编译器同目录的 mt.exe 嵌入应用清单。
@@ -50,7 +61,7 @@ if(PANTA_ENABLE_FFI_TEST)
   endif()
 endif()
 
-# Qt 预编译产物供给（任务 005）：缓存于构建树，首次 configure 需联网。
+# Qt 预编译产物供给（任务 133）：Cargo 使用共享缓存，首次 configure 需联网。
 # QT_STAGING 暴露路径供 find_package 和诊断使用。
 include(cmake/qt-provision.cmake)
 # 同一平台构建的 Qt host tools 与目标库使用同一份锁定 SDK，避免 CMake
@@ -75,8 +86,8 @@ if(UNIX
    AND PANTA_ENABLE_BRIDGE_MODULE)
   list(APPEND _panta_qt_components DBus)
 endif()
-find_package(Qt6 6.11 REQUIRED COMPONENTS ${_panta_qt_components} PATHS "${QT_STAGING}"
-                                          NO_DEFAULT_PATH)
+find_package(Qt6 ${PANTA_QT_VERSION} EXACT REQUIRED COMPONENTS ${_panta_qt_components} PATHS
+                                                               "${QT_STAGING}" NO_DEFAULT_PATH)
 qt_standard_project_setup()
 qt_policy(SET QTP0001 NEW)
 qt_policy(SET QTP0004 NEW)
@@ -133,6 +144,8 @@ endif()
 # VTK 原生视口核心（任务 007）：bridge 经 Panta.Bridge 注册 CaeViewport；
 # 诊断构建（AppNoBridge）不带 VTK。
 if(PANTA_ENABLE_BRIDGE_MODULE)
+  # Qt 的应用依赖扫描从 app 目录遍历视口的链接接口，需要能解析 VTK targets。
+  panta_require_sdk(vtk PANTA_VTK_STAGING)
   add_subdirectory(qt-adapter)
   add_subdirectory(visualization)
   add_subdirectory(bridge)

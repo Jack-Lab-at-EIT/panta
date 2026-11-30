@@ -5,7 +5,7 @@
 - 依赖：057, 080, 088, 092, 107, 117, 124
 - 优先级：P1
 - 负责人：Yuki
-- 创建 / 更新：2026-10-20 / 2026-10-20
+- 创建 / 更新：2026-10-20 / 2026-11-30
 
 ## 目标与范围
 
@@ -23,6 +23,15 @@ PR #70 已完成首批验收；合并后复查发现 GPU 基准仍把切换时�
 - [x] 本批 PR CI 通过，任务与索引同步为 done。
 
 ## 验证证据
+
+### 2026-11-30 nightly 修复
+
+[Nightly run 46323299103](https://github.com/Yuki-Nagori/panta/actions/runs/46323299103) 的 macOS TSan 在 `DestroyingVariableRequestOwnerDoesNotWaitForQtCompletion` 报告后台写入 Qt future 结果与 GUI 析构结果之间的竞态。变量文档、工程操作和 Mesh 显示准备共用该交接方式。本次修复将结果交接交给标准库 promise/future，Qt future 只传递完成通知。保留 ViewModel 销毁自动撤销回调和 GUI 无需等待后台线程的契约，验证原有用例及 sanitizer。纯逻辑修复，跳过 HTML 原型。
+
+- macOS 27.2.1 arm64、Qt 6.12.1、LLVM 22.1.7 上 `cargo verify-changed` 通过，含 91 项常规 CTest。`cargo sanitize` 的 ASan/UBSan 91/91、TSan 70/70 通过，原失败用例在同一 TSan 构建树使用 `ctest --repeat until-fail:10` 定向复跑，10/10 通过。
+- `gpt-6.1-sol` medium 独立只读评审核对三个结果交接路径、取消与析构、启动失败和已有用例，未发现阻断问题。
+
+### 原任务验证
 
 均在仓库根目录、macOS 26.3.1 arm64 / Qt 6.11.2 执行；下列初轮与 GPU 修复使用 Rust 1.98.1 / Debug，工具链升级后的结果见任务 001。
 

@@ -380,7 +380,7 @@ fn scan_cppcheck() -> Result<(), Box<dyn Error>> {
     let database = native_build_dir().join("quality/cppcheck.json");
     let mut entries = panta_build::database::read(&database)?;
     let root = repository_root()?;
-    // Qt 6.11 的编译器宏超出 Cppcheck 解析能力；使用 Qt 库模型，LLVM 负责真实头文件。
+    // Qt 的编译器宏超出 Cppcheck 解析能力，Cppcheck 使用 Qt 库模型，LLVM 检查真实头文件。
     for entry in &mut entries {
         entry.exclude_include_root(&panta_build::toolchain_root(target_root()).join("deps/qt"))?;
     }
