@@ -433,10 +433,9 @@ endsolid
 
     let attempt = crate::project_service_begin_asset_activation(&mut service, "import-1")?;
     assert!(attempt.attempt > 0);
-    assert!(crate::project_service_cancel_asset_activation(
-        &mut service,
-        attempt.attempt
-    ));
+    // 单三角形可在发出取消请求前完成，成功结果仍须完整过桥。
+    let cancel_accepted =
+        crate::project_service_cancel_asset_activation(&mut service, attempt.attempt);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let outcome = loop {
         let drained = crate::project_service_drain_asset_activations(&mut service);
@@ -461,8 +460,13 @@ endsolid
         // 单三角形：9 个 f64 坐标必须完整过桥。
         assert_eq!(outcome.coordinates.len(), 9);
     } else {
+        assert!(cancel_accepted, "取消终态必须对应已接受的请求");
         assert!(outcome.coordinates.is_empty(), "取消不得携带坐标负载");
     }
+    assert!(!crate::project_service_cancel_asset_activation(
+        &mut service,
+        attempt.attempt
+    ));
     let _ = created;
     fs::remove_dir_all(&root)?;
     Ok(())
