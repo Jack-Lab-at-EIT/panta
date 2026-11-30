@@ -106,7 +106,7 @@ class WelcomeWordmarkTest final : public QObject {
 
     void converts_surface_snapshot_to_poly_data() {
         panta::visualization::SurfaceMeshSnapshot snapshot;
-        snapshot.vertices = {{{0.0, 0.0, 0.0}}, {{1.0, 0.0, 0.0}}, {{0.0, 1.0, 0.0}},
+        snapshot.vertices = {{{0.1, 0.0, 0.0}}, {{1.0, 0.0, 0.0}}, {{0.0, 1.0, 0.0}},
                              {{0.0, 0.0, 1.0}}, {{0.0, 1.0, 1.0}}, {{1.0, 0.0, 1.0}},
                              {{3.0, 3.0, 3.0}}, {{3.0, 3.0, 3.0}}, {{3.0, 3.0, 3.0}},
                              {{2.0, 2.0, 2.0}}};
@@ -114,17 +114,40 @@ class WelcomeWordmarkTest final : public QObject {
         QCOMPARE(mesh->GetNumberOfPoints(), vtkIdType(9));
         QCOMPARE(mesh->GetNumberOfPolys(), vtkIdType(3));
         QCOMPARE(mesh->GetPoints()->GetDataType(), VTK_DOUBLE);
+        auto* polygons = mesh->GetPolys();
+        QCOMPARE(polygons->GetStorageType(), vtkCellArray::FixedSizeInt32);
+        for (vtkIdType triangle = 0; triangle < 3; ++triangle) {
+            vtkIdType size = 0;
+            const vtkIdType* ids = nullptr;
+            polygons->GetCellAtId(triangle, size, ids);
+            QCOMPARE(size, vtkIdType(3));
+            for (vtkIdType corner = 0; corner < size; ++corner) {
+                QCOMPARE(ids[corner], triangle * 3 + corner);
+            }
+        }
         auto* normals = mesh->GetPointData()->GetNormals();
         QVERIFY(normals != nullptr);
         QCOMPARE(normals->GetNumberOfTuples(), vtkIdType(9));
         constexpr std::array expected_z{1.0, -1.0, 0.0};
         for (vtkIdType point = 0; point < 9; ++point) {
+            double coordinates[3];
+            mesh->GetPoint(point, coordinates);
+            const auto& expected_point = snapshot.vertices[static_cast<std::size_t>(point)];
+            for (std::size_t axis = 0; axis < expected_point.size(); ++axis) {
+                QCOMPARE(coordinates[axis], expected_point[axis]);
+            }
             double normal[3];
             normals->GetTuple(point, normal);
             QCOMPARE(normal[0], 0.0);
             QCOMPARE(normal[1], 0.0);
             QCOMPARE(normal[2], expected_z[static_cast<std::size_t>(point / 3)]);
         }
+    }
+
+    void converts_empty_surface_snapshot() {
+        const auto mesh = panta::visualization::make_surface_poly_data({});
+        QCOMPARE(mesh->GetNumberOfPoints(), vtkIdType(0));
+        QCOMPARE(mesh->GetNumberOfPolys(), vtkIdType(0));
     }
 
     void ignores_detached_and_invalid_cube_picks() {

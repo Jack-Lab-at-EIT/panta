@@ -272,7 +272,7 @@ class ViewportModuleLoadTest final : public QObject {
         scene.mesh.reset();
         ++scene.revision;
         viewport.apply_state(scene);
-        QTRY_VERIFY_WITH_TIMEOUT(snapshot_lifetime.expired(), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(old_snapshots.back().expired(), 5000);
         QVERIFY(panta::visualization::ViewportTestAccess::previous_mapper_released(viewport));
         capture.reset();
         viewport.setVisible(true);
@@ -305,9 +305,12 @@ class ViewportModuleLoadTest final : public QObject {
         viewport.apply_state(scene);
         QTest::qWait(100);
         QCOMPARE(capture.count(), 0);
+        QVERIFY(!panta::visualization::ViewportTestAccess::has_mapper(viewport));
+        QVERIFY(panta::visualization::ViewportTestAccess::previous_mapper_released(viewport));
         viewport.setVisible(true);
         QTest::qWait(100);
         QCOMPARE(capture.count(), 1);
+        QVERIFY(!panta::visualization::ViewportTestAccess::has_mapper(viewport));
 
         capture.reset();
         const qreal width = viewport.width();
@@ -317,6 +320,13 @@ class ViewportModuleLoadTest final : public QObject {
         viewport.setWidth(width);
         QTest::qWait(100);
         QCOMPARE(capture.count(), 1);
+
+        capture.reset();
+        scene.primitive_visible = true;
+        ++scene.revision;
+        viewport.apply_state(scene);
+        QTRY_COMPARE_WITH_TIMEOUT(capture.count(), 1, 10000);
+        QVERIFY(panta::visualization::ViewportTestAccess::has_mapper(viewport));
 
         panta::visualization::ViewportTestAccess::start_camera_transition(viewport);
         QVERIFY(panta::visualization::ViewportTestAccess::camera_transition_active(viewport));

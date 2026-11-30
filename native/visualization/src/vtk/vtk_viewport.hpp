@@ -45,7 +45,7 @@ class VtkViewport final : public QQuickItem, public ViewportBackend {
     void ensure_render_window();
     void schedule_refresh();
     void watch_ancestors();
-    void update_mesh_actor();
+    bool update_mesh_actor();
     void handle_interaction_event(unsigned long event_id, vtkRenderWindowInteractor* interactor);
     void advance_camera_transition();
     void stop_camera_transition();

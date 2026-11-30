@@ -1,11 +1,17 @@
 #include "surface_mesh.hpp"
 
 #include "mesh_source.hpp"
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
+#include <limits>
+#include <numeric>
 #include <vtkCellArray.h>
+#include <vtkDoubleArray.h>
 #include <vtkFloatArray.h>
 #include <vtkMath.h>
+#include <vtkNew.h>
 #include <vtkPointData.h>
 #include <vtkPoints.h>
 #include <vtkPolyData.h>
@@ -14,17 +20,42 @@
 
 namespace panta::visualization {
 
+namespace {
+
+template <typename Array>
+void set_triangle_connectivity(vtkCellArray& cells, vtkIdType point_count) {
+    vtkNew<Array> connectivity;
+    connectivity->SetNumberOfValues(point_count);
+    if (point_count != 0) {
+        auto* ids = connectivity->GetPointer(0);
+        std::iota(ids, ids + point_count, typename Array::ValueType{0});
+    }
+    // 固定三个点的单元可用仿射偏移，VTK 无需为每个三角面分配偏移项。
+    cells.SetData(3, connectivity);
+}
+
+} // namespace
+
 vtkSmartPointer<vtkPolyData> make_surface_poly_data(const SurfaceMeshSnapshot& mesh) {
     const auto triangle_count = static_cast<vtkIdType>(mesh.vertices.size() / 3);
     const auto point_count = triangle_count * 3;
     auto points = vtkSmartPointer<vtkPoints>::New();
-    points->SetDataTypeToDouble();
-    points->SetNumberOfPoints(point_count);
+    vtkNew<vtkDoubleArray> coordinates;
+    coordinates->SetNumberOfComponents(3);
+    coordinates->SetNumberOfTuples(point_count);
+    points->SetData(coordinates);
     auto cells = vtkSmartPointer<vtkCellArray>::New();
-    cells->AllocateExact(triangle_count, point_count);
+    if (point_count <= std::numeric_limits<vtkTypeInt32>::max()) {
+        set_triangle_connectivity<vtkCellArray::AOSArray32>(*cells, point_count);
+    } else {
+        set_triangle_connectivity<vtkCellArray::AOSArray64>(*cells, point_count);
+    }
     auto normals = vtkSmartPointer<vtkFloatArray>::New();
     normals->SetNumberOfComponents(3);
     normals->SetNumberOfTuples(point_count);
+    // 数组尚未发布给 VTK pipeline，可直接顺序填充每个点和法线。
+    auto* coordinate = point_count == 0 ? nullptr : coordinates->GetPointer(0);
+    auto* point_normal = point_count == 0 ? nullptr : normals->GetPointer(0);
     for (vtkIdType triangle = 0; triangle < triangle_count; ++triangle) {
         const auto vertex = static_cast<std::size_t>(triangle) * 3;
         const auto& a = mesh.vertices[vertex];
@@ -44,12 +75,12 @@ vtkSmartPointer<vtkPolyData> make_surface_poly_data(const SurfaceMeshSnapshot& m
                 component = 0.0;
             }
         }
-        vtkIdType ids[3]{triangle * 3, triangle * 3 + 1, triangle * 3 + 2};
+        const std::array normal_values{static_cast<float>(normal[0]), static_cast<float>(normal[1]),
+                                       static_cast<float>(normal[2])};
         for (std::size_t corner = 0; corner < 3; ++corner) {
-            points->SetPoint(ids[corner], mesh.vertices[vertex + corner].data());
-            normals->SetTuple3(ids[corner], normal[0], normal[1], normal[2]);
+            coordinate = std::ranges::copy(mesh.vertices[vertex + corner], coordinate).out;
+            point_normal = std::ranges::copy(normal_values, point_normal).out;
         }
-        cells->InsertNextCell(3, ids);
     }
     auto data = vtkSmartPointer<vtkPolyData>::New();
     data->SetPoints(points);
