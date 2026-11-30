@@ -118,6 +118,8 @@
 | 134 | [注塑模型视口几何转换优化](task/134-molding-viewport-geometry-conversion.md) | CAE 领域模块迁移 | 007, 080, 127 | done |
 | 135 | [STEP 注塑型腔四面体网格](task/135-step-volume-mesh-for-molding.md) | CAE 领域模块迁移 | 067, 088, 121, 126 | ready |
 | 136 | [3D 充填求解器网格交接](task/136-molding-solver-mesh-handoff.md) | CAE 领域模块迁移 | 135 | planned |
+| 137 | [四面体网格质量统计](task/137-tetrahedral-mesh-quality.md) | CAE 领域模块迁移 | 135 | planned |
+| 138 | [四面体网格 VTU 检查导出](task/138-vtu-mesh-inspection-export.md) | CAE 领域模块迁移 | 135 | planned |
 
 ## 验证与质量扩展队列
 
