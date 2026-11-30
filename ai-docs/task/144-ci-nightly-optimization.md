@@ -57,4 +57,7 @@
 
 ## 远端验收
 
-待分支进入 GitHub Actions 后核对 Windows sccache 和 `/Z7`、Ubuntu 覆盖率与 sanitizer、真实 PR 复用、缓存命中率，以及 CI 与 Nightly 的端到端用时。
+- [PR #106 首轮 CI](https://github.com/Yuki-Nagori/panta/actions/runs/46429486397) 10 项作业全部通过，端到端 8 分 32 秒。C++ lint 作业 3 分 01 秒，其中合并的分析步骤 2 分 19 秒。Ubuntu CTest 91/91，关键路径移至构建与测试作业。
+- [分支 Nightly](https://github.com/Yuki-Nagori/panta/actions/runs/46429511713) 的 11 个非 Miri 作业全部通过。Windows workspace CTest 89/89、ASan 78/78，macOS TSan 92/92，Ubuntu native coverage CTest 91/91。Ubuntu full-lint 5 分 46 秒。完整 Miri 与运行总用时见同一运行。
+- 首轮 sccache 为冷缓存，编译及测试通过，日志显示读取错误为 0。只读存储拒绝写入，sccache 将拒写计入 `Cache write errors`。主分支首次写入与后续命中率需要在常规运行中观察。[sccache 只读实现](https://github.com/mozilla/sccache/blob/v0.20.1/src/cache/readonly.rs)
+- 合并后核对 main push 是否复用 PR，以及是否正确关联合入树与比较基线。
