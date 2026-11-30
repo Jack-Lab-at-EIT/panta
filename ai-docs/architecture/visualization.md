@@ -20,6 +20,8 @@ VTK 采用 WebGPU render window；macOS 使用 `vtkCocoaHardwareWindow`/`vtkCoco
 
 Rust 规划的 `panta-visualization` 拥有后端中立的显示配置、字段和选择语义；C++ RenderScene 消费 `MeshSource` 提供的拥有内存快照并重建显示状态。VTK 只将点坐标转换为 VTK 数据对象，不读文件、不解析 STL、不执行网格领域规则；具体函数审计与依赖方向见 [适配边界](native-domain-boundaries.md)。相机插值、方向控件命中、GUI 定时器与 GPU 生命周期留在 C++。
 
+[140](../task/140-resident-mesh-section-scheduling.md) 规划从驻留网格异步计算交互截面，只提交当前修订的最新结果。相机导航使用已提交的几何，视角变化不触发资产 I/O。边界拾取和最差单元定位见 [142](../task/142-mesh-picking-and-quality-location.md)。
+
 接口参数使用 Mesh/Field ID、自有选项和结果类型；不暴露 `vtkActor`、`vtkDataSet` 或 Qt Quick 内部对象。VTK 适配器负责转换与缓存，未来更换渲染后端时尽量保持应用和 QML 调用语义稳定，但不承诺无需任何迁移。
 
 ## 字段与显示
@@ -38,4 +40,4 @@ Rust 规划的 `panta-visualization` 拥有后端中立的显示配置、字段�
 
 ## V1 验收
 
-空视口启动 → 简单测试网格 → 几何显示 → 表面/体网格 → 拾取高亮 → 相机操作 → 裁剪 → 合成标量与色标。大结果采用按时间步或按需读取，避免默认把所有数据复制到内存和 GPU。
+空视口启动 → 简单测试网格 → 几何显示 → 表面/体网格 → 拾取高亮 → 相机操作 → 裁剪 → 合成标量与色标。[143](../task/143-fixed-mesh-scalar-result-playback.md) 规划固定网格的单帧验证、按时间步加载与有界驻留。播放和 GPU 资源复用以实际求解结果和目标硬件的测量为依据。
