@@ -53,7 +53,7 @@
 
 ## 验收标准
 
-- [ ] Windows/Linux 点击红底 P 打开可通过键盘操作并具备可访问名称的紧凑面板，约 440 × 560 CSS px 且不溢出窗口；展开面板包含完整 P 品牌块并覆盖标题栏及 Community 等菜单行。布局参考 Autodesk 文件页：左侧为 New/Open/Save/Export/Publish/分隔线/Print/分隔线/Project/Study Properties/分隔线/Close >，右侧为搜索和最近项目，底部右侧为 Settings/退出。
+- [ ] Windows/Linux 点击红底 P 打开可通过键盘操作并具备可访问名称的紧凑面板，约 440 × 560 CSS px 且不溢出窗口；展开面板包含完整 P 品牌块并覆盖标题栏及 Community 等菜单行。左侧为 New/Open/Save/Export/Publish/分隔线/Print/分隔线/Project/Study Properties/分隔线/Close >，右侧为搜索和最近项目，底部右侧为 Settings/退出。
 - [x] macOS 不显示 P 图标或红底品牌块；系统应用菜单由 macOS 提供，应用定义 File 菜单；Qt Cocoa 识别到 About、Settings、Quit 角色后将其并入系统应用菜单；Edit、Window 使用原生菜单呈现。Qt Quick 编辑命令通过 `QGuiApplication::focusObject()` 路由到当前活动窗口的文本控件，窗口操作调用 `QWindow` API。多窗口列表不在当前单窗口设计范围内。
 - [x] Settings 在 macOS 系统应用菜单和 Windows/Linux 后台页右下角均可访问，并打开同一个 Settings 弹窗；消费任务可向共享弹窗注册页面内容。
 - [ ] 设置服务调用和错误反馈清晰；菜单不直接访问 QSettings 或实现具体设置项。

@@ -20,15 +20,17 @@ class PrimitiveSceneTest final : public QObject {
   private slots:
     void replaces_geometry_and_preserves_styles() {
         vtkNew<vtkActor> actor;
-        panta::visualization::replace_primitive_geometry(actor, nullptr, {});
+        panta::visualization::replace_primitive_geometry(actor, nullptr, {}, true);
         vtkWeakPointer<vtkMapper> previous = actor->GetMapper();
         QVERIFY(previous != nullptr);
+        QVERIFY(previous->GetScalarVisibility());
         QCOMPARE(actor->GetOrientation()[0], 16.0);
         QCOMPARE(actor->GetProperty()->GetAmbient(), 0.22);
         const auto mesh = std::make_shared<panta::visualization::SurfaceMeshSnapshot>();
         mesh->vertices = {{{0, 0, 0}}, {{10, 0, 0}}, {{0, 20, 0}}};
-        panta::visualization::replace_primitive_geometry(actor, nullptr, mesh);
+        panta::visualization::replace_primitive_geometry(actor, nullptr, mesh, true);
         QVERIFY(previous == nullptr);
+        QVERIFY(!actor->GetMapper()->GetScalarVisibility());
         for (int axis = 0; axis < 3; ++axis) {
             QCOMPARE(actor->GetOrientation()[axis], 0.0);
         }
@@ -38,7 +40,12 @@ class PrimitiveSceneTest final : public QObject {
         actor->GetBounds(bounds);
         QCOMPARE(bounds[1], 10.0);
         QCOMPARE(bounds[3], 20.0);
-        panta::visualization::replace_primitive_geometry(actor, nullptr, {});
+        previous = actor->GetMapper();
+        panta::visualization::replace_primitive_geometry(actor, nullptr, {}, false);
+        QVERIFY(previous == nullptr);
+        QVERIFY(actor->GetMapper() == nullptr);
+        panta::visualization::replace_primitive_geometry(actor, nullptr, {}, true);
+        QVERIFY(actor->GetMapper() != nullptr);
         QCOMPARE(actor->GetOrientation()[1], -18.0);
     }
     void fits_camera_to_aspect_and_margin() {
@@ -46,7 +53,7 @@ class PrimitiveSceneTest final : public QObject {
         vtkNew<vtkWebGPURenderer> renderer;
         const auto mesh = std::make_shared<panta::visualization::SurfaceMeshSnapshot>();
         mesh->vertices = {{{0, 0, 0}}, {{10, 0, 0}}, {{0, 20, 0}}};
-        panta::visualization::replace_primitive_geometry(actor, nullptr, mesh);
+        panta::visualization::replace_primitive_geometry(actor, nullptr, mesh, true);
         renderer->AddActor(actor);
         for (double aspect : {1.0, 0.25}) {
             panta::visualization::configure_default_camera(renderer, actor, aspect, 1.25);

@@ -8,12 +8,10 @@
 #include <vtkActor.h>
 #include <vtkCamera.h>
 #include <vtkNew.h>
-#include <vtkPolyData.h>
 #include <vtkPolyDataMapper.h>
 #include <vtkPolyDataNormals.h>
 #include <vtkProperty.h>
 #include <vtkRenderWindow.h>
-#include <vtkSmartPointer.h>
 #include <vtkWebGPURenderer.h>
 
 namespace panta::visualization {
@@ -21,6 +19,9 @@ namespace panta::visualization {
 // 按视口宽高比和调用者边距适配透视相机，窄窗口也能容纳完整几何。
 void configure_default_camera(vtkWebGPURenderer* renderer, vtkActor* actor, double aspect,
                               double fit_margin) {
+    if (actor->GetMapper() == nullptr) {
+        return;
+    }
     double bounds[6];
     actor->GetBounds(bounds);
     constexpr double view_angle = 30.0;
@@ -41,16 +42,25 @@ void configure_default_camera(vtkWebGPURenderer* renderer, vtkActor* actor, doub
 }
 
 void replace_primitive_geometry(vtkActor* actor, vtkRenderWindow* window,
-                                const std::shared_ptr<const SurfaceMeshSnapshot>& mesh) {
-    vtkSmartPointer<vtkPolyData> geometry;
-    const bool imported_mesh = mesh != nullptr;
-    geometry = imported_mesh ? make_surface_poly_data(*mesh) : create_welcome_wordmark();
+                                const std::shared_ptr<const SurfaceMeshSnapshot>& mesh,
+                                bool show_welcome) {
+    auto* previous_mapper = actor->GetMapper();
+    if (previous_mapper != nullptr && window != nullptr) {
+        // 页签切换会替换整条 mapper 管线；先显式释放旧窗口的图形资源，
+        // 不依赖 mapper 析构来回收 WebGPU buffers。
+        previous_mapper->ReleaseGraphicsResources(window);
+    }
+    if (!mesh && !show_welcome) {
+        actor->SetMapper(nullptr);
+        return;
+    }
 
+    const bool imported_mesh = mesh != nullptr;
+    const auto geometry = imported_mesh ? make_surface_poly_data(*mesh) : create_welcome_wordmark();
     vtkNew<vtkPolyDataMapper> mapper;
     if (imported_mesh) {
         mapper->SetInputData(geometry);
-        mapper->SetColorModeToDefault();
-        mapper->SetScalarModeToDefault();
+        mapper->ScalarVisibilityOff();
     } else {
         vtkNew<vtkPolyDataNormals> normals;
         normals->SetInputData(geometry);
@@ -60,12 +70,6 @@ void replace_primitive_geometry(vtkActor* actor, vtkRenderWindow* window,
         mapper->SetInputConnection(normals->GetOutputPort());
         mapper->SetColorModeToDirectScalars();
         mapper->SetScalarModeToUsePointData();
-    }
-    auto* previous_mapper = actor->GetMapper();
-    if (previous_mapper != nullptr && window != nullptr) {
-        // 页签切换会替换整条 mapper 管线；先显式释放旧窗口的图形资源，
-        // 不依赖 mapper 析构来回收 WebGPU buffers。
-        previous_mapper->ReleaseGraphicsResources(window);
     }
     actor->SetMapper(mapper);
     if (imported_mesh) {

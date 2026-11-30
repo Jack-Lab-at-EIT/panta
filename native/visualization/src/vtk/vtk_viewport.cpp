@@ -379,7 +379,6 @@ void VtkViewport::ensure_render_window() {
     impl_->primitive_actor = vtkSmartPointer<vtkActor>::New();
 
     update_mesh_actor();
-    impl_->applied_mesh = impl_->pending.mesh;
     impl_->renderer->AddActor(impl_->primitive_actor);
     impl_->render_window->AddRenderer(impl_->renderer);
 
@@ -444,14 +443,22 @@ void VtkViewport::schedule_refresh() {
     });
 }
 
-void VtkViewport::update_mesh_actor() {
+bool VtkViewport::update_mesh_actor() {
     if (impl_->primitive_actor == nullptr) {
-        return;
+        return false;
     }
 
     vtkMapper* previous_mapper = impl_->primitive_actor->GetMapper();
+    const auto& scene = impl_->pending;
+    if (scene.mesh == impl_->applied_mesh &&
+        (scene.mesh || scene.primitive_visible == (previous_mapper != nullptr))) {
+        return false;
+    }
     impl_->previous_mapper = previous_mapper;
-    replace_primitive_geometry(impl_->primitive_actor, impl_->render_window, impl_->pending.mesh);
+    replace_primitive_geometry(impl_->primitive_actor, impl_->render_window, scene.mesh,
+                               scene.primitive_visible);
+    impl_->applied_mesh = scene.mesh;
+    return true;
 }
 
 void VtkViewport::handle_interaction_event(unsigned long event_id,
@@ -614,12 +621,9 @@ void VtkViewport::sync_native_surface() {
     set_native_surface_visible(impl_->native_surface, visible);
     if (!visible || impl_->render_window == nullptr) {
         stop_camera_transition();
-        if (impl_->render_window != nullptr && impl_->primitive_actor != nullptr &&
-            impl_->pending.mesh != impl_->applied_mesh) {
-            // 文档可能在视口隐藏期间关闭；替换 actor 管线并释放旧快照，不等到
-            // surface 再次显示才清理其 CPU 与 VTK 数据。
-            update_mesh_actor();
-            impl_->applied_mesh = impl_->pending.mesh;
+        // 文档可能在视口隐藏期间关闭，立即释放上一场景的 CPU 与 VTK 数据。
+        if (impl_->render_window != nullptr && update_mesh_actor()) {
+            impl_->welcome_scene.detach();
             impl_->applied_pixel_size = {};
         }
         return;
@@ -629,12 +633,8 @@ void VtkViewport::sync_native_surface() {
     qCDebug(viewport_log) << "surface synchronized";
     const qreal scale = window()->devicePixelRatio();
     const QSize pixel_size(qMax(1, qRound(width() * scale)), qMax(1, qRound(height() * scale)));
-    bool resized = pixel_size != impl_->applied_pixel_size;
-    if (impl_->primitive_actor != nullptr && impl_->pending.mesh != impl_->applied_mesh) {
-        update_mesh_actor();
-        impl_->applied_mesh = impl_->pending.mesh;
-        resized = true;
-    }
+    const bool geometry_changed = update_mesh_actor();
+    const bool resized = geometry_changed || pixel_size != impl_->applied_pixel_size;
     if (!impl_->scene_dirty && !resized) {
         return;
     }

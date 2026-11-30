@@ -78,7 +78,7 @@ class OffscreenVtkRenderer final {
     [[nodiscard]] auto render(const panta::visualization::RenderScene& scene) -> VtkRenderTiming {
         QElapsedTimer clock;
         clock.start();
-        if (!m_hasGeometry || m_mesh != scene.mesh) {
+        if (m_mesh != scene.mesh || (!scene.mesh && scene.primitive_visible != m_showWelcome)) {
             update_geometry(scene);
         }
         m_actor->SetVisibility(scene.primitive_visible);
@@ -95,12 +95,13 @@ class OffscreenVtkRenderer final {
 
   private:
     void update_geometry(const panta::visualization::RenderScene& scene) {
-        panta::visualization::replace_primitive_geometry(m_actor, m_window, scene.mesh);
+        panta::visualization::replace_primitive_geometry(m_actor, m_window, scene.mesh,
+                                                         scene.primitive_visible);
         const double aspect = static_cast<double>(m_pixels.width()) / m_pixels.height();
         panta::visualization::configure_default_camera(m_renderer, m_actor, aspect,
                                                        scene.mesh ? 1.25 : 2.25);
         m_mesh = scene.mesh;
-        m_hasGeometry = true;
+        m_showWelcome = !scene.mesh && scene.primitive_visible;
     }
     VtkErrorCapture m_errors;
     QQuickWindow m_host;
@@ -113,7 +114,7 @@ class OffscreenVtkRenderer final {
     std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> m_mesh;
     QSize m_pixels;
     std::string m_backend;
-    bool m_hasGeometry = false;
+    bool m_showWelcome = false;
 };
 
 } // namespace panta::test
