@@ -21,6 +21,7 @@
 - Windows 的 Cargo 启动入口补齐传递依赖中的 C/C++ 编译环境。复用托管 clang-cl，继续使用现有 MSVC ABI、SDK、CRT/STL 和 Rust 工具链。
 - Windows nightly [运行 46598359636](https://github.com/Yuki-Nagori/panta/actions/runs/46598359636/job/142473044093) 的 workspace 测试尝试替换仍在运行的 `target/debug/panta-tests.exe`，返回系统错误 5。用 release profile 启动外层运行器，内层测试保留 debug profile 及原有工具链缓存。
 - 修复 Windows 本机 `cargo panta-run` 的 LLVM 冷缓存供给。已校验的官方 LLVM 22.1.7 NSIS 文件只作为归档读取，并在原缓存 staging 解包。已完成的同版本缓存直接复用。
+- Windows 本机解包成功后，MSVC 链接器可能因用户临时目录无法打开 `lnk{…}.tmp` 而报 `LNK1104`。为 `cargo panta-run` 和 `cargo panta-package` 提供随仓库交付的临时目录，从编译外层 `panta-tests` 之前生效。用户环境变量无需持久修改。
 
 ## 不在本任务范围
 
@@ -36,6 +37,7 @@
 - `crates/panta-build/src/compiler.rs` 为 Cargo CXX、CMake 和质量工具解析共享 LLVM。`native/cmake/build-policy.cmake` 检查托管工具链版本；macOS 的标准库头和运行库仍取自 Apple SDK，Windows 保留 MSVC ABI、CRT/STL 与 Windows SDK。
 - `tests/src/toolchain.rs` 的 `panta-tests toolchain` 核对工具链路径、CMake 配置及实际 native 编译器信息。PR CI 执行受影响范围检查；nightly 执行三平台完整测试、平台工具链核验及 sanitizer 矩阵。
 - `cargo panta-run` 用纯 Rust 的 `panta-tests` 解析当前锁定的 clang-cl，把 x64 MSVC target 专用的 `CC` 和 `CXX` 传给子 Cargo 进程。`cargo panta-package`、Windows nightly 和打包 CI 复用相同逻辑。Windows PR 冒烟用独立的临时构建目录检查 `link-cplusplus` 和 `zstd-sys` 的实际源码编译命令。
+- `cargo panta-run` 和 `cargo panta-package` 通过 Cargo 配置将 `TMP`、`TEMP` 设为仓库根下的 `.cargo/tmp/`。目录随检出建立，内部生成文件被 Git 忽略。外层编译和子 Cargo 均使用此目录，普通 Cargo 调用保留已设置的值。
 - Windows ASan 链接边界及 Netgen ISA 基线曾在 [049](049-ci-mesh-sigill-windows-asan.md) 单独修复并验收；其历史诊断不在本任务重复维护。
 
 ### Sanitizer 支持范围
@@ -54,6 +56,7 @@ TSan 不支持 Windows，clang-cl 的 UBSan 能力不满足本仓库完整矩阵
 - [x] 按验收结果更新本任务与索引；没有触发需要扩展范围的平台构建或 ABI 失败。
 - [ ] 复核 Windows LLVM 冷缓存可完整解包，机器上已有 LLVM 时仍可运行 `cargo panta-run`，且现有安装及注册表不变。
 - [ ] 在 Windows nightly 复核 release 运行器启动 debug workspace 测试并跑完整套测试。
+- [ ] 在此前触发 `LNK1104` 的 Windows 终端用仓库配置验证启动和 Release 打包。
 
 不再要求单独穷举 clean/incremental × Debug/Release 矩阵，也不以 SDK 生产链、覆盖率阈值或未接入的第三方库组合阻塞本任务。
 
@@ -75,6 +78,7 @@ TSan 不支持 Windows，clang-cl 的 UBSan 能力不满足本仓库完整矩阵
 | 2026-12-01：`cargo verify-changed` | macOS 变更门禁通过，覆盖 Rust 测试和 97 项 native/QML CTest。按维护者要求，合并后在 Windows 上手动验证新入口。 |
 | 2026-12-01：Windows LLVM 供给修复的本地验证 | macOS arm64 上 `cargo test --locked -p panta-build` 26 项通过，`cargo clippy --locked -p panta-build --all-targets -- -D warnings` 通过。核对 7-Zip x64 官方文件 SHA256，并用同系 libarchive 的 bsdtar 提取 x64 7z.exe、7z.dll 和许可证。核对 455,582,838 字节的 LLVM 22.1.7 Windows 官方文件 SHA256，以同版本 7-Zip 按实际参数解到含空格和中文的目录，耗时约 14 秒。确认 clang 系编译器、lld-link、质量工具、内建头和 ASan DLL 存在，安装器插件和卸载器未提取。尚未在 Windows 实机冷缓存上运行。 |
 | 2026-12-01：Windows nightly EXE 占用修复 | 使用 `gh api` 核实失败为正在执行的 `target/debug/panta-tests.exe` 无法替换。macOS arm64 用 `cargo run --quiet --locked --release -p panta-tests -- with-cargo test --locked -p panta-tests --bin panta-tests` 验证两个 profile 的调用，43 项通过，3 项既有性能检查忽略。nightly workflow 通过 actionlint。独立静态复审确认外层 release、内层 debug 及 CTest 路径分离，同时检查归档校验、解包参数与缓存锁。Windows 冷缓存和远端 nightly 复验待运行。 |
+| 2026-12-01：Windows 链接临时目录 | 维护者在 Windows 确认会话内将 `TMP`、`TEMP` 指向仓库下的可写目录后恢复构建。macOS arm64 上的干净 Cargo 夹具及独立评审验证了外层编译、命令参数、子目录、嵌套 Cargo 环境和普通 Cargo 行为。`cargo panta-run --locked -- --version` 输出应用版本。`cargo test-scope l1` 回退到完整范围，Rust 测试及 96 项 CTest 在沙箱内通过，余下的 `QtAdapter.UserSettingsStore` 需要写入用户偏好目录，在沙箱外定向复跑通过。PowerShell 生成 OpenFill3D 运行包，CMake 脚本验证 Windows 安装布局。新配置仍需在 Windows 复跑完整链接和打包。 |
 
 ## 决策
 

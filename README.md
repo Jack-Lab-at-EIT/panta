@@ -17,6 +17,8 @@ Panta 是一个规划中的 CAE 桌面平台，使用 Qt Quick/QML 构建界面�
 cargo panta-run
 ```
 
+`cargo panta-run` 和 `cargo panta-package` 在进程中将 `TMP` 和 `TEMP` 指向仓库的 `.cargo/tmp/`，供 Windows 链接器写入临时文件。
+
 Cargo 按锁定清单将 LLVM、CMake、Ninja、Qt 和 native SDK 安装到 `.toolchain/`，编译产物位于 `target/`。首次供给需要网络访问。Rust 版本见 [rust-toolchain.toml](rust-toolchain.toml)，依赖来源、版本和平台限制见[依赖获取规范](ai-docs/standards/dependency-acquisition.md)。
 
 ## 系统要求

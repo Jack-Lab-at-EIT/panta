@@ -1,8 +1,21 @@
 [alias]
-# 在 Windows 上先为 Cargo 依赖准备托管 clang-cl。
-panta-run = "run -q --locked --package panta-tests -- with-cargo run"
+# 先为外层 Rust 链接设置临时目录，再为 Windows Cargo 依赖准备托管 clang-cl。
+panta-run = [
+    "run",
+    "-q",
+    "--locked",
+    "--config",
+    "env.TMP.force=true",
+    "--config",
+    "env.TEMP.force=true",
+    "--package",
+    "panta-tests",
+    "--",
+    "with-cargo",
+    "run",
+]
 # 安装当前 Cargo profile 对应的桌面运行目录（不是平台安装器）。
-panta-package = "run -q --locked --package panta-tests -- with-cargo run --locked --package panta-launcher -- package"
+panta-package = ["panta-run", "--locked", "--package", "panta-launcher", "--", "package"]
 # 根目录跨语言质量入口；实现位于 tests/，避免 shell/Node 运行时分叉。
 performance = "run -q --locked --package panta-tests -- performance"
 # 命令级基准只在显式调用时下载并运行固定版本 hyperfine。
@@ -20,3 +33,8 @@ sanitize = "run -q --locked --package panta-tests -- sanitize"
 # 不叫 miri：别名会遮蔽真正的 cargo-miri 外部子命令（cargo #10049，
 # runner 内部 `cargo +nightly miri test` 需要解析到真身）。
 ub-check = "run -q --locked --package panta-tests -- ub-check"
+
+[env]
+# 路径相对于仓库根。普通 Cargo 调用保留已有值，桌面入口覆盖它们。
+TMP = { value = ".cargo/tmp", relative = true }
+TEMP = { value = ".cargo/tmp", relative = true }
