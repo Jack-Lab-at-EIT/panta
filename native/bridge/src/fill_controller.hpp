@@ -51,7 +51,7 @@ class FillController : public visualization::MeshSource {
     Q_INVOKABLE void refreshMeshBinding();
     Q_INVOKABLE void showGeometry();
     Q_INVOKABLE bool analyze();
-    Q_INVOKABLE void selectResult(const QString& run, const QString& field);
+    Q_INVOKABLE bool selectResult(const QString& run, const QString& field);
     Q_INVOKABLE void seek(int frame);
     Q_INVOKABLE void play();
     Q_INVOKABLE void pause();
@@ -121,6 +121,11 @@ class FillController : public visualization::MeshSource {
         std::shared_ptr<const visualization::SurfaceMeshSnapshot> mesh;
         QString error;
     };
+    struct ResultValidation {
+        QString status;
+        QString error;
+        QList<Frame> frames;
+    };
     enum class GateOperation : std::uint8_t { Generate, Save };
     struct GateResult {
         QString error;
@@ -129,9 +134,10 @@ class FillController : public visualization::MeshSource {
 
     [[nodiscard]] static QString profilePath();
     [[nodiscard]] static QString statusText(const QString& stage);
-    [[nodiscard]] const Run* selectedRun() const;
+    [[nodiscard]] const Run* findRun(const QString& id) const;
     void loadMeshPlan();
     void poll();
+    void pollRun();
     void startFrameRead();
     void resetResult();
     bool generateGates();
@@ -144,6 +150,8 @@ class FillController : public visualization::MeshSource {
     MeshPlan m_plan;
     QList<Run> m_history;
     std::optional<rust::Box<ffi::FillRun>> m_run;
+    std::future<ResultValidation> m_resultValidation;
+    bool m_cancelValidation = false;
     QString m_context;
     QString m_project;
     QString m_part;

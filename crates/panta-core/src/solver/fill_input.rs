@@ -1,7 +1,7 @@
 //! 从已校验的四面体网格准备单型腔输入。材料和数值配置由本地模板提供。
 
 use super::{at_path, invalid, read_metadata};
-use panta_mesh::{TetMesh, validate_tet_mesh};
+use panta_mesh::{TetMesh, validate_cavity_connectivity, validate_tet_mesh};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs::{self, File};
@@ -138,6 +138,7 @@ impl FillInputProfile {
         {
             return Err(invalid("充填需要单一体区域、有效入口面及其余模壁"));
         }
+        validate_cavity_connectivity(mesh).map_err(invalid)?;
         let mut case = self.case_template.clone();
         case["mesh"] = serde_json::json!({ "file": MESH_FILE });
         if let Some(controls) = overrides {
@@ -196,6 +197,7 @@ mod tests {
     use panta_mesh::{GatePatch, SurfaceTriangle, TetMesh, Tetrahedron};
     use serde_json::{Value, json};
     use std::fs;
+    use std::io;
 
     #[test]
     fn prepares_explicit_boundaries_and_converts_engineering_units()
@@ -278,6 +280,72 @@ mod tests {
         assert_eq!(output["boundary_faces"][1]["kind"], "inlet");
         assert_eq!(output["boundary_faces"][2]["kind"], "wall");
         assert_eq!(output["boundary_faces"][3]["kind"], "wall");
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_disconnected_cells_with_the_same_volume_region()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = temp_directory::Fixture::new()?;
+        let mesh = TetMesh {
+            nodes: vec![
+                [0.0, 0.0, 0.0],
+                [10.0, 0.0, 0.0],
+                [0.0, 10.0, 0.0],
+                [0.0, 0.0, 10.0],
+                [20.0, 0.0, 0.0],
+                [30.0, 0.0, 0.0],
+                [20.0, 10.0, 0.0],
+                [20.0, 0.0, 10.0],
+            ],
+            tets: vec![
+                Tetrahedron {
+                    nodes: [0, 1, 2, 3],
+                    region: 0,
+                },
+                Tetrahedron {
+                    nodes: [4, 5, 6, 7],
+                    region: 0,
+                },
+            ],
+            boundary: [0, 4]
+                .into_iter()
+                .flat_map(|offset| {
+                    [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]]
+                        .into_iter()
+                        .enumerate()
+                        .map(move |(index, face)| SurfaceTriangle {
+                            nodes: face.map(|node| node + offset),
+                            group: u32::from(index != 0 || offset != 0),
+                        })
+                })
+                .collect(),
+            region_count: 1,
+            boundary_group_count: 2,
+        };
+        let profile = FillInputProfile {
+            version: 1,
+            mesh_schema: "example.mesh.v1".to_owned(),
+            case_template: json!({}),
+        };
+        let gate = GatePatch {
+            center_mm: [2.0, 2.0, 0.0],
+            normal: [0.0, 0.0, -1.0],
+            face_indices: vec![0],
+            area_mm2: 50.0,
+        };
+        let directory = fixture.root.join("input");
+        for result in [
+            profile.prepare(&mesh, 0, &directory),
+            profile.prepare_gate(&mesh, &gate, &directory, None),
+        ] {
+            assert!(
+                matches!(&result, Err(error) if error.kind() == io::ErrorKind::InvalidData
+                    && error.to_string() == "Filling requires a single face-connected cavity."),
+                "{result:?}"
+            );
+        }
+        assert!(!directory.exists());
         Ok(())
     }
 }

@@ -65,11 +65,7 @@ FillController::FillController(QObject* parent) : MeshSource(parent) {
     });
 }
 
-FillController::~FillController() {
-    if (m_run) {
-        ffi::fill_cancel(**m_run);
-    }
-}
+FillController::~FillController() { m_run.reset(); }
 
 QString FillController::profilePath() {
     const QString configured = qEnvironmentVariable("PANTA_SOLID_3D_SOLVER_PROFILE");
@@ -197,7 +193,13 @@ QString FillController::reason() const {
 
 bool FillController::analyze() {
     if (m_run && busy()) {
-        ffi::fill_cancel(**m_run);
+        if (m_resultValidation.valid()) {
+            m_cancelValidation = true;
+            m_history.back().status = statusText(QStringLiteral("stopping"));
+            emit changed();
+        } else {
+            ffi::fill_cancel(**m_run);
+        }
         return true;
     }
     const auto asset = m_plan.asset;
@@ -270,23 +272,66 @@ QString FillController::statusText(const QString& stage) {
     return fill_text("Failed");
 }
 
-void FillController::poll() {
-    pollGateWork();
-    if (m_run) {
-        const auto update = ffi::fill_poll(**m_run);
-        const QString stage = from_rust(update.stage);
-        auto& run = m_history.back();
-        run.status = statusText(stage);
-        run.log = from_rust(update.detail) + QStringLiteral("\n") + from_rust(update.log);
-        if (stage != QStringLiteral("preparing") && stage != QStringLiteral("checking") &&
-            stage != QStringLiteral("running") && stage != QStringLiteral("stopping")) {
-            for (const auto& frame : update.frames) {
-                run.frames.push_back({from_rust(frame.path), frame.time_s});
+void FillController::pollRun() {
+    if (!m_run) {
+        return;
+    }
+    auto& run = m_history.back();
+    if (m_resultValidation.valid()) {
+        if (m_resultValidation.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+            return;
+        }
+        auto validated = m_resultValidation.get();
+        if (std::exchange(m_cancelValidation, false)) {
+            run.status = statusText(QStringLiteral("cancelled"));
+        } else if (validated.error.isEmpty()) {
+            run.status = std::move(validated.status);
+            run.frames = std::move(validated.frames);
+        } else {
+            run.status = statusText(QStringLiteral("failed"));
+            run.log += QStringLiteral("\n") + validated.error;
+        }
+        m_run.reset();
+        emit changed();
+        return;
+    }
+    const auto update = ffi::fill_poll(**m_run);
+    const QString stage = from_rust(update.stage);
+    run.status = statusText(stage);
+    run.log = from_rust(update.detail) + QStringLiteral("\n") + from_rust(update.log);
+    if (!update.frames.empty()) {
+        QList<Frame> frames;
+        for (const auto& frame : update.frames) {
+            frames.push_back({from_rust(frame.path), frame.time_s});
+        }
+        auto validate = [status = run.status, frames = std::move(frames)]() mutable {
+            try {
+                const auto field = result_field(QStringLiteral("fill"));
+                static_cast<void>(visualization::read_result_surface(
+                    frames.back().path, field.array, field.scale, field.offset, true));
+                return ResultValidation{std::move(status), {}, std::move(frames)};
+            } catch (const std::exception& error) {
+                return ResultValidation{{}, QString::fromUtf8(error.what()), {}};
             }
+        };
+        try {
+            m_resultValidation = std::async(std::launch::async, std::move(validate));
+            run.status = fill_text("Validating results");
+        } catch (const std::exception& error) {
+            run.status = statusText(QStringLiteral("failed"));
+            run.log += QStringLiteral("\n") + QString::fromUtf8(error.what());
             m_run.reset();
         }
-        emit changed();
+    } else if (stage != QStringLiteral("preparing") && stage != QStringLiteral("checking") &&
+               stage != QStringLiteral("running") && stage != QStringLiteral("stopping")) {
+        m_run.reset();
     }
+    emit changed();
+}
+
+void FillController::poll() {
+    pollGateWork();
+    pollRun();
     if (m_frameRead.valid() &&
         m_frameRead.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         const auto loaded = m_frameRead.get();
@@ -346,24 +391,33 @@ QVariantList FillController::logRuns() const {
     return runs;
 }
 
-const FillController::Run* FillController::selectedRun() const {
-    const auto run = std::ranges::find_if(m_history, [this](const Run& item) {
-        return item.id == m_resultId && item.context == m_context;
+const FillController::Run* FillController::findRun(const QString& id) const {
+    const auto run = std::ranges::find_if(m_history, [this, &id](const Run& item) {
+        return item.id == id && item.context == m_context;
     });
     return run == m_history.end() ? nullptr : &*run;
 }
 
-void FillController::selectResult(const QString& run, const QString& field) {
+bool FillController::selectResult(const QString& run, const QString& field) {
+    if (m_gateEditing || gateSaving()) {
+        return false;
+    }
+    const auto* selected = findRun(run);
+    if (selected == nullptr) {
+        return false;
+    }
+    if (field == QStringLiteral("gate-candidates")) {
+        openCandidates(*selected);
+        return m_gateEditing;
+    }
+    if (selected->frames.isEmpty()) {
+        return false;
+    }
     pause();
     m_resultId = run;
-    if (field == QStringLiteral("gate-candidates")) {
-        if (const auto* selected = selectedRun()) {
-            openCandidates(*selected);
-        }
-        return;
-    }
     m_field = field;
-    seek(std::max(0, frameCount() - 1));
+    seek(frameCount() - 1);
+    return true;
 }
 
 void FillController::resetResult() {
@@ -386,7 +440,7 @@ void FillController::seek(int frame) {
 }
 
 void FillController::startFrameRead() {
-    const auto* run = selectedRun();
+    const auto* run = findRun(m_resultId);
     if (m_frameRead.valid() || run == nullptr || m_frame >= run->frames.size()) {
         return;
     }
@@ -419,14 +473,14 @@ void FillController::pause() { m_playback.stop(); }
 bool FillController::resultReady() const { return frameCount() > 0; }
 
 int FillController::frameCount() const {
-    const auto* run = selectedRun();
+    const auto* run = findRun(m_resultId);
     return run == nullptr ? 0 : static_cast<int>(run->frames.size());
 }
 
 int FillController::frame() const { return m_frame; }
 
 QString FillController::frameTime() const {
-    const auto* run = selectedRun();
+    const auto* run = findRun(m_resultId);
     return run == nullptr || m_frame >= run->frames.size()
                ? QString{}
                : fill_text("%1 s").arg(run->frames[m_frame].time, 0, 'f', 3);

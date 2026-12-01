@@ -469,6 +469,7 @@ ColumnLayout {
                 Layout.leftMargin: Theme.iconSizeSmall + Theme.spacingMedium + Theme.spacingSmall
                 Layout.rightMargin: Theme.spacingSmall
                 visible: panel.resultRun !== null && panel.resultRun.resultGroups.length > 0
+                enabled: !(panel.fillModel?.gateEditing ?? false) && !(panel.fillModel?.gateSaving ?? false)
                 run: panel.resultRun
                 onResultSelected: resultId => panel.resultSelected(resultId)
             }

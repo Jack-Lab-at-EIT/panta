@@ -7,6 +7,37 @@ use std::collections::{BinaryHeap, HashMap, hash_map::Entry};
 use std::num::NonZeroUsize;
 
 const INVALID_CAVITY: &str = "The cavity has invalid volume mesh connectivity.";
+const DISCONNECTED_CAVITY: &str = "Filling requires a single face-connected cavity.";
+
+/// 检查已校验的四面体能否经共享三角面到达型腔内的每个单元。
+pub fn validate_cavity_connectivity(mesh: &TetMesh) -> Result<(), String> {
+    let mut neighbors = vec![[usize::MAX; 4]; mesh.tets.len()];
+    pair_faces(mesh, |_, (cell, side), (other, other_side)| {
+        neighbors[cell][side] = other;
+        neighbors[other][other_side] = cell;
+        Ok(())
+    })?;
+    if neighbors.is_empty() {
+        return Err(INVALID_CAVITY.to_owned());
+    }
+    let mut seen = vec![false; neighbors.len()];
+    let mut pending = vec![0];
+    seen[0] = true;
+    let mut reached = 0;
+    while let Some(cell) = pending.pop() {
+        reached += 1;
+        for neighbor in neighbors[cell] {
+            if neighbor != usize::MAX && !seen[neighbor] {
+                seen[neighbor] = true;
+                pending.push(neighbor);
+            }
+        }
+    }
+    if reached != neighbors.len() {
+        return Err(DISCONNECTED_CAVITY.to_owned());
+    }
+    Ok(())
+}
 
 #[derive(Clone, Copy)]
 struct Step {
@@ -82,35 +113,17 @@ impl CavityPaths {
             };
             centers.len()
         ];
-        // 每个内部面共享两次，总面数为 (4 × 单元数 + 边界面数) / 2。
-        let capacity = 2 * centers.len() + mesh.boundary.len() / 2;
-        let mut faces = HashMap::<_, Option<NonZeroUsize>>::with_capacity(capacity);
-        for (cell, tet) in mesh.tets.iter().enumerate() {
-            for (side, face) in oriented_faces(tet.nodes).into_iter().enumerate() {
-                match faces.entry(sorted(face)) {
-                    Entry::Vacant(entry) => {
-                        // 面用单元的四个固定槽位编号，0 留给已配对状态。
-                        entry.insert(NonZeroUsize::new(4 * cell + side + 1));
-                    }
-                    Entry::Occupied(mut entry) => {
-                        let slot = entry.get_mut().take().ok_or(INVALID_CAVITY)?.get() - 1;
-                        let (other, other_side) = (slot / 4, slot % 4);
-                        if other == cell {
-                            return Err(INVALID_CAVITY.to_owned());
-                        }
-                        // 两段均位于各自四面体内，经共享面进入相邻单元。
-                        let crossing = centroid(mesh, face)?;
-                        let length = norm(sub(centers[cell], crossing))
-                            + norm(sub(centers[other], crossing));
-                        neighbors[cell].steps[side] = Step {
-                            cell: other,
-                            length,
-                        };
-                        neighbors[other].steps[other_side] = Step { cell, length };
-                    }
-                }
-            }
-        }
+        let mut faces = pair_faces(mesh, |face, (cell, side), (other, other_side)| {
+            // 两段均位于各自四面体内，经共享面进入相邻单元。
+            let crossing = centroid(mesh, face)?;
+            let length = norm(sub(centers[cell], crossing)) + norm(sub(centers[other], crossing));
+            neighbors[cell].steps[side] = Step {
+                cell: other,
+                length,
+            };
+            neighbors[other].steps[other_side] = Step { cell, length };
+            Ok(())
+        })?;
 
         let mut entrances = Vec::with_capacity(mesh.boundary.len());
         for face in &mesh.boundary {
@@ -169,6 +182,34 @@ impl CavityPaths {
         }
         Ok(longest)
     }
+}
+
+fn pair_faces(
+    mesh: &TetMesh,
+    mut connect: impl FnMut([MeshIndex; 3], (usize, usize), (usize, usize)) -> Result<(), String>,
+) -> Result<HashMap<[MeshIndex; 3], Option<NonZeroUsize>>, String> {
+    // 每个内部面共享两次，总面数为 (4 × 单元数 + 边界面数) / 2。
+    let capacity = 2 * mesh.tets.len() + mesh.boundary.len() / 2;
+    let mut faces = HashMap::<_, Option<NonZeroUsize>>::with_capacity(capacity);
+    for (cell, tet) in mesh.tets.iter().enumerate() {
+        for (side, face) in oriented_faces(tet.nodes).into_iter().enumerate() {
+            match faces.entry(sorted(face)) {
+                Entry::Vacant(entry) => {
+                    // 面用单元的四个固定槽位编号，0 留给已配对状态。
+                    entry.insert(NonZeroUsize::new(4 * cell + side + 1));
+                }
+                Entry::Occupied(mut entry) => {
+                    let slot = entry.get_mut().take().ok_or(INVALID_CAVITY)?.get() - 1;
+                    let (other, other_side) = (slot / 4, slot % 4);
+                    if other == cell {
+                        return Err(INVALID_CAVITY.to_owned());
+                    }
+                    connect(face, (cell, side), (other, other_side))?;
+                }
+            }
+        }
+    }
+    Ok(faces)
 }
 
 fn centroid<const N: usize>(mesh: &TetMesh, nodes: [MeshIndex; N]) -> Result<[f64; 3], String> {

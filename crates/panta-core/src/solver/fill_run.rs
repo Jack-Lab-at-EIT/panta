@@ -117,6 +117,7 @@ pub struct FillUpdate {
 pub struct FillRun {
     cancel: Arc<AtomicBool>,
     update: Arc<Mutex<FillUpdate>>,
+    worker: Option<thread::JoinHandle<()>>,
 }
 
 struct FillRequest {
@@ -166,14 +167,18 @@ impl FillRun {
             directory,
             process,
         };
-        thread::Builder::new()
+        let worker = thread::Builder::new()
             .name("panta-fill".to_owned())
             .spawn(move || {
                 if let Err(error) = run_fill(request, &worker_cancel, &worker_update) {
                     report(&worker_update, "failed", &error.to_string());
                 }
             })?;
-        Ok(Self { cancel, update })
+        Ok(Self {
+            cancel,
+            update,
+            worker: Some(worker),
+        })
     }
 
     /// 返回当前投影。日志大小有上限，终态保留结果目录。
@@ -187,12 +192,19 @@ impl FillRun {
     /// 请求停止。用户界面随后读取实际终态。
     pub fn cancel(&self) {
         self.cancel.store(true, Ordering::Relaxed);
+        if let Some(worker) = &self.worker {
+            worker.thread().unpark();
+        }
     }
 }
 
 impl Drop for FillRun {
     fn drop(&mut self) {
         self.cancel();
+        // 应用退出前，后台必须完成终止和回收子进程。
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
     }
 }
 
@@ -201,6 +213,10 @@ fn run_fill(
     cancel: &AtomicBool,
     update: &Mutex<FillUpdate>,
 ) -> io::Result<()> {
+    if cancel.load(Ordering::Relaxed) {
+        report(update, "cancelled", "");
+        return Ok(());
+    }
     let FillRequest {
         solver,
         mesh_project,
@@ -223,6 +239,10 @@ fn run_fill(
         .generated_volume_provenance(&mesh_id)
         .ok_or_else(|| invalid("The volume mesh has no source revision."))?;
     let patch = gate.patch(&project, &part, &mesh_id, &mesh)?;
+    if cancel.load(Ordering::Relaxed) {
+        report(update, "cancelled", "");
+        return Ok(());
+    }
     let input = profile.prepare_gate(&mesh, &patch, &directory.join("input"), process)?;
     fs::write(
         directory.join("mesh-provenance.json"),
@@ -312,7 +332,7 @@ fn watch(
             report(update, "stopping", "");
             job.cancel()?;
         }
-        thread::sleep(Duration::from_millis(120));
+        thread::park_timeout(Duration::from_millis(120));
     }
 }
 
@@ -408,4 +428,42 @@ fn result_frames(result: &SolverResult) -> io::Result<Vec<ResultFrame>> {
 
 fn invalid_frame(error: serde_json::Error) -> io::Error {
     invalid(format!("结果帧索引格式无效：{error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropping_fill_requests_cancellation_and_waits_for_worker() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let update = Arc::new(Mutex::new(FillUpdate {
+            stage: "running".to_owned(),
+            detail: String::new(),
+            log: String::new(),
+            frames: Vec::new(),
+        }));
+        let (worker_cancel, worker_update) = (Arc::clone(&cancel), Arc::clone(&update));
+        let worker = thread::spawn(move || {
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            while !worker_cancel.load(Ordering::Relaxed) && std::time::Instant::now() < deadline {
+                thread::park_timeout(Duration::from_millis(20));
+            }
+            thread::sleep(Duration::from_millis(20));
+            report(&worker_update, "cancelled", "");
+        });
+        drop(FillRun {
+            cancel: Arc::clone(&cancel),
+            update: Arc::clone(&update),
+            worker: Some(worker),
+        });
+        assert!(cancel.load(Ordering::Relaxed));
+        assert_eq!(
+            update
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .stage,
+            "cancelled"
+        );
+    }
 }

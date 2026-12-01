@@ -55,6 +55,11 @@ if(NOT _solver_source STREQUAL "")
     endif()
   endforeach()
 
+  set(_solver_input "${_solver_source}/fill-input.json")
+  if(IS_DIRECTORY "${_solver_input}" OR IS_SYMLINK "${_solver_input}")
+    message(FATAL_ERROR "充填输入模板必须是普通文件")
+  endif()
+
   file(
     INSTALL
     DESTINATION "${_solver_destination}"
@@ -63,11 +68,7 @@ if(NOT _solver_source STREQUAL "")
     INSTALL
     DESTINATION "${_solver_destination}"
     TYPE FILE FILES "${_solver_profile}")
-  set(_solver_input "${_solver_source}/fill-input.json")
   if(EXISTS "${_solver_input}")
-    if(IS_DIRECTORY "${_solver_input}" OR IS_SYMLINK "${_solver_input}")
-      message(FATAL_ERROR "充填输入模板必须是普通文件")
-    endif()
     file(
       INSTALL
       DESTINATION "${_solver_destination}"

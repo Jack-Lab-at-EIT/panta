@@ -339,7 +339,8 @@ class ThemeAtomTest final : public QObject {
 
             for (const QString& item : qml_simple_object_blocks(qml)) {
                 const QString icon_expression = qml_binding(item, "icon");
-                if (icon_expression.isEmpty()) {
+                if (icon_expression.isEmpty() || icon_expression == QStringLiteral("\"\"") ||
+                    icon_expression == QStringLiteral("''")) {
                     continue;
                 }
                 const QString icon_id = qml_icon_literal(icon_expression);

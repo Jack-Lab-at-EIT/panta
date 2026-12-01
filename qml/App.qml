@@ -342,8 +342,7 @@ ApplicationWindow {
                     onAnalyzeRequested: shellWindow.analyzeFill()
                     onInjectionLocationsRequested: fillController.openManualGate()
                     onResultSelected: resultId => {
-                        fillController.selectResult(viewportPane.selectedLogRun.id, resultId);
-                        if (resultId !== "gate-candidates")
+                        if (fillController.selectResult(viewportPane.selectedLogRun.id, resultId) && resultId !== "gate-candidates")
                             shellWindow.selectRibbonTab("results");
                     }
                     onLogsRequested: viewportPane.logsOpen = !viewportPane.logsOpen
@@ -375,6 +374,7 @@ ApplicationWindow {
                         analysisSequenceDialog.open();
                     }
                     onOpenImportRequested: recordId => {
+                        fillController.showGeometry();
                         projectViewModel.openImportRecord(recordId);
                         projectViewModel.showSourceGeometry();
                     }

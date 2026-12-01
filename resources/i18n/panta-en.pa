@@ -2016,6 +2016,10 @@ entry-18:
   src: Running
   tr: Running
 
+validating-results:
+  src: Validating results
+  tr: Validating results
+
 entry-19:
   src: Stopping
   tr: Stopping

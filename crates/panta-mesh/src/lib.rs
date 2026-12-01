@@ -18,7 +18,7 @@ pub use asset::{
     mesh_asset_encoded_len, read_volume_asset_metadata, surface_mesh_expanded_bytes,
 };
 pub use cavity_boundary::orient_cavity_boundary;
-pub use gate::{GatePatch, gate_candidates, map_circular_gate};
+pub use gate::{GatePatch, gate_candidates, map_circular_gate, validate_cavity_connectivity};
 pub use section::{TetSection, TetSectionTriangle, section_tet_mesh};
 pub use tet_quality::{QualityDistribution, TetQuality, tet_quality};
 pub use vtu::{VtuProvenance, write_section_vtu, write_tet_vtu};

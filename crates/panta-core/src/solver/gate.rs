@@ -2,7 +2,9 @@
 
 use super::{FillMeshPlan, invalid, publish_metadata, read_metadata};
 use crate::project::ProjectService;
-use panta_mesh::{GatePatch, TetMesh, gate_candidates, map_circular_gate};
+use panta_mesh::{
+    GatePatch, TetMesh, gate_candidates, map_circular_gate, validate_cavity_connectivity,
+};
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -95,6 +97,7 @@ pub fn save_gate(
             .read_generated_volume_mesh(&binding.asset)
             .map_err(io::Error::other)?;
         let patch = map_circular_gate(&mesh, center_mm, diameter_mm).map_err(invalid)?;
+        validate_cavity_connectivity(&mesh).map_err(invalid)?;
         definition.normal = patch.normal;
         definition.area_mm2 = patch.area_mm2;
         definition.mapped_asset = Some(binding.asset);

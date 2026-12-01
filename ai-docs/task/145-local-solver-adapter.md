@@ -13,6 +13,8 @@
 
 适用规则见[求解器边界](../architecture/solver-integration.md)、[分层规范](../standards/layering.md)、[注释规范](../standards/comments.md)、[文件规范](../standards/repository-hygiene.md)和[验证规范](../standards/validation-and-review.md)。复用既有 Rust 依赖方向。
 
+补齐公开打包继承环境隔离的回归。安装在写入本地组件前验证配置与文件，预检失败后允许修正输入并用原安装目录重试。
+
 ## 交互复用
 
 - `preview` 展示从 Home 和工程任务栏触发 Analyze、运行中显示状态和停止、完成后以同一次运行的日志和结果进入播放。沿用主线 [097](097-analysis-logs-dock.md) 的 `AnalysisLogPanel`、`AnalysisResultsTree` 和 `ViewportPane.logRuns`，保留按方案隔离、可选历史运行和独立的结果选中状态。
@@ -29,6 +31,7 @@
 
 ## 验证记录
 
+- 2026-12-01，评审修复通过 launcher 的真实 CMake 安装脚本回归。合成继承环境下公开包排除本地组件，非法模板不留下安装目录，修正后可沿用原目录。分别移除环境隔离和替换旧安装脚本，确认回归均能检出。
 - 2026-11-30，macOS arm64：`cargo test-plan` 将 CMake 安装规则纳入完整消费者验证。公开合成进程测试覆盖中文与空格路径、结果版本、终场存在性、日志及独占目录。
 - 在只包含公开差异的临时检出目录执行 `cargo test --locked --offline -p panta-cli --test solver_cli` 通过。本地 `cargo test --locked -p panta-core -p panta-cli -p panta-launcher` 通过。
 - `cargo test-scope l2` 中 Rust 和 91 项原生 / QML 用例通过。系统偏好测试的首次执行受沙盒写入限制，允许访问系统偏好后用 `ctest --test-dir target/native/debug -R '^QtAdapter[.]UserSettingsStore$'` 单独通过。

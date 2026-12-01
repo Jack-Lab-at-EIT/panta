@@ -1,5 +1,6 @@
 /// ProjectViewModel 回归：工程命令、错误映射及任务 080 的视口文档生命周期。
 
+#include "fill_controller.hpp"
 #include "mesh_frame_tracker.hpp"
 #include "panta/visualization/mesh_source.hpp"
 #include "panta/visualization/render_scene.hpp"
@@ -12,6 +13,7 @@
 #include <QFileInfo>
 #include <QIODevice>
 #include <QPair>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QString>
 #include <QTemporaryDir>
@@ -21,6 +23,7 @@
 #include <QVariantMap>
 #include <QtCore/qcontainerfwd.h>
 #include <QtCore/qtestsupport_core.h>
+#include <QtEnvironmentVariables>
 #include <QtTest/qtest.h>
 #include <array>
 #include <functional>
@@ -40,6 +43,51 @@ using panta::test::finish_project_operation;
 using panta::test::wait_for_active_mesh;
 
 namespace {
+
+bool write_fixture_file(const QString& path, const QByteArray& contents) {
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(contents) == contents.size() &&
+           file.flush();
+}
+
+int simulate_fill_process(const QStringList& arguments) {
+    const QDir output(arguments.back());
+    if (!QDir().mkpath(output.path())) {
+        return 1;
+    }
+    const auto summary = output.filePath(QStringLiteral("run-summary.json"));
+    if (arguments.contains(QStringLiteral("--check-input"))) {
+        return write_fixture_file(
+                   summary,
+                   R"({"status":"input_initialized","completed":false,"time_advancement_calls":0})")
+                   ? 0
+                   : 1;
+    }
+    QFile input(arguments.at(arguments.indexOf(QStringLiteral("--case")) + 1));
+    if (!input.open(QIODevice::ReadOnly)) {
+        return 1;
+    }
+    const QByteArray vtu =
+        R"(<VTKFile type="UnstructuredGrid" version="0.1" byte_order="LittleEndian">
+<UnstructuredGrid><Piece NumberOfPoints="4" NumberOfCells="1">
+<CellData>
+<DataArray type="Float64" Name="fill_fraction" format="ascii">0.75</DataArray>
+<DataArray type="Float64" Name="pressure_gauge_Pa" format="ascii">5000000</DataArray>
+</CellData>
+<Points><DataArray type="Float64" NumberOfComponents="3" format="ascii">0 0 0 0.01 0 0 0 0.01 0 0 0 0.01</DataArray></Points>
+<Cells>
+<DataArray type="Int32" Name="connectivity" format="ascii">0 1 2 3</DataArray>
+<DataArray type="Int32" Name="offsets" format="ascii">4</DataArray>
+<DataArray type="UInt8" Name="types" format="ascii">10</DataArray>
+</Cells></Piece></UnstructuredGrid></VTKFile>)";
+    const auto frame = input.readAll().contains("invalid-frame") ? QByteArray("invalid VTU") : vtu;
+    return write_fixture_file(output.filePath(QStringLiteral("final.vtu")), frame) &&
+                   write_fixture_file(
+                       summary,
+                       R"({"schema":"example.result.v1","status":"completed","completed":true,"all_accepted_steps_converged":true,"final":{"time_s":1.5,"geometric_fill_fraction":0.75}})")
+               ? 0
+               : 1;
+}
 
 class VariableWaiterFailureViewModel : public ProjectViewModel {
   public:
@@ -367,6 +415,96 @@ TEST(ProjectViewModelTest, VolumeMeshPublishesAndRefreshesTheActivePartRevision)
     EXPECT_TRUE(reopened.previewedVolumeMesh().isEmpty());
     ASSERT_TRUE(wait_for_active_mesh(reopened, part));
     EXPECT_FALSE(reopened.mesh_snapshot()->draw_edges);
+}
+
+TEST(ProjectViewModelTest, FillValidatesTerminalFrameAndExcludesResultsDuringGateEditing) {
+    QTemporaryDir fixture;
+    ASSERT_TRUE(fixture.isValid());
+    const auto source = fixture.filePath(QStringLiteral("cavity.stl"));
+    ASSERT_TRUE(write_fixture_file(source, "vertex 10 0 0\nvertex 0 10 0\nvertex 0 0 10\n"
+                                           "vertex 0 0 0\nvertex 0 0 10\nvertex 0 10 0\n"
+                                           "vertex 0 0 0\nvertex 10 0 0\nvertex 0 0 10\n"
+                                           "vertex 0 0 0\nvertex 0 10 0\nvertex 10 0 0\n"));
+    ProjectViewModel model;
+    ASSERT_TRUE(finish_project_operation(
+        model, model.createProject(QStringLiteral("Fill"), fixture.path())));
+    ASSERT_TRUE(
+        model.importStl(source, QStringLiteral("solid-3d"), QStringLiteral("millimeters"), false));
+    const auto part = model.activeDocumentId();
+    ASSERT_TRUE(wait_for_active_mesh(model, part));
+    model.generateVolumeMesh(0.75);
+    QTRY_VERIFY_WITH_TIMEOUT(!model.volumeMeshBusy(), 20000);
+
+    const auto executable = QFileInfo(QCoreApplication::applicationFilePath()).fileName();
+    ASSERT_TRUE(QFile::copy(QCoreApplication::applicationFilePath(), fixture.filePath(executable)));
+    const auto runtime = fixture.filePath(QStringLiteral("solver.json"));
+    ASSERT_TRUE(write_fixture_file(
+        runtime,
+        QStringLiteral(R"({"version":1,"executable":"%1","summary_schema":"example.result.v1"})")
+            .arg(executable)
+            .toUtf8()));
+    const QByteArray previous = qgetenv("PANTA_SOLID_3D_SOLVER_PROFILE");
+    const auto restore = qScopeGuard([previous] {
+        if (previous.isNull()) {
+            qunsetenv("PANTA_SOLID_3D_SOLVER_PROFILE");
+        } else {
+            qputenv("PANTA_SOLID_3D_SOLVER_PROFILE", previous);
+        }
+    });
+    ASSERT_TRUE(qputenv("PANTA_SOLID_3D_SOLVER_PROFILE", runtime.toUtf8()));
+
+    panta::bridge::FillController fill;
+    fill.bindPlan(model.currentPath(), model.planSettings(), part);
+    ASSERT_TRUE(fill.hasVolumeMesh());
+    fill.openManualGate();
+    ASSERT_TRUE(fill.gateEditing());
+    fill.placeGate(3.0, 3.0, 0.0);
+    fill.confirmGate();
+    QTRY_VERIFY(!fill.gateSaving());
+    ASSERT_TRUE(fill.gateConfirmed()) << fill.gateError().toStdString();
+
+    const auto input = fixture.filePath(QStringLiteral("fill-input.json"));
+    ASSERT_TRUE(write_fixture_file(
+        input,
+        R"({"version":1,"mesh_schema":"example.mesh.v1","case_template":{"mode":"invalid-frame"}})"));
+    ASSERT_TRUE(fill.analyze()) << fill.reason().toStdString();
+    ASSERT_TRUE(fill.busy());
+    QTRY_VERIFY(!fill.busy());
+    const auto log = [&fill] {
+        return fill.logRuns()
+            .back()
+            .toMap()
+            .value(QStringLiteral("categories"))
+            .toList()
+            .front()
+            .toMap()
+            .value(QStringLiteral("text"))
+            .toString();
+    };
+    EXPECT_TRUE(log().startsWith(QStringLiteral("Failed"))) << log().toStdString();
+    EXPECT_TRUE(log().contains(QStringLiteral("result frame"))) << log().toStdString();
+    EXPECT_FALSE(fill.selectResult(QStringLiteral("1"), QStringLiteral("fill")));
+
+    ASSERT_TRUE(write_fixture_file(
+        input, R"({"version":1,"mesh_schema":"example.mesh.v1","case_template":{}})"));
+    ASSERT_TRUE(fill.analyze());
+    QTRY_VERIFY(!fill.busy());
+    EXPECT_TRUE(log().startsWith(QStringLiteral("Completed"))) << log().toStdString();
+    ASSERT_TRUE(fill.selectResult(QStringLiteral("2"), QStringLiteral("fill")));
+    QTRY_VERIFY(fill.showingResult());
+    fill.showGeometry();
+    EXPECT_FALSE(fill.showingResult());
+    EXPECT_FALSE(fill.resultReady());
+
+    // 首次读取正在后台执行时进入浇口编辑，迟到的帧也不能覆盖拾取几何。
+    ASSERT_TRUE(fill.selectResult(QStringLiteral("2"), QStringLiteral("fill")));
+    fill.openManualGate();
+    ASSERT_TRUE(fill.gateEditing());
+    EXPECT_FALSE(fill.selectResult(QStringLiteral("2"), QStringLiteral("fill")));
+    fill.cancelGate();
+    ASSERT_TRUE(fill.selectResult(QStringLiteral("2"), QStringLiteral("pressure")));
+    QTRY_VERIFY(fill.showingResult());
+    EXPECT_EQ(fill.mesh_snapshot()->scalar_range, (std::array<double, 2>{5.0, 5.0}));
 }
 
 TEST(ProjectViewModelTest, GpuSamplingRejectsEmptyFramesAndWaitsForTheTargetScene) {
@@ -1274,6 +1412,11 @@ TEST(ProjectViewModelTest, PreviewNotificationsCanReplaceOrCancelTheCompletedReq
 
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
+    const auto arguments = QCoreApplication::arguments();
+    if (arguments.contains(QStringLiteral("--output")) &&
+        arguments.contains(QStringLiteral("--case"))) {
+        return simulate_fill_process(arguments);
+    }
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();
 }

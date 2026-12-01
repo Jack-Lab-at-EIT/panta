@@ -4,6 +4,7 @@ mod paths;
 
 use crate::{MeshIndex, TetMesh, cross, dot, norm, sub};
 use paths::CavityPaths;
+pub use paths::validate_cavity_connectivity;
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::PI;
 
@@ -488,6 +489,7 @@ mod tests {
     #[test]
     fn a_gate_cannot_fill_disconnected_volume_components() -> Result<(), String> {
         let mut mesh = plate();
+        validate_cavity_connectivity(&mesh)?;
         let offset = mesh.nodes.len() as MeshIndex;
         mesh.nodes.extend([
             [30.0, 0.0, 0.0],
@@ -500,6 +502,8 @@ mod tests {
         mesh.boundary
             .extend(oriented_faces(nodes).map(|nodes| SurfaceTriangle { nodes, group: 0 }));
         assert!(crate::validate_tet_mesh(&mesh).is_ok());
+        assert!(matches!(validate_cavity_connectivity(&mesh), Err(message)
+            if message == "Filling requires a single face-connected cavity."));
         assert!(matches!(gate_candidates(&mesh, 4.0, 3), Err(message)
             if message == "Gate Location requires a single face-connected cavity."));
         Ok(())

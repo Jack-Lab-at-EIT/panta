@@ -2098,6 +2098,10 @@ entry-18:
   src: Running
   tr: 运行中
 
+validating-results:
+  src: Validating results
+  tr: 正在验证结果
+
 entry-19:
   src: Stopping
   tr: 正在停止

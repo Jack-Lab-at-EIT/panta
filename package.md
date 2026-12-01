@@ -22,7 +22,7 @@ cargo run --locked --release -p panta-launcher -- package "target/package/portab
 
 ## Windows 本地内部包
 
-在本机 `3rdparty/` 下准备一个运行包，例如 `3rdparty/solid-3d-runtime/`。可执行文件及其运行依赖须适用于目标 Windows 架构，配置使用本地维护者提供的值。
+在本机 `3rdparty/` 下准备一个运行包，例如 `3rdparty/solid-3d-runtime/`。可执行文件须适用于目标 Windows 架构，配置使用本地维护者提供的值。打包只复制下列文件和 `licenses/` 中的普通文件。运行程序应当自包含，或依赖目标机预装的运行库。
 
 ```text
 3rdparty/solid-3d-runtime/
