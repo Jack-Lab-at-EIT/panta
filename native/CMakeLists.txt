@@ -253,6 +253,10 @@ install(FILES "${CMAKE_BINARY_DIR}/cmake/panta-native-config.cmake"
 # Qt 部署脚本必须在全部 bundle 资源安装后执行。macOS 的部署工具会签名 app；
 # 若许可证或 SBOM 随后再写入 bundle，资源封印会失效，Gatekeeper 将拒绝启动。
 install(SCRIPT "${PANTA_NATIVE_QML_DEPLOY_SCRIPT}" COMPONENT Runtime)
+if(APPLE)
+  install(SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check-macos-app-dependencies.cmake"
+          COMPONENT Runtime)
+endif()
 
 # 等 Qt 的延迟目标创建完成后审计，包括 plugin_init/resource object targets。
 if(PANTA_QUALITY_ONLY)

@@ -5,7 +5,7 @@
 - 依赖：[011](011-test-quality-entrypoints.md)（已完成）
 - 优先级：P1
 - 负责人：待分配
-- 创建 / 更新：2026-09-16 / 2026-10-25
+- 创建 / 更新：2026-09-16 / 2026-12-01
 
 ## 目标与背景
 
@@ -26,6 +26,12 @@
 ## 范围与非目标
 
 范围：完成下列步骤与验收所需的最小基础设施。
+
+macOS 打包回归。将 Qt Quick Dialogs 的传递 framework 纳入原生安装依赖，安装完成时检查包内文件，避免缺少 QtQuickDialogs2QuickImpl 时仍交付。沿用现有 Cargo 入口及平台安装布局。
+
+GitHub Actions 46396646122 的 Windows 和 Linux 作业分别安装了三个 Qt Quick Dialogs 运行库及实现插件。归档已过期，此轮未在这两个平台执行启动测试。Windows 和 Linux 打包工作流增加显式文件检查。
+
+2026-12-01，macOS arm64 本地 Cargo Release 安装包通过包内动态库检查、`codesign --verify --deep --strict`、`--version` 启动检查，以及内置求解器预检。移除测试副本中的 `QtQuickDialogs2QuickImpl.framework` 后，安装依赖检查能报告缺失的 framework。打包产物的完整窗口操作仍待验收。
 
 非目标：不上传发行版、不签名公证、不宣称完整产品可发布。
 
