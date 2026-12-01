@@ -13,6 +13,7 @@
 
 ## 范围
 
+- 三个平台提供 `cargo panta-run`。Windows 推荐使用该入口，在启动 Cargo 之前准备依赖编译器；macOS 和 Linux 继续支持直接运行 `cargo run`。本次只调整构建入口和 CI，无可见界面改动。
 - CMake native 与 Cargo CXX（`cxx-build`）使用托管 LLVM 22.1.7；macOS/Linux 使用 `clang`/`clang++`，Windows 使用 `clang-cl`。
 - `clang-format`、`clang-tidy` 和 native coverage 工具使用同一 LLVM 发行包。Rust 编译器及 Rust coverage 工具继续由 Rust 工具链提供。
 - 编译器、构建工具和依赖资产统一安装到仓库根 `.toolchain/`；构建树及临时产物仍位于 `target/`。显式系统工具旁路只由 `PANTA_USE_SYSTEM_TOOLS=1` 启用。
@@ -31,7 +32,7 @@
 - `crates/panta-build/src/assets.rs` 固定 LLVM 版本及平台资产；供给代码校验摘要并安装到 `.toolchain/tools/`。
 - `crates/panta-build/src/compiler.rs` 为 Cargo CXX、CMake 和质量工具解析共享 LLVM。`native/cmake/build-policy.cmake` 检查托管工具链版本；macOS 的标准库头和运行库仍取自 Apple SDK，Windows 保留 MSVC ABI、CRT/STL 与 Windows SDK。
 - `tests/src/toolchain.rs` 的 `panta-tests toolchain` 核对工具链路径、CMake 配置及实际 native 编译器信息。PR CI 执行受影响范围检查；nightly 执行三平台完整测试、平台工具链核验及 sanitizer 矩阵。
-- `.cargo/windows-clang.ps1` 先用纯 Rust 的 `panta-tests` 解析锁定的 clang-cl，再为当前 PowerShell 进程设置 x64 MSVC target 专用的 `CC` 和 `CXX`。随后启动 Cargo 时，传递依赖与自有 CXX/CMake 都使用同一 LLVM。Windows PR 冒烟仅在启动脚本及其工具链输入变化时触发，并检查 `link-cplusplus` 和 `zstd-sys` 的实际源码编译命令。Windows nightly 和打包也经该 PowerShell 入口准备环境。
+- `cargo panta-run` 用纯 Rust 的 `panta-tests` 解析当前锁定的 clang-cl，把 x64 MSVC target 专用的 `CC` 和 `CXX` 传给子 Cargo 进程。`cargo panta-package`、Windows nightly 和打包 CI 复用相同逻辑。Windows PR 冒烟用独立的临时构建目录检查 `link-cplusplus` 和 `zstd-sys` 的实际源码编译命令。
 - Windows ASan 链接边界及 Netgen ISA 基线曾在 [049](049-ci-mesh-sigill-windows-asan.md) 单独修复并验收；其历史诊断不在本任务重复维护。
 
 ### Sanitizer 支持范围
@@ -64,6 +65,9 @@ TSan 不支持 Windows，clang-cl 的 UBSan 能力不满足本仓库完整矩阵
 | 2026-12-01：macOS arm64 本地 | `panta-tests` 41 项通过、3 项性能 CLI 检查按既定规则忽略；runner 格式、Clippy 和三个 workflow 的 actionlint 通过。变更路径和正常应用源码分别验证了 Windows 冒烟的启用与跳过。隔离的 `panta-ffi` verbose 检查确认两个依赖的源码编译日志格式。Windows 编译路径由 PR 的 Windows 冒烟验证。 |
 | 2026-12-01：macOS arm64 变更门禁 | `cargo verify-changed` 通过。公共 Cargo 路径触发完整范围，Rust 测试与 97 项 native/QML CTest 通过。 |
 | 2026-12-01：PowerShell 7.7.0 临时 Cargo 夹具与独立复核 | 五项脚本场景通过，覆盖带空格和反斜杠的路径、进程与 Actions 环境传递、错误编译器、缺少实际源码编译和 Cargo 失败码。独立复核未发现阻塞问题。Windows 真机编译证据由 PR 冒烟提供。 |
+| 2026-12-01：PR #110 [Windows 编译检查](https://github.com/Yuki-Nagori/panta/actions/runs/46574003377/job/142392045894) | 进程级配置通过实际 Windows 编译验证。两个依赖的 37 条源码编译命令全部使用 LLVM 22.1.7 的 clang-cl。 |
+| 2026-12-01：`cargo panta-run` 本地验证及独立评审 | macOS 上两个入口输出相同应用版本。新入口成功转发带空格和中文的工程路径，两种入口对缺失工程均退出 2。`panta-tests` 43 项通过、3 项性能 CLI 检查按既定规则忽略，三个 workflow 通过 actionlint。独立评审核对了 cc-rs 编译器选择、缓存隔离及 CI 调用，修正一处仍描述持久配置的文档。新入口的 Windows 原生编译由后续 CI 验证。 |
+| 2026-12-01：`cargo verify-changed` | macOS 变更门禁通过，覆盖 Rust 测试和 97 项 native/QML CTest。按维护者要求，合并后在 Windows 上手动验证新入口。 |
 
 ## 决策
 
@@ -72,6 +76,7 @@ TSan 不支持 Windows，clang-cl 的 UBSan 能力不满足本仓库完整矩阵
 - 2026-10-25：任务 130 将已安装工具和依赖迁至 `.toolchain/`，并将 Windows/macOS 完整测试移至 nightly。042 只保留迁移后尚缺的三平台证据；SDK 生产与质量门槛不再作为依赖或阻塞项。
 - 2026-10-25：main commit `ae4f7c5` 的 nightly run `40125142431` 完成三平台 workspace/toolchain 验收与 sanitizer 矩阵，所有 042 验收项通过，状态改为 done。
 - 2026-12-01：为 Windows Cargo 依赖构建增加进程级 LLVM 准备入口。准备命令与应用 Cargo 构建顺序执行，共用托管下载与校验机制。PowerShell 会话关闭后编译器环境随之释放。
+- 2026-12-01：由 `cargo panta-run` 在进程内解析当前锁定的 LLVM，Windows 编译器环境随子进程生效。把开发入口和 Windows CI 接到同一套编译器准备逻辑。
 
 ## 完成摘要
 

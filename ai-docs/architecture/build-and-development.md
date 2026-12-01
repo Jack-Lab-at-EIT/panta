@@ -2,7 +2,7 @@
 
 [架构总览](README.md) · [常用命令](../../README.md#常用命令) · [依赖获取](../standards/dependency-acquisition.md)
 
-更新日期：2026-10-20。本页说明构建职责与产物；产品能力和实施状态以 README、任务索引为准。
+更新日期：2026-12-01。本页说明构建职责与产物；产品能力和实施状态以 README、任务索引为准。
 
 ## 构建职责与产物
 
@@ -22,19 +22,18 @@ Qt 入口为 `native/app`；`Panta.App` 包装可复用的 `Panta.Shell`，使�
 
 ## Cargo 入口
 
-Windows 在仓库根目录的当前 PowerShell 会话中执行下列命令。新的会话须重新准备环境。
+在 Windows 的 CMD 或 PowerShell 中可以直接用 `cargo panta-run`。Linux 和 macOS 提供同一入口，也可直接使用 `cargo run`。
 
-```powershell
-& ./.cargo/windows-clang.ps1
-cargo build --locked
-cargo run --locked
+```text
+cargo panta-run
 ```
 
-准备脚本通过纯 Rust 的 `panta-tests` 解析托管 clang-cl。它先设置当前进程的目标专用 `CC` 和 `CXX`，再由随后启动的 Cargo 继承。这样 `link-cplusplus`、`zstd-sys` 等依赖的构建脚本也能在依赖阶段使用同一编译器。Rust 链接和 Windows SDK、CRT 与 STL 继续使用 MSVC 工具链提供的能力。CXX 和 CMake 分别从已有托管工具清单解析 clang-cl。
+`panta-tests` 用纯 Rust 引导。在 Windows 上，它为每次运行解析当前托管 clang-cl，再把目标专用的 `CC` 和 `CXX` 传给子 Cargo 进程。Cargo 依赖的 cc-rs 构建脚本因此能在 Panta 自身的 CXX 和 CMake 构建之前找到 clang-cl。直接运行 `cargo run` 时，依赖构建遵循 cc-rs 的普通编译器选择规则。Rust 链接和 Windows SDK、CRT 与 STL 继续使用 MSVC 工具链提供的能力。
 
 | 命令 | 行为 |
 |---|---|
 | `cargo build --locked` | 构建默认桌面入口、FFI 及其 native 依赖；`--workspace` 扩大到全部 Rust 成员。 |
+| `cargo panta-run [Cargo 参数] [-- 程序参数]` | 在 Windows 准备编译器后执行 Cargo run，在 Linux 和 macOS 直接转发。 |
 | `cargo run --locked` | 启动 native 桌面程序并转发参数、退出码及信号结果。 |
 | `cargo verify-changed` | 日常变更范围内的格式、lint 和 L1/L2 回归；选择规则见 AGENTS.md。 |
 | `cargo test --locked --workspace` | 完整 Rust / native / QML 聚合测试，用于无法缩小范围的验收和 nightly。 |

@@ -11,11 +11,10 @@ Panta 是一个规划中的 CAE 桌面平台，使用 Qt Quick/QML 构建界面�
 
 ## 快速开始
 
-安装下表所列基础工具后，在仓库根目录运行。Windows 先在同一 PowerShell 会话执行 `& ./.cargo/windows-clang.ps1`。
+安装下表所列基础工具后，在仓库根目录运行。Windows 推荐使用 `cargo panta-run`，它会为 Cargo 依赖自动准备托管 clang-cl，可以直接在 CMD 或 PowerShell 中运行。Linux 和 macOS 也可以直接用 `cargo run`。
 
 ```sh
-cargo build --locked
-cargo run --locked
+cargo panta-run
 ```
 
 Cargo 按锁定清单将 LLVM、CMake、Ninja、Qt 和 native SDK 安装到 `.toolchain/`，编译产物位于 `target/`。首次供给需要网络访问。Rust 版本见 [rust-toolchain.toml](rust-toolchain.toml)，依赖来源、版本和平台限制见[依赖获取规范](ai-docs/standards/dependency-acquisition.md)。
@@ -26,7 +25,7 @@ Cargo 按锁定清单将 LLVM、CMake、Ninja、Qt 和 native SDK 安装到 `.to
 |---|---|
 | macOS（arm64；最低 14.4） | git、[rustup](https://rustup.rs)、Apple 命令行工具（`xcode-select --install`） |
 | Linux | git、[rustup](https://rustup.rs)、C 编译器及 OpenGL/Wayland 前置；Debian/Ubuntu 需要 `pkg-config`、`libgl-dev`、`libegl1`、`libxkbcommon0`、`libxkbcommon-dev`、`libwayland-dev`、`wayland-protocols`，运行 QML 另需 `libgl1-mesa-dri`。Qt 本身要求 glibc ≥ 2.34；当前 native SDK 的构建基线为 Ubuntu 24.04 / glibc 2.39。 |
-| Windows x64 | git、[rustup](https://rustup.rs) 的 MSVC 工具链、Visual Studio Build Tools 2022（C++ 工作负载和 Windows SDK）、PowerShell |
+| Windows x64 | git、[rustup](https://rustup.rs) 的 MSVC 工具链、Visual Studio Build Tools 2022（C++ 工作负载和 Windows SDK） |
 
 ## 常用命令
 
@@ -34,6 +33,7 @@ Cargo 按锁定清单将 LLVM、CMake、Ninja、Qt 和 native SDK 安装到 `.to
 |---|---|
 | `cargo build --locked` | 构建默认成员 `panta-launcher` 及其依赖，并生成桌面程序 `panta`（Windows 为 `panta.exe`）。 |
 | `cargo build --locked --workspace` | 构建 workspace 全部成员。 |
+| `cargo panta-run [Cargo 参数] [-- 程序参数]` | 构建并启动桌面程序。推荐在 Windows 使用，支持 Linux 和 macOS。 |
 | `cargo run --locked` | 启动桌面窗口并转发程序参数与退出码。 |
 | `cargo run --locked -p panta-cli -- project inspect <工程文件.panta>` | 读取工程清单并输出名称、路径、修订号及已导入资产 ID、显示名和来源摘要；与 GUI 共用 Rust 打开工程命令。 |
 | `cargo run --locked -p panta-cli -- project create <父目录> <工程名>` | 创建 `<父目录>/<工程名>/<工程名>.panta`；复用 GUI 工程服务的名称校验和冲突保护。 |

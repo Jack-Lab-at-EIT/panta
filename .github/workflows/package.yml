@@ -43,17 +43,12 @@ jobs:
 
       - uses: ./.github/actions/panta-cache-restore
 
-      - name: Prepare Windows Cargo dependency compilers
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./.cargo/windows-clang.ps1 -EnvironmentFile $env:GITHUB_ENV
-
       - name: Set macOS deployment target
         if: runner.os == 'macOS'
         run: echo "MACOSX_DEPLOYMENT_TARGET=14.4" >> "$GITHUB_ENV"
 
       - name: Build release application
-        run: cargo build --locked --release
+        run: cargo run --quiet --locked -p panta-tests -- with-cargo build --locked --release
 
       - name: Verify Windows manifest embedding setup
         if: runner.os == 'Windows'
@@ -112,7 +107,7 @@ jobs:
 
       - name: Create relocatable installation tree
         shell: bash
-        run: cargo run --locked --release --package panta-launcher -- package "$PACKAGE_DIR"
+        run: cargo panta-run --locked --release --package panta-launcher -- package "$PACKAGE_DIR"
 
       - name: Verify packaged Windows manifest
         if: runner.os == 'Windows'

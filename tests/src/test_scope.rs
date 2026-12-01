@@ -853,8 +853,7 @@ fn windows_cargo_compiler_input(path: &str) -> bool {
     path.starts_with("crates/panta-build/")
         || matches!(
             path,
-            ".cargo/windows-clang.ps1"
-                | ".cargo/config.toml"
+            ".cargo/config.toml"
                 | ".github/actions/changed-paths/action.yml"
                 | ".github/actions/panta-toolchain/action.yml"
                 | ".github/workflows/ci.yml"
@@ -866,6 +865,7 @@ fn windows_cargo_compiler_input(path: &str) -> bool {
                 | "rust-toolchain.toml"
                 | "tests/build.rs"
                 | "tests/Cargo.toml"
+                | "tests/src/main.rs"
                 | "tests/src/test_scope.rs"
                 | "tests/src/toolchain.rs"
         )
