@@ -41,6 +41,19 @@ PanelSurface {
             selectLatestRun();
     }
 
+    function updateLogText() {
+        const viewport = logScroll.contentItem as Flickable;
+        const top = viewport?.contentY ?? 0;
+        logText.text = currentText;
+        if (viewport) {
+            // TextArea 替换内容时会移动光标，保留刷新前的阅读位置。
+            const bottom = Math.max(viewport.originY, viewport.originY + viewport.contentHeight - viewport.height);
+            viewport.contentY = Math.max(viewport.originY, Math.min(top, bottom));
+        }
+    }
+    onCurrentTextChanged: updateLogText()
+    Component.onCompleted: updateLogText()
+
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
@@ -92,8 +105,8 @@ PanelSurface {
             Layout.fillHeight: true
             clip: true
             TextArea {
+                id: logText
                 objectName: "analysisLogText"
-                text: panel.currentText
                 readOnly: true
                 selectByMouse: true
                 wrapMode: TextEdit.NoWrap

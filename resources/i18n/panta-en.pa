@@ -699,6 +699,22 @@ generating-volume:
   src: Generating volume mesh…
   tr: Generating volume mesh…
 
+generation-edge-length:
+  src: Global edge length: %1 mm
+  tr: Global edge length: %1 mm
+
+generation-completed:
+  src: Volume mesh generated and assigned for analysis.
+  tr: Volume mesh generated and assigned for analysis.
+
+generation-cancelled:
+  src: Volume mesh generation cancelled.
+  tr: Volume mesh generation cancelled.
+
+generation-failed:
+  src: Volume mesh generation failed.
+  tr: Volume mesh generation failed.
+
 loading-preview:
   src: Loading mesh preview…
   tr: Loading mesh preview…
@@ -2103,3 +2119,47 @@ gate-12:
 gate-13:
   src: %1 gate candidates ranked by flow path length.
   tr: %1 gate candidates ranked by flow path length.
+
+gate-14:
+  src: The mesh is too coarse for this gate. Set a smaller global edge length in Mesh and regenerate the volume mesh, or use a larger gate if the design allows.
+  tr: The mesh is too coarse for this gate. Set a smaller global edge length in Mesh and regenerate the volume mesh, or use a larger gate if the design allows.
+
+gate-15:
+  src: Gate candidates
+  tr: Gate candidates
+
+gate-16:
+  src: Candidate %1
+  tr: Candidate %1
+
+log-progress:
+  src: Simulation time and fill · %1
+  tr: Simulation time and fill · %1
+
+log-iteration-limit:
+  src: Some accepted steps reached the solver iteration limit.
+  tr: Some accepted steps reached the solver iteration limit.
+
+log-recent-steps:
+  src: Recent accepted steps
+  tr: Recent accepted steps
+
+log-diagnostics:
+  src: Solver diagnostics
+  tr: Solver diagnostics
+
+log-started:
+  src: Started %1 · Elapsed %2 s
+  tr: Started %1 · Elapsed %2 s
+
+log-finished:
+  src: Finished %1
+  tr: Finished %1
+
+log-fill-target:
+  src: Fill target · %1%
+  tr: Fill target · %1%
+
+log-fill-progress:
+  src: Fill progress · %1% of the %2% target
+  tr: Fill progress · %1% of the %2% target

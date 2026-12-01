@@ -6,6 +6,7 @@
 #include <QVariantMap>
 #include <QtCore/qcontainerfwd.h>
 #include <QtCore/qtmetamacros.h>
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <exception>
@@ -38,6 +39,43 @@ bool FillController::canEditGate() const {
 bool FillController::gateSaving() const {
     return m_gateWork.valid() && m_gateOperation == GateOperation::Save &&
            m_gateContext == m_context;
+}
+
+const FillController::Run* FillController::latestGateCandidateRun() const {
+    if (!hasVolumeMesh()) {
+        return nullptr;
+    }
+    const auto run = std::find_if(m_history.crbegin(), m_history.crend(), [this](const Run& entry) {
+        return entry.context == m_context && entry.gateAsset == m_plan.asset &&
+               !entry.candidates.isEmpty();
+    });
+    return run == m_history.crend() ? nullptr : &*run;
+}
+
+int FillController::gateCandidateCount() const {
+    if (choosingGateCandidate()) {
+        return static_cast<int>(m_candidates.size());
+    }
+    const auto* run = latestGateCandidateRun();
+    return run ? static_cast<int>(run->candidates.size()) : 0;
+}
+
+int FillController::selectedGateCandidate() const {
+    if (m_gateEditing) {
+        return m_selectedCandidate;
+    }
+    const auto* run = latestGateCandidateRun();
+    if (!run || !m_plan.gateReady || !m_plan.gate.generated) {
+        return -1;
+    }
+    const auto selected =
+        std::ranges::find_if(run->candidates, [this](const ffi::FillGatePoint& point) {
+            // 磁盘回读坐标可能有浮点舍入，以毫米为单位比较同一个候选位置。
+            return std::hypot(point.x - m_plan.gate.x, point.y - m_plan.gate.y,
+                              point.z - m_plan.gate.z) <= 1e-9;
+        });
+    return selected == run->candidates.end() ? -1
+                                             : static_cast<int>(selected - run->candidates.begin());
 }
 
 bool FillController::gateHasPoint() const {
@@ -76,7 +114,7 @@ void FillController::resetGateDraft() {
 }
 
 void FillController::openManualGate() {
-    if (!canEditGate()) {
+    if (m_gateEditing || !canEditGate()) {
         return;
     }
     resetResult();
@@ -103,6 +141,14 @@ void FillController::chooseGateCandidate(int index) {
         m_selectedCandidate = index;
         m_gateError.clear();
         emit changed();
+    }
+}
+
+void FillController::selectCachedGateCandidate(int index) {
+    if (m_gateEditing) {
+        chooseGateCandidate(index);
+    } else if (const auto* run = latestGateCandidateRun()) {
+        openCandidates(*run, index);
     }
 }
 
@@ -152,30 +198,39 @@ bool FillController::generateGates() {
     resetResult();
     m_gateContext = m_context;
     m_gateOperation = GateOperation::Generate;
-    m_gateWork = std::async(std::launch::async, [project = m_project, part = m_part,
-                                                 asset = m_plan.asset, diameter = m_gateDiameter] {
-        try {
-            const auto points = ffi::fill_generate_gate_candidates(
-                project.toStdString(), part.toStdString(), asset.toStdString(), diameter);
-            return GateResult{{}, {points.begin(), points.end()}};
-        } catch (const std::exception& error) {
-            return GateResult{QString::fromUtf8(error.what()), {}};
-        }
-    });
-    Run run;
-    run.id = QString::number(m_history.size() + 1);
-    run.context = m_context;
-    run.status = gate_text("Finding gate candidates");
-    run.gateAsset = m_plan.asset;
-    m_history.push_back(std::move(run));
+    Run entry;
+    entry.context = m_context;
+    entry.status = gate_text("Finding gate candidates");
+    entry.gateAsset = m_plan.asset;
+    m_analysisRunIndex = m_history.size();
+    auto& run = appendRun(std::move(entry));
+    try {
+        m_gateWork =
+            std::async(std::launch::async, [project = m_project, part = m_part,
+                                            asset = m_plan.asset, diameter = m_gateDiameter] {
+                try {
+                    const auto points = ffi::fill_generate_gate_candidates(
+                        project.toStdString(), part.toStdString(), asset.toStdString(), diameter);
+                    return GateResult{{}, {points.begin(), points.end()}};
+                } catch (const std::exception& error) {
+                    return GateResult{QString::fromUtf8(error.what()), {}};
+                }
+            });
+    } catch (const std::exception& error) {
+        run.status = gate_text("Failed");
+        run.log = QString::fromUtf8(error.what());
+        finishRun(run);
+        emit changed();
+        return true;
+    }
     m_poll.start();
     emit changed();
     return true;
 }
 
-void FillController::openCandidates(const Run& run) {
-    if (!canEditGate() || !hasVolumeMesh() || run.candidates.isEmpty() ||
-        run.gateAsset != m_plan.asset) {
+void FillController::openCandidates(const Run& run, int index) {
+    if (!canEditGate() || !hasVolumeMesh() || run.gateAsset != m_plan.asset || index < 0 ||
+        index >= run.candidates.size()) {
         return;
     }
     resetResult();
@@ -183,7 +238,7 @@ void FillController::openCandidates(const Run& run) {
     m_candidates = run.candidates;
     m_gateDiameter = m_candidates.front().diameter;
     m_gateEditing = true;
-    chooseGateCandidate(0);
+    chooseGateCandidate(index);
 }
 
 void FillController::pollGateWork() {
@@ -193,13 +248,14 @@ void FillController::pollGateWork() {
     }
     auto outcome = m_gateWork.get();
     if (m_gateOperation == GateOperation::Generate) {
-        auto& run = m_history.back();
+        auto& run = m_history[m_analysisRunIndex];
         run.status = gate_text(outcome.error.isEmpty() ? "Completed" : "Failed");
         run.log = outcome.error.isEmpty()
                       ? gate_text("%1 gate candidates ranked by flow path length.")
                             .arg(outcome.candidates.size())
                       : outcome.error;
         run.candidates = std::move(outcome.candidates);
+        finishRun(run);
         if (run.context == m_context) {
             if (outcome.error.isEmpty()) {
                 openCandidates(run);
@@ -212,7 +268,12 @@ void FillController::pollGateWork() {
             resetGateDraft();
             requestMeshPlan();
         } else {
-            m_gateError = std::move(outcome.error);
+            m_gateError =
+                outcome.error == QStringLiteral("The mesh is too coarse to resolve this gate.")
+                    ? gate_text("The mesh is too coarse for this gate. Set a smaller global edge "
+                                "length in Mesh and regenerate the volume mesh, or use a larger "
+                                "gate if the design allows.")
+                    : std::move(outcome.error);
         }
     }
     emit changed();

@@ -1105,6 +1105,7 @@ if (analysisLogDock) {
   const resultTree = document.querySelector("[data-analysis-results]");
   const toggles = [...document.querySelectorAll("[data-logs-toggle]")];
   const analyzeActions = [...document.querySelectorAll("[data-preview-analyze]")];
+  const analyzeHint = document.querySelector("[data-analyze-hint]");
   const gateTriggers = [...document.querySelectorAll("[data-gate-open]")];
   const gateEditor = document.querySelector("#gate-editor");
   const gateTitle = gateEditor.querySelector("#gate-editor-title");
@@ -1113,6 +1114,8 @@ if (analysisLogDock) {
   const gateConfirm = gateEditor.querySelector("[data-gate-confirm]");
   const gateSurface = document.querySelector("[data-gate-surface]");
   const gateMarkers = document.querySelector("[data-gate-markers]");
+  const gateCandidateSection = document.querySelector("[data-gate-candidates]");
+  const gateCandidateList = gateCandidateSection.querySelector("[data-gate-candidate-list]");
   const fillModel = document.querySelector("[data-fill-model]");
   const partView = fillModel.closest("[data-document-view]");
   const animation = document.querySelector(".results-animation");
@@ -1130,6 +1133,7 @@ if (analysisLogDock) {
   let activeExecution = null;
   let playbackTimer = null;
   let gateDraft = null;
+  let listedCandidates = null;
 
   const currentOutput = () => {
     if (partView.hidden) return null;
@@ -1146,14 +1150,20 @@ if (analysisLogDock) {
     return output?.runs[output.selected] || null;
   };
   const setLogsVisible = (visible) => {
-    if (gateDraft) gateDraft.restoreLogs = visible;
-    const expanded = visible && !gateDraft;
-    analysisLogDock.hidden = !expanded;
-    toggles.forEach(button => button.setAttribute("aria-expanded", String(expanded)));
+    analysisLogDock.hidden = !visible;
+    toggles.forEach(button => button.setAttribute("aria-expanded", String(visible)));
   };
   const renderLogContent = () => {
     const run = selectedRun();
-    logText.textContent = run ? run.logs[activeCategory] : "No analysis logs yet. Run Analyze to preview the output layout.";
+    if (run && activeCategory === "Analysis Log") {
+      const timestamp = date => date.toLocaleString(undefined, {dateStyle: "short", timeStyle: "medium"});
+      const elapsed = ((run.durationMs ?? (performance.now() - run.startedTick)) / 1000).toFixed(1);
+      const heading = [run.state, `Started ${timestamp(run.startedAt)} · Elapsed ${elapsed} s`];
+      if (run.finishedAt) heading.push(`Finished ${timestamp(run.finishedAt)}`);
+      logText.textContent = heading.join("\n") + "\n\n" + run.logs[activeCategory];
+    } else {
+      logText.textContent = run ? run.logs[activeCategory] : "No analysis logs yet. Run Analyze to preview the output layout.";
+    }
     [...logTabs.children].forEach((button, index) => {
       const active = button.dataset.logCategory === activeCategory;
       button.setAttribute("aria-selected", String(active));
@@ -1289,14 +1299,15 @@ if (analysisLogDock) {
     }
     const canEditGate = Boolean(output) && solid && supported && !isRunning;
     if (gateDraft && (!canEditGate || gateDraft.output !== output)) {
-      const { restoreLogs } = gateDraft;
       gateDraft = null;
-      setLogsVisible(restoreLogs);
     }
     gateTriggers.forEach(button => { button.disabled = !canEditGate; });
     document.querySelector("[data-gate-task-label]").textContent = output?.inlet
       ? `Injection Location (Ø ${output.inlet.diameter} mm)` : "Set Injection Locations...";
     renderGateEditor();
+    renderGateCandidates(output, canEditGate);
+    analyzeHint.hidden = !output || !reason || !solid || !supported;
+    analyzeHint.textContent = reason;
     analyzeActions.forEach(button => {
       const label = isRunning ? "Stop analysis" : "Analyze";
       button.querySelector("[data-analysis-action]").textContent = label;
@@ -1361,7 +1372,6 @@ if (analysisLogDock) {
     const generated = draft?.mode === "generated";
     const diameter = gateDiameter.valueAsNumber;
     gateEditor.hidden = !draft;
-    partView.classList.toggle("is-gate-editing", Boolean(draft));
     gateSurface.hidden = !draft || generated;
     gateMarkers.replaceChildren();
     gateTriggers.forEach(button => button.setAttribute("aria-expanded", String(Boolean(draft))));
@@ -1385,9 +1395,7 @@ if (analysisLogDock) {
         pin.setAttribute("aria-label", `Gate candidate ${index + 1}`);
         pin.setAttribute("aria-pressed", String(draft.point === point));
         pin.addEventListener("click", () => {
-          draft.point = point;
-          draft.message = "";
-          renderGateEditor();
+          selectGatePoint(point);
           gateMarkers.children[index].focus();
         });
       } else {
@@ -1397,16 +1405,50 @@ if (analysisLogDock) {
       gateMarkers.append(pin);
     });
   }
-  function openGateEditor(output, trigger, candidates = []) {
+
+  function renderGateCandidates(output, canEditGate) {
+    const candidates = gateDraft?.mode === "generated" ? gateDraft.candidates
+      : output?.mesh ? output.runs.findLast(run => run.candidates.length)?.candidates : null;
+    gateCandidateSection.hidden = !candidates;
+    if (listedCandidates !== candidates) {
+      listedCandidates = candidates;
+      gateCandidateList.replaceChildren();
+      candidates?.forEach((point, index) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "inspector-row";
+        button.append(createIcon("i-check"), document.createTextNode(`Candidate ${index + 1}`));
+        button.setAttribute("aria-controls", "gate-editor");
+        button.addEventListener("click", () => {
+          if (gateDraft) selectGatePoint(point);
+          else openGateEditor(currentOutput(), button, candidates, point);
+        });
+        gateCandidateList.append(button);
+      });
+    }
+    const selectedPoint = gateDraft ? gateDraft.point : output?.inlet?.mode === "generated" ? output.inlet.point : null;
+    [...gateCandidateList.children].forEach((button, index) => {
+      button.disabled = !canEditGate || gateDraft?.mode === "manual";
+      button.setAttribute("aria-pressed", String(selectedPoint === candidates[index]));
+    });
+  }
+
+  function selectGatePoint(point) {
+    gateDraft.point = point;
+    gateDraft.message = "";
+    renderGateEditor();
+    renderGateCandidates(gateDraft.output, true);
+  }
+
+  function openGateEditor(output, trigger, candidates = [], candidate = candidates[0]) {
     if (gateDraft) return;
     const mode = candidates.length ? "generated" : "manual";
-    const point = mode === "manual" && output.inlet?.mode === "manual" ? output.inlet.point : null;
+    const point = candidate ?? (output.inlet?.mode === "manual" ? output.inlet.point : null);
     gateDraft = { output, trigger, point, mode, candidates, message: "" };
-    setLogsVisible(!analysisLogDock.hidden);
     gateDiameter.value = output.inlet?.diameter ?? 4;
     updateAnalyzeAvailability();
     syncPlayback();
-    (candidates.length ? gateMarkers.firstElementChild : gateSurface).focus({ preventScroll: true });
+    (candidate ? gateMarkers.children[candidates.indexOf(candidate)] : gateSurface).focus({ preventScroll: true });
   }
   gateTriggers.forEach(trigger => trigger.addEventListener("click", () => openGateEditor(currentOutput(), trigger)));
   gateSurface.addEventListener("click", event => {
@@ -1422,38 +1464,52 @@ if (analysisLogDock) {
     }
     renderGateEditor();
   });
-  gateDiameter.addEventListener("input", renderGateEditor);
+  gateDiameter.addEventListener("input", () => {
+    if (gateDraft) gateDraft.message = "";
+    renderGateEditor();
+  });
   const closeGateEditor = () => {
-    const { trigger, restoreLogs } = gateDraft;
+    const { trigger } = gateDraft;
     gateDraft = null;
-    setLogsVisible(restoreLogs);
     updateAnalyzeAvailability();
     syncPlayback();
     trigger.focus();
   };
   gateEditor.querySelector("[data-gate-cancel]").addEventListener("click", closeGateEditor);
+  gateEditor.querySelector("[data-gate-close]").addEventListener("click", closeGateEditor);
   gateConfirm.addEventListener("click", () => {
     const { output, point, mode } = gateDraft;
+    if (output.mesh && fixtureMode.has("coarse-gate") && gateDiameter.valueAsNumber < 2) {
+      gateDraft.message = "The mesh is too coarse for this gate. Set a smaller global edge length in Mesh and regenerate the volume mesh, or use a larger gate if the design allows.";
+      renderGateEditor();
+      return;
+    }
     output.inlet = { point, mode, diameter: gateDiameter.valueAsNumber };
     closeGateEditor();
   });
   document.addEventListener("keydown", event => {
     if (event.key === "Escape" && gateDraft && !event.defaultPrevented) closeGateEditor();
   });
-  const recordState = (run, state, details) => {
+  const recordState = (run, state, details, percent) => {
     run.state = state;
-    run.logs["Analysis Log"] += `${state}: ${details}\n`;
+    const sections = [percent === undefined ? details : `${details}\nFill progress · ${percent}% of the 100% target`];
+    const recent = run.progress.slice(-5).filter(step => step !== details);
+    if (recent.length) sections.push(`Recent accepted steps\n${recent.join("\n")}`);
+    run.logs["Analysis Log"] = sections.join("\n\n");
+    if (state === "Running") run.progress.push(details);
     if (run === selectedRun()) renderLogContent();
   };
-  const finishFill = (run, state, details) => {
+  const finishFill = (run, state, details, percent) => {
     clearInterval(activeExecution.timer);
     activeExecution = null;
+    run.finishedAt = new Date();
+    run.durationMs = performance.now() - run.startedTick;
     if (state === "Completed") {
       run.results = Object.keys(fields);
       run.selectedResult = run.results[0];
       run.frame = 12;
     }
-    recordState(run, state, details);
+    recordState(run, state, details, percent);
     refreshOutput();
     if (state === "Completed" && run === selectedRun()) resultTree.scrollIntoView({block: "nearest"});
   };
@@ -1470,11 +1526,14 @@ if (analysisLogDock) {
     const candidates = sequence === "Gate Location" ? [[0.25, 0.32], [0.73, 0.68], [0.42, 0.78]] : [];
     const number = output.runs.length + 1;
     const prefix = `Preview run ${number}\nAnalysis sequence: ${sequence}\n\n`;
+    const startedAt = new Date();
     const run = {
-      sequence, results, candidates, selectedResult: results[0], state: "Completed", frame: 0,
+      sequence, results, candidates, selectedResult: results[0], state: "Completed", frame: 0, progress: [],
+      startedAt, startedTick: performance.now(), finishedAt: candidates.length ? startedAt : null,
+      durationMs: candidates.length ? 0 : null,
       logs: {
         "Mesh Log": prefix + (sequence === "Fill" ? `Solid 3D volume mesh\nInjection gate diameter: ${output.inlet.diameter} mm\n` : "Model and mesh diagnostics\n"),
-        "Analysis Log": prefix + (candidates.length ? `${candidates.length} gate candidates are ready for review.\n` : ""),
+        "Analysis Log": candidates.length ? `${candidates.length} gate candidates are ready for review.` : "",
       },
     };
     output.runs.push(run);
@@ -1490,9 +1549,9 @@ if (analysisLogDock) {
         if (tick === 1 && fixtureMode.get("fill") === "failed") {
           finishFill(run, "Failed", "Input check failed. Review the mesh and injection boundary.");
         } else if (tick < 5) {
-          recordState(run, "Running", `Simulation time ${(tick * 0.25).toFixed(2)} s · ${tick * 20}% filled`);
+          recordState(run, "Running", `Simulation time ${(tick * 0.25).toFixed(2)} s · ${tick * 20}% filled`, tick * 20);
         } else {
-          finishFill(run, "Completed", "Simulation time 1.20 s · 100% filled. Select a field to view the result.");
+          finishFill(run, "Completed", "Simulation time 1.20 s · 100% filled", 100);
         }
       }, 650);
       activeExecution = { output, run, timer };

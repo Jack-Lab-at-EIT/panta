@@ -718,25 +718,19 @@ button.inspector-row:hover { background: linear-gradient(to right, transparent c
 .gate-pin { position: absolute; width: 10px; aspect-ratio: 1; transform: translate(-50%, -50%); border: 2px solid #fff; border-radius: 50%; background: #006c68; box-shadow: 0 0 0 1px #006c68; }
 button.gate-pin { pointer-events: auto; cursor: pointer; }
 button.gate-pin[aria-pressed="false"] { background: #fff; color: #064b61; box-shadow: 0 0 0 2px #064b61; }
-.viewport-scene.is-gate-editing { grid-template-columns: minmax(300px, 1fr) minmax(260px, 300px); }
-.is-gate-editing .viewport-caption { visibility: hidden; }
-.gate-editor { z-index: 6; justify-self: end; align-self: start; display: grid; gap: 10px; width: min(280px, calc(100% - 24px)); margin: 12px; padding: 12px; border: 1px solid var(--color-panel-line); border-radius: var(--radius); background: var(--color-panel); }
-.gate-editor[hidden] { display: none; }
-.gate-editor h2, .gate-editor p { margin: 0; }
-.gate-editor h2 { font-size: var(--font-body); }
-.gate-editor p { min-height: 2.5em; color: var(--color-muted); line-height: 1.35; }
-.gate-editor label, .gate-editor footer { display: flex; align-items: center; gap: 6px; }
-.gate-editor label { justify-content: space-between; }
-.gate-editor input { width: 64px; padding: 4px 6px; border: 1px solid var(--color-panel-line); border-radius: var(--radius); }
-.gate-editor button { min-height: 28px; padding: 3px 8px; border: 1px solid var(--color-panel-line); border-radius: var(--radius); }
-.gate-editor footer { justify-content: flex-end; }
-.gate-editor [data-gate-confirm]:enabled { background: #e7eef5; border-color: #6f8da8; }
-.gate-editor button:disabled { opacity: .5; }
-@media (max-width: 1050px) {
-  .viewport-scene.is-gate-editing { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(170px, 1fr) auto; }
-  .is-gate-editing .stl-model { scale: .8; }
-  .gate-editor { justify-self: center; width: min(360px, calc(100% - 16px)); margin: 8px; }
-}
+.dialog.gate-editor { position: absolute; z-index: 6; top: 12px; right: 12px; width: min(320px, calc(100% - 24px)); max-height: calc(100% - 24px); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); }
+.gate-editor .dialog-body { gap: 12px; padding: 12px 16px 16px; }
+.gate-editor .dialog-note { min-height: 2.9em; }
+.gate-form span { justify-self: end; white-space: nowrap; }
+.gate-editor .gate-form input { width: 72px; }
+.gate-candidates { padding: 2px 8px 4px 0; }
+.gate-candidates-heading { padding: 4px 8px; color: var(--color-muted); }
+.analyze-hint { margin-block: 0 4px; padding-left: 8px; color: var(--color-muted); line-height: 1.35; }
+.gate-candidates .inspector-row { min-height: 20px; padding-left: 8px; }
+.gate-candidates .inspector-row .icon { visibility: hidden; color: var(--color-focus); }
+.gate-candidates [aria-pressed="true"] { background: var(--color-hover); box-shadow: inset 2px 0 var(--color-focus); }
+.gate-candidates [aria-pressed="true"] .icon { visibility: visible; }
+.viewport:has(.gate-editor:not([hidden])) > .pane-close { visibility: hidden; }
 .viewport-caption { position: absolute; z-index: 2; right: 14px; bottom: 12px; padding: 4px 8px; color: var(--color-muted); background: rgba(255, 255, 255, .78); border: 1px solid var(--color-panel-line); font-size: var(--font-small); }
 
 /* 参考件中的模态窗口只表达状态和层级，真实对话框由 QML 实现。 */

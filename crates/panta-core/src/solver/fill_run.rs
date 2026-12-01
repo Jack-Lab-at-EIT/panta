@@ -16,6 +16,7 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const INPUT_PROFILE: &str = "fill-input.json";
+const RECENT_STEP_COUNT: usize = 5;
 
 #[derive(Debug, Clone)]
 pub struct ResultFrame {
@@ -171,9 +172,25 @@ impl FillStage {
 pub struct FillUpdate {
     pub stage: FillStage,
     pub detail: String,
-    pub log: String,
+    pub progress: Option<FillProgress>,
+    pub target_fill: Option<f64>,
+    pub recent_progress: String,
+    pub diagnostics: String,
     pub directory: Option<PathBuf>,
     pub frames: Vec<ResultFrame>,
+}
+
+/// 上一个已接受步或终场的模拟时间与几何填充比。
+#[derive(Debug, Clone, Copy)]
+pub struct FillProgress {
+    pub time_s: f64,
+    pub fill_fraction: f64,
+}
+
+impl FillProgress {
+    pub fn log_line(&self) -> String {
+        format!("{:.3} s · {:.1}%", self.time_s, self.fill_fraction * 100.0)
+    }
 }
 
 pub struct FillRun {
@@ -203,7 +220,10 @@ impl FillRun {
         let update = Arc::new(Mutex::new(FillUpdate {
             stage: FillStage::Preparing,
             detail: String::new(),
-            log: String::new(),
+            progress: None,
+            target_fill: None,
+            recent_progress: String::new(),
+            diagnostics: String::new(),
             directory: None,
             frames: Vec::new(),
         }));
@@ -331,7 +351,12 @@ fn run_fill(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .directory = Some(directory.clone());
-    let input = profile.prepare_gate(&mesh, &patch, &directory.join("input"), process)?;
+    let (input, target_fill) =
+        profile.prepare_gate(&mesh, &patch, &directory.join("input"), process)?;
+    update
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .target_fill = target_fill;
     fs::write(
         directory.join("mesh-provenance.json"),
         serde_json::to_vec(&serde_json::json!({
@@ -374,7 +399,10 @@ fn run_fill(
     current.stage = state;
     current.frames = frames;
     if let (Some(time), Some(fraction)) = (result.final_time_s, result.fill_fraction) {
-        current.detail = format!("{time:.3} s · {:.1}%", fraction * 100.0);
+        current.progress = Some(FillProgress {
+            time_s: time,
+            fill_fraction: fraction,
+        });
     }
     Ok(())
 }
@@ -397,21 +425,22 @@ fn watch(
         let terminal = job.poll();
         let history = read_tail(&directory.join("results/history.jsonl"), 24 * 1024);
         let stderr = read_tail(&directory.join("stderr.log"), 8 * 1024);
+        let mut steps = history.lines().rev().filter_map(read_progress).peekable();
+        let progress = steps.peek().copied();
+        let mut recent = steps
+            .take(RECENT_STEP_COUNT)
+            .map(|step| step.log_line())
+            .collect::<Vec<_>>();
+        recent.reverse();
+        recent.dedup();
         let mut state = update
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(progress) = history.lines().rev().find_map(read_progress) {
-            state.detail = progress;
+        if progress.is_some() {
+            state.progress = progress;
         }
-        state.log = history
-            .lines()
-            .filter_map(read_progress)
-            .collect::<Vec<_>>()
-            .join("\n");
-        if !stderr.is_empty() {
-            state.log.push('\n');
-            state.log.push_str(&stderr);
-        }
+        state.recent_progress = recent.join("\n");
+        state.diagnostics = stderr;
         drop(state);
         if let Some(result) = terminal? {
             return Ok(result);
@@ -436,13 +465,14 @@ fn read_tail(path: &Path, limit: u64) -> String {
     result.unwrap_or_default()
 }
 
-fn read_progress(line: &str) -> Option<String> {
+fn read_progress(line: &str) -> Option<FillProgress> {
     let entry: serde_json::Value = serde_json::from_str(line).ok()?;
     if entry["accepted"].as_bool()? {
         let fields = &entry["physical_fields"];
-        let time = fields["time_s"].as_f64()?;
-        let fill = fields["geometric_fill_fraction"].as_f64()?;
-        return Some(format!("{time:.3} s · {:.1}%", fill * 100.0));
+        return Some(FillProgress {
+            time_s: fields["time_s"].as_f64()?,
+            fill_fraction: fields["geometric_fill_fraction"].as_f64()?,
+        });
     }
     None
 }
@@ -528,7 +558,10 @@ mod tests {
         let update = Arc::new(Mutex::new(FillUpdate {
             stage: FillStage::Running,
             detail: String::new(),
-            log: String::new(),
+            progress: None,
+            target_fill: None,
+            recent_progress: String::new(),
+            diagnostics: String::new(),
             directory: None,
             frames: Vec::new(),
         }));

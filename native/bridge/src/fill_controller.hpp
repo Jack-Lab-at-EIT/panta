@@ -2,6 +2,8 @@
 #pragma once
 
 #include "panta_ffi.h"
+#include <QDateTime>
+#include <QElapsedTimer>
 #include <QString>
 #include <QTimer>
 #include <QVariantList>
@@ -27,6 +29,8 @@ class FillController : public visualization::MeshSource {
     Q_PROPERTY(bool canEditGate READ canEditGate NOTIFY changed)
     Q_PROPERTY(bool gateEditing READ gateEditing NOTIFY changed)
     Q_PROPERTY(bool choosingGateCandidate READ choosingGateCandidate NOTIFY changed)
+    Q_PROPERTY(int gateCandidateCount READ gateCandidateCount NOTIFY changed)
+    Q_PROPERTY(int selectedGateCandidate READ selectedGateCandidate NOTIFY changed)
     Q_PROPERTY(bool gateSaving READ gateSaving NOTIFY changed)
     Q_PROPERTY(bool gateHasPoint READ gateHasPoint NOTIFY changed)
     Q_PROPERTY(bool gateConfirmed READ gateConfirmed NOTIFY changed)
@@ -35,7 +39,7 @@ class FillController : public visualization::MeshSource {
     Q_PROPERTY(QString gateError READ gateError NOTIFY changed)
     Q_PROPERTY(QVariantList gateMarkers READ gateMarkers NOTIFY changed)
     Q_PROPERTY(QString reason READ reason NOTIFY changed)
-    Q_PROPERTY(QVariantList logRuns READ logRuns NOTIFY changed)
+    Q_PROPERTY(QVariantList logRuns READ logRuns NOTIFY logsChanged)
     Q_PROPERTY(bool resultReady READ resultReady NOTIFY changed)
     Q_PROPERTY(bool showingResult READ showingResult NOTIFY changed)
     Q_PROPERTY(int frameCount READ frameCount NOTIFY changed)
@@ -59,9 +63,14 @@ class FillController : public visualization::MeshSource {
     Q_INVOKABLE void openManualGate();
     Q_INVOKABLE void placeGate(double x, double y, double z);
     Q_INVOKABLE void chooseGateCandidate(int index);
+    Q_INVOKABLE void selectCachedGateCandidate(int index);
     Q_INVOKABLE void setGateDiameter(double diameter);
     Q_INVOKABLE void confirmGate();
     Q_INVOKABLE void cancelGate();
+    Q_INVOKABLE void recordVolumeMeshStart(const QString& project, const QString& part,
+                                           double sizeMm);
+    Q_INVOKABLE void recordVolumeMeshCancelling();
+    Q_INVOKABLE void recordVolumeMeshFinish(const QString& message);
 
     [[nodiscard]] bool busy() const;
     [[nodiscard]] bool meshChangeAllowed() const {
@@ -74,6 +83,8 @@ class FillController : public visualization::MeshSource {
     [[nodiscard]] bool canEditGate() const;
     [[nodiscard]] bool gateEditing() const { return m_gateEditing; }
     [[nodiscard]] bool choosingGateCandidate() const { return !m_candidates.isEmpty(); }
+    [[nodiscard]] int gateCandidateCount() const;
+    [[nodiscard]] int selectedGateCandidate() const;
     [[nodiscard]] bool gateSaving() const;
     [[nodiscard]] bool gateHasPoint() const;
     [[nodiscard]] bool gateConfirmed() const { return m_plan.gateReady; }
@@ -95,6 +106,7 @@ class FillController : public visualization::MeshSource {
 
   signals:
     void changed();
+    void logsChanged();
 
   protected:
     /// 在独立线程执行只读查询。回调只持有输入快照，控制器销毁不会等待文件读取。
@@ -126,6 +138,11 @@ class FillController : public visualization::MeshSource {
         QList<Frame> frames;
         QString gateAsset;
         QList<ffi::FillGatePoint> candidates;
+        bool volumeMesh = false;
+        QDateTime startedAt;
+        QDateTime finishedAt;
+        QElapsedTimer clock;
+        qint64 durationMs = 0;
     };
     struct FrameRead {
         std::shared_ptr<const visualization::SurfaceMeshSnapshot> mesh;
@@ -145,6 +162,9 @@ class FillController : public visualization::MeshSource {
     [[nodiscard]] static QString profilePath();
     [[nodiscard]] static QString statusText(ffi::FillStage stage);
     [[nodiscard]] const Run* findRun(const QString& id) const;
+    [[nodiscard]] const Run* latestGateCandidateRun() const;
+    Run& appendRun(Run run);
+    void finishRun(Run& run);
     void requestMeshPlan();
     void startMeshPlanRead();
     void pollMeshPlan();
@@ -153,14 +173,17 @@ class FillController : public visualization::MeshSource {
     void startFrameRead();
     void resetResult();
     bool generateGates();
-    void openCandidates(const Run& run);
+    void openCandidates(const Run& run, int index = 0);
     void resetGateDraft();
     void pollGateWork();
 
     QTimer m_poll;
     QTimer m_playback;
+    QTimer m_logClock;
     MeshPlan m_plan;
     QList<Run> m_history;
+    qsizetype m_analysisRunIndex = 0;
+    qsizetype m_volumeMeshRunIndex = -1;
     std::optional<rust::Box<ffi::FillRun>> m_run;
     std::future<ResultValidation> m_resultValidation;
     bool m_cancelValidation = false;

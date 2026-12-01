@@ -255,6 +255,10 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     void volumeMeshChanged();
     void volumeMeshCommitted();
     void volumeMeshCatalogChanged();
+    /// 网格生成启动时携带原始工程、零件和毫米边长，完成时报告发布结果。
+    void volumeMeshGenerationStarted(const QString& project, const QString& part, double sizeMm);
+    void volumeMeshGenerationCancelling();
+    void volumeMeshGenerationFinished(const QString& message);
     void errorChanged();
     void projectOperationPendingChanged();
     /// operation 为 create/open/save/analysis-sequence；成功表示已提交并发布快照。
