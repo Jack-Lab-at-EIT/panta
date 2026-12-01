@@ -1,6 +1,6 @@
 # Task 索引
 
-任务文件是范围、验收、决策与证据的唯一详细记录；本页只提供编号、依赖、阶段和状态。当前产品能力见 [README](../README.md)，规范入口见[技术规范](standards/README.md)。新增任务从[模板](task/_template.md)创建；任务状态或依赖变化时同步本页。
+任务文件是范围、验收、决策与证据的唯一详细记录；本页只提供编号、依赖、阶段和状态，各队列按编号升序排列。当前产品能力见 [README](../README.md)，规范入口见[技术规范](standards/README.md)。新增任务从[模板](task/_template.md)创建；任务状态或依赖变化时同步本页。
 
 ## 状态约定
 
@@ -30,7 +30,6 @@
 | 008 | [后台任务、错误与日志基础](task/008-tasks-errors-logging.md) | 基础平台 | 005, 006 | done |
 | 009 | [OCCT 依赖与 STEP 适配冒烟](task/009-occt-adapter-smoke.md) | CAE 接入基础 | 003, 008 | done |
 | 010 | [Netgen 接入与最小 Mesh IR](task/010-netgen-adapter-smoke.md) | CAE 接入基础 | 009 | done |
-| 079 | [清理 Netgen mesh 销毁 workaround](task/079-remove-netgen-mesh-cleanup-workaround.md) | CAE 接入基础维护 | 010, 038 | planned |
 | 011 | [统一测试与质量入口](task/011-test-quality-entrypoints.md) | 验证基础 | 007, 008, 010 | done |
 | 012 | [CI 与依赖缓存](task/012-ci-reproducibility.md) | 验证基础 | 011 | done |
 | 013 | [桌面安装布局与部署冒烟](task/013-desktop-deployment-smoke.md)（macOS Qt Quick Dialogs 依赖修复） | 交付基础 | 011 | deferred |
@@ -44,6 +43,7 @@
 | 039 | [CI FFI 构建链修复](task/039-ci-ffi-build-fix.md) | 验证基础 | 006, 018, 036 | done |
 | 040 | [统一 Cargo 构建编排入口](task/040-cargo-build-orchestration.md) | 验证基础 | 004, 039 | done |
 | 041 | [构建产物归一与第三方缓存共享](task/041-build-artifact-consolidation.md) | 验证基础 | 004, 020 | done |
+| 079 | [清理 Netgen mesh 销毁 workaround](task/079-remove-netgen-mesh-cleanup-workaround.md) | CAE 接入基础维护 | 010, 038 | planned |
 | 130 | [工具链目录与 PR CI 收敛](task/130-toolchain-root-and-pr-ci.md) | 验证基础 | 012, 020, 041, 120 | done |
 
 ## 应用平台扩展队列
@@ -117,19 +117,20 @@
 | 133 | [Qt 6.12.1 托管工具链](task/133-qt-6-12-toolchain.md) | 验证基础 | 005, 013, 074 | done |
 | 134 | [注塑模型视口几何转换优化](task/134-molding-viewport-geometry-conversion.md) | CAE 领域模块迁移 | 007, 080, 127 | done |
 | 135 | [STEP 注塑型腔四面体网格](task/135-step-volume-mesh-for-molding.md) | CAE 领域模块迁移 | 067, 088, 121, 126 | done |
-| 145 | [本地求解器进程适配](task/145-local-solver-adapter.md) | CAE 领域模块迁移 | 121 | implemented |
 | 136 | [3D 充填网格交接与自动浇口](task/136-molding-solver-mesh-handoff.md) | CAE 领域模块迁移 | 135, 145 | implemented |
-| 146 | [桌面 Solid 3D 充填流程](task/146-solid-3d-gui-filling.md)（杯型演示、云图与作业终态恢复） | 应用平台扩展 | 097, 136, 145 | implemented |
-| 148 | [清理仅有求解摘要的 Fill 历史恢复](task/148-retire-fill-summary-only-history.md) | 应用平台维护 | 146 | planned |
-| 149 | [复查圆形入口的兼容映射](task/149-review-round-gate-compatibility.md) | CAE 领域维护 | 146 | planned |
 | 137 | [四面体网格质量统计](task/137-tetrahedral-mesh-quality.md) | CAE 领域模块迁移 | 135 | done |
 | 138 | [四面体网格 VTU 检查导出](task/138-vtu-mesh-inspection-export.md) | CAE 领域模块迁移 | 135 | done |
 | 139 | [四面体网格任意平面切片](task/139-tetrahedral-plane-section.md) | CAE 领域模块迁移 | 135, 138 | done |
 | 140 | [驻留网格的后台切片调度](task/140-resident-mesh-section-scheduling.md) | CAE 领域模块迁移 | 088, 109, 139 | deferred |
 | 141 | [桌面网格生成、预览与后台命令](task/141-background-step-mesh-operations.md) | CAE 领域模块迁移 | 135, 136 | implemented |
-| 147 | [工程树中的体网格修订](task/147-volume-mesh-revisions.md) | CAE 领域模块迁移 | 136, 141 | implemented |
 | 142 | [网格拾取与质量问题定位](task/142-mesh-picking-and-quality-location.md) | CAE 领域模块迁移 | 135, 137, 140 | planned |
 | 143 | [固定网格的标量结果显示与播放](task/143-fixed-mesh-scalar-result-playback.md) | CAE 领域模块迁移 | 136, 140 | planned |
+| 145 | [本地求解器进程适配](task/145-local-solver-adapter.md) | CAE 领域模块迁移 | 121 | implemented |
+| 146 | [桌面 Solid 3D 充填流程](task/146-solid-3d-gui-filling.md)（杯型演示、云图与作业终态恢复） | 应用平台扩展 | 097, 136, 145 | implemented |
+| 147 | [工程树中的体网格修订](task/147-volume-mesh-revisions.md) | CAE 领域模块迁移 | 136, 141 | implemented |
+| 148 | [清理仅有求解摘要的 Fill 历史恢复](task/148-retire-fill-summary-only-history.md) | 应用平台维护 | 146 | planned |
+| 149 | [复查圆形入口的兼容映射](task/149-review-round-gate-compatibility.md) | CAE 领域维护 | 146 | planned |
+| 150 | [按 QML 收敛桌面 HTML 原型](task/150-qml-shell-prototype-alignment.md) | 应用平台维护 | 050, 060, 146, 147 | done |
 
 ## 验证与质量扩展队列
 

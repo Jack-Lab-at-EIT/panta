@@ -53,7 +53,7 @@
   --close-size: 20px;
   --left-width: 26%;
   --left-min-width: 320px;
-  --output-height: 42%;
+  --layers-height: 42%;
   --statusbar-height: 26px;
   --radius: 3px;
   --disabled-opacity: .4;
@@ -300,8 +300,7 @@ button:disabled { opacity: var(--disabled-opacity); }
 .task-workspace-dock { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .panel { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .tasks-panel, .viewport { flex: 1; }
-.output-panel { flex: 0 0 var(--output-height); border-top: 1px solid var(--color-panel-line); }
-.layer-panel { flex: 1; border-top: 1px solid var(--color-panel-line); }
+.layer-panel { flex: 0 0 var(--layers-height); border-top: 1px solid var(--color-panel-line); }
 .panel-content { flex: 1; min-height: 0; overflow: auto; }
 .task-panel-pages { overflow: hidden; }
 .task-panel-page { height: 100%; min-height: 0; overflow: auto; }
@@ -309,16 +308,7 @@ button:disabled { opacity: var(--disabled-opacity); }
 .task-panel-information h2 { margin: 0 0 12px; font-size: var(--font-small); font-weight: 600; }
 .task-panel-information p { margin: 0 0 12px; }
 .task-panel-information p:last-child { margin-bottom: 0; }
-body.project-workspace .task-workspace-dock { flex: 0 0 56%; }
-body.project-workspace .tasks-panel { flex: 0 0 39%; }
-body.project-workspace .output-panel { flex: 1; }
-body.project-workspace .output-toolbar { display: none; }
-body.project-workspace .output-panel > .pane-close { display: none; }
-body.imported-project-workspace .tasks-panel { flex: 1; }
-body.imported-project-workspace .output-panel { display: none; }
 body.imported-project-workspace .tasks-panel .panel-content { overflow: hidden; }
-body.mesh-tool-workspace .tasks-panel { flex: 1; }
-body.mesh-tool-workspace .output-panel { display: none; }
 .pane-close {
   position: absolute;
   top: 4px;
@@ -571,14 +561,14 @@ body.mesh-tool-workspace .output-panel { display: none; }
 button.inspector-row { width: 100%; color: inherit; text-align: left; cursor: pointer; }
 button.inspector-row:hover { background: linear-gradient(to right, transparent calc(8px + var(--icon-size-small) + 6px), var(--color-hover) calc(8px + var(--icon-size-small) + 6px)); }
 .inspector-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-[data-material-status][data-completed="false"] { visibility: hidden; }
+.status-icon[data-completed="false"] { visibility: hidden; }
 .inspector-row > .status-placeholder { flex: none; width: var(--icon-size-small); }
 .inspector-indent { margin-left: 52px; }
 .inspector-muted { color: var(--color-muted); }
 .empty-checkbox { flex: none; width: 12px; height: 12px; border: 1px solid var(--color-panel-line); background: var(--color-panel); }
 
-/* Mesh Tool 沿用当前 Shell 风格；参考截图只确定分区和控件关系。 */
-.mesh-tool-workspace .mesh-tool-page {
+/* 工具页和任务页共享侧栏，切换工具不会重建工作区。 */
+.mesh-tool-page {
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -640,10 +630,8 @@ button.inspector-row:hover { background: linear-gradient(to right, transparent c
 .mesh-tool-checks .checkbox-row { gap: 6px; min-width: 0; }
 .mesh-tool-checks input { flex: none; }
 .mesh-tool-general { display: flex; flex: 1; flex-direction: column; min-height: 0; }
-.mesh-tool-tabs { display: flex; flex: none; align-items: end; min-height: 28px; border-bottom: 1px solid var(--color-panel-line); }
-.mesh-tool-tab { min-height: 27px; margin-bottom: -1px; padding: 0 12px; color: var(--color-muted); border: 1px solid transparent; border-radius: var(--radius) var(--radius) 0 0; }
-.mesh-tool-tab[aria-selected="true"] { color: var(--color-text); border-color: var(--color-panel-line); border-bottom-color: var(--color-panel); background: var(--color-panel); font-weight: 600; }
-.mesh-tool-settings { display: flex; flex: 1; flex-direction: column; gap: 12px; min-height: 260px; padding: 12px; border: 1px solid var(--color-panel-line); border-top: 0; }
+.mesh-tool-heading { align-self: flex-start; margin: 0 0 -1px; padding: 5px 12px; border: 1px solid var(--color-panel-line); border-radius: var(--radius) var(--radius) 0 0; background: var(--color-panel); font-size: var(--font-small); font-weight: 500; }
+.mesh-tool-settings { display: grid; gap: 12px; padding: 12px; border: 1px solid var(--color-panel-line); }
 .mesh-tool-description { max-width: 38em; margin: 0; color: var(--color-muted); line-height: 1.45; }
 .mesh-tool-global-length { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 12px; margin-block: auto; }
 .mesh-tool-global-length > label { font-weight: 600; }
@@ -653,7 +641,7 @@ button.inspector-row:hover { background: linear-gradient(to right, transparent c
 .mesh-tool-options { display: grid; gap: 7px; margin-top: auto; }
 .mesh-tool-options .checkbox-row { gap: 6px; }
 @media (max-width: 420px) {
-  .mesh-tool-workspace .mesh-tool-page { padding: 8px; gap: 8px; }
+  .mesh-tool-page { padding: 8px; gap: 8px; }
   .mesh-tool-settings { padding: 10px; }
   .mesh-tool-global-length { grid-template-columns: 1fr; row-gap: 6px; }
 }
@@ -688,6 +676,11 @@ button.inspector-row:hover { background: linear-gradient(to right, transparent c
   background: linear-gradient(145deg, #d9e8f5 5%, #8eabc4 58%, #597995);
   box-shadow: inset -26px -18px 0 rgba(54, 81, 108, .18), 18px 22px 20px rgba(47, 66, 82, .2);
 }
+.is-volume-preview .stl-model {
+  background: repeating-linear-gradient(60deg, transparent 0 14px, #526f8c 14px 15px),
+    repeating-linear-gradient(-60deg, transparent 0 14px, #526f8c 14px 15px),
+    repeating-linear-gradient(0deg, #b9d1e7 0 12px, #526f8c 12px 13px);
+}
 .stl-model::before {
   content: "";
   position: absolute;
@@ -718,7 +711,6 @@ button.inspector-row:hover { background: linear-gradient(to right, transparent c
 .gate-pin { position: absolute; width: 10px; aspect-ratio: 1; transform: translate(-50%, -50%); border: 2px solid #fff; border-radius: 50%; background: #006c68; box-shadow: 0 0 0 1px #006c68; }
 button.gate-pin { pointer-events: auto; cursor: pointer; }
 button.gate-pin[aria-pressed="false"] { background: #fff; color: #064b61; box-shadow: 0 0 0 2px #064b61; }
-.gate-pick-hint { position: absolute; z-index: 2; left: 16px; top: 12px; margin: 0; color: var(--color-text); font-size: var(--font-small); pointer-events: none; }
 .gate-candidates { padding: 2px 8px 4px 0; }
 .gate-candidates-heading { padding: 4px 8px; color: var(--color-muted); }
 .analyze-hint { margin-block: 0 4px; padding-left: 8px; color: var(--color-muted); line-height: 1.35; }
@@ -731,7 +723,7 @@ button.gate-pin[aria-pressed="false"] { background: #fff; color: #064b61; box-sh
 /* 参考件中的模态窗口只表达状态和层级，真实对话框由 QML 实现。 */
 .modal-backdrop { position: fixed; z-index: 20; inset: 0; display: grid; place-items: center; padding: 24px; background: rgba(35, 42, 50, .38); }
 .dialog { width: min(620px, 100%); max-height: 100%; overflow: auto; background: var(--color-panel); border: 1px solid #aeb9c2; border-radius: 8px; box-shadow: 0 18px 42px rgba(0, 0, 0, .28); }
-.import-dialog { width: min(780px, 100%); }
+.import-dialog { width: min(540px, 100%); }
 .dialog-titlebar { display: flex; align-items: center; min-height: 42px; padding: 0 10px 0 16px; background: #eef3f7; border-bottom: 1px solid var(--color-panel-line); }
 .dialog-titlebar h2 { flex: 1; margin: 0; font-size: 17px; font-weight: 600; }
 .dialog-close { display: grid; place-items: center; width: 28px; height: 28px; color: var(--color-muted); border-radius: var(--radius); }
@@ -745,7 +737,7 @@ button.gate-pin[aria-pressed="false"] { background: #fff; color: #064b61; box-sh
 .input-with-button { display: flex; gap: 8px; min-width: 0; }
 .input-with-button button { flex: none; width: 82px; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: auto; }
-.dialog-actions button { min-width: 82px; height: 30px; padding: 0 12px; border: 1px solid var(--color-panel-line); border-radius: var(--radius); background: var(--color-panel); }
+.dialog-actions button, .input-with-button button { min-width: 82px; height: 30px; padding: 0 12px; border: 1px solid var(--color-panel-line); border-radius: var(--radius); background: var(--color-panel); }
 .dialog-actions .dialog-primary { background: var(--color-dialog-primary); border-color: var(--color-dialog-primary-border); }
 
 /* 可独立嵌入的对话框页面及共享 Settings 内容布局。 */
@@ -780,22 +772,9 @@ body.settings-dialog-document .statusbar { display: none !important; }
 .settings-dialog-actions { flex: none; }
 .settings-dialog-actions { padding-top: 14px; border-top: 1px solid var(--color-panel-line); }
 
-.import-body { display: grid; grid-template-columns: minmax(0, 1fr) 104px; gap: 22px; min-height: 320px; }
-.import-main { display: flex; flex-direction: column; gap: 14px; }
-.import-form-grid { grid-template-columns: 100px minmax(180px, 250px); }
-.import-warning { max-width: 470px; }
-.dimensions { display: flex; align-items: baseline; gap: 8px; margin: 2px 0 0; }
-.dimensions span { color: var(--color-muted); }
-.dimensions strong { font-weight: 500; }
-.import-file-list { margin: -8px 0 0 88px; padding: 0 0 0 18px; max-height: 86px; overflow: auto; color: var(--color-muted); }
-.import-file-list li { padding: 2px 0; }
-.import-selection-count { margin: 0; color: var(--color-muted); }
+[data-import-help] { margin-inline-end: auto; }
 .checkbox-row { display: flex; align-items: center; gap: 8px; color: var(--color-text); }
 .checkbox-row input { width: 16px; height: 16px; accent-color: #2e7ce0; }
-.import-actions { flex-direction: column; align-items: stretch; justify-content: flex-start; margin-top: 0; }
-.import-actions button { width: 104px; }
-.output-toolbar { gap: 2px; }
-.output-toolbar .tool-button { width: 24px; height: 22px; padding: 0; }
 .statusbar {
   flex: 0 0 var(--statusbar-height);
   display: flex;
@@ -860,7 +839,6 @@ body.settings-dialog-document .statusbar { display: none !important; }
 .process-section .dialog-note { margin-top: 10px; font-size: var(--font-small); }
 .process-section .checkbox-row + .checkbox-row { margin-top: 12px; }
 .process-secondary-actions { display: flex; gap: 8px; margin-top: 16px; }
-[data-process-status][data-completed="false"] { visibility: hidden; }
 .profile-backdrop { z-index: 21; }
 .profile-dialog { width: min(540px, 100%); }
 .profile-table-scroll { max-height: 250px; overflow: auto; border: 1px solid var(--color-panel-line); border-radius: var(--radius); }
@@ -924,7 +902,6 @@ body.settings-dialog-document .statusbar { display: none !important; }
 .analysis-log-tab:hover { background: var(--color-hover); }
 .analysis-log-tab[aria-selected="true"] { background: var(--color-panel); color: var(--color-text); font-weight: 600; }
 .analysis-log-header select { max-width: 180px; min-width: 90px; height: 26px; border: 1px solid var(--color-panel-line); border-radius: var(--radius); background: var(--color-panel); color: var(--color-text); }
-.analysis-log-preview { color: var(--color-muted); font-size: var(--font-ribbon); }
 .analysis-log-close { width: 26px; height: 26px; }
 .fill-playback-model { position: absolute; inset: 0 4% 0 max(105px, 13%); display: grid; place-items: center; }
 .is-fill-result .stl-model { visibility: hidden; }

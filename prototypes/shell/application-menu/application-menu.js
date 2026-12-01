@@ -10,9 +10,6 @@ const macMenus = [
   document.querySelector(".mac-file-menu")
 ];
 const backstage = document.querySelector(".backstage");
-const backstageTitle = document.querySelector("#backstage-title");
-const backstageCommands = [...document.querySelectorAll(".backstage-command")];
-const backstageViews = [...document.querySelectorAll("[data-backstage-view]")];
 const modalBackground = [".prototype-controls", ".top-chrome", ".mac-system-menubar", ".ribbon", ".workspace", ".statusbar"]
   .map(selector => document.querySelector(selector))
   .filter(Boolean);
@@ -74,17 +71,7 @@ function openBackstage() {
   backstage.inert = false;
   desktopTrigger.setAttribute("aria-expanded", "true");
   setBackgroundInert(true);
-  setBackstagePage("recent");
   backstage.querySelector(".backstage-command:not(:disabled)")?.focus();
-}
-
-function setBackstagePage(page) {
-  const titles = { recent: "Recent Projects", new: "New Project", open: "Open Project" };
-  backstageTitle.textContent = titles[page] || titles.recent;
-  backstageViews.forEach(view => { view.hidden = view.dataset.backstageView !== page; });
-  backstageCommands.forEach(command => {
-    command.classList.toggle("is-current", command.dataset.backstagePage === page);
-  });
 }
 
 function setPlatform(platform) {
@@ -112,11 +99,15 @@ macFileTrigger.addEventListener("click", () => {
     : openMacMenu(macMenus[1], macFileTrigger);
 });
 
-backstageCommands.forEach(command => command.addEventListener("click", () => {
-  if (command.dataset.backstagePage || command.dataset.command) {
-    setBackstagePage(command.dataset.backstagePage || command.dataset.command);
-  }
-}));
+document.querySelectorAll("[data-new-project]").forEach((button) => {
+  button.addEventListener("click", () => { location.href = "../homepage/homepage.html?new-project"; });
+});
+document.querySelectorAll("[data-open-project]").forEach((button) => {
+  button.addEventListener("click", () => {
+    if (!backstage.hidden) closeBackstage(true);
+    if (activeMacMenu) closeMacMenus(true);
+  });
+});
 
 document.querySelector(".backstage-exit").addEventListener("click", () => closeBackstage());
 
@@ -134,13 +125,6 @@ document.addEventListener("panta:dialog-frame-closed", event => {
     currentPlatformTrigger().focus();
   }
 });
-
-document.querySelectorAll(".mac-file-menu [data-command]").forEach(item => item.addEventListener("click", () => {
-  const page = item.dataset.command;
-  closeMacMenus();
-  openBackstage();
-  setBackstagePage(page);
-}));
 
 document.addEventListener("pointerdown", event => {
   if (!backstage.hidden && !backstage.contains(event.target) && !desktopTrigger.contains(event.target)) {

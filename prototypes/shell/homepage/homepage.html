@@ -7,6 +7,7 @@
   <title>panta 2027</title>
   <link rel="stylesheet" href="../shell.css">
   <script src="../shell.js" defer></script>
+  <script src="project.js" defer></script>
 </head>
 <body>
 <template id="page-menu">
@@ -24,7 +25,7 @@
           <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-project"/></svg>
           <span class="label">New<br>Project</span>
         </button>
-        <button type="button" class="ribbon-button" aria-label="Open Project">
+        <button type="button" class="ribbon-button" aria-label="Open Project" data-open-project>
           <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-open-project"/></svg>
           <span class="label">Open<br>Project</span>
         </button>
@@ -65,7 +66,7 @@
 </template>
 
 <template id="page-tasks">
-  <button type="button" class="task-item"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-open"/></svg>Open Project<span class="suffix">…</span></button>
+  <button type="button" class="task-item" data-open-project><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-open"/></svg>Open Project<span class="suffix">…</span></button>
   <button type="button" class="task-item" data-dialog="new-project"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-new"/></svg>New Project<span class="suffix">…</span></button>
 </template>
 <template id="page-dialog">
@@ -75,26 +76,28 @@
         <h2 id="new-project-title">Create New Project</h2>
         <button type="button" class="dialog-close" data-dialog-close aria-label="Close dialog" title="Close dialog"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-close"/></svg></button>
       </header>
-      <div class="dialog-body">
+      <form class="dialog-body" action="../open-project/open-project.html" data-new-project-form>
         <p class="dialog-intro">Create a project directory and start with an empty workspace.</p>
         <div class="form-grid">
           <label for="project-name">Project name</label>
-          <input id="project-name" type="text" placeholder="My Project" autocomplete="off">
+          <input id="project-name" type="text" placeholder="My Project" autocomplete="off" required>
           <label for="project-location">Create in</label>
           <div class="input-with-button">
-            <input id="project-location" type="text" value="Documents/panta" aria-label="Project location">
-            <button type="button" class="dialog-secondary">Browse</button>
+            <input id="project-location" type="text" value="Documents/panta" aria-label="Project location" required>
+            <button type="button" class="dialog-secondary" data-project-location-browse>Browse</button>
           </div>
         </div>
         <p class="dialog-note">The project folder and .panta file will be created if they do not already exist.</p>
         <div class="dialog-actions">
-          <button type="button" class="dialog-primary">OK</button>
+          <button type="submit" class="dialog-primary">OK</button>
           <button type="button" class="dialog-secondary" data-dialog-close>Cancel</button>
         </div>
-      </div>
+        <input type="file" webkitdirectory data-project-location-picker aria-label="Choose Project Location" hidden>
+      </form>
     </section>
   </div>
 </template>
+<input type="file" accept=".panta" data-project-picker aria-label="Open Project" hidden>
 <noscript>This design reference requires JavaScript to display the shared layout.</noscript>
 </body>
 </html>

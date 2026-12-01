@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="application-menu.css">
   <script src="../shell.js" defer></script>
   <script src="application-menu.js" defer></script>
+  <script src="../homepage/project.js" defer></script>
 </head>
 <body data-platform="desktop">
 <div class="prototype-controls" role="group" aria-label="Prototype platform">
@@ -32,8 +33,8 @@
     <button type="button" role="menuitem">Quit panta</button>
   </div>
   <div class="application-menu mac-file-menu" role="menu" aria-label="File menu" hidden>
-    <button type="button" role="menuitem" data-command="new">New Project…</button>
-    <button type="button" role="menuitem" data-command="open">Open Project…</button>
+    <button type="button" role="menuitem" data-new-project>New Project…</button>
+    <button type="button" role="menuitem" data-open-project>Open Project…</button>
     <hr>
     <button type="button" role="menuitem" disabled>Save</button>
     <button type="button" role="menuitem" disabled>Close</button>
@@ -48,22 +49,22 @@
 </template>
 <template id="page-ribbon">
   <section class="ribbon" aria-label="Start and Learn tools">
-    <div class="ribbon-group"><div class="ribbon-tools"><button class="ribbon-button" type="button"><span class="label">New Project</span></button><button class="ribbon-button" type="button"><span class="label">Open Project</span></button></div><span class="ribbon-label">Start</span></div>
+    <div class="ribbon-group"><div class="ribbon-tools"><button class="ribbon-button" type="button" data-new-project><span class="label">New Project</span></button><button class="ribbon-button" type="button" data-open-project><span class="label">Open Project</span></button></div><span class="ribbon-label">Start</span></div>
     <div class="ribbon-group"><div class="ribbon-tools"><button class="ribbon-button" type="button"><span class="label">New Features</span></button></div><span class="ribbon-label">New Features</span></div>
     <div class="ribbon-group"><div class="ribbon-tools"><button class="ribbon-button" type="button"><span class="label">Start Here</span></button><button class="ribbon-button" type="button"><span class="label">Tutorials</span></button><button class="ribbon-button" type="button"><span class="label">Videos</span></button><button class="ribbon-button" type="button"><span class="label">Help</span></button></div><span class="ribbon-label">Learn</span></div>
   </section>
 </template>
-<template id="page-tasks"><button type="button" class="task-item">Open Project…</button><button type="button" class="task-item">New Project…</button></template>
+<template id="page-tasks"><button type="button" class="task-item" data-open-project>Open Project…</button><button type="button" class="task-item" data-new-project>New Project…</button></template>
 
 <section class="backstage" role="dialog" aria-modal="true" aria-labelledby="backstage-title" tabindex="-1" hidden>
   <button type="button" class="backstage-brand" data-close-backstage aria-label="Close application menu">P</button>
   <nav class="backstage-navigation" aria-label="Application commands">
-    <button type="button" class="backstage-command" data-command="new">
+    <button type="button" class="backstage-command" data-new-project>
       <svg class="icon backstage-icon" aria-hidden="true"><use href="#i-new"/></svg>
       <span>New</span>
       <svg class="icon command-chevron" aria-hidden="true"><use href="#i-right"/></svg>
     </button>
-    <button type="button" class="backstage-command" data-command="open">
+    <button type="button" class="backstage-command" data-open-project>
       <svg class="icon backstage-icon" aria-hidden="true"><use href="#i-open"/></svg>
       <span>Open</span>
       <svg class="icon command-chevron" aria-hidden="true"><use href="#i-right"/></svg>
@@ -114,19 +115,16 @@
         <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
       </label>
     </header>
-    <div class="backstage-page" data-backstage-view="recent">
-      <div class="recent-projects-heading"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg><h1 id="backstage-title">Recent Projects</h1></div>
-      <div class="recent-projects-toolbar"><label class="recent-projects-sort"><span>Sort by</span><select aria-label="Sort recent projects"><option>Last opened</option><option>Name</option></select></label><button type="button" class="recent-projects-view" aria-label="List view" title="List view"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg></button></div>
-      <div class="recent-projects-empty">Projects you open will appear here.</div>
-    </div>
-    <div class="backstage-page" data-backstage-view="new" hidden><h2>New Project</h2><p>The existing New Project dialog opens from this command.</p></div>
-    <div class="backstage-page" data-backstage-view="open" hidden><h2>Open Project</h2><p>The existing project picker opens from this command.</p></div>
+    <div class="recent-projects-heading"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg><h1 id="backstage-title">Recent Projects</h1></div>
+    <div class="recent-projects-toolbar"><label class="recent-projects-sort"><span>Sort by</span><select aria-label="Sort recent projects"><option>Last opened</option><option>Name</option></select></label></div>
+    <div class="recent-projects-empty">Projects you open will appear here.</div>
     <footer class="backstage-footer">
       <button type="button" class="backstage-settings" data-dialog-frame="settings">Settings</button>
       <button type="button" class="backstage-exit" data-command="exit">Exit panta</button>
     </footer>
   </section>
 </section>
+<input type="file" accept=".panta" data-project-picker aria-label="Open Project" hidden>
 <div class="dialog-frame-host" data-dialog-frame-host="settings" role="dialog" aria-modal="true" aria-label="Settings" hidden>
   <iframe class="dialog-frame" title="Settings" src="settings-dialog.html"></iframe>
 </div>

@@ -81,7 +81,11 @@ fn prototype_input_runs_qml_tests_and_unknown_document_inputs_fail_closed()
     let root = repository_root()?;
     for input in [
         "prototypes/shell/shell.js",
+        "prototypes/shell/imported-project/analysis.js",
+        "prototypes/shell/imported-project/mesh-tool.js",
         "prototypes/shell/imported-project/mesh-revisions.js",
+        "prototypes/shell/imported-project/project-settings.js",
+        "prototypes/shell/open-project/import.js",
     ] {
         let prototype = make_plan(&[input.into()], &root)?;
         assert!(

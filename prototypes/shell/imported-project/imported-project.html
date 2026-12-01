@@ -8,6 +8,9 @@
   <link rel="stylesheet" href="../shell.css">
   <link rel="stylesheet" href="cutting-plane.css">
   <script src="../shell.js" defer></script>
+  <script src="project-settings.js" defer></script>
+  <script src="mesh-tool.js" defer></script>
+  <script src="analysis.js" defer></script>
   <script src="cutting-plane.js" defer></script>
   <script src="mesh-revisions.js" defer></script>
 </head>
@@ -39,7 +42,7 @@
         <button type="button" class="ribbon-button" aria-label="Add"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-add"/></svg><span class="label">Add</span></button>
         <button type="button" class="ribbon-button" aria-label="Dual Domain"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-dual-domain"/></svg><span class="label">Dual<br>Domain</span><svg class="icon caret" aria-hidden="true" focusable="false"><use href="#i-caret"/></svg></button>
         <button type="button" class="ribbon-button" aria-label="Geometry"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-geometry"/></svg><span class="label">Geometry</span></button>
-        <button type="button" class="ribbon-button" aria-label="Mesh"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-mesh"/></svg><span class="label">Mesh</span></button>
+        <button type="button" class="ribbon-button" aria-label="Mesh" data-mesh-open><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-mesh"/></svg><span class="label">Mesh</span></button>
       </div>
       <span class="ribbon-label">Create</span>
     </div>
@@ -90,7 +93,20 @@
       <span class="ribbon-label">Properties</span>
     </div>
     <div class="ribbon-group">
-      <div class="ribbon-tools"><div class="results-animation"><div class="results-transport"><button type="button" class="tool-button" aria-label="First frame" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-results-first"/></svg></button><button type="button" class="tool-button" aria-label="Last frame" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-results-last"/></svg></button><button type="button" class="tool-button" aria-label="Play" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-results-play"/></svg></button><button type="button" class="tool-button" aria-label="Pause" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-results-pause"/></svg></button><button type="button" class="tool-button" aria-label="Stop" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-results-stop"/></svg></button><button type="button" class="tool-button" aria-label="Loop" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-results-loop"/></svg></button><button type="button" class="tool-button" aria-label="Ping-pong" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-results-ping-pong"/></svg></button></div><div class="results-slider-row"><input type="range" aria-label="Animation time" disabled><span class="results-time-display"></span></div></div></div>
+      <div class="ribbon-tools">
+        <div class="results-animation">
+          <div class="results-transport">
+            <button type="button" class="tool-button" aria-label="First frame" data-fill-playback="first" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-results-first"/></svg></button>
+            <button type="button" class="tool-button" aria-label="Last frame" data-fill-playback="last" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-results-last"/></svg></button>
+            <button type="button" class="tool-button" aria-label="Play" data-fill-playback="play" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-results-play"/></svg></button>
+            <button type="button" class="tool-button" aria-label="Pause" data-fill-playback="pause" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-results-pause"/></svg></button>
+            <button type="button" class="tool-button" aria-label="Stop" data-fill-playback="stop" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-results-stop"/></svg></button>
+            <button type="button" class="tool-button" aria-label="Loop" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-results-loop"/></svg></button>
+            <button type="button" class="tool-button" aria-label="Ping-pong" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-results-ping-pong"/></svg></button>
+          </div>
+          <div class="results-slider-row"><input type="range" aria-label="Animation time" min="0" step="1" data-fill-timeline disabled><span class="results-time-display"></span></div>
+        </div>
+      </div>
       <span class="ribbon-label">Animation</span>
     </div>
     <div class="ribbon-group">
@@ -269,7 +285,7 @@
         <button type="button" class="tree-node tree-root" role="treeitem" aria-expanded="true"><svg class="tree-caret icon" aria-hidden="true" focusable="false"><use href="#i-caret"/></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-project-folder"/></svg><span>Project '01'</span></button>
         <div class="tree-children project-studies" role="group" aria-label="Imported studies">
           <button type="button" class="tree-node study-node part-node" role="treeitem" aria-selected="false" data-section-example data-import-id="section-example" data-study-name="Sample cavity" data-source-name="Sample cavity" hidden><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-mesh"/></svg><span>Sample cavity</span></button>
-          <button type="button" class="tree-node study-node part-node" role="treeitem" aria-selected="true" data-import-id="import-1" data-study-name="iPhone17_Pro_TPU_Case_study" data-source-name="iPhone17_Pro_TPU_Case.stl"><svg class="tree-caret icon" aria-hidden="true" focusable="false"><use href="#i-caret"/></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-stl-file"/></svg><span>iPhone17_Pro_TPU_Case_study</span></button>
+          <button type="button" class="tree-node study-node part-node" role="treeitem" aria-selected="true" data-import-id="import-1" data-study-name="cover_study" data-source-name="cover.stl"><svg class="tree-caret icon" aria-hidden="true" focusable="false"><use href="#i-caret"/></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-stl-file"/></svg><span>cover_study</span></button>
           <button type="button" class="tree-node study-node part-node" role="treeitem" aria-selected="false" data-import-id="import-2" data-study-name="housing_study" data-source-name="housing.stl"><svg class="tree-caret icon" aria-hidden="true" focusable="false"><use href="#i-caret"/></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-stl-file"/></svg><span>housing_study</span></button>
           <button type="button" class="tree-node study-node part-node" role="treeitem" aria-selected="false" data-import-id="import-3" data-study-name="bracket_study" data-source-name="bracket.stl"><svg class="tree-caret icon" aria-hidden="true" focusable="false"><use href="#i-caret"/></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-stl-file"/></svg><span>bracket_study</span></button>
         </div>
@@ -279,15 +295,15 @@
       <div class="part-inspector" aria-label="Selected part tasks">
         <div class="inspector-heading">
           <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-plan-tasks"/></svg>
-          <strong data-inspector-heading>Plan tasks: iPhone17_Pro_TPU_Case_study</strong>
+          <strong data-inspector-heading>Plan tasks: cover_study</strong>
         </div>
         <div class="inspector-list" data-inspector-list role="list">
-          <div class="inspector-row" role="listitem"><svg class="status-icon icon" aria-hidden="true" focusable="false"><use href="#i-status-ok"/></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-stl-file"/></svg><span class="inspector-part-name">Part (iPhone17_Pro_TPU_Case.stl)</span></div>
-          <button type="button" class="inspector-row" role="listitem" aria-label="Create Mesh" data-demo-navigate="../mesh-tool/mesh-tool.html"><span class="status-placeholder" aria-hidden="true"></span><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-mesh"/></svg><span data-section-mesh-description>Mesh (Solid 3D)</span></button>
+          <div class="inspector-row" role="listitem"><svg class="status-icon icon" aria-hidden="true" focusable="false"><use href="#i-status-ok"/></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-stl-file"/></svg><span class="inspector-part-name">Part (cover.stl)</span></div>
+          <button type="button" class="inspector-row" role="listitem" aria-label="Create Mesh" data-mesh-open><span class="status-placeholder" aria-hidden="true"></span><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-mesh"/></svg><span data-section-mesh-description>Mesh (Solid 3D)</span></button>
           <button type="button" class="inspector-row inspector-indent" data-bind-preview hidden></button>
           <button type="button" class="inspector-row" data-dialog="analysis-sequence" aria-label="Select Analysis Sequence"><svg class="status-icon icon" aria-hidden="true" focusable="false"><use href="#i-status-ok"/></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-analysis-sequence"/></svg><span data-analysis-sequence-current>Fill</span></button>
           <button type="button" class="inspector-row" data-dialog="material" aria-label="Select Material"><svg class="status-icon icon" data-material-status data-completed="false" aria-hidden="true" focusable="false"><use href="#i-status-ok"/></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-material"/></svg><span data-material-current>Material Data</span></button>
-          <button type="button" class="inspector-row" data-gate-open aria-controls="gate-surface" disabled><span class="status-placeholder" aria-hidden="true"></span><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-injection"/></svg><span data-gate-task-label>Set Injection Locations...</span></button>
+          <button type="button" class="inspector-row" data-gate-open aria-controls="gate-surface" disabled><svg class="status-icon icon" data-gate-status data-completed="false" aria-hidden="true" focusable="false"><use href="#i-status-ok"/></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-injection"/></svg><span data-gate-task-label>Set Injection Locations...</span></button>
           <section class="gate-candidates inspector-indent" aria-label="Gate candidates" data-gate-candidates hidden>
             <div class="gate-candidates-heading">Gate candidates</div>
             <div data-gate-candidate-list></div>
@@ -304,15 +320,62 @@
   </div>
 </template>
 
+<template id="page-tools">
+  <section class="mesh-tool-page" aria-label="Mesh Tool" hidden>
+    <div class="mesh-tool-mode-row">
+      <label class="mesh-tool-mode">
+        <span class="visually-hidden">Mesh operation</span>
+        <select aria-label="Mesh operation">
+          <option selected>Generate Mesh</option>
+        </select>
+        <kbd aria-label="Keyboard shortcut F2">F2</kbd>
+        <span class="mesh-tool-select-arrow" aria-hidden="true"></span>
+      </label>
+      <button type="button" class="mesh-tool-more" aria-label="More mesh options" title="More options">…</button>
+    </div>
+
+    <div class="mesh-tool-actions" role="group" aria-label="Mesh actions">
+      <button type="button" class="mesh-primary" data-mesh-generate>Mesh</button>
+      <button type="button">Help</button>
+      <button type="button" data-mesh-preview>Preview</button>
+      <button type="button" data-mesh-cancel>Cancel</button>
+    </div>
+
+    <div class="mesh-tool-checks">
+      <label class="checkbox-row"><input type="checkbox">Remesh already meshed parts of the model</label>
+      <label class="checkbox-row"><input type="checkbox">Place mesh in active layer</label>
+    </div>
+
+    <div class="mesh-tool-general">
+      <h2 class="mesh-tool-heading" id="mesh-general-heading">General</h2>
+      <section class="mesh-tool-settings" aria-labelledby="mesh-general-heading">
+        <p class="mesh-tool-description">Set curve edge lengths on the Curves tab. Set CAD edge lengths on the CAD tab or in Mesh &gt; Density. The global edge length applies when geometry has no local edge length.</p>
+
+        <div class="mesh-tool-global-length">
+          <label for="global-edge-length">Global edge length:</label>
+          <div class="mesh-tool-number">
+            <input id="global-edge-length" type="number" value="1.50" min="0" step="any" required inputmode="decimal">
+            <span>mm</span>
+          </div>
+        </div>
+
+        <div class="mesh-tool-options">
+          <label class="checkbox-row"><input type="checkbox" checked>Match mesh</label>
+          <label class="checkbox-row"><input type="checkbox" checked>Calculate thickness for Dual Domain meshes</label>
+        </div>
+      </section>
+    </div>
+  </section>
+</template>
+
 <template id="page-logs">
   <section class="analysis-log-dock" id="analysis-log-dock" aria-label="Analysis logs" hidden>
     <header class="analysis-log-header">
       <div class="analysis-log-tabs" role="tablist" aria-label="Log categories"></div>
-      <span class="analysis-log-preview">Preview</span>
       <select data-log-run aria-label="Analysis run"><option>No runs</option></select>
       <button type="button" class="tool-button analysis-log-close" data-logs-close aria-label="Close logs" title="Close logs"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-close"/></svg></button>
     </header>
-    <div class="analysis-log-content" role="tabpanel" tabindex="0">
+    <div class="analysis-log-content" id="analysis-log-content" role="tabpanel" tabindex="0">
       <pre data-log-text>No analysis logs yet.</pre>
     </div>
   </section>
@@ -331,7 +394,6 @@
       <button type="button" id="gate-surface" class="gate-pick-surface" data-gate-surface aria-label="Set injection location on the cavity surface" hidden></button>
       <div class="gate-markers" data-gate-markers></div>
     </div>
-    <p class="gate-pick-hint" data-gate-hint role="status" hidden></p>
     <canvas class="section-demo-model" data-section-model width="640" height="400" role="img" aria-label="Sample cavity with cutting plane" hidden></canvas>
     <canvas class="mesh-revision-preview" data-mesh-revision-preview width="300" height="400" role="img" aria-label="Boundary triangles of the selected volume mesh" hidden></canvas>
     <div class="fill-playback-model" data-fill-model role="img" aria-label="Preview of a filling result" hidden>
@@ -446,17 +508,17 @@
         <fieldset class="process-section">
           <legend>Temperatures</legend>
           <div class="process-temperature-grid">
-            <label>Mold surface temperature<span class="process-unit-input"><input name="moldTemperature" type="number" step="any" value="40" required><span>°C</span></span></label>
-            <label>Melt temperature<span class="process-unit-input"><input name="meltTemperature" type="number" step="any" value="230" required><span>°C</span></span></label>
+            <label>Mold surface temperature<span class="process-unit-input"><input name="moldTemperature" type="number" min="-273.15" step="any" value="50" required><span>°C</span></span></label>
+            <label>Melt temperature<span class="process-unit-input"><input name="meltTemperature" type="number" min="-273.15" step="any" value="200" required><span>°C</span></span></label>
           </div>
         </fieldset>
         <fieldset class="process-section">
           <legend>Filling &amp; switch-over</legend>
           <div class="process-control-grid">
             <label for="filling-control">Filling control</label><select id="filling-control"><option>Flow rate</option></select>
-            <span class="process-unit-input"><input name="flowRate" type="number" min="0.001" step="any" value="94.7" aria-label="Flow rate" required><span>cm³/s</span></span>
+            <span class="process-unit-input"><input name="flowRate" type="number" min="0.001" step="any" value="16.06" aria-label="Flow rate" required><span>cm³/s</span></span>
             <label for="switch-control">Velocity/pressure switch-over</label><select id="switch-control"><option>By volume filled</option></select>
-            <span class="process-unit-input"><input name="switchVolume" type="number" min="0" max="100" step="any" value="99" aria-label="Volume filled" required><span>%</span></span>
+            <span class="process-unit-input"><input name="switchVolume" type="number" min="0" max="100" step="any" value="100" aria-label="Volume filled" required><span>%</span></span>
           </div>
         </fieldset>
         <fieldset class="process-section">
