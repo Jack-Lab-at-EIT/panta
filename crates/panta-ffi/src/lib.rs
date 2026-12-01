@@ -392,10 +392,24 @@ pub mod bridge {
         time_s: f64,
     }
 
+    enum FillStage {
+        Preparing,
+        Checking,
+        Running,
+        Stopping,
+        Cancelled,
+        Completed,
+        CompletedWithWarnings,
+        Incomplete,
+        Failed,
+    }
+
     struct FillPoll {
-        stage: String,
+        stage: FillStage,
+        terminal: bool,
         detail: String,
         log: String,
+        directory: String,
         frames: Vec<FillFrame>,
     }
 
@@ -412,6 +426,7 @@ pub mod bridge {
         mesh_available: bool,
         has_gate: bool,
         gate_ready: bool,
+        runtime_available: bool,
         gate: FillGatePoint,
     }
 
@@ -924,7 +939,7 @@ pub mod bridge {
         fn fill_load_mesh_plan(
             project_path: &str,
             part: &str,
-            directory: &str,
+            profile: &str,
         ) -> Result<FillMeshPlan>;
         fn fill_generate_gate_candidates(
             project: &str,
@@ -941,8 +956,8 @@ pub mod bridge {
         fn fill_start(
             profile: &str,
             mesh_project: &str,
+            part: &str,
             mesh_id: &str,
-            directory: &str,
             process: FillOverrides,
         ) -> Result<Box<FillRun>>;
         fn fill_poll(run: &FillRun) -> FillPoll;

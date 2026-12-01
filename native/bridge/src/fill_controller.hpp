@@ -8,6 +8,7 @@
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 #include <cstdint>
+#include <functional>
 #include <future>
 #include <optional>
 #include <panta/visualization/mesh_source.hpp>
@@ -95,13 +96,22 @@ class FillController : public visualization::MeshSource {
   signals:
     void changed();
 
+  protected:
+    /// 在独立线程执行只读查询。回调只持有输入快照，控制器销毁不会等待文件读取。
+    virtual void startMeshPlanWaiter(std::function<void()> work);
+
   private:
     struct MeshPlan {
         QString asset;
         bool meshAvailable = false;
         bool hasGate = false;
         bool gateReady = false;
+        bool runtimeAvailable = false;
         ffi::FillGatePoint gate{};
+    };
+    struct MeshPlanRead {
+        MeshPlan plan;
+        QString error;
     };
     struct Frame {
         QString path;
@@ -133,9 +143,11 @@ class FillController : public visualization::MeshSource {
     };
 
     [[nodiscard]] static QString profilePath();
-    [[nodiscard]] static QString statusText(const QString& stage);
+    [[nodiscard]] static QString statusText(ffi::FillStage stage);
     [[nodiscard]] const Run* findRun(const QString& id) const;
-    void loadMeshPlan();
+    void requestMeshPlan();
+    void startMeshPlanRead();
+    void pollMeshPlan();
     void poll();
     void pollRun();
     void startFrameRead();
@@ -155,11 +167,13 @@ class FillController : public visualization::MeshSource {
     QString m_context;
     QString m_project;
     QString m_part;
-    QString m_directory;
     QString m_meshType;
     QString m_sequence;
     ffi::FillOverrides m_process{};
     QString m_meshError;
+    std::uint64_t m_planRequest = 0;
+    std::uint64_t m_startedPlanRequest = 0;
+    std::future<MeshPlanRead> m_planRead;
     std::optional<ffi::FillGatePoint> m_gateDraft;
     QList<ffi::FillGatePoint> m_candidates;
     QString m_gateError;
