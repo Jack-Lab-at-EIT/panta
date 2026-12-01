@@ -10,6 +10,13 @@ pub(super) struct ToolAsset {
 const CMAKE_VERSION: &str = "4.4.3";
 const NINJA_VERSION: &str = "1.13.2";
 pub const LLVM_VERSION: &str = "22.1.7";
+const SEVEN_ZIP_VERSION: &str = "26.06";
+/// 此固定 SHA256 的 7-Zip 自解包文件中，普通 7z 载荷起始位置。
+pub(super) const SEVEN_ZIP_PAYLOAD_OFFSET: usize = 45_568;
+const WINDOWS_SEVEN_ZIP_ASSET: ToolAsset = ToolAsset {
+    url: "https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.exe",
+    sha256: "9b697f65ecc2d9b0152f5ee96d72dde522a7827690349d9307935dacf40f42ec",
+};
 
 pub const UV_VERSION: &str = "0.12.18";
 pub const HYPERFINE_VERSION: &str = "2.0.0";
@@ -80,9 +87,7 @@ fn ninja_asset() -> Option<ToolAsset> {
     }
 }
 
-/// LLVM 官方发布资产。Windows 使用官方 NSIS 安装包：它包含 clang-cl、lld-link
-/// 与 clang-format，静默安装到 Cargo 的托管目录，不写入用户系统目录；安装经
-/// RunAsInvoker 兼容层运行，非提权 shell 无需管理员权限。
+/// LLVM 官方发布资产。Windows 以 NSIS 文件为归档提取托管工具链。
 fn llvm_asset() -> Option<ToolAsset> {
     if cfg!(target_os = "macos") && cfg!(target_arch = "aarch64") {
         Some(ToolAsset {
@@ -109,6 +114,7 @@ pub(super) enum Tool {
     Cmake,
     Ninja,
     Llvm,
+    SevenZip,
     Uv,
     Hyperfine,
 }
@@ -119,6 +125,7 @@ impl Tool {
             Tool::Cmake => "cmake",
             Tool::Ninja => "ninja",
             Tool::Llvm => "llvm",
+            Tool::SevenZip => "7zip",
             Tool::Uv => "uv",
             Tool::Hyperfine => "hyperfine",
         }
@@ -129,6 +136,7 @@ impl Tool {
             Tool::Cmake => CMAKE_VERSION,
             Tool::Ninja => NINJA_VERSION,
             Tool::Llvm => LLVM_VERSION,
+            Tool::SevenZip => SEVEN_ZIP_VERSION,
             Tool::Uv => UV_VERSION,
             Tool::Hyperfine => HYPERFINE_VERSION,
         }
@@ -139,6 +147,9 @@ impl Tool {
             Tool::Cmake => cmake_asset(),
             Tool::Ninja => ninja_asset(),
             Tool::Llvm => llvm_asset(),
+            Tool::SevenZip => {
+                cfg!(all(windows, target_arch = "x86_64")).then_some(WINDOWS_SEVEN_ZIP_ASSET)
+            }
             Tool::Uv => uv_asset(),
             Tool::Hyperfine => hyperfine_asset(),
         }
@@ -190,6 +201,7 @@ mod tests {
             llvm_asset(),
             uv_asset(),
             hyperfine_asset(),
+            Some(WINDOWS_SEVEN_ZIP_ASSET),
         ] {
             let asset = match asset {
                 Some(asset) => asset,

@@ -42,7 +42,13 @@ jobs:
 
       - name: Run complete Rust, native and QML test suites
         shell: bash
-        run: cargo run --quiet --locked -p panta-tests -- with-cargo test --locked --workspace
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            # Windows 锁定正在运行的 EXE，外层与内层使用不同的 profile。
+            cargo run --quiet --locked --release -p panta-tests -- with-cargo test --locked --workspace
+          else
+            cargo test --locked --workspace
+          fi
 
       - name: Verify resolved platform toolchain paths
         shell: bash

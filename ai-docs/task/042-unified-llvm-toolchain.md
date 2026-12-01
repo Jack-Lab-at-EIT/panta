@@ -1,6 +1,6 @@
 # 042 — 三平台自有 C++ 统一 LLVM/Clang 工具链
 
-- 状态：done
+- 状态：implemented
 - 阶段：验证基础
 - 依赖：[018](018-cross-platform-ci.md)、[020](020-toolchain-provisioning.md)
 - 优先级：P2
@@ -19,6 +19,8 @@
 - 编译器、构建工具和依赖资产统一安装到仓库根 `.toolchain/`；构建树及临时产物仍位于 `target/`。显式系统工具旁路只由 `PANTA_USE_SYSTEM_TOOLS=1` 启用。
 - 通过现有三平台构建、测试及工具链核验验证当前 Qt、GoogleTest 和 native SDK 消费路径。
 - Windows 的 Cargo 启动入口补齐传递依赖中的 C/C++ 编译环境。复用托管 clang-cl，继续使用现有 MSVC ABI、SDK、CRT/STL 和 Rust 工具链。
+- Windows nightly [运行 46598359636](https://github.com/Yuki-Nagori/panta/actions/runs/46598359636/job/142473044093) 的 workspace 测试尝试替换仍在运行的 `target/debug/panta-tests.exe`，返回系统错误 5。用 release profile 启动外层运行器，内层测试保留 debug profile 及原有工具链缓存。
+- 修复 Windows 本机 `cargo panta-run` 的 LLVM 冷缓存供给。已校验的官方 LLVM 22.1.7 NSIS 文件只作为归档读取，并在原缓存 staging 解包。已完成的同版本缓存直接复用。
 
 ## 不在本任务范围
 
@@ -30,6 +32,7 @@
 ## 当前实现
 
 - `crates/panta-build/src/assets.rs` 固定 LLVM 版本及平台资产；供给代码校验摘要并安装到 `.toolchain/tools/`。
+- Windows 在 LLVM 未发布或需重建时，以固定 7-Zip 26.06 解包原 LLVM 22.1.7 归档。先从已校验的 7-Zip 自解包文件提取内嵌 7z 载荷，再交给 [Windows 内置 tar](https://learn.microsoft.com/en-us/windows/tar/)。7-Zip 缓存与 LLVM 缓存分别持锁，保持 LLVM → 7-Zip 获取顺序。解包失败保留已校验归档供下次重试。
 - `crates/panta-build/src/compiler.rs` 为 Cargo CXX、CMake 和质量工具解析共享 LLVM。`native/cmake/build-policy.cmake` 检查托管工具链版本；macOS 的标准库头和运行库仍取自 Apple SDK，Windows 保留 MSVC ABI、CRT/STL 与 Windows SDK。
 - `tests/src/toolchain.rs` 的 `panta-tests toolchain` 核对工具链路径、CMake 配置及实际 native 编译器信息。PR CI 执行受影响范围检查；nightly 执行三平台完整测试、平台工具链核验及 sanitizer 矩阵。
 - `cargo panta-run` 用纯 Rust 的 `panta-tests` 解析当前锁定的 clang-cl，把 x64 MSVC target 专用的 `CC` 和 `CXX` 传给子 Cargo 进程。`cargo panta-package`、Windows nightly 和打包 CI 复用相同逻辑。Windows PR 冒烟用独立的临时构建目录检查 `link-cplusplus` 和 `zstd-sys` 的实际源码编译命令。
@@ -49,6 +52,8 @@ TSan 不支持 Windows，clang-cl 的 UBSan 能力不满足本仓库完整矩阵
 - [x] 任务 130 的 `.toolchain/` 布局合并后，三平台 nightly 完整测试及 `panta-tests toolchain` 通过；三平台均解析到固定 LLVM，实际构建链可用。
 - [x] 同一 main commit 的 nightly sanitizer job 通过仓库已登记的平台/组合。
 - [x] 按验收结果更新本任务与索引；没有触发需要扩展范围的平台构建或 ABI 失败。
+- [ ] 复核 Windows LLVM 冷缓存可完整解包，机器上已有 LLVM 时仍可运行 `cargo panta-run`，且现有安装及注册表不变。
+- [ ] 在 Windows nightly 复核 release 运行器启动 debug workspace 测试并跑完整套测试。
 
 不再要求单独穷举 clean/incremental × Debug/Release 矩阵，也不以 SDK 生产链、覆盖率阈值或未接入的第三方库组合阻塞本任务。
 
@@ -68,6 +73,8 @@ TSan 不支持 Windows，clang-cl 的 UBSan 能力不满足本仓库完整矩阵
 | 2026-12-01：PR #110 [Windows 编译检查](https://github.com/Yuki-Nagori/panta/actions/runs/46574003377/job/142392045894) | 进程级配置通过实际 Windows 编译验证。两个依赖的 37 条源码编译命令全部使用 LLVM 22.1.7 的 clang-cl。 |
 | 2026-12-01：`cargo panta-run` 本地验证及独立评审 | macOS 上两个入口输出相同应用版本。新入口成功转发带空格和中文的工程路径，两种入口对缺失工程均退出 2。`panta-tests` 43 项通过、3 项性能 CLI 检查按既定规则忽略，三个 workflow 通过 actionlint。独立评审核对了 cc-rs 编译器选择、缓存隔离及 CI 调用，修正一处仍描述持久配置的文档。新入口的 Windows 原生编译由后续 CI 验证。 |
 | 2026-12-01：`cargo verify-changed` | macOS 变更门禁通过，覆盖 Rust 测试和 97 项 native/QML CTest。按维护者要求，合并后在 Windows 上手动验证新入口。 |
+| 2026-12-01：Windows LLVM 供给修复的本地验证 | macOS arm64 上 `cargo test --locked -p panta-build` 26 项通过，`cargo clippy --locked -p panta-build --all-targets -- -D warnings` 通过。核对 7-Zip x64 官方文件 SHA256，并用同系 libarchive 的 bsdtar 提取 x64 7z.exe、7z.dll 和许可证。核对 455,582,838 字节的 LLVM 22.1.7 Windows 官方文件 SHA256，以同版本 7-Zip 按实际参数解到含空格和中文的目录，耗时约 14 秒。确认 clang 系编译器、lld-link、质量工具、内建头和 ASan DLL 存在，安装器插件和卸载器未提取。尚未在 Windows 实机冷缓存上运行。 |
+| 2026-12-01：Windows nightly EXE 占用修复 | 使用 `gh api` 核实失败为正在执行的 `target/debug/panta-tests.exe` 无法替换。macOS arm64 用 `cargo run --quiet --locked --release -p panta-tests -- with-cargo test --locked -p panta-tests --bin panta-tests` 验证两个 profile 的调用，43 项通过，3 项既有性能检查忽略。nightly workflow 通过 actionlint。独立静态复审确认外层 release、内层 debug 及 CTest 路径分离，同时检查归档校验、解包参数与缓存锁。Windows 冷缓存和远端 nightly 复验待运行。 |
 
 ## 决策
 
@@ -77,6 +84,7 @@ TSan 不支持 Windows，clang-cl 的 UBSan 能力不满足本仓库完整矩阵
 - 2026-10-25：main commit `ae4f7c5` 的 nightly run `40125142431` 完成三平台 workspace/toolchain 验收与 sanitizer 矩阵，所有 042 验收项通过，状态改为 done。
 - 2026-12-01：为 Windows Cargo 依赖构建增加进程级 LLVM 准备入口。准备命令与应用 Cargo 构建顺序执行，共用托管下载与校验机制。PowerShell 会话关闭后编译器环境随之释放。
 - 2026-12-01：由 `cargo panta-run` 在进程内解析当前锁定的 LLVM，Windows 编译器环境随子进程生效。把开发入口和 Windows CI 接到同一套编译器准备逻辑。
+- 2026-12-01：Windows 本机日志已通过 LLVM 归档校验，执行缓存安装器时退出 2。LLVM 22.1.7 开启 CPack 的旧版卸载。CPack 会按安装目录登记卸载器，旧流程登记的是发布后会被重命名的 staging 路径。后续安装读取机器级 LLVM 卸载记录，静默模式默认启动已有卸载器，启动失败时中止。该路径也可能影响系统预装 LLVM，现有日志不足以确定用户机器上具体触发条件。修复采用托管 7-Zip 解包同一已锁定的 LLVM 资产。见 [LLVM 22.1.7 CMakeLists](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.7/llvm/CMakeLists.txt#L432-L446)、[CPack 登记卸载器](https://github.com/Kitware/CMake/blob/v3.31.12/Modules/Internal/CPack/NSIS.template.in#L658-L680)及 [NSIS 初始化](https://github.com/Kitware/CMake/blob/v3.31.12/Modules/Internal/CPack/NSIS.template.in#L920-L952)。
 
 ## 完成摘要
 

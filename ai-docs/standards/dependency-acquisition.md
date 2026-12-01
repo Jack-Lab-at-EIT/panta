@@ -28,6 +28,7 @@
 | 依赖 | 权威配置 / 制品说明 | 消费边界与验证任务 |
 |---|---|---|
 | CMake / Ninja / LLVM | [assets.rs](../../crates/panta-build/src/assets.rs) | 官方预编译工具；Unix 用 clang/clang++，Windows 用 clang-cl；格式与 LLVM 检查使用同一工具链。任务 020 / 042。 |
+| 7-Zip | [assets.rs](../../crates/panta-build/src/assets.rs) | Windows LLVM 冷缓存的托管解包器。系统自带 tar 读取已验证自解包文件内的 7z 载荷，提取 7z.exe、7z.dll 及许可文件。下载的两个自解包文件只按归档读取。任务 042。 |
 | Qt | [qt-provision.cmake](../../native/cmake/qt-provision.cmake) | 官方 qtbase / qtdeclarative / qttools / qtsvg 与 qtscxml 包；Core / Gui / Qml / Quick / QuickControls2 / Test / StateMachine、固定 lrelease 及 qsvg 插件。StateMachine 仅在启用 bridge 时查找和链接。任务 005 / 029 / 034 / 074 / 133。 |
 | Linux ICU | 同 Qt 供给配置 | ICU 73.2 与 Qt Linux 工具 ABI 匹配，解包到 `qt/staging/lib`；不替换为系统 ICU、不伪造 SONAME。任务 036。 |
 | VTK / Dawn | [SDK manifest](../../native/cmake/sdk-provision.cmake)、[外部生产说明](https://github.com/Jack-Lab-at-EIT/sdk-packaging/blob/main/tools/sdk/releases/vtk-9.7.0.md) | `find_package(VTK CONFIG)` / `Dawn`；`VTK::RenderingWebGPU`、`VTK::RenderingUI`、`dawn::webgpu_dawn`。Cocoa / Wayland / Win32 hardware window；Linux 制品由 Ubuntu 24.04 / GCC 13 生产，glibc 2.39 基线、Wayland-only。任务 031 / 038 管消费，007 管窗口。 |
@@ -59,4 +60,4 @@ CI 的依赖缓存保存 Cargo registry/git 和 `.toolchain/` 中可校验的工
 
 常规构建、编译型 lint 和 Nightly CPU 基准的构建阶段使用固定版本的 sccache，复用按编译输入寻址的 Rust 和 C/C++ 对象。Windows clang-cl 使用嵌入式调试信息 `/Z7`。PR 使用只读缓存，main 可写入。即使 main push 复用 PR 结果，Nightly 的 CPU 基准构建也会补充 Ubuntu 正常编译对象，性能采样在构建之后执行。Miri、sanitizer 和覆盖率各用独立的构建目录。CI 每次从干净的 Cargo 与 CMake 构建树配置和生成产物。版本及实测记录见[任务 144](../task/144-ci-nightly-optimization.md)。
 
-工具下载由父进程限制含重试的总耗时 30 分钟，解包 / Windows 安装上限 20 分钟；超时回收直接子进程，不发布 `.complete`，临时目录留待下次持锁清理。安装各阶段有日志，长操作每 30 秒报告耗时。不能只用 curl `--max-time` 代替总预算：每次重试会重置该计时，`--retry-max-time` 也不截断在途传输。依据见 [curl 手册](https://curl.se/docs/manpage.html#--max-time)，实跑诊断见任务 [044](../task/044-windows-ci.md)。
+工具下载由父进程限制含重试的总耗时 30 分钟，解包上限 20 分钟；超时回收直接子进程，不发布 `.complete`，临时目录留待下次持锁清理。安装各阶段有日志，长操作每 30 秒报告耗时。不能只用 curl `--max-time` 代替总预算：每次重试会重置该计时，`--retry-max-time` 也不截断在途传输。依据见 [curl 手册](https://curl.se/docs/manpage.html#--max-time)，实跑诊断见任务 [044](../task/044-windows-ci.md)。
