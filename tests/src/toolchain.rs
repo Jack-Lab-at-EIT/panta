@@ -1,16 +1,20 @@
 //! 实际编译器、SDK、缓存及编译数据库核验。
 
 use std::error::Error;
+use std::ffi::OsString;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::paths::{native_build_dir, target_root};
+use crate::paths::{native_build_dir, repository_root, target_root};
+
+#[path = "../support/rust/temp_directory.rs"]
+mod temp_directory;
 
 pub(super) fn run(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
     match arguments.split_first() {
         Some((command, args)) if command == "hyperfine" => run_hyperfine(args),
-        Some((command, [])) if command == "--print-windows-clang-cl" => print_windows_clang_cl(),
+        Some((command, [])) if command == "windows-check" => verify_windows_cargo(),
         Some((command, [])) if command == "--coverage" => {
             verify_toolchain_in(&target_root().join("native/debug-coverage"))
         }
@@ -19,14 +23,136 @@ pub(super) fn run(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
     }
 }
 
-fn print_windows_clang_cl() -> Result<(), Box<dyn Error>> {
+fn windows_clang_cl() -> Result<PathBuf, Box<dyn Error>> {
     if env!("PANTA_TEST_HOST") != "x86_64-pc-windows-msvc" {
         return Err("Windows 编译环境需要 x86_64-pc-windows-msvc Rust 工具链".into());
     }
     let llvm = panta_build::resolve_llvm_compilers(target_root())?;
     let compiler = llvm.clang_cl.ok_or("LLVM 缺少 clang-cl")?;
-    println!("{}", std::path::absolute(compiler)?.display());
+    Ok(std::path::absolute(compiler)?)
+}
+
+fn cargo_with_compilers(clang_cl: Option<&Path>) -> Command {
+    let mut command = Command::new(env!("CARGO"));
+    if let Some(compiler) = clang_cl {
+        // cc-rs 优先读取 target 专用变量，路径作为单个环境变量值传入。
+        command
+            .env("CC_x86_64-pc-windows-msvc", compiler)
+            .env("CXX_x86_64-pc-windows-msvc", compiler);
+    }
+    command
+}
+
+pub(super) fn run_cargo(
+    arguments: impl IntoIterator<Item = OsString>,
+) -> Result<(), Box<dyn Error>> {
+    let compiler = cfg!(windows).then(windows_clang_cl).transpose()?;
+    let mut command = cargo_with_compilers(compiler.as_deref());
+    command.args(arguments);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        Err(format!("Cargo 启动失败：{}", command.exec()).into())
+    }
+    #[cfg(not(unix))]
+    {
+        let status = command
+            .status()
+            .map_err(|error| format!("Cargo 启动失败：{error}"))?;
+        std::process::exit(status.code().unwrap_or(1))
+    }
+}
+
+fn verify_windows_cargo() -> Result<(), Box<dyn Error>> {
+    let root = repository_root()?;
+    let compiler = windows_clang_cl()?;
+    // 每次验证都需要真实源码编译，Cargo 缓存命中时不会打印编译命令。
+    let build = temp_directory::Fixture::new()?;
+    let output = cargo_with_compilers(Some(&compiler))
+        .args([
+            "check",
+            "--locked",
+            "--color",
+            "never",
+            "-p",
+            "panta-ffi",
+            "-vv",
+            "--target-dir",
+        ])
+        .arg(&build.root)
+        .current_dir(root)
+        .env(
+            "PANTA_TOOLCHAIN_ROOT",
+            std::path::absolute(panta_build::toolchain_root(target_root()))?,
+        )
+        .env("CC_ENABLE_DEBUG_OUTPUT", "1")
+        .output()?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let log = target_root().join("windows-cargo-compilers.log");
+    fs::write(&log, format!("{stdout}\n{stderr}"))?;
+    if !output.status.success() {
+        let recent: Vec<_> = stderr.lines().rev().take(100).collect();
+        for line in recent.into_iter().rev() {
+            eprintln!("{line}");
+        }
+        return Err(format!(
+            "Cargo 依赖编译失败（{}），见 {}",
+            output.status,
+            log.display()
+        )
+        .into());
+    }
+    for package in ["link-cplusplus", "zstd-sys"] {
+        let count = check_windows_compile_commands(
+            stdout.lines().chain(stderr.lines()),
+            package,
+            &compiler,
+        )
+        .map_err(|error| format!("{error}，见 {}", log.display()))?;
+        println!("{package} 的 {count} 条编译命令使用 {}", compiler.display());
+    }
     Ok(())
+}
+
+fn check_windows_compile_commands<'a>(
+    lines: impl Iterator<Item = &'a str>,
+    package: &str,
+    compiler: &Path,
+) -> Result<usize, String> {
+    let prefix = format!("[{package} ");
+    let compiler_arg = format!("{compiler:?}");
+    let mut count = 0;
+    for line in lines.filter(|line| line.starts_with(&prefix)) {
+        let Some((_, command)) = line.split_once("] running: ") else {
+            continue;
+        };
+        let Some((_, arguments)) = command.split_once(" \"-c\" ") else {
+            continue;
+        };
+        // cc-rs 在 clang-cl 源码路径前插入 --，避免把绝对路径当成参数。
+        let source = arguments
+            .strip_prefix("\"--\" ")
+            .unwrap_or(arguments)
+            .strip_prefix('"')
+            .and_then(|source| source.split_once('"'))
+            .map_or(String::new(), |(source, _)| source.replace("\\\\", "/"));
+        let is_source = match package {
+            "link-cplusplus" => source.rsplit('/').next() == Some("dummy.cc"),
+            "zstd-sys" => source.contains("zstd/lib/") && source.ends_with(".c"),
+            _ => false,
+        };
+        if is_source {
+            if !command.contains(&compiler_arg) {
+                return Err(format!("{package} 的源码编译命令未使用托管 clang-cl"));
+            }
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return Err(format!("缺少 {package} 的源码编译命令"));
+    }
+    Ok(count)
 }
 
 fn run_hyperfine(arguments: &[String]) -> Result<(), Box<dyn Error>> {
@@ -197,5 +323,96 @@ fn require_file(label: &str, path: &Path) -> Result<(), Box<dyn Error>> {
         Ok(())
     } else {
         Err(format!("{label} 不存在：{}", path.display()).into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn child_cargo_receives_exact_compiler_paths_and_accepts_application_arguments()
+    -> Result<(), Box<dyn Error>> {
+        let fixture = temp_directory::Fixture::new()?;
+        let root = &fixture.root;
+        fs::create_dir(root.join("src"))?;
+        fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = \"compiler-probe\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )?;
+        fs::write(
+            root.join("src/main.rs"),
+            r#"fn main() {
+                for name in ["CC_x86_64-pc-windows-msvc", "CXX_x86_64-pc-windows-msvc"] {
+                    println!("{}", std::env::var(name).unwrap_or_default());
+                }
+                for arg in std::env::args().skip(1) {
+                    println!("{arg}");
+                }
+            }"#,
+        )?;
+        let probe = |compiler: Option<&Path>| -> Result<String, Box<dyn Error>> {
+            let argument = "工程 文件.panta";
+            let output = cargo_with_compilers(compiler)
+                .args(["run", "--offline", "--quiet", "--target-dir"])
+                .arg(root.join("target"))
+                .args(["--", argument])
+                .current_dir(root)
+                .output()?;
+            if !output.status.success() {
+                return Err(String::from_utf8_lossy(&output.stderr).into_owned().into());
+            }
+            Ok(String::from_utf8(output.stdout)?)
+        };
+        assert_eq!(cargo_with_compilers(None).get_envs().count(), 0);
+        for path in [
+            r"C:\工具与 LLVM\clang-cl.exe",
+            r"D:\Next version\clang-cl.exe",
+        ] {
+            assert_eq!(
+                probe(Some(Path::new(path)))?.lines().collect::<Vec<_>>(),
+                [path, path, "工程 文件.panta"]
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn compiler_verification_requires_source_compiles_and_rejects_mixed_compilers() {
+        let compiler = Path::new(r"C:\Managed LLVM\clang-cl.exe");
+        let matching = format!(
+            r#"[zstd-sys 2.1.2+zstd.1.5.7] running: "sccache.exe" {compiler:?} "-c" "--" "zstd/lib/common\\debug.c""#
+        );
+        let probe = format!(
+            r#"[zstd-sys 2.1.2+zstd.1.5.7] running: {compiler:?} "-E" "detect_compiler_family.c""#
+        );
+        let wrong = r#"[zstd-sys 2.1.2+zstd.1.5.7] running: "cl.exe" "-c" "zstd/lib/common\\error_private.c""#;
+        assert_eq!(
+            check_windows_compile_commands(
+                [probe.as_str(), matching.as_str()].into_iter(),
+                "zstd-sys",
+                compiler
+            ),
+            Ok(1)
+        );
+        assert!(
+            check_windows_compile_commands([probe.as_str()].into_iter(), "zstd-sys", compiler)
+                .is_err()
+        );
+        assert!(
+            check_windows_compile_commands(
+                [matching.as_str(), wrong].into_iter(),
+                "zstd-sys",
+                compiler
+            )
+            .is_err()
+        );
+        let cxx = format!(
+            r#"[link-cplusplus 1.0.12] running: {compiler:?} "-c" "--" "C:\\cargo cache\\src\\dummy.cc""#
+        );
+        assert_eq!(
+            check_windows_compile_commands([cxx.as_str()].into_iter(), "link-cplusplus", compiler),
+            Ok(1)
+        );
     }
 }

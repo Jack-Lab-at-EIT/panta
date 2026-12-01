@@ -30,9 +30,10 @@ fn clean_local_scope_is_a_noop_but_explicit_empty_ci_scope_fails_closed()
 fn windows_cargo_compilers_run_on_toolchain_inputs() -> Result<(), Box<dyn Error>> {
     let root = repository_root()?;
     for input in [
-        ".cargo/windows-clang.ps1",
+        ".cargo/config.toml",
         "Cargo.lock",
         "crates/panta-build/src/compiler.rs",
+        "tests/src/main.rs",
         "tests/src/toolchain.rs",
     ] {
         let plan = make_plan(&[input.into()], &root)?;

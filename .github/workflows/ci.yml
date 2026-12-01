@@ -130,8 +130,8 @@ jobs:
       - uses: ./.github/actions/panta-cache-restore
 
       - name: Compile Cargo C and C++ dependencies with managed LLVM
-        shell: pwsh
-        run: ./.cargo/windows-clang.ps1 -Verify
+        shell: bash
+        run: cargo run --quiet --locked -p panta-tests -- toolchain windows-check
 
   dependency-audit:
     name: cargo audit (ubuntu)

@@ -7,7 +7,7 @@
 ```text
 cargo panta-package
 cargo panta-package "target/package/portable-debug"
-cargo run --locked --release -p panta-launcher -- package "target/package/portable-release"
+cargo panta-run --locked --release -p panta-launcher -- package "target/package/portable-release"
 ```
 
 第一条默认输出到 `target/package/debug`。指定安装前缀可以并行保留不同用途的包。使用 `--release` 并省略前缀时默认输出到 `target/package/release`。这些命令也可直接在 PowerShell 执行。
@@ -45,8 +45,7 @@ cargo run --locked --release -p panta-launcher -- package "target/package/portab
 GUI 的 Fill 还需要同目录的 `fill-input.json`。它包含 `version`（当前为 1）、`mesh_schema`（目标网格版本）及 `case_template`（目标求解器的算例对象）。由本地维护者提供真实模板，包含所需材料和数值配置。Panta 用已选网格替换模板内的网格引用。已确认的熔体温度、模壁温度、流量和截止填充率从工程读取。只使用 CLI 运行现成算例时可省略此文件。
 
 ```powershell
-& ./.cargo/windows-clang.ps1
-cargo run --locked --release -p panta-launcher -- package "target/package/internal-windows" --solid-3d-solver "3rdparty/solid-3d-runtime"
+cargo panta-run --locked --release -p panta-launcher -- package "target/package/internal-windows" --solid-3d-solver "3rdparty/solid-3d-runtime"
 Test-Path "target/package/internal-windows/bin/panta.exe"
 Test-Path "target/package/internal-windows/bin/solver/solid-3d/solver.exe"
 Test-Path "target/package/internal-windows/bin/solver/solid-3d/solver.json"

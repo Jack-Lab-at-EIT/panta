@@ -37,12 +37,12 @@ jobs:
 
       - name: Verify Windows Cargo dependency compilers
         if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./.cargo/windows-clang.ps1 -EnvironmentFile $env:GITHUB_ENV -Verify
+        shell: bash
+        run: cargo run --quiet --locked -p panta-tests -- toolchain windows-check
 
       - name: Run complete Rust, native and QML test suites
         shell: bash
-        run: cargo test --locked --workspace
+        run: cargo run --quiet --locked -p panta-tests -- with-cargo test --locked --workspace
 
       - name: Verify resolved platform toolchain paths
         shell: bash
@@ -233,16 +233,11 @@ jobs:
 
       - uses: ./.github/actions/panta-cache-restore
 
-      - name: Prepare Windows Cargo dependency compilers
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./.cargo/windows-clang.ps1 -EnvironmentFile $env:GITHUB_ENV
-
       - name: Build and test with sanitizers
         shell: bash
         env:
           SANITIZER_PROFILE: ${{ matrix.profile }}
-        run: cargo sanitize "$SANITIZER_PROFILE"
+        run: cargo run --quiet --locked -p panta-tests -- with-cargo sanitize "$SANITIZER_PROFILE"
 
   cpu-performance:
     name: CPU performance sample (ubuntu)
