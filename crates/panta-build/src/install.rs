@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use fs4::{FileExt, TryLockError};
 
-use crate::archive::{download, extract, sha256_file};
+use crate::archive::{download, extract, extract_llvm_nsis, sha256_file};
 use crate::assets::Tool;
 use crate::paths::{exe_name, find_binary, find_cmake_binary, set_executable, tools_root};
 
@@ -18,6 +18,10 @@ impl Tool {
             Tool::Ninja => {
                 let candidate = root.join(&exe);
                 candidate.is_file().then_some(candidate)
+            }
+            Tool::SevenZip => {
+                let candidate = root.join("7z.exe");
+                (candidate.is_file() && root.join("7z.dll").is_file()).then_some(candidate)
             }
             Tool::Uv => find_binary(root, "uv"),
             Tool::Hyperfine => find_binary(root, "hyperfine"),
@@ -79,7 +83,13 @@ pub(super) fn ensure_tool(
             }
             fs::rename(&partial, &archive).map_err(|e| e.to_string())?;
         }
-        extract(tool, &archive, staging, cmake)?;
+        if cfg!(windows) && matches!(tool, Tool::Llvm) {
+            // 只有 LLVM 冷缓存或损坏重装需要解包器。锁顺序固定为 LLVM → 7-Zip。
+            let seven_zip = ensure_tool(Tool::SevenZip, target_root, None)?;
+            extract_llvm_nsis(&seven_zip, &archive, staging)?;
+        } else {
+            extract(tool, &archive, staging, cmake)?;
+        }
         let binary = tool
             .locate_installed(staging)
             .ok_or_else(|| format!("{name} 解包后缺少可执行文件"))?;

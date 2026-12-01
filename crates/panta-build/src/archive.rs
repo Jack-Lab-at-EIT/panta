@@ -1,13 +1,16 @@
 //! 归档下载、解包与 SHA256；限制安装子进程墙钟时间并回收超时进程。
 
+use std::ffi::OsString;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
-use crate::assets::{Tool, ToolAsset};
+use crate::assets::{SEVEN_ZIP_PAYLOAD_OFFSET, Tool, ToolAsset};
+
+const SEVEN_ZIP_SIGNATURE: &[u8; 6] = b"7z\xbc\xaf\x27\x1c";
 
 pub(super) fn download(
     asset: &ToolAsset,
@@ -52,26 +55,6 @@ pub(super) fn extract(
     destination: &Path,
     cmake: Option<&Path>,
 ) -> Result<(), String> {
-    if cfg!(windows) && matches!(tool, Tool::Llvm) {
-        // Windows 的 LLVM tar.xz 归档由系统 tar 解包极慢（CI 实测超过
-        // 20 分钟）；官方 NSIS 安装包包含同一套 clang-cl/lld/format，
-        // 支持静默安装和自定义目录，避免依赖 runner 上额外的 7-Zip。
-        // 安装器清单要求 requireAdministrator，非提权 shell 直接启动报
-        // os error 740；RunAsInvoker 兼容层覆盖清单按当前用户运行。安装
-        // 目标在 target 托管树内，唯一需要系统权限的卸载注册表项与快捷
-        // 方式在静默模式下写入失败不阻断安装；已提权进程（CI runner）
-        // 行为不变。
-        let mut command = Command::new(archive);
-        command
-            .env("__COMPAT_LAYER", "RunAsInvoker")
-            .arg("/S")
-            .arg(format!("/D={}", destination.display()));
-        return run_tool_command(
-            &mut command,
-            &format!("安装 LLVM {}：{}", tool.version(), archive.display()),
-            Duration::from_secs(20 * 60),
-        );
-    }
     let mut command = match tool {
         // CMake 压缩包由平台自带 tar 解开（macOS/Windows 为 bsdtar，可直接
         // 读 zip；Linux 为 GNU tar，自动识别 gzip）。
@@ -80,6 +63,7 @@ pub(super) fn extract(
             command.arg("-xf").arg(archive).arg("-C").arg(destination);
             command
         }
+        Tool::SevenZip => return extract_seven_zip(archive, destination),
         Tool::Ninja => {
             let Some(cmake) = cmake else {
                 return Err("内部错误：解包 Ninja 需要 cmake 路径".to_owned());
@@ -95,6 +79,61 @@ pub(super) fn extract(
     run_tool_command(
         &mut command,
         &format!("解包 {}：{}", tool.name(), archive.display()),
+        Duration::from_secs(20 * 60),
+    )
+}
+
+fn seven_zip_payload(sfx: &[u8]) -> Result<&[u8], String> {
+    sfx.get(SEVEN_ZIP_PAYLOAD_OFFSET..)
+        .filter(|bytes| bytes.starts_with(SEVEN_ZIP_SIGNATURE))
+        .ok_or_else(|| "固定 7-Zip 自解包文件的归档签名或起始位置不符".to_owned())
+}
+
+fn extract_seven_zip(archive: &Path, destination: &Path) -> Result<(), String> {
+    // 已校验的自解包文件带有普通 7z 载荷，仅把载荷交给 Windows 内置 bsdtar。
+    let sfx = fs::read(archive).map_err(|error| format!("读取 {}：{error}", archive.display()))?;
+    let payload = destination.join("payload.7z");
+    fs::write(&payload, seven_zip_payload(&sfx)?)
+        .map_err(|error| format!("写入 {}：{error}", payload.display()))?;
+    let system_root =
+        std::env::var_os("SystemRoot").ok_or("解包托管 7-Zip 需要 Windows SystemRoot")?;
+    let tar = PathBuf::from(system_root).join("System32").join("tar.exe");
+    let mut command = Command::new(tar);
+    command
+        .arg("-xf")
+        .arg(&payload)
+        .arg("-C")
+        .arg(destination)
+        .args(["7z.exe", "7z.dll", "License.txt", "readme.txt"]);
+    run_tool_command(
+        &mut command,
+        &format!("解包托管 7-Zip：{}", archive.display()),
+        Duration::from_secs(20 * 60),
+    )?;
+    fs::remove_file(&payload).map_err(|error| format!("清理 {}：{error}", payload.display()))
+}
+
+fn llvm_nsis_command(seven_zip: &Path, archive: &Path, destination: &Path) -> Command {
+    let mut output = OsString::from("-o");
+    output.push(destination);
+    let mut command = Command::new(seven_zip);
+    command
+        .args(["x", "-tNsis", "-y", "-bso0", "-bsp0"])
+        .arg(archive)
+        .arg(output)
+        .args(["-x!$PLUGINSDIR/*", "-x!Uninstall.exe"]);
+    command
+}
+
+pub(super) fn extract_llvm_nsis(
+    seven_zip: &Path,
+    archive: &Path,
+    destination: &Path,
+) -> Result<(), String> {
+    // LLVM 的 NSIS 初始化可能调用系统 LLVM 的卸载器。只提取有效载荷。
+    run_tool_command(
+        &mut llvm_nsis_command(seven_zip, archive, destination),
+        &format!("解包 LLVM {}：{}", Tool::Llvm.version(), archive.display()),
         Duration::from_secs(20 * 60),
     )
 }
@@ -167,6 +206,33 @@ fn hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seven_zip_uses_the_locked_payload_offset_and_signature() -> Result<(), String> {
+        let mut sfx = vec![0; SEVEN_ZIP_PAYLOAD_OFFSET];
+        sfx[32..38].copy_from_slice(SEVEN_ZIP_SIGNATURE);
+        assert!(seven_zip_payload(&sfx).is_err());
+        sfx.extend_from_slice(SEVEN_ZIP_SIGNATURE);
+        sfx.extend_from_slice(b"payload");
+        assert_eq!(seven_zip_payload(&sfx)?, &sfx[SEVEN_ZIP_PAYLOAD_OFFSET..]);
+        sfx[SEVEN_ZIP_PAYLOAD_OFFSET] = 0;
+        assert!(seven_zip_payload(&sfx).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn llvm_nsis_archive_is_data_and_output_path_is_one_argument() {
+        let seven_zip = Path::new(r"C:\托管工具链\7z.exe");
+        let archive = Path::new(r"C:\LLVM cache\LLVM.exe");
+        let destination = Path::new(r"C:\LLVM cache\解包目录");
+        let command = llvm_nsis_command(seven_zip, archive, destination);
+        assert_eq!(command.get_program(), seven_zip);
+        assert!(command.get_envs().next().is_none());
+        let args: Vec<_> = command.get_args().collect();
+        assert!(args.contains(&archive.as_os_str()));
+        assert!(args.contains(&std::ffi::OsStr::new(r"-oC:\LLVM cache\解包目录")));
+        assert!(args.contains(&std::ffi::OsStr::new("-x!Uninstall.exe")));
+    }
 
     #[test]
     fn tool_process_fixture() {
