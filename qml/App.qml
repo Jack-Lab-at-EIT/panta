@@ -140,6 +140,13 @@ ApplicationWindow {
             fillController.refreshMeshBinding();
             refreshVolumeMeshCatalog();
         }
+        onVolumeMeshGenerationStarted: (project, part, sizeMm) => {
+            fillController.recordVolumeMeshStart(project, part, sizeMm);
+            viewportPane.logsOpen = true;
+            viewportPane.selectLatestLogRun();
+        }
+        onVolumeMeshGenerationFinished: message => fillController.recordVolumeMeshFinish(message)
+        onVolumeMeshGenerationCancelling: fillController.recordVolumeMeshCancelling()
         onImportsChanged: refreshVolumeMeshCatalog()
         // 仅成功创建 / 打开时导航；改名、保存和失败不打断当前页签。
         onProjectCreated: path => {
@@ -414,6 +421,7 @@ ApplicationWindow {
             ViewportPane {
                 id: viewportPane
 
+                ownerWindow: shellWindow
                 meshSource: projectViewModel
                 fillModel: fillController
                 logRuns: fillController.logRuns

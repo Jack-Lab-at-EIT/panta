@@ -288,9 +288,14 @@
           <button type="button" class="inspector-row" data-dialog="analysis-sequence" aria-label="Select Analysis Sequence"><svg class="status-icon icon" aria-hidden="true" focusable="false"><use href="#i-status-ok"/></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-analysis-sequence"/></svg><span data-analysis-sequence-current>Fill</span></button>
           <button type="button" class="inspector-row" data-dialog="material" aria-label="Select Material"><svg class="status-icon icon" data-material-status data-completed="false" aria-hidden="true" focusable="false"><use href="#i-status-ok"/></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-material"/></svg><span data-material-current>Material Data</span></button>
           <button type="button" class="inspector-row" data-gate-open aria-controls="gate-editor" disabled><span class="status-placeholder" aria-hidden="true"></span><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-injection"/></svg><span data-gate-task-label>Set Injection Locations...</span></button>
+          <section class="gate-candidates inspector-indent" aria-label="Gate candidates" data-gate-candidates hidden>
+            <div class="gate-candidates-heading">Gate candidates</div>
+            <div data-gate-candidate-list></div>
+          </section>
           <button type="button" class="inspector-row" data-dialog="process-settings" aria-label="Edit Process Settings"><svg class="status-icon icon" data-process-status data-completed="false" aria-hidden="true" focusable="false"><use href="#i-status-ok"/></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-settings"/></svg><span data-process-current>Process Settings (Default)</span></button>
           <div class="inspector-row" role="listitem"><span class="status-placeholder" aria-hidden="true"></span><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-optimization"/></svg><span>Optimization (None)</span></div>
           <button type="button" class="inspector-row" data-preview-analyze><span class="status-placeholder" aria-hidden="true"></span><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-analysis"/></svg><span data-analysis-action>Analyze</span></button>
+          <p class="analyze-hint inspector-indent" data-analyze-hint hidden></p>
           <button type="button" class="inspector-row" data-logs-toggle aria-controls="analysis-log-dock" aria-expanded="false"><span class="logs-visibility-check status-placeholder" aria-hidden="true"><svg class="icon"><use href="#i-check"/></svg></span><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-log"/></svg><span data-logs-label>Logs</span></button>
           <div class="analysis-results" data-analysis-results hidden></div>
         </div>
@@ -326,11 +331,19 @@
       <button type="button" class="gate-pick-surface" data-gate-surface aria-label="Place a gate on the cavity surface" hidden></button>
       <div class="gate-markers" data-gate-markers></div>
     </div>
-    <section class="gate-editor" id="gate-editor" aria-labelledby="gate-editor-title" hidden>
-      <h2 id="gate-editor-title">Injection Locations</h2>
-      <p data-gate-hint role="status"></p>
-      <label for="gate-diameter">Gate diameter <span><input id="gate-diameter" type="number" min="0" step="any" value="4" required> mm</span></label>
-      <footer><button type="button" data-gate-cancel>Cancel</button><button type="button" data-gate-confirm disabled>Confirm</button></footer>
+    <section class="dialog gate-editor" id="gate-editor" role="dialog" aria-labelledby="gate-editor-title" hidden>
+      <header class="dialog-titlebar">
+        <h2 id="gate-editor-title">Injection Locations</h2>
+        <button type="button" class="dialog-close" data-gate-close aria-label="Close gate settings"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+      </header>
+      <div class="dialog-body">
+        <p class="dialog-note" data-gate-hint role="status"></p>
+        <div class="form-grid gate-form">
+          <label for="gate-diameter">Gate diameter</label>
+          <span><input id="gate-diameter" type="number" min="0" step="any" value="4" required> mm</span>
+        </div>
+        <footer class="dialog-actions"><button type="button" data-gate-cancel>Cancel</button><button type="button" class="dialog-primary" data-gate-confirm disabled>Confirm</button></footer>
+      </div>
     </section>
     <canvas class="section-demo-model" data-section-model width="640" height="400" role="img" aria-label="Sample cavity with cutting plane" hidden></canvas>
     <canvas class="mesh-revision-preview" data-mesh-revision-preview width="300" height="400" role="img" aria-label="Boundary triangles of the selected volume mesh" hidden></canvas>

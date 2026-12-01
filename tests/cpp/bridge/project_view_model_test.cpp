@@ -22,6 +22,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <QtCore/qcontainerfwd.h>
+#include <QtCore/qlogging.h>
 #include <QtCore/qtestsupport_core.h>
 #include <QtEnvironmentVariables>
 #include <QtTest/qtest.h>
@@ -83,11 +84,28 @@ int simulate_fill_process(const QStringList& arguments) {
 <DataArray type="Int32" Name="offsets" format="ascii">4</DataArray>
 <DataArray type="UInt8" Name="types" format="ascii">10</DataArray>
 </Cells></Piece></UnstructuredGrid></VTKFile>)";
-    const auto frame = input.readAll().contains("invalid-frame") ? QByteArray("invalid VTU") : vtu;
+    const auto testCase = input.readAll();
+    const auto frame = testCase.contains("invalid-frame") ? QByteArray("invalid VTU") : vtu;
+    auto summaryText = QByteArray(
+        R"({"schema":"example.result.v1","status":"completed","completed":true,"all_accepted_steps_converged":true,"final":{"time_s":1.5,"geometric_fill_fraction":0.75}})");
+    if (testCase.contains("iteration-limit")) {
+        QByteArray history;
+        for (const int step : {1, 2, 3, 4, 5, 15}) {
+            history += R"({"accepted":true,"physical_fields":{"time_s":)" +
+                       QByteArray::number(step / 10.0) + R"(,"geometric_fill_fraction":0.75}})" +
+                       '\n';
+        }
+        if (!write_fixture_file(output.filePath(QStringLiteral("history.jsonl")), history)) {
+            return 1;
+        }
+        qWarning("Fixture solver diagnostic");
+        summaryText
+            .replace("\"status\":\"completed\"", "\"status\":\"completed_with_iteration_limits\"")
+            .replace("\"all_accepted_steps_converged\":true",
+                     "\"all_accepted_steps_converged\":false");
+    }
     return write_fixture_file(output.filePath(QStringLiteral("final.vtu")), frame) &&
-                   write_fixture_file(
-                       summary,
-                       R"({"schema":"example.result.v1","status":"completed","completed":true,"all_accepted_steps_converged":true,"final":{"time_s":1.5,"geometric_fill_fraction":0.75}})")
+                   write_fixture_file(summary, summaryText)
                ? 0
                : 1;
 }
@@ -370,7 +388,23 @@ TEST(ProjectViewModelTest, VolumeMeshPublishesAndRefreshesTheActivePartRevision)
                            "vertex 0 0 0\nvertex 0 10 0\nvertex 10 0 0\n"),
               0);
     source.close();
-    ProjectViewModel model;
+    HeldBackgroundViewModel model;
+    panta::bridge::FillController fill;
+    QObject::connect(&model, &ProjectViewModel::volumeMeshGenerationStarted, &fill,
+                     &panta::bridge::FillController::recordVolumeMeshStart);
+    QObject::connect(&model, &ProjectViewModel::volumeMeshGenerationFinished, &fill,
+                     &panta::bridge::FillController::recordVolumeMeshFinish);
+    QObject::connect(&model, &ProjectViewModel::volumeMeshGenerationCancelling, &fill,
+                     &panta::bridge::FillController::recordVolumeMeshCancelling);
+    const auto meshLog = [&fill] {
+        return fill.logRuns()
+            .back()
+            .toMap()
+            .value(QStringLiteral("categories"))
+            .toList()
+            .front()
+            .toMap();
+    };
     ASSERT_TRUE(finish_project_operation(
         model, model.createProject(QStringLiteral("Volume"), fixture.path())));
     ASSERT_TRUE(model.importStl(sourcePath, QStringLiteral("solid-3d"),
@@ -382,7 +416,15 @@ TEST(ProjectViewModelTest, VolumeMeshPublishesAndRefreshesTheActivePartRevision)
     const auto before = model.planSettings().value(revisionKey).toULongLong();
     model.generateVolumeMesh(2.0);
     ASSERT_TRUE(model.volumeGenerating()) << model.volumeMeshStatus().toStdString();
+    ASSERT_EQ(fill.logRuns().size(), 1);
+    EXPECT_EQ(meshLog().value(QStringLiteral("id")).toString(), QStringLiteral("mesh"));
+    EXPECT_TRUE(
+        meshLog().value(QStringLiteral("text")).toString().contains(QStringLiteral("2 mm")));
     QTRY_VERIFY_WITH_TIMEOUT(!model.volumeMeshBusy(), 20000);
+    EXPECT_TRUE(meshLog()
+                    .value(QStringLiteral("text"))
+                    .toString()
+                    .startsWith(QStringLiteral("Volume mesh generated and assigned")));
     const auto after = model.planSettings().value(revisionKey).toULongLong();
     EXPECT_EQ(after, before + 1);
     ASSERT_TRUE(model.mesh_snapshot());
@@ -447,6 +489,52 @@ TEST(ProjectViewModelTest, VolumeMeshPublishesAndRefreshesTheActivePartRevision)
     EXPECT_TRUE(reopened.previewedVolumeMesh().isEmpty());
     ASSERT_TRUE(wait_for_active_mesh(reopened, part));
     EXPECT_FALSE(reopened.mesh_snapshot()->draw_edges);
+
+    model.holdWork = true;
+    model.generateVolumeMesh(1.5);
+    ASSERT_EQ(model.held.size(), 1U);
+    const auto activeLog = meshLog().value(QStringLiteral("text")).toString();
+    EXPECT_TRUE(activeLog.contains(QStringLiteral("Started ")));
+    EXPECT_FALSE(activeLog.contains(QStringLiteral("Finished ")));
+    QSignalSpy elapsedChanged(&fill, &panta::bridge::FillController::logsChanged);
+    QTRY_VERIFY(!elapsedChanged.isEmpty());
+    EXPECT_NE(meshLog().value(QStringLiteral("text")).toString(), activeLog);
+    model.cancelVolumeMeshTool();
+    EXPECT_TRUE(meshLog()
+                    .value(QStringLiteral("text"))
+                    .toString()
+                    .startsWith(QStringLiteral("Cancelling mesh generation")));
+    model.releaseFirst();
+    model.holdWork = false;
+    QTRY_VERIFY(!model.volumeMeshBusy());
+    ASSERT_EQ(fill.logRuns().size(), 2);
+    EXPECT_TRUE(
+        meshLog().value(QStringLiteral("text")).toString().contains(QStringLiteral("Finished ")));
+    EXPECT_TRUE(meshLog()
+                    .value(QStringLiteral("text"))
+                    .toString()
+                    .startsWith(QStringLiteral("Volume mesh generation cancelled.")));
+
+    const auto openSurface = fixture.filePath(QStringLiteral("open.stl"));
+    ASSERT_TRUE(write_fixture_file(openSurface, "vertex 0 0 0\nvertex 0 10 0\nvertex 10 0 0\n"));
+    QObject::connect(&reopened, &ProjectViewModel::volumeMeshGenerationStarted, &fill,
+                     &panta::bridge::FillController::recordVolumeMeshStart);
+    QObject::connect(&reopened, &ProjectViewModel::volumeMeshGenerationFinished, &fill,
+                     &panta::bridge::FillController::recordVolumeMeshFinish);
+    ASSERT_TRUE(reopened.importStl(openSurface, QStringLiteral("solid-3d"),
+                                   QStringLiteral("millimeters"), false));
+    const auto openPart = reopened.activeDocumentId();
+    ASSERT_NE(openPart, part);
+    ASSERT_TRUE(wait_for_active_mesh(reopened, openPart));
+    reopened.generateVolumeMesh(2.0);
+    QTRY_VERIFY(!reopened.volumeMeshBusy());
+    ASSERT_EQ(fill.logRuns().size(), 3);
+    EXPECT_EQ(fill.logRuns().back().toMap().value(QStringLiteral("contextId")).toString(),
+              reopened.currentPath() + ':' + openPart);
+    EXPECT_TRUE(meshLog()
+                    .value(QStringLiteral("text"))
+                    .toString()
+                    .startsWith(QStringLiteral("Volume mesh generation failed.")));
 }
 
 TEST(ProjectViewModelTest, FillPlanReadKeepsGuiResponsiveAndDropsThePreviousPart) {
@@ -562,6 +650,15 @@ TEST(ProjectViewModelTest, FillValidatesTerminalFrameAndExcludesResultsDuringGat
     fill.openManualGate();
     ASSERT_TRUE(fill.gateEditing());
     fill.placeGate(3.0, 3.0, 0.0);
+    fill.setGateDiameter(0.1);
+    fill.confirmGate();
+    QTRY_VERIFY(!fill.gateSaving());
+    EXPECT_TRUE(fill.gateError().contains(QStringLiteral("smaller global edge length")))
+        << fill.gateError().toStdString();
+    EXPECT_TRUE(fill.gateEditing());
+    EXPECT_FALSE(fill.gateConfirmed());
+    EXPECT_FALSE(fill.canAnalyze());
+    fill.setGateDiameter(4.0);
     fill.confirmGate();
     QTRY_VERIFY(fill.gateConfirmed());
     ASSERT_TRUE(fill.analyze()) << fill.reason().toStdString();
@@ -587,6 +684,7 @@ TEST(ProjectViewModelTest, FillValidatesTerminalFrameAndExcludesResultsDuringGat
     ASSERT_TRUE(fill.analyze());
     QTRY_VERIFY(!fill.busy());
     EXPECT_TRUE(log().startsWith(QStringLiteral("Completed"))) << log().toStdString();
+    EXPECT_FALSE(log().contains(QStringLiteral("Fill progress")));
     const auto files = fill.logRuns()
                            .back()
                            .toMap()
@@ -617,6 +715,57 @@ TEST(ProjectViewModelTest, FillValidatesTerminalFrameAndExcludesResultsDuringGat
     QTRY_VERIFY(fill.showingResult());
     EXPECT_EQ(fill.mesh_snapshot()->scalar_range, (std::array<double, 2>{5.0, 5.0}));
 
+    auto gatePlan = model.planSettings();
+    gatePlan[QStringLiteral("sequenceId")] = QStringLiteral("gate-location");
+    fill.bindPlan(model.currentPath(), gatePlan, part);
+    ASSERT_TRUE(fill.analyze());
+    QTRY_VERIFY(fill.choosingGateCandidate());
+    EXPECT_TRUE(log().contains(QStringLiteral("candidates ranked by flow path length")));
+    EXPECT_TRUE(log().contains(QStringLiteral(" · Elapsed ")));
+    EXPECT_TRUE(log().contains(QStringLiteral("Finished ")));
+    const int candidateCount = fill.gateCandidateCount();
+    ASSERT_GT(candidateCount, 0);
+    EXPECT_EQ(fill.selectedGateCandidate(), 0);
+    fill.cancelGate();
+    fill.bindPlan(model.currentPath(), model.planSettings(), part);
+    EXPECT_EQ(fill.gateCandidateCount(), candidateCount);
+    fill.selectCachedGateCandidate(candidateCount - 1);
+    EXPECT_TRUE(fill.choosingGateCandidate());
+    EXPECT_EQ(fill.selectedGateCandidate(), candidateCount - 1);
+    EXPECT_TRUE(fill.gateMarkers().back().toMap().value(QStringLiteral("selected")).toBool());
+    fill.cancelGate();
+    EXPECT_TRUE(fill.gateConfirmed());
+    EXPECT_EQ(fill.selectedGateCandidate(), -1);
+    fill.bindPlan(model.currentPath(), model.planSettings(), QStringLiteral("welcome"));
+    EXPECT_EQ(fill.gateCandidateCount(), 0);
+    fill.bindPlan(model.currentPath(), model.planSettings(), part);
+    QTRY_COMPARE(fill.gateCandidateCount(), candidateCount);
+    fill.selectCachedGateCandidate(candidateCount - 1);
+    fill.confirmGate();
+    QTRY_VERIFY(!fill.gateEditing() && fill.gateConfirmed());
+    EXPECT_EQ(fill.selectedGateCandidate(), candidateCount - 1);
+    fill.selectCachedGateCandidate(0);
+    fill.cancelGate();
+    EXPECT_EQ(fill.selectedGateCandidate(), candidateCount - 1);
+    ASSERT_TRUE(write_fixture_file(
+        input,
+        R"({"version":1,"mesh_schema":"example.mesh.v1","case_template":{"mode":"iteration-limit","process":{"target_fill":0.75}}})"));
+    ASSERT_TRUE(fill.analyze()) << fill.reason().toStdString();
+    QTRY_VERIFY(!fill.busy());
+    const auto summary = log();
+    EXPECT_TRUE(summary.startsWith(QStringLiteral("Completed with warnings")))
+        << summary.toStdString();
+    EXPECT_TRUE(summary.contains(QStringLiteral("Started ")));
+    EXPECT_TRUE(summary.contains(QStringLiteral("Finished ")));
+    EXPECT_TRUE(summary.contains(QStringLiteral("Fill progress · 100.0% of the 75% target")));
+    EXPECT_EQ(summary.count(QStringLiteral("1.500 s · 75.0%")), 1);
+    EXPECT_FALSE(summary.contains(QStringLiteral("0.100 s")));
+    EXPECT_TRUE(summary.contains(QStringLiteral("0.200 s · 75.0%\n0.300 s · 75.0%\n"
+                                                "0.400 s · 75.0%\n0.500 s · 75.0%")));
+    EXPECT_TRUE(summary.contains(
+        QStringLiteral("Some accepted steps reached the solver iteration limit.")));
+    EXPECT_TRUE(summary.contains(QStringLiteral("Solver diagnostics\nFixture solver diagnostic")));
+
     const auto volumeAssets = QDir(QFileInfo(model.currentPath()).absolutePath())
                                   .filePath(QStringLiteral("assets/meshes"));
     const QDir volumeDirectory(volumeAssets);
@@ -628,6 +777,7 @@ TEST(ProjectViewModelTest, FillValidatesTerminalFrameAndExcludesResultsDuringGat
     EXPECT_TRUE(log().startsWith(QStringLiteral("Failed"))) << log().toStdString();
     QTRY_VERIFY(fill.canEditGate());
     EXPECT_FALSE(fill.hasVolumeMesh());
+    EXPECT_EQ(fill.gateCandidateCount(), 0);
     EXPECT_FALSE(fill.canAnalyze());
 }
 

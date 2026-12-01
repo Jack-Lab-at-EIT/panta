@@ -408,7 +408,12 @@ pub mod bridge {
         stage: FillStage,
         terminal: bool,
         detail: String,
-        log: String,
+        progress_text: String,
+        fill_fraction: f64,
+        /// 值为 0 表示本次算例没有可显示的截止填充比。
+        target_fill: f64,
+        recent_progress: String,
+        diagnostics: String,
         directory: String,
         frames: Vec<FillFrame>,
     }

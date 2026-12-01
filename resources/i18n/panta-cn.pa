@@ -699,6 +699,22 @@ generating-volume:
   src: Generating volume mesh…
   tr: 正在生成体网格…
 
+generation-edge-length:
+  src: Global edge length: %1 mm
+  tr: 全局边长：%1 mm
+
+generation-completed:
+  src: Volume mesh generated and assigned for analysis.
+  tr: 体网格已生成并绑定到分析。
+
+generation-cancelled:
+  src: Volume mesh generation cancelled.
+  tr: 已取消体网格生成。
+
+generation-failed:
+  src: Volume mesh generation failed.
+  tr: 体网格生成失败。
+
 loading-preview:
   src: Loading mesh preview…
   tr: 正在加载网格预览…
@@ -2185,3 +2201,47 @@ gate-12:
 gate-13:
   src: %1 gate candidates ranked by flow path length.
   tr: 找到 %1 个浇口候选，已按流路长度排序。
+
+gate-14:
+  src: The mesh is too coarse for this gate. Set a smaller global edge length in Mesh and regenerate the volume mesh, or use a larger gate if the design allows.
+  tr: 当前网格过粗，无法解析此浇口。请在网格工具中减小全局边长并重新划分。如果设计允许，也可以增大浇口直径。
+
+gate-15:
+  src: Gate candidates
+  tr: 浇口候选
+
+gate-16:
+  src: Candidate %1
+  tr: 候选 %1
+
+log-progress:
+  src: Simulation time and fill · %1
+  tr: 模拟时间与填充率 · %1
+
+log-iteration-limit:
+  src: Some accepted steps reached the solver iteration limit.
+  tr: 部分已接受的时间步达到求解器迭代上限。
+
+log-recent-steps:
+  src: Recent accepted steps
+  tr: 最近接受的时间步
+
+log-diagnostics:
+  src: Solver diagnostics
+  tr: 求解器诊断
+
+log-started:
+  src: 开始于 %1 · 已用 %2 秒
+  tr: 开始于 %1 · 已用 %2 秒
+
+log-finished:
+  src: Finished %1
+  tr: 结束于 %1
+
+log-fill-target:
+  src: Fill target · %1%
+  tr: 目标填充率 · %1%
+
+log-fill-progress:
+  src: Fill progress · %1% of the %2% target
+  tr: 充填进度 · %1%（目标填充率 %2%）

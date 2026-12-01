@@ -2,12 +2,15 @@
 
 #include "panta_ffi.h"
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QVariantMap>
 #include <QtCore/qcontainerfwd.h>
+#include <QtCore/qnamespace.h>
 #include <QtCore/qtmetamacros.h>
 #include <QtEnvironmentVariables>
 #include <algorithm>
@@ -33,6 +36,43 @@ QString fill_text(const char* source) {
     return QCoreApplication::translate("FillWorkflow", source);
 }
 
+QString fill_log(const ffi::FillPoll& update) {
+    QStringList sections;
+    const auto detail = from_rust(update.detail);
+    if (!detail.isEmpty()) {
+        sections.push_back(detail);
+    }
+    const auto progress = from_rust(update.progress_text);
+    if (!progress.isEmpty()) {
+        QString current = fill_text("Simulation time and fill · %1").arg(progress);
+        if (update.target_fill > 0.0) {
+            const double reached = std::clamp(update.fill_fraction / update.target_fill, 0.0, 1.0);
+            current += '\n' + fill_text("Fill progress · %1% of the %2% target")
+                                  .arg(QString::number(reached * 100.0, 'f', 1),
+                                       QString::number(update.target_fill * 100.0, 'g', 6));
+        }
+        sections.push_back(std::move(current));
+    } else if (update.target_fill > 0.0) {
+        sections.push_back(fill_text("Fill target · %1%")
+                               .arg(QString::number(update.target_fill * 100.0, 'g', 6)));
+    }
+    if (update.stage == ffi::FillStage::CompletedWithWarnings) {
+        sections.push_back(fill_text("Some accepted steps reached the solver iteration limit."));
+    }
+    auto recent = from_rust(update.recent_progress).split('\n', Qt::SkipEmptyParts);
+    if (!recent.isEmpty() && recent.back() == progress) {
+        recent.removeLast();
+    }
+    if (!recent.isEmpty()) {
+        sections.push_back(fill_text("Recent accepted steps") + '\n' + recent.join('\n'));
+    }
+    const auto diagnostics = from_rust(update.diagnostics).trimmed();
+    if (!diagnostics.isEmpty()) {
+        sections.push_back(fill_text("Solver diagnostics") + '\n' + diagnostics);
+    }
+    return sections.join(QStringLiteral("\n\n"));
+}
+
 struct ResultField {
     const char* array;
     double scale;
@@ -55,6 +95,9 @@ ResultField result_field(const QString& id) {
 FillController::FillController(QObject* parent) : MeshSource(parent) {
     m_poll.setInterval(120);
     m_playback.setInterval(140);
+    m_logClock.setInterval(1000);
+    connect(this, &FillController::changed, this, &FillController::logsChanged);
+    connect(&m_logClock, &QTimer::timeout, this, &FillController::logsChanged);
     connect(&m_poll, &QTimer::timeout, this, &FillController::poll);
     connect(&m_playback, &QTimer::timeout, this, [this] {
         if (!resultReady() || m_frame + 1 >= frameCount()) {
@@ -180,7 +223,9 @@ void FillController::setMeshGenerationBusy(bool busy) {
     }
 }
 
-bool FillController::busy() const { return m_run && m_history.back().context == m_context; }
+bool FillController::busy() const {
+    return m_run && m_history[m_analysisRunIndex].context == m_context;
+}
 
 bool FillController::canAnalyze() const { return busy() || reason().isEmpty(); }
 
@@ -224,7 +269,7 @@ bool FillController::analyze() {
     if (m_run && busy()) {
         if (m_resultValidation.valid()) {
             m_cancelValidation = true;
-            m_history.back().status = statusText(ffi::FillStage::Stopping);
+            m_history[m_analysisRunIndex].status = statusText(ffi::FillStage::Stopping);
             emit changed();
         } else {
             ffi::fill_cancel(**m_run);
@@ -238,29 +283,21 @@ bool FillController::analyze() {
         return generateGates();
     }
     resetResult();
+    m_analysisRunIndex = m_history.size();
+    Run entry;
+    entry.context = m_context;
+    entry.status = fill_text("Preparing");
+    auto& run = appendRun(std::move(entry));
     try {
         m_run.emplace(ffi::fill_start(profilePath().toStdString(), m_project.toStdString(),
                                       m_part.toStdString(), m_plan.asset.toStdString(), m_process));
     } catch (const std::exception& error) {
-        m_history.push_back({QString::number(m_history.size() + 1),
-                             m_context,
-                             fill_text("Failed"),
-                             QString{},
-                             QString::fromUtf8(error.what()),
-                             {},
-                             {},
-                             {}});
+        run.status = fill_text("Failed");
+        run.log = QString::fromUtf8(error.what());
+        finishRun(run);
         emit changed();
         return true;
     }
-    m_history.push_back({QString::number(m_history.size() + 1),
-                         m_context,
-                         fill_text("Preparing"),
-                         QString{},
-                         QString{},
-                         {},
-                         {},
-                         {}});
     m_poll.start();
     emit changed();
     return true;
@@ -294,7 +331,7 @@ void FillController::pollRun() {
     if (!m_run) {
         return;
     }
-    auto& run = m_history.back();
+    auto& run = m_history[m_analysisRunIndex];
     if (m_resultValidation.valid()) {
         if (m_resultValidation.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
             return;
@@ -310,12 +347,13 @@ void FillController::pollRun() {
             run.log += QStringLiteral("\n") + validated.error;
         }
         m_run.reset();
+        finishRun(run);
         emit changed();
         return;
     }
     const auto update = ffi::fill_poll(**m_run);
     run.status = statusText(update.stage);
-    run.log = from_rust(update.detail) + QStringLiteral("\n") + from_rust(update.log);
+    run.log = fill_log(update);
     run.directory = from_rust(update.directory);
     if (!update.frames.empty()) {
         QList<Frame> frames;
@@ -339,9 +377,11 @@ void FillController::pollRun() {
             run.status = statusText(ffi::FillStage::Failed);
             run.log += QStringLiteral("\n") + QString::fromUtf8(error.what());
             m_run.reset();
+            finishRun(run);
         }
     } else if (update.terminal) {
         m_run.reset();
+        finishRun(run);
         if (update.stage == ffi::FillStage::Failed && run.context == m_context) {
             requestMeshPlan();
         }
@@ -370,6 +410,56 @@ void FillController::poll() {
     }
 }
 
+FillController::Run& FillController::appendRun(Run run) {
+    run.id = QString::number(m_history.size() + 1);
+    run.startedAt = QDateTime::currentDateTime();
+    run.clock.start();
+    if (!m_logClock.isActive()) {
+        m_logClock.start();
+    }
+    return m_history.emplaceBack(std::move(run));
+}
+
+void FillController::finishRun(Run& run) {
+    run.durationMs = run.clock.elapsed();
+    run.finishedAt = QDateTime::currentDateTime();
+    if (std::ranges::all_of(m_history,
+                            [](const Run& entry) { return entry.finishedAt.isValid(); })) {
+        m_logClock.stop();
+    }
+}
+
+void FillController::recordVolumeMeshStart(const QString& project, const QString& part,
+                                           double sizeMm) {
+    Run run;
+    run.context = project + ':' + part;
+    run.status = QCoreApplication::translate("MeshTool", "Generating volume mesh…");
+    run.log = QCoreApplication::translate("MeshTool", "Global edge length: %1 mm").arg(sizeMm);
+    run.volumeMesh = true;
+    m_volumeMeshRunIndex = m_history.size();
+    appendRun(std::move(run));
+    emit changed();
+}
+
+void FillController::recordVolumeMeshCancelling() {
+    if (m_volumeMeshRunIndex >= 0) {
+        m_history[m_volumeMeshRunIndex].status =
+            QCoreApplication::translate("MeshTool", "Cancelling mesh generation…");
+        emit logsChanged();
+    }
+}
+
+void FillController::recordVolumeMeshFinish(const QString& message) {
+    if (m_volumeMeshRunIndex < 0) {
+        return;
+    }
+    auto& run = m_history[m_volumeMeshRunIndex];
+    run.status = message;
+    finishRun(run);
+    m_volumeMeshRunIndex = -1;
+    emit changed();
+}
+
 QVariantList FillController::logRuns() const {
     QVariantList runs;
     for (const auto& run : m_history) {
@@ -390,13 +480,31 @@ QVariantList FillController::logRuns() const {
                 QVariantMap{{QStringLiteral("id"), QStringLiteral("gate-candidates")},
                             {QStringLiteral("sourceText"), QStringLiteral("Gate candidates")}});
         }
-        const QVariantList categories{
-            QVariantMap{{QStringLiteral("id"), QStringLiteral("analysis")},
-                        {QStringLiteral("sourceText"), QStringLiteral("Analysis Log")},
-                        {QStringLiteral("text"), run.status + QStringLiteral("\n") + run.log}},
-            QVariantMap{{QStringLiteral("id"), QStringLiteral("files")},
-                        {QStringLiteral("sourceText"), QStringLiteral("Files")},
-                        {QStringLiteral("text"), run.directory}}};
+        const bool finished = run.finishedAt.isValid();
+        const auto elapsed = finished ? run.durationMs : run.clock.elapsed();
+        const QString dateTimeFormat = QStringLiteral("yyyy-MM-dd HH:mm:ss");
+        QString text = run.status + '\n' +
+                       fill_text("Started %1 · Elapsed %2 s")
+                           .arg(run.startedAt.toString(dateTimeFormat),
+                                QString::number(static_cast<double>(elapsed) / 1000.0, 'f', 1));
+        if (finished) {
+            text += '\n' + fill_text("Finished %1").arg(run.finishedAt.toString(dateTimeFormat));
+        }
+        if (!run.log.isEmpty()) {
+            text += QStringLiteral("\n\n") + run.log;
+        }
+        QVariantList categories{QVariantMap{
+            {QStringLiteral("id"),
+             run.volumeMesh ? QStringLiteral("mesh") : QStringLiteral("analysis")},
+            {QStringLiteral("sourceText"),
+             run.volumeMesh ? QStringLiteral("Mesh Log") : QStringLiteral("Analysis Log")},
+            {QStringLiteral("text"), text}}};
+        if (!run.volumeMesh) {
+            categories.push_back(
+                QVariantMap{{QStringLiteral("id"), QStringLiteral("files")},
+                            {QStringLiteral("sourceText"), QStringLiteral("Files")},
+                            {QStringLiteral("text"), run.directory}});
+        }
         const QVariantList groups =
             results.isEmpty() ? QVariantList{}
                               : QVariantList{QVariantMap{{QStringLiteral("sourceText"),

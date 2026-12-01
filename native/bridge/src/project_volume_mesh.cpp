@@ -69,6 +69,7 @@ void ProjectViewModel::generateVolumeMesh(double sizeMm) {
     using Request = rust::Box<ffi::VolumeMeshRequest>;
     auto input = std::make_shared<std::optional<Request>>();
     auto result = std::make_shared<std::promise<VolumeMeshWork>>();
+    emit volumeMeshGenerationStarted(currentPath(), m_activeDocumentId, sizeMm);
     try {
         const auto& started = input->emplace(
             ffi::volume_mesh_begin(*m_service, m_activeDocumentId.toStdString(), sizeMm));
@@ -106,6 +107,8 @@ void ProjectViewModel::generateVolumeMesh(double sizeMm) {
         }
         m_volumeCancellation.reset();
         m_volumeMeshStatus = mesh_text(error.what());
+        emit volumeMeshGenerationFinished(mesh_text("Volume mesh generation failed.") +
+                                          QStringLiteral("\n") + m_volumeMeshStatus);
     }
     emit volumeMeshChanged();
 }
@@ -314,13 +317,23 @@ void ProjectViewModel::pollVolumeMesh() {
             applySnapshot(snapshot.value);
             refreshPlanSettings();
             emit volumeMeshCommitted();
+            emit volumeMeshGenerationFinished(
+                mesh_text("Volume mesh generated and assigned for analysis."));
             if (current) {
                 loadVolumeMeshPreview();
                 return;
             }
-        } else if (current) {
-            m_volumeMeshStatus =
-                mesh_text(QString::fromUtf8(snapshot.error.detail).toUtf8().constData());
+        } else {
+            const QString error = QString::fromUtf8(snapshot.error.detail);
+            if (error == QStringLiteral("volume mesh generation cancelled")) {
+                emit volumeMeshGenerationFinished(mesh_text("Volume mesh generation cancelled."));
+            } else {
+                emit volumeMeshGenerationFinished(mesh_text("Volume mesh generation failed.") +
+                                                  QStringLiteral("\n") + error);
+            }
+            if (current) {
+                m_volumeMeshStatus = mesh_text(error.toUtf8().constData());
+            }
         }
     } else if (binding) {
         if (work.error.isEmpty()) {
@@ -350,6 +363,7 @@ void ProjectViewModel::cancelVolumeMeshTool() {
     resetVolumeMeshTool();
     if (volumeGenerating()) {
         m_volumeMeshStatus = mesh_text("Cancelling mesh generation…");
+        emit volumeMeshGenerationCancelling();
         emit volumeMeshChanged();
     }
     emit meshChanged();

@@ -133,6 +133,42 @@ class AnalysisPanelTest final : public QObject {
         QVERIFY(QMetaObject::invokeMethod(tabs, "tabActivated", Q_ARG(int, 1)));
         QTRY_COMPARE(panel->property("currentText").toString(), QStringLiteral("analysis text"));
     }
+    void log_updates_keep_the_reading_position() {
+        QQmlEngine engine;
+        panta::install_icon_provider(engine);
+        QQuickWindow window;
+        window.resize(430, 180);
+        QObject owner;
+        auto* panel = create_component(
+            engine, QStringLiteral("qrc:/qt/qml/Panta/Shell/Panels/AnalysisLogPanel.qml"), owner);
+        QVERIFY(panel);
+        auto* root = qobject_cast<QQuickItem*>(panel);
+        QVERIFY(root);
+        root->setParentItem(window.contentItem());
+        root->setSize(window.size());
+        window.show();
+        auto* scroll = visual_item(root, QStringLiteral("analysisLogScroll"));
+        QVERIFY(scroll);
+        auto* viewport = scroll->property("contentItem").value<QQuickItem*>();
+        QVERIFY(viewport);
+
+        const auto part = QStringLiteral("part");
+        const auto run = QStringLiteral("run");
+        const auto history = QStringLiteral("\nRecent accepted step").repeated(40);
+        panel->setProperty("contextId", part);
+        panel->setProperty("runs",
+                           QVariantList{output_run(part, run, QStringLiteral("Preparing"))});
+        panel->setProperty(
+            "runs", QVariantList{output_run(part, run, QStringLiteral("Running") + history)});
+        QTRY_VERIFY(viewport->property("contentHeight").toReal() > viewport->height() + 60.0);
+        const auto top = viewport->property("originY").toReal();
+        QCOMPARE(viewport->property("contentY").toReal(), top);
+
+        QVERIFY(viewport->setProperty("contentY", top + 60.0));
+        panel->setProperty(
+            "runs", QVariantList{output_run(part, run, QStringLiteral("Completed") + history)});
+        QTRY_COMPARE(viewport->property("contentY").toReal(), top + 60.0);
+    }
     void results_are_exclusive_across_groups_and_remember_runs() {
         QQmlEngine engine;
         panta::install_icon_provider(engine);

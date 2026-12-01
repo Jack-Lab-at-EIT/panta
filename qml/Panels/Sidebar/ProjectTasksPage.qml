@@ -95,8 +95,27 @@ ColumnLayout {
             text: qsTranslate("ImportTask", "Set Injection Locations..."),
             icon: "task-injection",
             completed: panel.fillModel?.gateConfirmed ?? false,
-            enabled: panel.fillModel ? panel.fillModel.canEditGate : true
+            enabled: panel.fillModel ? panel.fillModel.canEditGate && !panel.fillModel.gateEditing : true
         },
+        {
+            id: "gate-candidates",
+            text: qsTranslate("FillWorkflow", "Gate candidates"),
+            icon: "",
+            visible: (panel.fillModel?.gateCandidateCount ?? 0) > 0,
+            labelOnly: true,
+            indented: true
+        },
+        ...Array.from({
+            length: panel.fillModel?.gateCandidateCount ?? 0
+        }, (_, index) => ({
+                    id: "gate-candidate-" + index,
+                    candidateIndex: index,
+                    text: qsTranslate("FillWorkflow", "Candidate %1").arg(index + 1),
+                    icon: "",
+                    enabled: panel.fillModel.canEditGate && (!panel.fillModel.gateEditing || panel.fillModel.choosingGateCandidate),
+                    selected: panel.fillModel.selectedGateCandidate === index,
+                    indented: true
+                })),
         {
             id: "process-settings",
             text: panel.processSettingsConfirmed ? qsTranslate("ProcessTask", "Process Settings (Custom)") : qsTranslate("ProcessTask", "Process Settings (Default)"),
@@ -116,6 +135,13 @@ ColumnLayout {
             icon: "task-analysis",
             completed: false,
             enabled: panel.fillModel?.canAnalyze ?? false
+        },
+        {
+            id: "analyze-reason",
+            text: panel.fillModel?.reason ?? "",
+            icon: "",
+            visible: panel.activeDocumentId.length > 0 && !panel.fillModel?.canAnalyze && (panel.fillModel?.reason.length ?? 0) > 0,
+            labelOnly: true
         },
         {
             id: "logs",
@@ -423,7 +449,7 @@ ColumnLayout {
                     visible: taskRow.modelData.visible !== false
 
                     Layout.fillWidth: true
-                    Layout.leftMargin: taskRow.modelData.id === "bind-volume-mesh" ? Theme.spacingLarge * 2 : Theme.spacingMedium
+                    Layout.leftMargin: taskRow.modelData.id === "bind-volume-mesh" || taskRow.modelData.indented ? Theme.spacingLarge * 2 : Theme.spacingMedium
                     Layout.rightMargin: Theme.spacingSmall
                     spacing: Theme.spacingSmall
 
@@ -433,7 +459,7 @@ ColumnLayout {
 
                         ThemedIcon {
                             anchors.centerIn: parent
-                            visible: taskRow.modelData.id !== "logs" && taskRow.modelData.completed === true
+                            visible: taskRow.modelData.completed === true || taskRow.modelData.selected === true
                             name: "status-ok"
                             iconSize: Theme.iconSizeSmall
                             preserveSourceColors: true
@@ -446,21 +472,35 @@ ColumnLayout {
                         }
                     }
 
+                    ThemedLabel {
+                        Layout.fillWidth: true
+                        visible: taskRow.modelData.labelOnly === true
+                        text: visible ? taskRow.modelData.text : ""
+                        textSize: Theme.fontSmall
+                        textColor: Theme.colorTextMuted
+                        wrapMode: Text.Wrap
+                    }
+
                     ThemedToolButton {
                         Layout.fillWidth: true
                         objectName: "planTaskAction_" + taskRow.modelData.id
+                        visible: taskRow.modelData.labelOnly !== true
                         text: taskRow.modelData.text
                         iconName: taskRow.modelData.icon
                         preserveIconColors: true
                         iconSize: Theme.iconSizeSmall
                         accessibleName: taskRow.modelData.id === "material-data" ? qsTranslate("MaterialDialog", "Select Material") : taskRow.modelData.id === "analysis-sequence" ? qsTranslate("AnalysisSequenceDialog", "Select Analysis Sequence") : taskRow.modelData.id === "create-mesh" ? qsTranslate("ImportTask", "Create Mesh...") : text
                         Accessible.description: taskRow.modelData.id === "create-mesh" ? text : ""
+                        Accessible.checkable: taskRow.modelData.candidateIndex !== undefined
+                        Accessible.checked: taskRow.modelData.selected === true
                         enabled: taskRow.modelData.enabled !== false
+                        primaryAction: taskRow.modelData.selected === true
+                        controlHeight: taskRow.modelData.candidateIndex === undefined ? Theme.controlHeight : Theme.iconSizeSmall + Theme.spacingXSmall
                         contentAlignLeft: true
                         contentColor: Theme.colorText
                         contentPadding: Theme.spacingSmall
                         hoverColor: Theme.colorHover
-                        onClicked: panel.openPlanTask(taskRow.modelData.id)
+                        onClicked: taskRow.modelData.candidateIndex === undefined ? panel.openPlanTask(taskRow.modelData.id) : panel.fillModel.selectCachedGateCandidate(taskRow.modelData.candidateIndex)
                     }
                 }
             }

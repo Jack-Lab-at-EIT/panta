@@ -135,7 +135,13 @@ pub(super) fn fill_poll(run: &FillRun) -> bridge::FillPoll {
         },
         terminal: update.stage.is_terminal(),
         detail: update.detail,
-        log: update.log,
+        progress_text: update
+            .progress
+            .map_or_else(String::new, |step| step.log_line()),
+        fill_fraction: update.progress.map_or(0.0, |step| step.fill_fraction),
+        target_fill: update.target_fill.unwrap_or(0.0),
+        recent_progress: update.recent_progress,
+        diagnostics: update.diagnostics,
         directory: update.directory.map_or_else(String::new, |directory| {
             directory.to_string_lossy().into_owned()
         }),

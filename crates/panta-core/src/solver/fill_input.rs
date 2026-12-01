@@ -77,6 +77,7 @@ impl FillInputProfile {
         overrides: Option<FillProcessOverrides>,
     ) -> io::Result<PathBuf> {
         self.prepare_with_boundaries(mesh, directory, overrides, |_, group| group == inlet_group)
+            .map(|(path, _)| path)
     }
 
     pub(super) fn prepare_gate(
@@ -85,7 +86,7 @@ impl FillInputProfile {
         gate: &panta_mesh::GatePatch,
         directory: &Path,
         overrides: Option<FillProcessOverrides>,
-    ) -> io::Result<PathBuf> {
+    ) -> io::Result<(PathBuf, Option<f64>)> {
         let indices: std::collections::HashSet<_> = gate.face_indices.iter().copied().collect();
         self.prepare_with_boundaries(mesh, directory, overrides, |face, _| {
             indices.contains(&face)
@@ -98,7 +99,7 @@ impl FillInputProfile {
         directory: &Path,
         overrides: Option<FillProcessOverrides>,
         is_inlet: impl Fn(usize, u32) -> bool,
-    ) -> io::Result<PathBuf> {
+    ) -> io::Result<(PathBuf, Option<f64>)> {
         let validation = validate_tet_mesh(mesh);
         if !validation.is_ok() {
             return Err(invalid(validation.issues.join("; ")));
@@ -177,7 +178,10 @@ impl FillInputProfile {
             let _ = fs::remove_dir(directory);
             return Err(error);
         }
-        Ok(case_path)
+        let target_fill = case["process"]["target_fill"]
+            .as_f64()
+            .filter(|target| *target > 0.0 && *target <= 1.0);
+        Ok((case_path, target_fill))
     }
 }
 
@@ -275,7 +279,20 @@ mod tests {
             area_mm2: 50.0,
         };
         let local = fixture.root.join("local-gate");
-        profile.prepare_gate(&mesh, &gate, &local, None)?;
+        let (_, target) = profile.prepare_gate(&mesh, &gate, &local, None)?;
+        assert_eq!(target, None);
+        let (_, target) = profile.prepare_gate(
+            &mesh,
+            &gate,
+            &fixture.root.join("gate-with-target"),
+            Some(FillProcessOverrides {
+                mold_celsius: 50.0,
+                melt_celsius: 230.0,
+                flow_cm3_s: 2.0,
+                target_percent: 5.0,
+            }),
+        )?;
+        assert_eq!(target, Some(0.05));
         let output: Value = serde_json::from_slice(&fs::read(local.join("mesh.json"))?)?;
         assert_eq!(output["boundary_faces"][1]["kind"], "inlet");
         assert_eq!(output["boundary_faces"][2]["kind"], "wall");
@@ -337,7 +354,9 @@ mod tests {
         let directory = fixture.root.join("input");
         for result in [
             profile.prepare(&mesh, 0, &directory),
-            profile.prepare_gate(&mesh, &gate, &directory, None),
+            profile
+                .prepare_gate(&mesh, &gate, &directory, None)
+                .map(|(path, _)| path),
         ] {
             assert!(
                 matches!(&result, Err(error) if error.kind() == io::ErrorKind::InvalidData

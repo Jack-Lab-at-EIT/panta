@@ -74,7 +74,7 @@ RibbonContent {
                     key: "injection",
                     label: qsTranslate("RibbonActionInjection", "Injection\nLocations"),
                     icon: "ribbon-injection-locations",
-                    enabled: homeRibbon.fillModel ? homeRibbon.fillModel.canEditGate : true
+                    enabled: homeRibbon.fillModel ? homeRibbon.fillModel.canEditGate && !homeRibbon.fillModel.gateEditing : true
                 },
                 {
                     key: "settings",
