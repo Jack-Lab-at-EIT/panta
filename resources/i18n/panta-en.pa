@@ -255,8 +255,8 @@ choose-title:
   tr: Choose STL File
 
 file-filter:
-  src: STL files (*.stl)
-  tr: STL files (*.stl)
+  src: STL files
+  tr: STL files
 
 [DialogAction]
 ok:
@@ -316,8 +316,8 @@ label:
 
 [ProjectFileDialog]
 filter:
-  src: Panta project files (*.panta)
-  tr: Panta project files (*.panta)
+  src: Panta project files
+  tr: Panta project files
 
 [TopChromePanel]
 application-menu:

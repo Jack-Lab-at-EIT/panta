@@ -249,7 +249,7 @@ ApplicationWindow {
         title: qsTranslate("IconActionOpenProject", "Open Project")
         currentFolder: projectViewModel.defaultLocationUrl
         fileMode: FileDialog.OpenFile
-        nameFilters: [qsTranslate("ProjectFileDialog", "Panta project files (*.panta)")]
+        nameFilters: [qsTranslate("ProjectFileDialog", "Panta project files") + " (*.panta)"]
         onAccepted: {
             projectViewModel.openProjectUrl(selectedFile);
         }

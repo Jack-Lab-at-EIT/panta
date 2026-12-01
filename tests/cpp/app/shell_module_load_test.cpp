@@ -2,6 +2,7 @@
 
 #include <QByteArray>
 #include <QClipboard>
+#include <QCoreApplication>
 #include <QGuiApplication>
 #include <QMimeData>
 #include <QObject>
@@ -10,6 +11,7 @@
 #include <QQuickWindow>
 #include <QString>
 #include <QStringList>
+#include <QTranslator>
 #include <QUrl>
 #include <QtCore/qobjectdefs.h>
 #include <QtCore/qtmetamacros.h>
@@ -1036,6 +1038,29 @@ class ShellModuleLoadTest final : public QObject {
         QCOMPARE(project->planSettings().value(QStringLiteral("materialId")).toString(),
                  project->defaultMaterial().value(QStringLiteral("id")).toString());
         QVERIFY(window->close());
+    }
+
+    void chinese_file_dialogs_keep_qt_glob_syntax() {
+        QTranslator translator;
+        QVERIFY(translator.load(QStringLiteral(":/i18n/panta_zh_CN.qm")));
+        QVERIFY(QCoreApplication::installTranslator(&translator));
+
+        QQmlApplicationEngine engine;
+        panta::install_icon_provider(engine);
+        engine.loadFromModule(QStringLiteral("Panta.Shell"), QStringLiteral("App"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        const auto* root = engine.rootObjects().constFirst();
+        const auto* importDialog = root->findChild<QObject*>(QStringLiteral("importDialog"));
+        QVERIFY(importDialog != nullptr);
+        const auto* stlDialog =
+            importDialog->findChild<QObject*>(QStringLiteral("importFileDialog"));
+        const auto* projectDialog =
+            root->findChild<QObject*>(QStringLiteral("openProjectFileDialog"));
+        QVERIFY(stlDialog && projectDialog);
+        QCOMPARE(stlDialog->property("nameFilters").toStringList(),
+                 QStringList{QStringLiteral("STL 文件 (*.stl)")});
+        QCOMPARE(projectDialog->property("nameFilters").toStringList(),
+                 QStringList{QStringLiteral("Panta 工程文件 (*.panta)")});
     }
 
     void project_file_dialog_routes_final_selection_data() {
