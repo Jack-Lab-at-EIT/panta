@@ -1,4 +1,5 @@
 // 主题原子组件的默认值、覆盖规则和图标资源回归。
+#include "../support/qml/quick_item_helpers.hpp"
 #if defined(PANTA_TEST_WITH_BRIDGE)
 #include "project_view_model.hpp"
 using panta::bridge::ProjectViewModel;
@@ -40,7 +41,9 @@ using panta::bridge::ProjectViewModel;
 #include <QtQml/qqmlextensionplugin.h>
 #include <QtTest/qtest.h>
 #include <QtTest/qtestcase.h>
+#include <algorithm>
 #include <icon_provider.hpp>
+#include <memory>
 #include <qaccessible.h>
 #include <qpoint.h>
 
@@ -51,6 +54,17 @@ Q_IMPORT_QML_PLUGIN(Panta_BridgePlugin)
 
 #include "qml_component_test_helpers.hpp"
 using namespace panta::test::qml;
+
+namespace {
+bool contains_icon_source(const QQuickItem& item, const QUrl& source) {
+    if (item.property("source").toUrl() == source) {
+        return true;
+    }
+    return std::ranges::any_of(item.childItems(), [&](const QQuickItem* child) {
+        return contains_icon_source(*child, source);
+    });
+}
+} // namespace
 
 class ThemeAtomTest final : public QObject {
     Q_OBJECT
@@ -312,13 +326,6 @@ class ThemeAtomTest final : public QObject {
         }
 
         int referenced_icon_count = 0;
-        int ribbon_data_icons = 0;
-        int task_data_icons = 0;
-        bool ribbon_model_uses_source_colors = false;
-        bool ribbon_content_forwards_model_icon = false;
-        bool tool_button_forwards_icon_mode = false;
-        bool task_model_uses_source_colors = false;
-        bool layer_model_uses_item_mode = false;
         bool qml_resources_found = false;
         QDirIterator qml_files(QStringLiteral(":/qt/qml/Panta/Shell"), {QStringLiteral("*.qml")},
                                QDir::Files, QDirIterator::Subdirectories);
@@ -330,23 +337,11 @@ class ThemeAtomTest final : public QObject {
             QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(path));
             const QString qml = QString::fromUtf8(file.readAll());
 
-            if (path.endsWith(QStringLiteral("/RibbonContent.qml"))) {
-                for (const QString& block : qml_object_blocks(qml, "RibbonTile")) {
-                    ribbon_content_forwards_model_icon =
-                        qml_binding(block, "iconName") == QStringLiteral("modelData.icon");
-                }
-            }
-
             for (const QString& item : qml_simple_object_blocks(qml)) {
-                const QString icon_expression = qml_binding(item, "icon");
-                if (icon_expression.isEmpty() || icon_expression == QStringLiteral("\"\"") ||
-                    icon_expression == QStringLiteral("''")) {
+                const QString icon_id = qml_icon_literal(qml_binding(item, "icon"));
+                if (icon_id.isEmpty()) {
                     continue;
                 }
-                const QString icon_id = qml_icon_literal(icon_expression);
-                QVERIFY2(!icon_id.isEmpty(),
-                         qPrintable(path + QStringLiteral(": model icon must be a literal: ") +
-                                    icon_expression));
                 ++referenced_icon_count;
                 QVERIFY2(resource_ids.contains(icon_id),
                          qPrintable(path + QStringLiteral(": missing SVG for ") + icon_id));
@@ -354,8 +349,6 @@ class ThemeAtomTest final : public QObject {
                 const QString mode = qml_binding(item, "preserveIconColors");
                 const bool is_ribbon_data = path.contains(QStringLiteral("/Panels/Ribbon/"));
                 const bool is_task_data = path.endsWith(QStringLiteral("/ProjectTasksPage.qml"));
-                ribbon_data_icons += is_ribbon_data ? 1 : 0;
-                task_data_icons += is_task_data ? 1 : 0;
                 bool preserves_source = false;
                 if (!mode.isEmpty()) {
                     QVERIFY2(mode == QStringLiteral("true") || mode == QStringLiteral("false"),
@@ -370,102 +363,109 @@ class ThemeAtomTest final : public QObject {
                          qPrintable(path + QStringLiteral(": wrong data icon mode: ") + icon_id));
             }
 
-            for (const QString& block : qml_object_blocks(qml, "ThemedIcon")) {
-                const QString expression = qml_binding(block, "name");
-                if (expression.isEmpty() || expression == QStringLiteral("\"\"") ||
-                    expression == QStringLiteral("''")) {
-                    continue;
-                }
-                const QString icon_id = qml_icon_literal(expression);
-                const QString mode = qml_binding(block, "preserveSourceColors");
-                if (icon_id.isEmpty()) {
-                    if (expression == QStringLiteral("tile.iconName")) {
-                        QCOMPARE(mode, QStringLiteral("true"));
-                        ribbon_model_uses_source_colors = mode == QStringLiteral("true");
-                    } else if (expression == QStringLiteral("button.iconName")) {
-                        QCOMPARE(mode, QStringLiteral("button.preserveIconColors"));
-                        tool_button_forwards_icon_mode = true;
-                    } else if (expression == QStringLiteral("projectEntry.iconName")) {
-                        QCOMPARE(mode, QStringLiteral("true"));
-                    } else if (expression == QStringLiteral("command.iconName")) {
-                        QCOMPARE(mode, QStringLiteral("command.preserveIconColors"));
-                    } else if (expression == QStringLiteral("pageDelegate.modelData.iconName")) {
-                        QCOMPARE(mode, QStringLiteral(
-                                           "pageDelegate.modelData.preserveSourceColors ?? false"));
-                    } else {
-                        QFAIL(qPrintable(
-                            path + QStringLiteral(": unrecognized dynamic ThemedIcon name: ") +
-                            expression));
+            // 动态绑定在真实 delegate 上检查。此处只核对打包源码中的字面资源。
+            struct IconBinding {
+                const char* component;
+                const char* name;
+                const char* preserve_colors;
+            };
+            for (const IconBinding binding :
+                 {IconBinding{"ThemedIcon", "name", "preserveSourceColors"},
+                  IconBinding{"ThemedToolButton", "iconName", "preserveIconColors"}}) {
+                for (const QString& block : qml_object_blocks(qml, binding.component)) {
+                    const auto icon_id = qml_icon_literal(qml_binding(block, binding.name));
+                    if (icon_id.isEmpty()) {
+                        continue;
                     }
-                    continue;
+                    ++referenced_icon_count;
+                    QVERIFY2(resource_ids.contains(icon_id),
+                             qPrintable(path + QStringLiteral(": missing SVG for ") + icon_id));
+                    const auto mode = qml_binding(block, binding.preserve_colors);
+                    QVERIFY2(mode.isEmpty() || mode == QStringLiteral("false") ||
+                                 mode == QStringLiteral("true"),
+                             qPrintable(path + QStringLiteral(": invalid static icon mode: ") +
+                                        icon_id));
+                    QVERIFY2((mode == QStringLiteral("true")) == !monochrome_ids.contains(icon_id),
+                             qPrintable(path + QStringLiteral(": wrong icon mode: ") + icon_id));
                 }
-                ++referenced_icon_count;
-                QVERIFY2(resource_ids.contains(icon_id),
-                         qPrintable(path + QStringLiteral(": missing SVG for ") + icon_id));
-                bool preserves_source = false;
-                if (mode == QStringLiteral("true")) {
-                    preserves_source = true;
-                } else if (mode != QStringLiteral("false") && !mode.isEmpty()) {
-                    QFAIL(qPrintable(path +
-                                     QStringLiteral(": static ThemedIcon mode must be a bool: ") +
-                                     icon_id));
-                }
-                QVERIFY2(preserves_source == !monochrome_ids.contains(icon_id),
-                         qPrintable(path + QStringLiteral(": wrong ThemedIcon mode: ") + icon_id));
-            }
-
-            for (const QString& block : qml_object_blocks(qml, "ThemedToolButton")) {
-                const QString expression = qml_binding(block, "iconName");
-                if (expression.isEmpty() || expression == QStringLiteral("\"\"") ||
-                    expression == QStringLiteral("''")) {
-                    continue;
-                }
-                const QString icon_id = qml_icon_literal(expression);
-                const QString mode = qml_binding(block, "preserveIconColors");
-                if (icon_id.isEmpty()) {
-                    if ((expression == QStringLiteral("modelData.icon") ||
-                         expression == QStringLiteral("taskRow.modelData.icon")) &&
-                        path.endsWith(QStringLiteral("/ProjectTasksPage.qml"))) {
-                        QCOMPARE(mode, QStringLiteral("true"));
-                        task_model_uses_source_colors = mode == QStringLiteral("true");
-                    } else if (expression == QStringLiteral("modelData.icon") &&
-                               path.endsWith(QStringLiteral("/LayersPanel.qml"))) {
-                        QCOMPARE(mode, QStringLiteral("modelData.preserveIconColors === true"));
-                        layer_model_uses_item_mode = true;
-                    } else {
-                        QFAIL(qPrintable(
-                            path +
-                            QStringLiteral(": unrecognized dynamic ThemedToolButton icon: ") +
-                            expression));
-                    }
-                    continue;
-                }
-                ++referenced_icon_count;
-                QVERIFY2(resource_ids.contains(icon_id),
-                         qPrintable(path + QStringLiteral(": missing SVG for ") + icon_id));
-                bool preserves_source = false;
-                if (mode == QStringLiteral("true")) {
-                    preserves_source = true;
-                } else if (mode != QStringLiteral("false") && !mode.isEmpty()) {
-                    QFAIL(qPrintable(
-                        path + QStringLiteral(": static ThemedToolButton mode must be a bool: ") +
-                        icon_id));
-                }
-                QVERIFY2(
-                    preserves_source == !monochrome_ids.contains(icon_id),
-                    qPrintable(path + QStringLiteral(": wrong ThemedToolButton mode: ") + icon_id));
             }
         }
 
         QVERIFY(qml_resources_found);
-        QVERIFY(ribbon_content_forwards_model_icon);
-        QVERIFY(ribbon_data_icons > 0);
-        QVERIFY(task_data_icons > 0);
-        QVERIFY(ribbon_model_uses_source_colors);
-        QVERIFY(task_model_uses_source_colors);
-        QVERIFY(layer_model_uses_item_mode);
-        QVERIFY(tool_button_forwards_icon_mode);
         QVERIFY(referenced_icon_count > 0);
+    }
+    void model_icons_load_their_display_sources_data() {
+        QTest::addColumn<QString>("componentPath");
+        QTest::addColumn<QVariantMap>("properties");
+        QTest::addColumn<QString>("controlName");
+        QTest::addColumn<QString>("expectedSource");
+        const auto row = [](const char* name, const char* component, const QVariantMap& properties,
+                            const char* control, const char* source) {
+            QTest::newRow(name) << QString::fromLatin1(component) << properties
+                                << QString::fromLatin1(control) << QString::fromLatin1(source);
+        };
+
+        row("ribbon-import", "Panels/Ribbon/HomeRibbon.qml", {}, "ribbon-import",
+            "qrc:/qt/qml/Panta/Shell/icons/ribbon-import.svg");
+        row("ribbon-material", "Panels/Ribbon/HomeRibbon.qml", {}, "ribbon-material",
+            "qrc:/qt/qml/Panta/Shell/icons/ribbon-select-material.svg");
+        const QVariantMap project{{"projectOpen", true},
+                                  {"importedPartNames", QStringList{"part.stl"}},
+                                  {"importedPartIds", QStringList{"part-1"}}};
+        row("project", "Panels/Sidebar/ProjectTasksPage.qml", project, "projectTaskItem",
+            "qrc:/qt/qml/Panta/Shell/icons/project-file.svg");
+        row("plan-task", "Panels/Sidebar/ProjectTasksPage.qml", project,
+            "planTaskAction_create-mesh", "qrc:/qt/qml/Panta/Shell/icons/task-mesh.svg");
+        row("layer-source-color", "Panels/LayersPanel.qml", {}, "layersToolbar",
+            "qrc:/qt/qml/Panta/Shell/icons/new.svg");
+        row("layer-theme-color", "Panels/LayersPanel.qml", {}, "layersToolbar",
+            "image://panta-icons/check/");
+        row("backstage-source-color", "Panels/ApplicationBackstage.qml", {}, "backstageOpenProject",
+            "qrc:/qt/qml/Panta/Shell/icons/open.svg");
+        row("backstage-theme-color", "Panels/ApplicationBackstage.qml", {}, "backstageCloseCommand",
+            "image://panta-icons/close/");
+
+        const QVariantList pages{
+            QVariantMap{{"routeId", "mesh"},
+                        {"title", "Mesh"},
+                        {"iconName", "task-mesh"},
+                        {"preserveSourceColors", true}},
+            QVariantMap{{"routeId", "locale"}, {"title", "Locale"}, {"iconName", "globe"}}};
+        row("settings-source-color", "Dialogs/SettingsDialog.qml", {{"pages", pages}},
+            "settingsPageButton_mesh", "qrc:/qt/qml/Panta/Shell/icons/task-mesh.svg");
+        row("settings-default-color", "Dialogs/SettingsDialog.qml", {{"pages", pages}},
+            "settingsPageButton_locale", "image://panta-icons/globe/");
+    }
+    void model_icons_load_their_display_sources() {
+        QFETCH(QString, componentPath);
+        QFETCH(QVariantMap, properties);
+        QFETCH(QString, controlName);
+        QFETCH(QString, expectedSource);
+        QQmlEngine engine;
+        panta::install_icon_provider(engine);
+        QQuickWindow host;
+        QQmlComponent component(&engine,
+                                QUrl(QStringLiteral("qrc:/qt/qml/Panta/Shell/") + componentPath));
+        std::unique_ptr<QObject> root(component.createWithInitialProperties(properties));
+        QVERIFY2(root != nullptr, qPrintable(component.errorString()));
+        auto* surface = qobject_cast<QQuickItem*>(root.get());
+        if (surface != nullptr) {
+            surface->setParentItem(host.contentItem());
+        } else {
+            surface = root->property("contentItem").value<QQuickItem*>();
+        }
+        QVERIFY(surface != nullptr);
+        QTRY_VERIFY2(visual_item(surface, controlName) != nullptr, qPrintable(controlName));
+        const auto* control = visual_item(surface, controlName);
+        if (expectedSource.startsWith(QStringLiteral("image://"))) {
+            auto* theme = engine.singletonInstance<QObject*>("Panta.Shell", "Theme");
+            QVERIFY(theme != nullptr);
+            const auto color = theme->property("colorIcon").value<QColor>();
+            QVERIFY(color.isValid());
+            expectedSource += color.name(QColor::HexArgb).mid(1);
+        }
+        QTRY_VERIFY2(contains_icon_source(*control, QUrl(expectedSource)),
+                     qPrintable(expectedSource));
     }
     void svg_resources_render_with_caller_color() {
         QQmlEngine engine;

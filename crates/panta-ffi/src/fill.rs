@@ -143,6 +143,7 @@ fn fill_update(update: FillUpdate) -> bridge::FillPoll {
             FillStage::Failed => bridge::FillStage::Failed,
         },
         terminal: update.stage.is_terminal(),
+        archived: update.archived,
         detail: update.detail,
         progress_text: update
             .progress

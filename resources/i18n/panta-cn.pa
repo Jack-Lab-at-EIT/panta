@@ -760,6 +760,10 @@ dual-domain-thickness:
   tr: 计算双层面网格厚度
 
 [VolumeMeshRevision]
+catalog-error:
+  src: Mesh catalog: %1
+  tr: 网格目录：%1
+
 mesh-with-count:
   src: Mesh (%1) · %2 tetrahedra
   tr: 网格（%1）· %2 个四面体
@@ -2217,6 +2221,22 @@ log-finished:
 log-fill-target:
   src: Fill target %1%
   tr: 目标填充率 %1%
+
+invalid-fill-target:
+  src: Fill target must be greater than 0% and at most 100%.
+  tr: 截止填充率必须大于 0% 且不超过 100%。
+
+invalid-melt-temperature:
+  src: Melt temperature must be finite and above absolute zero.
+  tr: 熔体温度必须是高于绝对零度的有限值。
+
+invalid-mold-temperature:
+  src: Mold temperature must be finite and above absolute zero.
+  tr: 模壁温度必须是高于绝对零度的有限值。
+
+invalid-flow-rate:
+  src: Flow rate must be finite and positive.
+  tr: 体积流量必须是有限正数。
 
 log-run-parameters:
   src: Run parameters

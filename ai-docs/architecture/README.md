@@ -24,7 +24,7 @@
 
 ## 当前实现与目标边界
 
-仓库已有 Qt/QML 桌面应用、Rust 工程服务、STL 导入与 Mesh sidecar、`.pa` 工具链、GUI/CLI 命令以及 VTK WebGPU 视口。STEP 的 native shape 仓库和 Netgen 复用尚未形成持久化几何资产或完整网格生成流程；Study 求解闭环与外部引擎也未实现。平台验收和具体功能状态以[任务索引](../task-index.md)及责任任务为准；本组文档说明模块边界和目标，不维护重复的验收记录。产品阶段目标见[里程碑](milestones-and-validation.md)。
+在 STEP 四面体网格路径中，OCCT 适配器读取几何，Netgen 适配器生成网格，Rust 工程服务提交网格资产及其修订。可用命令见[当前能力与使用入口](../../README.md#常用命令)，平台验收和实施进度见[任务索引](../task-index.md)，后续目标见[里程碑](milestones-and-validation.md)。
 
 ## 分层和依赖方向
 

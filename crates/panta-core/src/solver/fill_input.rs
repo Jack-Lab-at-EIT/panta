@@ -29,6 +29,48 @@ pub struct FillProcessOverrides {
     pub target_percent: f64,
 }
 
+impl FillProcessOverrides {
+    fn solver_values(self) -> io::Result<[(&'static str, f64); 4]> {
+        let positive = |value: f64, diagnostic: &'static str| {
+            if value.is_finite() && value > 0.0 {
+                Ok(value)
+            } else {
+                Err(invalid(diagnostic))
+            }
+        };
+        let fraction = self.target_percent / 100.0;
+        if !(fraction > 0.0 && fraction <= 1.0) {
+            return Err(invalid(
+                "Fill target must be greater than 0% and at most 100%.",
+            ));
+        }
+        Ok([
+            (
+                "feed_temperature_K",
+                positive(
+                    self.melt_celsius + 273.15,
+                    "Melt temperature must be finite and above absolute zero.",
+                )?,
+            ),
+            (
+                "wall_temperature_K",
+                positive(
+                    self.mold_celsius + 273.15,
+                    "Mold temperature must be finite and above absolute zero.",
+                )?,
+            ),
+            (
+                "volume_flow_rate_m3_s",
+                positive(
+                    self.flow_cm3_s * 1e-6,
+                    "Flow rate must be finite and positive.",
+                )?,
+            ),
+            ("target_fill", fraction),
+        ])
+    }
+}
+
 /// 从最终算例读取的工艺参数。单位为 K、m³/s、s、Pa、W/(m²·K)，填充比为 0–1。
 /// `None` 表示算例未提供该项的有效值。
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -173,19 +215,7 @@ impl FillInputProfile {
         let mut case = self.case_template.clone();
         case["mesh"] = serde_json::json!({ "file": MESH_FILE });
         if let Some(controls) = overrides {
-            let values = [
-                ("feed_temperature_K", controls.melt_celsius + 273.15),
-                ("wall_temperature_K", controls.mold_celsius + 273.15),
-                ("volume_flow_rate_m3_s", controls.flow_cm3_s * 1e-6),
-                ("target_fill", controls.target_percent / 100.0),
-            ];
-            if !values
-                .iter()
-                .all(|(_, value)| value.is_finite() && *value > 0.0)
-                || controls.target_percent > 100.0
-            {
-                return Err(invalid("充填工艺的温度、流量或截止填充率无效"));
-            }
+            let values = controls.solver_values()?;
             let process = case
                 .get_mut("process")
                 .and_then(Value::as_object_mut)
@@ -231,6 +261,31 @@ mod tests {
     use serde_json::{Value, json};
     use std::fs;
     use std::io;
+
+    #[test]
+    fn rejected_run_controls_identify_the_field() -> Result<(), Box<dyn std::error::Error>> {
+        for (mold_celsius, melt_celsius, flow_cm3_s, target_percent, field) in [
+            (50.0, 200.0, 2.0, 0.0, "Fill target"),
+            (50.0, 200.0, 2.0, 100.1, "Fill target"),
+            (-273.15, 200.0, 2.0, 100.0, "Mold temperature"),
+            (50.0, -273.15, 2.0, 100.0, "Melt temperature"),
+            (50.0, 200.0, f64::NAN, 100.0, "Flow rate"),
+        ] {
+            let controls = FillProcessOverrides {
+                mold_celsius,
+                melt_celsius,
+                flow_cm3_s,
+                target_percent,
+            };
+            let error = controls
+                .solver_values()
+                .err()
+                .ok_or("invalid control accepted")?;
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            assert!(error.to_string().starts_with(field), "{error}");
+        }
+        Ok(())
+    }
 
     #[test]
     fn prepares_explicit_boundaries_and_converts_engineering_units()

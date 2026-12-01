@@ -475,6 +475,11 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
         if is_document_path(path) {
             continue;
         }
+        let source = Path::new(path);
+        let cpp_input =
+            panta_build::database::is_source(source) || panta_build::database::is_header(source);
+        plan.cpp |= cpp_input;
+        plan.cpp_lint |= cpp_input;
         plan.windows_cargo_compilers |= windows_cargo_compiler_input(path);
         match Path::new(path).file_name().and_then(|name| name.to_str()) {
             Some(".clang-format") => {
@@ -646,8 +651,6 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
         if path.starts_with("tests/cpp/") || path.starts_with("native/") {
             plan.native = true;
             plan.cpp = true;
-            plan.cpp_lint |= panta_build::database::is_header(Path::new(path))
-                || panta_build::database::is_source(Path::new(path));
             let cmake_changed = is_cmake_path(path);
             plan.cmake |= cmake_changed;
             plan.layering |= cmake_changed;
@@ -701,10 +704,6 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
             plan.native = true;
             plan.qml = true;
             plan.qml_lint |= path.ends_with(".qml");
-            plan.cpp |= panta_build::database::is_header(Path::new(path))
-                || panta_build::database::is_source(Path::new(path));
-            plan.cpp_lint |= panta_build::database::is_header(Path::new(path))
-                || panta_build::database::is_source(Path::new(path));
             let cmake_changed = is_cmake_path(path);
             plan.cmake |= cmake_changed;
             if cmake_changed {

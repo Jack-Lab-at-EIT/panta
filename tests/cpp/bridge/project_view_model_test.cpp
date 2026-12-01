@@ -103,7 +103,11 @@ int simulate_fill_process(const QStringList& arguments) {
                        '\n';
         }
         if (!write_fixture_file(output.filePath(QStringLiteral("history.jsonl")), history) ||
-            !write_fixture_file(output.filePath(QStringLiteral("initial.vtu")), vtu)) {
+            !write_fixture_file(output.filePath(QStringLiteral("initial.vtu")), vtu) ||
+            !write_fixture_file(output.filePath(QStringLiteral("middle.vtu")),
+                                QByteArray(vtu).replace("5000000", "2000000")) ||
+            !write_fixture_file(output.filePath(QStringLiteral("frames.jsonl")),
+                                R"({"file":"middle.vtu","time_s":0.75})")) {
             return 1;
         }
         qWarning("Fixture solver diagnostic");
@@ -503,6 +507,18 @@ TEST(ProjectViewModelTest, VolumeMeshPublishesAndRefreshesTheActivePartRevision)
     ASSERT_TRUE(wait_for_active_mesh(reopened, part));
     EXPECT_FALSE(reopened.mesh_snapshot()->draw_edges);
 
+    const auto assetPath =
+        QFileInfo(reopened.currentPath())
+            .dir()
+            .filePath(QStringLiteral("assets/meshes/") + older + QStringLiteral(".pmesh"));
+    ASSERT_TRUE(write_fixture_file(assetPath, "corrupt sidecar"));
+    reopened.refreshVolumeMeshCatalog();
+    QTRY_VERIFY(reopened.volumeMeshCatalogError().contains(older));
+    EXPECT_EQ(versions().size(), 2);
+    EXPECT_EQ(bound().value(assetKey).toString(), older);
+    EXPECT_TRUE(bound().value(QStringLiteral("available")).toBool());
+    EXPECT_FALSE(bound().contains(countKey));
+
     model.holdWork = true;
     model.generateVolumeMesh(1.5);
     ASSERT_EQ(model.held.size(), 1U);
@@ -539,6 +555,7 @@ TEST(ProjectViewModelTest, VolumeMeshPublishesAndRefreshesTheActivePartRevision)
     const auto openPart = reopened.activeDocumentId();
     ASSERT_NE(openPart, part);
     ASSERT_TRUE(wait_for_active_mesh(reopened, openPart));
+    EXPECT_TRUE(reopened.volumeMeshCatalogError().isEmpty());
     reopened.generateVolumeMesh(2.0);
     QTRY_VERIFY(!reopened.volumeMeshBusy());
     ASSERT_EQ(fill.logRuns().size(), 3);
@@ -610,7 +627,13 @@ TEST(ProjectViewModelTest, FillPlanReadKeepsGuiResponsiveAndDropsThePreviousPart
 
     fill.refreshMeshBinding();
     ASSERT_EQ(fill.reads.size(), 3U);
-    const auto closingRead = fill.reads[2];
+    QTRY_VERIFY(fill.reads[2]->entered.load());
+    fill.beginProjectSession();
+    fill.reads[2]->release.set_value();
+    QTRY_COMPARE(fill.reads.size(), 4U);
+    EXPECT_TRUE(fill.gateMarkers().isEmpty());
+    EXPECT_FALSE(fill.canEditGate());
+    const auto closingRead = fill.reads[3];
     QTRY_VERIFY(closingRead->entered.load());
     controller.reset();
     EXPECT_FALSE(closingRead->finished.load());
@@ -856,14 +879,23 @@ TEST(ProjectViewModelTest, FillValidatesTerminalFrameAndExcludesResultsDuringGat
     ASSERT_TRUE(qputenv("PANTA_SOLID_3D_SOLVER_PROFILE",
                         fixture.filePath(QStringLiteral("missing-solver.json")).toUtf8()));
     ProjectViewModel reopened;
-    ASSERT_TRUE(finish_project_operation(reopened, reopened.openProject(model.currentPath())));
     panta::bridge::FillController restored;
-    restored.bindPlan(reopened.currentPath(), reopened.planSettings(), part);
+    QObject::connect(&reopened, &ProjectViewModel::projectOpened, &restored,
+                     &panta::bridge::FillController::beginProjectSession);
+    const auto bind = [&] {
+        restored.bindPlan(reopened.currentPath(), reopened.planSettings(),
+                          reopened.activeDocumentId());
+    };
+    QObject::connect(&reopened, &ProjectViewModel::planSettingsChanged, &restored, bind);
+    QObject::connect(&reopened, &ProjectViewModel::activeDocumentChanged, &restored, bind);
+    ASSERT_TRUE(finish_project_operation(reopened, reopened.openProject(model.currentPath())));
+    reopened.openImportRecord(part);
     QTRY_VERIFY(restored.canEditGate());
-    const auto restored_runs = restored.logRuns();
-    EXPECT_EQ(restored_runs.size(), 6);
-    const auto run_at = [&](const QString& path) {
-        for (const auto& entry : restored_runs) {
+    EXPECT_EQ(restored.logRuns().size(), 6);
+    const auto find_logged_run = [&](const panta::bridge::FillController& controller,
+                                     const QString& path) {
+        const auto runs = controller.logRuns();
+        for (const auto& entry : runs) {
             const auto run = entry.toMap();
             if (category_text(run, QStringLiteral("files")) == path) {
                 return run;
@@ -871,6 +903,7 @@ TEST(ProjectViewModelTest, FillValidatesTerminalFrameAndExcludesResultsDuringGat
         }
         return QVariantMap{};
     };
+    const auto run_at = [&](const QString& path) { return find_logged_run(restored, path); };
     EXPECT_TRUE(run_at(unresolvedRun.path()).isEmpty());
     for (const auto& [path, status] : {std::pair{stoppedRun, QStringLiteral("Stopped")},
                                        std::pair{failedRun, QStringLiteral("Failed")},
@@ -905,11 +938,14 @@ TEST(ProjectViewModelTest, FillValidatesTerminalFrameAndExcludesResultsDuringGat
     ASSERT_TRUE(restored.selectResult(restoredId, QStringLiteral("fill")));
     QTRY_VERIFY(restored.showingResult());
     EXPECT_EQ(restored.resultScale().value(QStringLiteral("unit")).toString(), QStringLiteral("%"));
-    EXPECT_EQ(restored.frameCount(), 2);
+    EXPECT_EQ(restored.frameCount(), 3);
     restored.seek(0);
     EXPECT_EQ(restored.frameTime(), QStringLiteral("0.000 s"));
     ASSERT_TRUE(restored.selectResult(restoredId, QStringLiteral("pressure")));
     QTRY_COMPARE(restored.mesh_snapshot()->scalar_range[0], 5.0);
+    restored.seek(1);
+    EXPECT_EQ(restored.frameTime(), QStringLiteral("0.750 s"));
+    QTRY_COMPARE(restored.mesh_snapshot()->scalar_range[0], 2.0);
     EXPECT_EQ(restored.resultScale().value(QStringLiteral("unit")).toString(),
               QStringLiteral("MPa"));
     ASSERT_TRUE(restored.selectResult(restoredId, QStringLiteral("temperature")));
@@ -923,6 +959,37 @@ TEST(ProjectViewModelTest, FillValidatesTerminalFrameAndExcludesResultsDuringGat
     restored.refreshMeshBinding();
     QTRY_VERIFY(restored.canEditGate());
     EXPECT_EQ(restored.logRuns().size(), 6);
+
+    // 同一窗口重开同一路径前，磁盘上新增一个终态，另一份旧作业的终场已不可用。
+    ASSERT_TRUE(write_fixture_file(unresolvedRun.filePath(QStringLiteral("job-state.json")),
+                                   R"({"stage":"completed","detail":"","finished_ms":1000})"));
+    ASSERT_TRUE(QFile::remove(legacyRun.filePath(QStringLiteral("run/results/final.vtu"))));
+    restored.recordVolumeMeshStart(reopened.currentPath(), part, 1.0);
+    const auto liveId = restored.logRuns().back().toMap().value(QStringLiteral("id"));
+    ASSERT_TRUE(finish_project_operation(reopened, reopened.openProject(model.currentPath())));
+    reopened.openImportRecord(part);
+    QTRY_VERIFY(restored.canEditGate());
+    EXPECT_EQ(restored.logRuns().size(), 7);
+    EXPECT_FALSE(run_at(unresolvedRun.path()).isEmpty());
+    EXPECT_TRUE(run_at(legacyRun.path()).isEmpty());
+    EXPECT_EQ(run_at(warningRun).value(QStringLiteral("id")), restoredId);
+    restored.recordVolumeMeshFinish(QStringLiteral("Mesh finished after reopen"));
+    const auto liveRun = restored.logRuns().back().toMap();
+    EXPECT_EQ(liveRun.value(QStringLiteral("id")), liveId);
+    EXPECT_TRUE(category_text(liveRun, QStringLiteral("mesh"))
+                    .startsWith(QStringLiteral("Mesh finished after reopen")));
+
+    // 启动作业的原窗口也须重验终场，并沿用仍有效的作业 ID。
+    const auto localWarningId =
+        find_logged_run(fill, warningRun).value(QStringLiteral("id")).toString();
+    ASSERT_FALSE(localWarningId.isEmpty());
+    fill.beginProjectSession();
+    QTRY_VERIFY(fill.canEditGate());
+    EXPECT_TRUE(find_logged_run(fill, legacyRun.path()).isEmpty());
+    EXPECT_FALSE(fill.selectResult(QStringLiteral("2"), QStringLiteral("fill")));
+    EXPECT_EQ(find_logged_run(fill, warningRun).value(QStringLiteral("id")).toString(),
+              localWarningId);
+    EXPECT_TRUE(fill.selectResult(localWarningId, QStringLiteral("fill")));
 }
 
 TEST(ProjectViewModelTest, GpuSamplingRejectsEmptyFramesAndWaitsForTheTargetScene) {

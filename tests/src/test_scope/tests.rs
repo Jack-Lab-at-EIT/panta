@@ -443,6 +443,34 @@ fn runner_and_ci_router_changes_do_not_expand_to_application_tests() -> Result<(
 }
 
 #[test]
+fn qml_test_sources_and_shared_headers_select_cpp_checks() -> Result<(), Box<dyn Error>> {
+    let root = repository_root()?;
+    let source = "tests/qml/analysis_panel_test.cpp";
+    for (path, scope) in [
+        (
+            source,
+            NativeLintScope::Sources(BTreeSet::from([source.into()])),
+        ),
+        (
+            "tests/qml/qml_component_test_helpers.hpp",
+            NativeLintScope::All,
+        ),
+    ] {
+        let paths = [path.to_owned()];
+        let plan = make_plan(&paths, &root)?;
+        assert!(plan.cpp && plan.cpp_lint, "{path}: {plan:?}");
+        assert_eq!(native_scope_for_paths(&paths), scope);
+        assert_eq!(
+            plan.native_labels,
+            BTreeSet::from(["bridge".into(), "qml".into()])
+        );
+    }
+    let qml = make_plan(&["qml/App.qml".into()], &root)?;
+    assert!(!qml.cpp && !qml.cpp_lint);
+    Ok(())
+}
+
+#[test]
 fn qml_lint_follows_qml_and_bridge_inputs_only() -> Result<(), Box<dyn Error>> {
     let root = repository_root()?;
     for path in [
