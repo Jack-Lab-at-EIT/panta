@@ -1,6 +1,6 @@
 use super::*;
 use crate::project::temp_directory::Fixture;
-use crate::solver::{FillMeshPlan, FillPlanSnapshot, save_gate};
+use crate::solver::{FillMeshPlan, FillPlanSnapshot, save_gate, volume_mesh_catalog};
 use panta_mesh::{SurfaceTriangle, Tetrahedron};
 use std::cell::Cell;
 
@@ -159,6 +159,74 @@ fn imported_volume_uses_committed_surface_and_preserves_older_revisions() -> Tes
             .volume_mesh_versions_for_import(&other_part.id)
             .is_empty()
     );
+    Ok(())
+}
+
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "commits compressed mesh sidecars through zstd native FFI"
+)]
+fn mesh_catalog_keeps_binding_and_count_errors_local_to_the_part() -> TestResult {
+    let temp = Fixture::new()?;
+    let mut project = ProjectService::new();
+    let path = project.create(&temp.root, "Cavity")?.path;
+    let (_, part) = import_volume_source(&mut project, &temp.root)?;
+    let (_, other) = import_volume_source(&mut project, &temp.root)?;
+    let generate = |project: &mut ProjectService| -> TestResult {
+        let request = project.begin_import_volume_mesh(&part.id, 1.0)?;
+        project.finish_project_operation(request.finish(Ok(unit_mesh())))?;
+        Ok(())
+    };
+    generate(&mut project)?;
+    generate(&mut project)?;
+    let root = path.parent().ok_or("missing project directory")?;
+    let versions = project.volume_mesh_versions_for_import(&part.id);
+    let [(bound, _), (older, _)] = versions.as_slice() else {
+        return Err("expected two generated revisions".into());
+    };
+    let sidecar = |asset| root.join("assets/meshes").join(format!("{asset}.pmesh"));
+    fs::write(sidecar(older), b"corrupt history")?;
+    let catalog = volume_mesh_catalog(&project)?;
+    let current = catalog
+        .iter()
+        .find(|row| row.part == part.id)
+        .ok_or("missing part")?;
+    assert!(current.diagnostic.is_none());
+    assert_eq!(current.versions[0].tetrahedra, Some(1));
+    assert_eq!(current.versions[1].tetrahedra, None);
+    assert!(current.versions[1].available);
+
+    fs::write(sidecar(bound), b"corrupt analysis mesh")?;
+    let catalog = volume_mesh_catalog(&project)?;
+    let current = catalog
+        .iter()
+        .find(|row| row.part == part.id)
+        .ok_or("missing part")?;
+    assert!(
+        current
+            .diagnostic
+            .as_ref()
+            .is_some_and(|error| error.to_string().contains(bound))
+    );
+    assert!(current.versions[0].available && current.versions[0].analysis);
+    assert_eq!(current.versions[0].tetrahedra, None);
+
+    let directory = root.join("runs/fill").join(&other.id);
+    fs::create_dir_all(&directory)?;
+    fs::write(directory.join("mesh-plan.json"), b"invalid plan")?;
+    let catalog = volume_mesh_catalog(&project)?;
+    let other = catalog
+        .iter()
+        .find(|row| row.part == other.id)
+        .ok_or("missing other part")?;
+    assert!(other.diagnostic.is_some());
+    assert!(other.versions.is_empty());
+    let current = catalog
+        .iter()
+        .find(|row| row.part == part.id)
+        .ok_or("missing part")?;
+    assert_eq!(current.versions.len(), 2);
     Ok(())
 }
 

@@ -1,6 +1,7 @@
 #include "fill_controller.hpp"
 
 #include "panta_ffi.h"
+#include <QByteArray>
 #include <QColor>
 #include <QCoreApplication>
 #include <QDateTime>
@@ -43,7 +44,7 @@ QString fill_log(const ffi::FillPoll& update) {
     QStringList sections;
     const auto detail = from_rust(update.detail);
     if (!detail.isEmpty()) {
-        sections.push_back(detail);
+        sections.push_back(fill_text(detail.toUtf8().constData()));
     }
     QStringList parameters;
     if (update.melt_temperature_k > 0.0) {
@@ -200,6 +201,15 @@ void FillController::requestMeshPlan() {
     }
 }
 
+void FillController::beginProjectSession() {
+    m_loadedHistories.clear();
+    m_history.remove_if([](const Run& run) { return run.archived; });
+    resetResult();
+    resetGateSelection();
+    requestMeshPlan();
+    emit changed();
+}
+
 void FillController::startMeshPlanWaiter(std::function<void()> work) {
     std::thread(std::move(work)).detach();
 }
@@ -235,6 +245,7 @@ void FillController::startMeshPlanRead() {
                             }
                         }
                         Run run;
+                        run.archived = true;
                         run.context = context;
                         run.status = statusText(history.update.stage);
                         run.directory = from_rust(history.update.directory);
@@ -278,10 +289,12 @@ void FillController::pollMeshPlan() {
                         return existing.context == run.context &&
                                existing.directory == run.directory;
                     })) {
-                    run.id = QString::number(m_history.size() + 1);
+                    run.id = m_localRunIds.value(run.directory, run.directory);
                     m_history.push_back(std::move(run));
                 }
             }
+            m_history.sort(
+                [](const Run& left, const Run& right) { return left.startedAt < right.startedAt; });
         }
     } else if (!m_context.isEmpty()) {
         startMeshPlanRead();
@@ -307,9 +320,7 @@ void FillController::setMeshGenerationBusy(bool busy) {
     }
 }
 
-bool FillController::busy() const {
-    return m_run && m_history[m_analysisRunIndex].context == m_context;
-}
+bool FillController::busy() const { return m_run && m_analysisRun->context == m_context; }
 
 bool FillController::canAnalyze() const { return busy() ? m_canStop : reason().isEmpty(); }
 
@@ -360,11 +371,11 @@ bool FillController::analyze() {
         return generateGates();
     }
     resetResult();
-    m_analysisRunIndex = m_history.size();
     Run entry;
     entry.context = m_context;
     entry.status = fill_text("Preparing");
     auto& run = appendRun(std::move(entry));
+    m_analysisRun = &run;
     try {
         m_run.emplace(ffi::fill_start(profilePath().toStdString(), m_project.toStdString(),
                                       m_part.toStdString(), m_plan.asset.toStdString(), m_process));
@@ -372,6 +383,7 @@ bool FillController::analyze() {
     } catch (const std::exception& error) {
         run.status = fill_text("Failed");
         run.log = QString::fromUtf8(error.what());
+        m_analysisRun = nullptr;
         finishRun(run);
         emit changed();
         return true;
@@ -413,7 +425,7 @@ void FillController::pollRun() {
     if (!m_run) {
         return;
     }
-    auto& run = m_history[m_analysisRunIndex];
+    auto& run = *m_analysisRun;
     const auto update = ffi::fill_poll(**m_run);
     m_canStop = !update.terminal && update.stage != ffi::FillStage::Finalizing;
     run.status = statusText(update.stage);
@@ -446,6 +458,11 @@ void FillController::pollRun() {
         }
         m_resultValidation.reset();
         m_run.reset();
+        m_analysisRun = nullptr;
+        run.archived = update.archived;
+        if (run.archived) {
+            m_localRunIds.insert(run.directory, run.id);
+        }
         finishRun(run);
         if (refreshBinding && run.context == m_context) {
             requestMeshPlan();
@@ -455,9 +472,14 @@ void FillController::pollRun() {
 }
 
 void FillController::poll() {
-    pollMeshPlan();
-    pollGateWork();
+    // 只发布本轮开始前已读完的历史，再取本窗口的作业目录，以同一目录去重。
+    const bool planReady = m_planRead.valid() && m_planRead.wait_for(std::chrono::seconds(0)) ==
+                                                     std::future_status::ready;
     pollRun();
+    if (planReady) {
+        pollMeshPlan();
+    }
+    pollGateWork();
     if (m_frameRead.valid() &&
         m_frameRead.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         const auto loaded = m_frameRead.get();
@@ -477,13 +499,13 @@ void FillController::poll() {
 }
 
 FillController::Run& FillController::appendRun(Run run) {
-    run.id = QString::number(m_history.size() + 1);
+    run.id = QString::number(m_nextRunId++);
     run.startedAt = QDateTime::currentDateTime();
     run.clock.start();
     if (!m_logClock.isActive()) {
         m_logClock.start();
     }
-    return m_history.emplaceBack(std::move(run));
+    return m_history.emplace_back(std::move(run));
 }
 
 void FillController::finishRun(Run& run) {
@@ -502,27 +524,25 @@ void FillController::recordVolumeMeshStart(const QString& project, const QString
     run.status = QCoreApplication::translate("MeshTool", "Generating volume mesh…");
     run.log = QCoreApplication::translate("MeshTool", "Global edge length: %1 mm").arg(sizeMm);
     run.volumeMesh = true;
-    m_volumeMeshRunIndex = m_history.size();
-    appendRun(std::move(run));
+    m_volumeMeshRun = &appendRun(std::move(run));
     emit changed();
 }
 
 void FillController::recordVolumeMeshCancelling() {
-    if (m_volumeMeshRunIndex >= 0) {
-        m_history[m_volumeMeshRunIndex].status =
+    if (m_volumeMeshRun != nullptr) {
+        m_volumeMeshRun->status =
             QCoreApplication::translate("MeshTool", "Cancelling mesh generation…");
         emit logsChanged();
     }
 }
 
 void FillController::recordVolumeMeshFinish(const QString& message) {
-    if (m_volumeMeshRunIndex < 0) {
+    if (m_volumeMeshRun == nullptr) {
         return;
     }
-    auto& run = m_history[m_volumeMeshRunIndex];
-    run.status = message;
-    finishRun(run);
-    m_volumeMeshRunIndex = -1;
+    m_volumeMeshRun->status = message;
+    finishRun(*m_volumeMeshRun);
+    m_volumeMeshRun = nullptr;
     emit changed();
 }
 

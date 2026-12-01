@@ -88,6 +88,8 @@ ApplicationWindow {
             return qsTranslate("FillWorkflow", "Click the cavity surface to set the injection location. Esc to cancel.");
         if (fillController.resultError.length > 0)
             return fillController.resultError;
+        if (projectViewModel.volumeMeshCatalogError.length > 0)
+            return qsTranslate("VolumeMeshRevision", "Mesh catalog: %1").arg(projectViewModel.volumeMeshCatalogError);
         if (meshStatusVisible)
             return projectViewModel.volumeMeshStatus;
         const part = projectViewModel.planSettings.importId;
@@ -157,11 +159,13 @@ ApplicationWindow {
         onImportsChanged: refreshVolumeMeshCatalog()
         // 仅成功创建 / 打开时导航；改名、保存和失败不打断当前页签。
         onProjectCreated: path => {
+            fillController.beginProjectSession();
             refreshVolumeMeshCatalog();
             Settings.recordRecentProject(path);
             shellWindow.selectRibbonTab("home");
         }
         onProjectOpened: path => {
+            fillController.beginProjectSession();
             refreshVolumeMeshCatalog();
             Settings.recordRecentProject(path);
             shellWindow.selectRibbonTab("home");

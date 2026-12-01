@@ -131,6 +131,7 @@
 | 148 | [清理仅有求解摘要的 Fill 历史恢复](task/148-retire-fill-summary-only-history.md) | 应用平台维护 | 146 | planned |
 | 149 | [复查圆形入口的兼容映射](task/149-review-round-gate-compatibility.md) | CAE 领域维护 | 146 | planned |
 | 150 | [按 QML 收敛桌面 HTML 原型](task/150-qml-shell-prototype-alignment.md) | 应用平台维护 | 050, 060, 146, 147 | done |
+| 151 | [工程会话、网格诊断与增量检查修复](task/151-health-dashboard-fixes.md) | 应用平台与验证维护 | 120, 146, 147 | done |
 
 ## 验证与质量扩展队列
 

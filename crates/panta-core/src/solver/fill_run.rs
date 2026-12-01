@@ -182,6 +182,8 @@ impl FillStage {
 #[derive(Debug, Clone)]
 pub struct FillUpdate {
     pub stage: FillStage,
+    /// 终态已从磁盘读取或成功写入，重开工程时应按磁盘重新验证。
+    pub archived: bool,
     pub detail: String,
     pub progress: Option<FillProgress>,
     pub parameters: FillRunParameters,
@@ -341,6 +343,7 @@ impl FillHistoryRun {
             finished_ms,
             update: FillUpdate {
                 stage,
+                archived: true,
                 detail,
                 progress: final_progress.or(last_step),
                 parameters,
@@ -428,6 +431,7 @@ impl FillRun {
         let cancel = Arc::new(AtomicBool::new(false));
         let update = Arc::new(Mutex::new(FillUpdate {
             stage: FillStage::Preparing,
+            archived: false,
             detail: String::new(),
             progress: None,
             parameters: FillRunParameters::default(),
@@ -669,6 +673,7 @@ fn finish_run(update: &Mutex<FillUpdate>, cancel: &AtomicBool, outcome: io::Resu
         current = update
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        current.archived = recorded.is_ok();
         if let Err(error) = recorded {
             stage = FillStage::Failed;
             if !detail.is_empty() {
@@ -856,6 +861,7 @@ mod tests {
         let cancel = Arc::new(AtomicBool::new(false));
         let update = Arc::new(Mutex::new(FillUpdate {
             stage: FillStage::Running,
+            archived: false,
             detail: String::new(),
             progress: None,
             parameters: FillRunParameters::default(),

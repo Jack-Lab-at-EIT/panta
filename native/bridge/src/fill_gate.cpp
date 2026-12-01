@@ -183,8 +183,8 @@ bool FillController::generateGates() {
     entry.context = m_context;
     entry.status = gate_text("Finding gate candidates");
     entry.gateAsset = m_plan.asset;
-    m_analysisRunIndex = m_history.size();
     auto& run = appendRun(std::move(entry));
+    m_analysisRun = &run;
     try {
         m_gateWork = std::async(
             std::launch::async, [project = m_project, part = m_part, asset = m_plan.asset] {
@@ -199,6 +199,7 @@ bool FillController::generateGates() {
     } catch (const std::exception& error) {
         run.status = gate_text("Failed");
         run.log = QString::fromUtf8(error.what());
+        m_analysisRun = nullptr;
         finishRun(run);
         emit changed();
         return true;
@@ -226,7 +227,8 @@ void FillController::pollGateWork() {
     }
     auto outcome = m_gateWork.get();
     if (m_gateOperation == GateOperation::Generate) {
-        auto& run = m_history[m_analysisRunIndex];
+        auto& run = *m_analysisRun;
+        m_analysisRun = nullptr;
         run.status = gate_text(outcome.error.isEmpty() ? "Completed" : "Failed");
         run.log = outcome.error.isEmpty()
                       ? gate_text("%1 gate candidates ranked by flow path length.")

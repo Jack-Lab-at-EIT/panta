@@ -4,6 +4,7 @@
 #include "panta_ffi.h"
 #include <QDateTime>
 #include <QElapsedTimer>
+#include <QHash>
 #include <QSet>
 #include <QString>
 #include <QTimer>
@@ -13,6 +14,7 @@
 #include <cstdint>
 #include <functional>
 #include <future>
+#include <list>
 #include <optional>
 #include <panta/visualization/mesh_source.hpp>
 
@@ -53,6 +55,8 @@ class FillController : public visualization::MeshSource {
 
     Q_INVOKABLE void bindPlan(const QString& project, const QVariantMap& plan,
                               const QString& activeDocument);
+    /// 工程成功创建或重开后重新校验磁盘作业，保留在途及仅存在于本窗口的日志。
+    Q_INVOKABLE void beginProjectSession();
     Q_INVOKABLE void refreshMeshBinding();
     Q_INVOKABLE void showGeometry();
     Q_INVOKABLE bool analyze();
@@ -135,6 +139,7 @@ class FillController : public visualization::MeshSource {
         QString gateAsset;
         QList<ffi::FillGatePoint> candidates;
         bool volumeMesh = false;
+        bool archived = false;
         QDateTime startedAt;
         QDateTime finishedAt;
         QElapsedTimer clock;
@@ -180,10 +185,13 @@ class FillController : public visualization::MeshSource {
     QTimer m_playback;
     QTimer m_logClock;
     MeshPlan m_plan;
-    QList<Run> m_history;
+    // 在途作业引用各自的日志。刷新或重排磁盘记录时，这些引用保持有效。
+    std::list<Run> m_history;
     QSet<QString> m_loadedHistories;
-    qsizetype m_analysisRunIndex = 0;
-    qsizetype m_volumeMeshRunIndex = -1;
+    QHash<QString, QString> m_localRunIds;
+    std::uint64_t m_nextRunId = 1;
+    Run* m_analysisRun = nullptr;
+    Run* m_volumeMeshRun = nullptr;
     std::optional<rust::Box<ffi::FillRun>> m_run;
     std::optional<std::future<QString>> m_resultValidation;
     bool m_canStop = false;

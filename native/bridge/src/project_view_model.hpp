@@ -6,6 +6,7 @@
 
 #include "import_interaction_controller.hpp"
 #include "panta_ffi.h"
+#include <QMap>
 #include <QStringList>
 #include <QTimer>
 #include <QUrl>
@@ -76,6 +77,8 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     Q_PROPERTY(QString volumeMeshStatus READ volumeMeshStatus NOTIFY volumeMeshChanged)
     Q_PROPERTY(QString previewedVolumeMesh READ previewedVolumeMesh NOTIFY volumeMeshChanged)
     Q_PROPERTY(QVariantMap volumeMeshCatalog READ volumeMeshCatalog NOTIFY volumeMeshCatalogChanged)
+    Q_PROPERTY(QString volumeMeshCatalogError READ volumeMeshCatalogError NOTIFY
+                   volumeMeshCatalogErrorChanged)
     Q_PROPERTY(QString variableSource READ variableSource NOTIFY variableDocumentChanged)
     Q_PROPERTY(QVariantList variableValues READ variableValues NOTIFY variableDocumentChanged)
     Q_PROPERTY(
@@ -249,12 +252,14 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     [[nodiscard]] bool volumeWriting() const { return volumeGenerating() || m_volumeBinding; }
     [[nodiscard]] QString volumeMeshStatus() const { return m_volumeMeshStatus; }
     [[nodiscard]] QString previewedVolumeMesh() const { return m_previewedVolumeMesh; }
-    [[nodiscard]] const QVariantMap& volumeMeshCatalog() const { return m_volumeCatalog; }
+    [[nodiscard]] const QVariantMap& volumeMeshCatalog() const { return m_volumeCatalog.versions; }
+    [[nodiscard]] QString volumeMeshCatalogError() const;
 
   signals:
     void volumeMeshChanged();
     void volumeMeshCommitted();
     void volumeMeshCatalogChanged();
+    void volumeMeshCatalogErrorChanged();
     /// 网格生成启动时携带原始工程、零件和毫米边长，完成时报告发布结果。
     void volumeMeshGenerationStarted(const QString& project, const QString& part, double sizeMm);
     void volumeMeshGenerationCancelling();
@@ -305,6 +310,11 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     struct PendingVolumePreview {
         QString part;
         QString asset;
+    };
+    struct VolumeMeshCatalog {
+        QVariantMap versions;
+        QMap<QString, QString> partErrors;
+        QString error;
     };
     [[nodiscard]] bool hasActiveSolidPart() const;
     void loadVolumeMeshPreview(const QString& asset = {});
@@ -393,8 +403,8 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     QString m_previewedVolumeMesh;
     std::optional<PendingVolumePreview> m_pendingVolumePreview;
     QString m_volumeCatalogPath;
-    QVariantMap m_volumeCatalog;
-    std::future<QVariantMap> m_volumeCatalogRead;
+    VolumeMeshCatalog m_volumeCatalog;
+    std::future<VolumeMeshCatalog> m_volumeCatalogRead;
     quint64 m_volumeCatalogRequest = 0;
     quint64 m_volumeCatalogStarted = 0;
     QTimer m_importPreviewPoll;

@@ -11,6 +11,7 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 mod fill_input;
 mod fill_run;
 mod gate;
+mod mesh_catalog;
 
 pub use fill_input::{FillInputProfile, FillProcessOverrides, FillRunParameters};
 pub use fill_run::{
@@ -18,6 +19,9 @@ pub use fill_run::{
     ResultFrame,
 };
 pub use gate::{GateDefinition, find_gate_candidates, save_gate};
+pub use mesh_catalog::{
+    PartVolumeMeshes, VolumeMeshVersion, resolve_volume_mesh, volume_mesh_catalog,
+};
 
 fn publish_metadata(path: &Path, value: &impl Serialize) -> io::Result<()> {
     let directory = path

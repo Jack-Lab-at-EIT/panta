@@ -760,6 +760,10 @@ dual-domain-thickness:
   tr: Calculate thickness for Dual Domain meshes
 
 [VolumeMeshRevision]
+catalog-error:
+  src: Mesh catalog: %1
+  tr: Mesh catalog: %1
+
 mesh-with-count:
   src: Mesh (%1) · %2 tetrahedra
   tr: Mesh (%1) · %2 tetrahedra
@@ -2135,6 +2139,22 @@ log-finished:
 log-fill-target:
   src: Fill target %1%
   tr: Fill target %1%
+
+invalid-fill-target:
+  src: Fill target must be greater than 0% and at most 100%.
+  tr: Fill target must be greater than 0% and at most 100%.
+
+invalid-melt-temperature:
+  src: Melt temperature must be finite and above absolute zero.
+  tr: Melt temperature must be finite and above absolute zero.
+
+invalid-mold-temperature:
+  src: Mold temperature must be finite and above absolute zero.
+  tr: Mold temperature must be finite and above absolute zero.
+
+invalid-flow-rate:
+  src: Flow rate must be finite and positive.
+  tr: Flow rate must be finite and positive.
 
 log-run-parameters:
   src: Run parameters

@@ -158,6 +158,10 @@ ProjectViewModel::ProjectViewModel(QObject* parent)
     connect(&m_stlImportPoll, &QTimer::timeout, this, &ProjectViewModel::finish_stl_import);
     m_volumePoll.setInterval(20);
     connect(&m_volumePoll, &QTimer::timeout, this, &ProjectViewModel::pollVolumeMesh);
+    connect(this, &ProjectViewModel::volumeMeshCatalogChanged, this,
+            &ProjectViewModel::volumeMeshCatalogErrorChanged);
+    connect(this, &ProjectViewModel::activeDocumentChanged, this,
+            &ProjectViewModel::volumeMeshCatalogErrorChanged);
     reset_documents();
 }
 

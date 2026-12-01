@@ -347,12 +347,18 @@ pub mod bridge {
         pub revision: u64,
     }
 
-    pub struct VolumeMeshVersion {
+    pub struct PartVolumeMeshes {
         pub part: String,
+        pub versions: Vec<VolumeMeshVersion>,
+        pub diagnostic: String,
+    }
+
+    pub struct VolumeMeshVersion {
         pub asset: String,
         pub revision: u64,
         pub analysis: bool,
         pub available: bool,
+        pub has_tetrahedra: bool,
         pub tetrahedra: u64,
     }
 
@@ -409,6 +415,7 @@ pub mod bridge {
     struct FillPoll {
         stage: FillStage,
         terminal: bool,
+        archived: bool,
         detail: String,
         progress_text: String,
         fill_fraction: f64,
@@ -922,7 +929,7 @@ pub mod bridge {
             part: &str,
             selected_asset: &str,
         ) -> Result<VolumeMeshPreview>;
-        fn volume_mesh_catalog(project_path: &str) -> Result<Vec<VolumeMeshVersion>>;
+        fn volume_mesh_catalog(project_path: &str) -> Result<Vec<PartVolumeMeshes>>;
         fn volume_mesh_bind(project_path: &str, part: &str, asset: &str) -> Result<()>;
         type PreparedStepMesh;
         fn mesh_cli_open_project(path: &str) -> Result<Box<ProjectService>>;

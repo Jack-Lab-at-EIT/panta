@@ -2,11 +2,11 @@
 #include "panta_ffi.h"
 #include "project_view_model.hpp"
 #include <QCoreApplication>
-#include <QList>
 #include <QMap>
 #include <QString>
 #include <QVariant>
 #include <QVariantMap>
+#include <QtCore/qcontainerfwd.h>
 #include <QtCore/qglobal.h>
 #include <QtCore/qtmetamacros.h>
 #include <algorithm>
@@ -234,11 +234,16 @@ void ProjectViewModel::bindPreviewedVolumeMesh() {
     emit volumeMeshChanged();
 }
 
+QString ProjectViewModel::volumeMeshCatalogError() const {
+    return m_volumeCatalog.error.isEmpty() ? m_volumeCatalog.partErrors.value(m_activeDocumentId)
+                                           : m_volumeCatalog.error;
+}
+
 void ProjectViewModel::refreshVolumeMeshCatalog() {
     ++m_volumeCatalogRequest;
     if (m_volumeCatalogPath != m_currentPath) {
         m_volumeCatalogPath = m_currentPath;
-        m_volumeCatalog.clear();
+        m_volumeCatalog = {};
         emit volumeMeshCatalogChanged();
     }
     if (!m_volumeCatalogRead.valid() && !m_volumeCatalogPath.isEmpty()) {
@@ -247,35 +252,43 @@ void ProjectViewModel::refreshVolumeMeshCatalog() {
 }
 
 void ProjectViewModel::startVolumeMeshCatalogRead() {
-    auto result = std::make_shared<std::promise<QVariantMap>>();
+    auto result = std::make_shared<std::promise<VolumeMeshCatalog>>();
     m_volumeCatalogStarted = m_volumeCatalogRequest;
     try {
         startBackgroundWaiter([path = m_volumeCatalogPath, result] {
-            QVariantMap catalog;
+            VolumeMeshCatalog catalog;
             try {
-                QMap<QString, QList<QVariant>> byPart;
-                for (const auto& mesh : ffi::volume_mesh_catalog(path.toStdString())) {
-                    byPart[QString::fromUtf8(mesh.part)].push_back(QVariantMap{
-                        {QStringLiteral("asset"), QString::fromUtf8(mesh.asset)},
-                        {QStringLiteral("revision"), QString::number(mesh.revision)},
-                        {QStringLiteral("analysis"), mesh.analysis},
-                        {QStringLiteral("available"), mesh.available},
-                        {QStringLiteral("tetrahedra"),
-                         QVariant::fromValue<qulonglong>(mesh.tetrahedra)},
-                    });
+                for (const auto& part : ffi::volume_mesh_catalog(path.toStdString())) {
+                    const auto id = QString::fromUtf8(part.part);
+                    if (!part.diagnostic.empty()) {
+                        catalog.partErrors.insert(id, QString::fromUtf8(part.diagnostic));
+                    }
+                    QVariantList versions;
+                    for (const auto& mesh : part.versions) {
+                        QVariantMap fields{
+                            {QStringLiteral("asset"), QString::fromUtf8(mesh.asset)},
+                            {QStringLiteral("revision"), QString::number(mesh.revision)},
+                            {QStringLiteral("analysis"), mesh.analysis},
+                            {QStringLiteral("available"), mesh.available},
+                        };
+                        if (mesh.has_tetrahedra) {
+                            fields.insert(QStringLiteral("tetrahedra"),
+                                          QVariant::fromValue<qulonglong>(mesh.tetrahedra));
+                        }
+                        versions.push_back(std::move(fields));
+                    }
+                    catalog.versions.insert(id, versions);
                 }
-                for (auto part = byPart.cbegin(); part != byPart.cend(); ++part) {
-                    catalog.insert(part.key(), part.value());
-                }
-            } catch (const std::exception&) {
-                catalog.clear();
+            } catch (const std::exception& error) {
+                catalog.error = QString::fromUtf8(error.what());
             }
             result->set_value(std::move(catalog));
         });
         m_volumeCatalogRead = result->get_future();
         m_volumePoll.start();
-    } catch (const std::exception&) {
-        m_volumeCatalog.clear();
+    } catch (const std::exception& error) {
+        m_volumeCatalog = {};
+        m_volumeCatalog.error = QString::fromUtf8(error.what());
         emit volumeMeshCatalogChanged();
     }
 }
