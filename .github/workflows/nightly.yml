@@ -35,6 +35,11 @@ jobs:
       - id: caches
         uses: ./.github/actions/panta-cache-restore
 
+      - name: Verify Windows Cargo dependency compilers
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./.cargo/windows-clang.ps1 -EnvironmentFile $env:GITHUB_ENV -Verify
+
       - name: Run complete Rust, native and QML test suites
         shell: bash
         run: cargo test --locked --workspace
@@ -227,6 +232,11 @@ jobs:
         uses: ./.github/actions/linux-gl-prereqs
 
       - uses: ./.github/actions/panta-cache-restore
+
+      - name: Prepare Windows Cargo dependency compilers
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./.cargo/windows-clang.ps1 -EnvironmentFile $env:GITHUB_ENV
 
       - name: Build and test with sanitizers
         shell: bash

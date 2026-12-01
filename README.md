@@ -11,14 +11,14 @@ Panta 是一个规划中的 CAE 桌面平台，使用 Qt Quick/QML 构建界面�
 
 ## 快速开始
 
-安装下表所列基础工具后，在仓库根目录运行：
+安装下表所列基础工具后，在仓库根目录运行。Windows 先在同一 PowerShell 会话执行 `& ./.cargo/windows-clang.ps1`。
 
 ```sh
 cargo build --locked
 cargo run --locked
 ```
 
-Cargo 会按锁定清单自动获取 CMake、Ninja、Qt 和 native SDK 到 `target/`。首次构建需要网络访问。Rust 版本见 [rust-toolchain.toml](rust-toolchain.toml)，依赖来源、版本和平台限制见[依赖获取规范](ai-docs/standards/dependency-acquisition.md)。
+Cargo 按锁定清单将 LLVM、CMake、Ninja、Qt 和 native SDK 安装到 `.toolchain/`，编译产物位于 `target/`。首次供给需要网络访问。Rust 版本见 [rust-toolchain.toml](rust-toolchain.toml)，依赖来源、版本和平台限制见[依赖获取规范](ai-docs/standards/dependency-acquisition.md)。
 
 ## 系统要求
 
@@ -26,7 +26,7 @@ Cargo 会按锁定清单自动获取 CMake、Ninja、Qt 和 native SDK 到 `targ
 |---|---|
 | macOS（arm64；最低 14.4） | git、[rustup](https://rustup.rs)、Apple 命令行工具（`xcode-select --install`） |
 | Linux | git、[rustup](https://rustup.rs)、C 编译器及 OpenGL/Wayland 前置；Debian/Ubuntu 需要 `pkg-config`、`libgl-dev`、`libegl1`、`libxkbcommon0`、`libxkbcommon-dev`、`libwayland-dev`、`wayland-protocols`，运行 QML 另需 `libgl1-mesa-dri`。Qt 本身要求 glibc ≥ 2.34；当前 native SDK 的构建基线为 Ubuntu 24.04 / glibc 2.39。 |
-| Windows | git、[rustup](https://rustup.rs)、Visual Studio Build Tools 2022（MSVC） |
+| Windows x64 | git、[rustup](https://rustup.rs) 的 MSVC 工具链、Visual Studio Build Tools 2022（C++ 工作负载和 Windows SDK）、PowerShell |
 
 ## 常用命令
 

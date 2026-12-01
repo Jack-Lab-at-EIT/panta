@@ -43,6 +43,11 @@ jobs:
 
       - uses: ./.github/actions/panta-cache-restore
 
+      - name: Prepare Windows Cargo dependency compilers
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./.cargo/windows-clang.ps1 -EnvironmentFile $env:GITHUB_ENV
+
       - name: Set macOS deployment target
         if: runner.os == 'macOS'
         run: echo "MACOSX_DEPLOYMENT_TARGET=14.4" >> "$GITHUB_ENV"

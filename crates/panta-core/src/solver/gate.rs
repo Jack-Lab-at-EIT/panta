@@ -24,27 +24,22 @@ pub struct GateDefinition {
 }
 
 impl GateDefinition {
-    pub fn maps_to(&self, asset: &str) -> bool {
+    fn maps_to(&self, asset: &str) -> bool {
         self.mapped_asset.as_deref() == Some(asset)
     }
 
-    pub(super) fn patch(
-        &self,
-        project: &ProjectService,
-        part: &str,
-        asset: &str,
-        mesh: &TetMesh,
-    ) -> io::Result<GatePatch> {
-        if !self.maps_to(asset) || self.source_digest != source_digest(project, part)? {
-            return Err(invalid(
-                "The gate no longer matches the current part or volume mesh.",
-            ));
-        }
+    pub(super) fn matches_mesh(&self, project: &ProjectService, part: &str, asset: &str) -> bool {
+        self.maps_to(asset)
+            && source_digest(project, part).is_ok_and(|digest| self.source_digest == digest)
+    }
+
+    /// 调用方先用 `matches_mesh` 核对工程、零件与网格绑定。
+    pub(super) fn patch(&self, mesh: &TetMesh) -> io::Result<GatePatch> {
         map_circular_gate(mesh, self.center_mm, self.diameter_mm).map_err(invalid)
     }
 }
 
-pub fn load_gate(directory: &Path) -> io::Result<Option<GateDefinition>> {
+pub(super) fn load_gate(directory: &Path) -> io::Result<Option<GateDefinition>> {
     let definition: GateDefinition = match read_metadata(&directory.join(GATE_FILE), 64 * 1024) {
         Ok(definition) => definition,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -75,7 +70,7 @@ pub fn save_gate(
         ));
     }
     let source_digest = source_digest(project, part)?;
-    let directory = gate_directory(project, part)?;
+    let directory = fill_directory(project, part)?;
     let binding = FillMeshPlan::for_part(project, part)?;
     let asset = binding.as_ref().map_or("", |state| state.asset.as_str());
     if asset != expected_asset {
@@ -153,7 +148,7 @@ fn source_digest(project: &ProjectService, part: &str) -> io::Result<String> {
         .ok_or_else(|| invalid("The selected Solid 3D part has no source revision."))
 }
 
-pub(super) fn gate_directory(project: &ProjectService, part: &str) -> io::Result<PathBuf> {
+pub(super) fn fill_directory(project: &ProjectService, part: &str) -> io::Result<PathBuf> {
     if !part.strip_prefix("import-").is_some_and(|suffix| {
         !suffix.is_empty() && suffix.bytes().all(|value| value.is_ascii_digit())
     }) {

@@ -1,8 +1,9 @@
 //! 充填任务的后台准备、进程轮询与结果目录。
 
+use super::gate::{fill_directory, load_gate};
 use super::{
     FillInputProfile, FillProcessOverrides, GateDefinition, SolverAdapter, SolverJob, SolverResult,
-    SolverStatus, invalid, load_gate, publish_metadata,
+    SolverStatus, invalid, publish_metadata,
 };
 use crate::project::{ProjectCommand, ProjectService};
 use serde::{Deserialize, Serialize};
@@ -12,7 +13,9 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const INPUT_PROFILE: &str = "fill-input.json";
 
 #[derive(Debug, Clone)]
 pub struct ResultFrame {
@@ -49,7 +52,7 @@ impl FillMeshPlan {
         project
             .read_generated_volume_mesh(asset)
             .map_err(io::Error::other)?;
-        let directory = super::gate::gate_directory(project, part)?;
+        let directory = fill_directory(project, part)?;
         let plan = Self {
             version: 2,
             asset: asset.to_owned(),
@@ -61,7 +64,7 @@ impl FillMeshPlan {
 
     /// 手动绑定可覆盖已生成资产。桌面再次生成时，以新的项目修订为准。
     pub fn for_part(project: &ProjectService, part: &str) -> io::Result<Option<Self>> {
-        let directory = super::gate::gate_directory(project, part)?;
+        let directory = fill_directory(project, part)?;
         let manual = Self::load(&directory)?;
         if manual.as_ref().is_some_and(|plan| {
             project
@@ -106,11 +109,70 @@ impl FillMeshPlan {
     }
 }
 
+/// 从磁盘取得当前零件的方案投影。调用方负责在后台读取并拒绝过期请求。
+pub struct FillPlanSnapshot {
+    pub asset: String,
+    pub mesh_available: bool,
+    pub gate: Option<GateDefinition>,
+    pub gate_ready: bool,
+    pub runtime_available: bool,
+}
+
+impl FillPlanSnapshot {
+    /// 读取已提交的工程、绑定与浇口信息。运行配置的完整校验在作业准备时执行。
+    pub fn load(project_path: &Path, part: &str, solver: &Path) -> io::Result<Self> {
+        let project = open_project(project_path)?;
+        let asset = FillMeshPlan::for_part(&project, part)?
+            .map_or_else(String::new, |binding| binding.asset);
+        let mesh_available =
+            !asset.is_empty() && project.require_generated_volume_mesh_file(&asset).is_ok();
+        let gate = load_gate(&fill_directory(&project, part)?)?;
+        let gate_ready = mesh_available
+            && gate
+                .as_ref()
+                .is_some_and(|gate| gate.matches_mesh(&project, part, &asset));
+        Ok(Self {
+            asset,
+            mesh_available,
+            gate,
+            gate_ready,
+            runtime_available: solver.is_file() && solver.with_file_name(INPUT_PROFILE).is_file(),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FillStage {
+    Preparing,
+    Checking,
+    Running,
+    Stopping,
+    Cancelled,
+    Completed,
+    CompletedWithWarnings,
+    Incomplete,
+    Failed,
+}
+
+impl FillStage {
+    pub fn is_terminal(self) -> bool {
+        match self {
+            Self::Preparing | Self::Checking | Self::Running | Self::Stopping => false,
+            Self::Cancelled
+            | Self::Completed
+            | Self::CompletedWithWarnings
+            | Self::Incomplete
+            | Self::Failed => true,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct FillUpdate {
-    pub stage: String,
+    pub stage: FillStage,
     pub detail: String,
     pub log: String,
+    pub directory: Option<PathBuf>,
     pub frames: Vec<ResultFrame>,
 }
 
@@ -124,37 +186,25 @@ struct FillRequest {
     solver: PathBuf,
     mesh_project: PathBuf,
     mesh_id: String,
-    gate: GateDefinition,
     part: String,
-    directory: PathBuf,
     process: Option<FillProcessOverrides>,
 }
 
 impl FillRun {
-    /// 从已提交的网格准备并运行作业。作业目录应存在，子目录由本任务独占。
+    /// 准入一个后台作业。在读取工程、确认绑定并准备目录之前返回可取消的句柄。
     pub fn start(
         solver: PathBuf,
         mesh_project: PathBuf,
+        part: String,
         mesh_id: String,
-        directory: PathBuf,
         process: Option<FillProcessOverrides>,
     ) -> io::Result<Self> {
-        let gate_directory = directory
-            .parent()
-            .ok_or_else(|| invalid("Missing gate directory."))?;
-        let part = gate_directory
-            .file_name()
-            .and_then(|name| name.to_str())
-            .ok_or_else(|| invalid("Missing imported part ID."))?
-            .to_owned();
-        let gate = load_gate(gate_directory)?
-            .filter(|gate| gate.maps_to(&mesh_id))
-            .ok_or_else(|| invalid("A verified gate is required for the current mesh."))?;
         let cancel = Arc::new(AtomicBool::new(false));
         let update = Arc::new(Mutex::new(FillUpdate {
-            stage: "preparing".to_owned(),
+            stage: FillStage::Preparing,
             detail: String::new(),
             log: String::new(),
+            directory: None,
             frames: Vec::new(),
         }));
         let (worker_cancel, worker_update) = (Arc::clone(&cancel), Arc::clone(&update));
@@ -162,16 +212,14 @@ impl FillRun {
             solver,
             mesh_project,
             mesh_id,
-            gate,
             part,
-            directory,
             process,
         };
         let worker = thread::Builder::new()
             .name("panta-fill".to_owned())
             .spawn(move || {
                 if let Err(error) = run_fill(request, &worker_cancel, &worker_update) {
-                    report(&worker_update, "failed", &error.to_string());
+                    report(&worker_update, FillStage::Failed, &error.to_string());
                 }
             })?;
         Ok(Self {
@@ -208,41 +256,81 @@ impl Drop for FillRun {
     }
 }
 
+fn open_project(path: &Path) -> io::Result<ProjectService> {
+    let mut project = ProjectService::new();
+    project
+        .execute(ProjectCommand::Open {
+            path: std::path::absolute(path)?,
+        })
+        .map_err(io::Error::other)?;
+    Ok(project)
+}
+
+fn create_run_directory(root: &Path) -> io::Result<PathBuf> {
+    fs::create_dir_all(root)?;
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(io::Error::other)?
+        .as_nanos();
+    let process = std::process::id();
+    for attempt in 0..32 {
+        let directory = root.join(format!("run-{process}-{stamp}-{attempt}"));
+        match fs::create_dir(&directory) {
+            Ok(()) => return Ok(directory),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "Cannot reserve an exclusive Fill run directory.",
+    ))
+}
+
 fn run_fill(
     request: FillRequest,
     cancel: &AtomicBool,
     update: &Mutex<FillUpdate>,
 ) -> io::Result<()> {
     if cancel.load(Ordering::Relaxed) {
-        report(update, "cancelled", "");
+        report(update, FillStage::Cancelled, "");
         return Ok(());
     }
     let FillRequest {
         solver,
         mesh_project,
         mesh_id,
-        gate,
         part,
-        directory,
         process,
     } = request;
+    let project = open_project(&mesh_project)?;
+    if !FillMeshPlan::for_part(&project, &part)?.is_some_and(|binding| binding.asset == mesh_id) {
+        return Err(invalid(
+            "The volume mesh binding changed. Start analysis again.",
+        ));
+    }
+    let root = fill_directory(&project, &part)?;
+    let gate = load_gate(&root)?
+        .filter(|gate| gate.matches_mesh(&project, &part, &mesh_id))
+        .ok_or_else(|| invalid("A verified gate is required for the current mesh."))?;
     let adapter = SolverAdapter::load(&solver)?;
-    let profile = FillInputProfile::load(&solver.with_file_name("fill-input.json"))?;
-    let mut project = ProjectService::new();
-    project
-        .execute(ProjectCommand::Open { path: mesh_project })
-        .map_err(io::Error::other)?;
+    let profile = FillInputProfile::load(&solver.with_file_name(INPUT_PROFILE))?;
     let mesh = project
         .read_generated_volume_mesh(&mesh_id)
         .map_err(io::Error::other)?;
     let (mesh_revision, source_digest) = project
         .generated_volume_provenance(&mesh_id)
         .ok_or_else(|| invalid("The volume mesh has no source revision."))?;
-    let patch = gate.patch(&project, &part, &mesh_id, &mesh)?;
+    let patch = gate.patch(&mesh)?;
     if cancel.load(Ordering::Relaxed) {
-        report(update, "cancelled", "");
+        report(update, FillStage::Cancelled, "");
         return Ok(());
     }
+    let directory = create_run_directory(&root)?;
+    update
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .directory = Some(directory.clone());
     let input = profile.prepare_gate(&mesh, &patch, &directory.join("input"), process)?;
     fs::write(
         directory.join("mesh-provenance.json"),
@@ -254,17 +342,17 @@ fn run_fill(
     )?;
     drop(mesh);
     if cancel.load(Ordering::Relaxed) {
-        report(update, "cancelled", "");
+        report(update, FillStage::Cancelled, "");
         return Ok(());
     }
-    report(update, "checking", "");
+    report(update, FillStage::Checking, "");
     let check = directory.join("check");
     let checked = watch(adapter.start_check(&input, &check)?, &check, cancel, update)?;
     if checked.status == SolverStatus::Cancelled || cancel.load(Ordering::Relaxed) {
-        report(update, "cancelled", "");
+        report(update, FillStage::Cancelled, "");
         return Ok(());
     }
-    report(update, "running", "");
+    report(update, FillStage::Running, "");
     let directory = directory.join("run");
     let result = watch(
         adapter.start(&input, &directory)?,
@@ -273,17 +361,17 @@ fn run_fill(
         update,
     )?;
     let state = match result.status {
-        SolverStatus::Completed => "completed",
-        SolverStatus::CompletedWithWarnings => "completed_with_warnings",
-        SolverStatus::Incomplete => "incomplete",
-        SolverStatus::Cancelled => "cancelled",
+        SolverStatus::Completed => FillStage::Completed,
+        SolverStatus::CompletedWithWarnings => FillStage::CompletedWithWarnings,
+        SolverStatus::Incomplete => FillStage::Incomplete,
+        SolverStatus::Cancelled => FillStage::Cancelled,
         SolverStatus::InputChecked => return Err(invalid("求解作业返回了预检状态")),
     };
     let frames = result_frames(&result)?;
     let mut current = update
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    current.stage = state.to_owned();
+    current.stage = state;
     current.frames = frames;
     if let (Some(time), Some(fraction)) = (result.final_time_s, result.fill_fraction) {
         current.detail = format!("{time:.3} s · {:.1}%", fraction * 100.0);
@@ -291,11 +379,11 @@ fn run_fill(
     Ok(())
 }
 
-fn report(update: &Mutex<FillUpdate>, stage: &str, detail: &str) {
+fn report(update: &Mutex<FillUpdate>, stage: FillStage, detail: &str) {
     let mut state = update
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    state.stage = stage.to_owned();
+    state.stage = stage;
     state.detail = detail.to_owned();
 }
 
@@ -329,7 +417,7 @@ fn watch(
             return Ok(result);
         }
         if cancel.load(Ordering::Relaxed) {
-            report(update, "stopping", "");
+            report(update, FillStage::Stopping, "");
             job.cancel()?;
         }
         thread::park_timeout(Duration::from_millis(120));
@@ -438,9 +526,10 @@ mod tests {
     fn dropping_fill_requests_cancellation_and_waits_for_worker() {
         let cancel = Arc::new(AtomicBool::new(false));
         let update = Arc::new(Mutex::new(FillUpdate {
-            stage: "running".to_owned(),
+            stage: FillStage::Running,
             detail: String::new(),
             log: String::new(),
+            directory: None,
             frames: Vec::new(),
         }));
         let (worker_cancel, worker_update) = (Arc::clone(&cancel), Arc::clone(&update));
@@ -450,7 +539,7 @@ mod tests {
                 thread::park_timeout(Duration::from_millis(20));
             }
             thread::sleep(Duration::from_millis(20));
-            report(&worker_update, "cancelled", "");
+            report(&worker_update, FillStage::Cancelled, "");
         });
         drop(FillRun {
             cancel: Arc::clone(&cancel),
@@ -463,7 +552,7 @@ mod tests {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .stage,
-            "cancelled"
+            FillStage::Cancelled
         );
     }
 }

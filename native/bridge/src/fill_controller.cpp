@@ -5,9 +5,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QObject>
-#include <QRegularExpression>
 #include <QString>
-#include <QTemporaryDir>
 #include <QVariantMap>
 #include <QtCore/qcontainerfwd.h>
 #include <QtCore/qtmetamacros.h>
@@ -15,11 +13,13 @@
 #include <algorithm>
 #include <chrono>
 #include <exception>
+#include <functional>
 #include <future>
 #include <memory>
 #include <panta/visualization/mesh_source.hpp>
 #include <panta/visualization/result_surface.hpp>
 #include <rust/cxx.h>
+#include <thread>
 #include <utility>
 
 namespace panta::bridge {
@@ -83,8 +83,7 @@ QString FillController::profilePath() {
 void FillController::bindPlan(const QString& project, const QVariantMap& plan,
                               const QString& activeDocument) {
     const QString part = plan.value(QStringLiteral("importId")).toString();
-    const bool valid = part == activeDocument &&
-                       QRegularExpression(QStringLiteral("^import-[0-9]+$")).match(part).hasMatch();
+    const bool valid = !part.isEmpty() && part == activeDocument;
     const QString context = project.isEmpty() || !valid ? QString{} : project + ':' + part;
     if (m_context != context) {
         m_context = context;
@@ -92,12 +91,7 @@ void FillController::bindPlan(const QString& project, const QVariantMap& plan,
         m_part = context.isEmpty() ? QString{} : part;
         resetResult();
         resetGateDraft();
-        m_directory = context.isEmpty()
-                          ? QString{}
-                          : QDir(QFileInfo(project).absolutePath())
-                                .absoluteFilePath(QStringLiteral("runs/fill/") + part);
-        loadMeshPlan();
-        m_gateDiameter = m_plan.hasGate ? m_plan.gate.diameter : 4.0;
+        requestMeshPlan();
     }
     m_meshType = plan.value(QStringLiteral("meshType")).toString();
     m_sequence = plan.value(QStringLiteral("sequenceId")).toString();
@@ -115,25 +109,62 @@ void FillController::bindPlan(const QString& project, const QVariantMap& plan,
     emit changed();
 }
 
-void FillController::loadMeshPlan() {
+void FillController::requestMeshPlan() {
+    ++m_planRequest;
     m_plan = {};
     m_meshError.clear();
-    if (!m_directory.isEmpty()) {
-        try {
-            const auto plan = ffi::fill_load_mesh_plan(
-                m_project.toStdString(), m_part.toStdString(), m_directory.toStdString());
-            m_plan = {from_rust(plan.asset), plan.mesh_available, plan.has_gate, plan.gate_ready,
-                      plan.gate};
-        } catch (const std::exception& error) {
-            m_meshError = QString::fromUtf8(error.what());
-        }
+    m_gateDiameter = 4.0;
+    if (!m_context.isEmpty() && !m_planRead.valid()) {
+        startMeshPlanRead();
     }
 }
 
+void FillController::startMeshPlanWaiter(std::function<void()> work) {
+    std::thread(std::move(work)).detach();
+}
+
+void FillController::startMeshPlanRead() {
+    auto result = std::make_shared<std::promise<MeshPlanRead>>();
+    m_startedPlanRequest = m_planRequest;
+    try {
+        startMeshPlanWaiter([project = m_project, part = m_part, profile = profilePath(), result] {
+            MeshPlanRead output;
+            try {
+                const auto plan = ffi::fill_load_mesh_plan(
+                    project.toStdString(), part.toStdString(), profile.toStdString());
+                output.plan = {from_rust(plan.asset), plan.mesh_available,    plan.has_gate,
+                               plan.gate_ready,       plan.runtime_available, plan.gate};
+            } catch (const std::exception& error) {
+                output.error = QString::fromUtf8(error.what());
+            }
+            result->set_value(std::move(output));
+        });
+        m_planRead = result->get_future();
+        m_poll.start();
+    } catch (const std::exception& error) {
+        m_meshError = QString::fromUtf8(error.what());
+    }
+}
+
+void FillController::pollMeshPlan() {
+    if (!m_planRead.valid() ||
+        m_planRead.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+        return;
+    }
+    auto result = m_planRead.get();
+    if (m_startedPlanRequest == m_planRequest) {
+        m_plan = std::move(result.plan);
+        m_meshError = std::move(result.error);
+        m_gateDiameter = m_plan.hasGate ? m_plan.gate.diameter : 4.0;
+    } else if (!m_context.isEmpty()) {
+        startMeshPlanRead();
+    }
+    emit changed();
+}
+
 void FillController::refreshMeshBinding() {
-    loadMeshPlan();
-    m_gateDiameter = m_plan.hasGate ? m_plan.gate.diameter : 4.0;
     resetGateDraft();
+    requestMeshPlan();
     emit changed();
 }
 
@@ -164,7 +195,7 @@ QString FillController::reason() const {
     if (m_sequence != QStringLiteral("fill") && !gateLocation) {
         return fill_text("This analysis sequence is not supported.");
     }
-    if ((m_run && !busy()) || m_gateWork.valid() || m_meshGenerationBusy) {
+    if ((m_run && !busy()) || m_gateWork.valid() || m_meshGenerationBusy || m_planRead.valid()) {
         return fill_text("Wait for the active operation to finish.");
     }
     if (m_gateEditing) {
@@ -183,9 +214,7 @@ QString FillController::reason() const {
     if (!m_plan.gateReady) {
         return fill_text("A gate must be confirmed for the current mesh before analysis.");
     }
-    const QFileInfo profile(profilePath());
-    if (!profile.isFile() ||
-        !QFileInfo(profile.dir(), QStringLiteral("fill-input.json")).isFile()) {
+    if (!m_plan.runtimeAvailable) {
         return fill_text("The local Fill runtime is not configured.");
     }
     return {};
@@ -195,21 +224,12 @@ bool FillController::analyze() {
     if (m_run && busy()) {
         if (m_resultValidation.valid()) {
             m_cancelValidation = true;
-            m_history.back().status = statusText(QStringLiteral("stopping"));
+            m_history.back().status = statusText(ffi::FillStage::Stopping);
             emit changed();
         } else {
             ffi::fill_cancel(**m_run);
         }
         return true;
-    }
-    const auto asset = m_plan.asset;
-    const bool meshAvailable = hasVolumeMesh();
-    const bool gateReady = m_plan.gateReady;
-    loadMeshPlan();
-    if (asset != m_plan.asset || meshAvailable != hasVolumeMesh() ||
-        gateReady != m_plan.gateReady || !m_meshError.isEmpty()) {
-        emit changed();
-        return false;
     }
     if (!canAnalyze()) {
         return false;
@@ -217,15 +237,10 @@ bool FillController::analyze() {
     if (m_sequence == QStringLiteral("gate-location")) {
         return generateGates();
     }
-    QTemporaryDir directory(QDir(m_directory).absoluteFilePath(QStringLiteral("run-XXXXXX")));
-    if (!directory.isValid()) {
-        return false;
-    }
     resetResult();
     try {
         m_run.emplace(ffi::fill_start(profilePath().toStdString(), m_project.toStdString(),
-                                      m_plan.asset.toStdString(), directory.path().toStdString(),
-                                      m_process));
+                                      m_part.toStdString(), m_plan.asset.toStdString(), m_process));
     } catch (const std::exception& error) {
         m_history.push_back({QString::number(m_history.size() + 1),
                              m_context,
@@ -238,11 +253,10 @@ bool FillController::analyze() {
         emit changed();
         return true;
     }
-    directory.setAutoRemove(false);
     m_history.push_back({QString::number(m_history.size() + 1),
                          m_context,
                          fill_text("Preparing"),
-                         directory.path(),
+                         QString{},
                          QString{},
                          {},
                          {},
@@ -252,24 +266,28 @@ bool FillController::analyze() {
     return true;
 }
 
-QString FillController::statusText(const QString& stage) {
-    if (stage == QStringLiteral("preparing"))
+QString FillController::statusText(ffi::FillStage stage) {
+    switch (stage) {
+    case ffi::FillStage::Preparing:
         return fill_text("Preparing");
-    if (stage == QStringLiteral("checking"))
+    case ffi::FillStage::Checking:
         return fill_text("Checking input");
-    if (stage == QStringLiteral("running"))
+    case ffi::FillStage::Running:
         return fill_text("Running");
-    if (stage == QStringLiteral("stopping"))
+    case ffi::FillStage::Stopping:
         return fill_text("Stopping");
-    if (stage == QStringLiteral("cancelled"))
+    case ffi::FillStage::Cancelled:
         return fill_text("Stopped");
-    if (stage == QStringLiteral("completed"))
+    case ffi::FillStage::Completed:
         return fill_text("Completed");
-    if (stage == QStringLiteral("completed_with_warnings"))
+    case ffi::FillStage::CompletedWithWarnings:
         return fill_text("Completed with warnings");
-    if (stage == QStringLiteral("incomplete"))
+    case ffi::FillStage::Incomplete:
         return fill_text("Incomplete");
-    return fill_text("Failed");
+    case ffi::FillStage::Failed:
+        return fill_text("Failed");
+    }
+    return {};
 }
 
 void FillController::pollRun() {
@@ -283,12 +301,12 @@ void FillController::pollRun() {
         }
         auto validated = m_resultValidation.get();
         if (std::exchange(m_cancelValidation, false)) {
-            run.status = statusText(QStringLiteral("cancelled"));
+            run.status = statusText(ffi::FillStage::Cancelled);
         } else if (validated.error.isEmpty()) {
             run.status = std::move(validated.status);
             run.frames = std::move(validated.frames);
         } else {
-            run.status = statusText(QStringLiteral("failed"));
+            run.status = statusText(ffi::FillStage::Failed);
             run.log += QStringLiteral("\n") + validated.error;
         }
         m_run.reset();
@@ -296,9 +314,9 @@ void FillController::pollRun() {
         return;
     }
     const auto update = ffi::fill_poll(**m_run);
-    const QString stage = from_rust(update.stage);
-    run.status = statusText(stage);
+    run.status = statusText(update.stage);
     run.log = from_rust(update.detail) + QStringLiteral("\n") + from_rust(update.log);
+    run.directory = from_rust(update.directory);
     if (!update.frames.empty()) {
         QList<Frame> frames;
         for (const auto& frame : update.frames) {
@@ -318,18 +336,21 @@ void FillController::pollRun() {
             m_resultValidation = std::async(std::launch::async, std::move(validate));
             run.status = fill_text("Validating results");
         } catch (const std::exception& error) {
-            run.status = statusText(QStringLiteral("failed"));
+            run.status = statusText(ffi::FillStage::Failed);
             run.log += QStringLiteral("\n") + QString::fromUtf8(error.what());
             m_run.reset();
         }
-    } else if (stage != QStringLiteral("preparing") && stage != QStringLiteral("checking") &&
-               stage != QStringLiteral("running") && stage != QStringLiteral("stopping")) {
+    } else if (update.terminal) {
         m_run.reset();
+        if (update.stage == ffi::FillStage::Failed && run.context == m_context) {
+            requestMeshPlan();
+        }
     }
     emit changed();
 }
 
 void FillController::poll() {
+    pollMeshPlan();
     pollGateWork();
     pollRun();
     if (m_frameRead.valid() &&
@@ -344,7 +365,7 @@ void FillController::poll() {
             startFrameRead();
         }
     }
-    if (!m_run && !m_frameRead.valid() && !m_gateWork.valid()) {
+    if (!m_run && !m_frameRead.valid() && !m_gateWork.valid() && !m_planRead.valid()) {
         m_poll.stop();
     }
 }

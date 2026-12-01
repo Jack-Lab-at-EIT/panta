@@ -1,7 +1,7 @@
 //! Solid 3D 作业的 CXX DTO 与所有者适配。
 
 use crate::{bridge, step_mesh::mesh_cli_open_project};
-use panta_core::solver::{FillMeshPlan, find_gate_candidates, load_gate, save_gate};
+use panta_core::solver::{FillPlanSnapshot, FillStage, find_gate_candidates, save_gate};
 use std::io;
 use std::path::Path;
 
@@ -10,23 +10,15 @@ pub(super) struct FillRun(panta_core::solver::FillRun);
 pub(super) fn fill_load_mesh_plan(
     project_path: &str,
     part: &str,
-    directory: &str,
+    profile: &str,
 ) -> io::Result<bridge::FillMeshPlan> {
-    let directory = Path::new(directory);
-    let project = mesh_cli_open_project(project_path).map_err(io::Error::other)?;
-    let asset = FillMeshPlan::for_part(&project.service, part)?
-        .map_or_else(String::new, |binding| binding.asset);
-    let mesh_available = !asset.is_empty()
-        && project
-            .service
-            .require_generated_volume_mesh_file(&asset)
-            .is_ok();
-    let gate = load_gate(directory)?;
+    let plan = FillPlanSnapshot::load(Path::new(project_path), part, Path::new(profile))?;
     Ok(bridge::FillMeshPlan {
-        gate_ready: mesh_available && gate.as_ref().is_some_and(|gate| gate.maps_to(&asset)),
-        mesh_available,
-        has_gate: gate.is_some(),
-        gate: gate.map_or_else(
+        gate_ready: plan.gate_ready,
+        mesh_available: plan.mesh_available,
+        runtime_available: plan.runtime_available,
+        has_gate: plan.gate.is_some(),
+        gate: plan.gate.map_or_else(
             || gate_point([0.0; 3], [0.0; 3], 4.0, 0.0, false),
             |gate| {
                 gate_point(
@@ -38,7 +30,7 @@ pub(super) fn fill_load_mesh_plan(
                 )
             },
         ),
-        asset,
+        asset: plan.asset,
     })
 }
 
@@ -106,15 +98,15 @@ pub(super) fn fill_confirm_gate(
 pub(super) fn fill_start(
     profile: &str,
     mesh_project: &str,
+    part: &str,
     mesh_id: &str,
-    directory: &str,
     process: bridge::FillOverrides,
 ) -> io::Result<Box<FillRun>> {
     panta_core::solver::FillRun::start(
         profile.into(),
         mesh_project.into(),
+        part.to_owned(),
         mesh_id.to_owned(),
-        directory.into(),
         process
             .enabled
             .then_some(panta_core::solver::FillProcessOverrides {
@@ -130,9 +122,23 @@ pub(super) fn fill_start(
 pub(super) fn fill_poll(run: &FillRun) -> bridge::FillPoll {
     let update = run.0.snapshot();
     bridge::FillPoll {
-        stage: update.stage,
+        stage: match update.stage {
+            FillStage::Preparing => bridge::FillStage::Preparing,
+            FillStage::Checking => bridge::FillStage::Checking,
+            FillStage::Running => bridge::FillStage::Running,
+            FillStage::Stopping => bridge::FillStage::Stopping,
+            FillStage::Cancelled => bridge::FillStage::Cancelled,
+            FillStage::Completed => bridge::FillStage::Completed,
+            FillStage::CompletedWithWarnings => bridge::FillStage::CompletedWithWarnings,
+            FillStage::Incomplete => bridge::FillStage::Incomplete,
+            FillStage::Failed => bridge::FillStage::Failed,
+        },
+        terminal: update.stage.is_terminal(),
         detail: update.detail,
         log: update.log,
+        directory: update.directory.map_or_else(String::new, |directory| {
+            directory.to_string_lossy().into_owned()
+        }),
         frames: update
             .frames
             .into_iter()
@@ -172,7 +178,7 @@ mod tests {
         let plan = fill_load_mesh_plan(
             project.to_str().ok_or("project path is not Unicode")?,
             "import-1",
-            directory.to_str().ok_or("gate path is not Unicode")?,
+            "",
         )?;
         assert!(plan.has_gate);
         assert!(!plan.mesh_available);

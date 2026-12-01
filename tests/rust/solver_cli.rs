@@ -113,7 +113,13 @@ fn check_cli() -> Result<(), Box<dyn Error>> {
         } else {
             output.stdout
         };
-        assert!(String::from_utf8(stream)?.contains(message), "{mode}");
+        let text = String::from_utf8(stream)?;
+        if exit == 2 {
+            assert!(text.contains(message), "{mode}: {text}");
+        } else {
+            let status = text.lines().find_map(|line| line.strip_prefix("Status: "));
+            assert_eq!(status, Some(message), "{mode}: {text}");
+        }
         assert_eq!(
             fs::read_to_string(root.join(mode).join("stdout.log"))?.trim_end(),
             "synthetic stdout",

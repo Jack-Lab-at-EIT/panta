@@ -1,6 +1,6 @@
 use super::*;
 use crate::project::temp_directory::Fixture;
-use crate::solver::{FillMeshPlan, load_gate, save_gate};
+use crate::solver::{FillMeshPlan, FillPlanSnapshot, save_gate};
 use panta_mesh::{SurfaceTriangle, Tetrahedron};
 use std::cell::Cell;
 
@@ -240,7 +240,6 @@ fn fill_binding_accepts_only_compatible_volume_assets_in_the_same_project() -> T
     assert!(FillMeshPlan::bind(&service, &part.id, &part.mesh_asset_id).is_err());
     assert!(FillMeshPlan::bind(&service, &unsupported.id, &first.id).is_err());
     let plan = FillMeshPlan::bind(&service, &part.id, &first.id)?;
-    let directory = plan.parent().ok_or("missing plan directory")?;
     service.open(&project)?;
     assert_eq!(
         FillMeshPlan::for_part(&service, &part.id)?
@@ -252,6 +251,12 @@ fn fill_binding_accepts_only_compatible_volume_assets_in_the_same_project() -> T
     let rebound = FillMeshPlan::for_part(&service, &part.id)?.ok_or("missing plan")?;
     assert_eq!(rebound.asset, second.id);
     assert!(service.require_generated_step_mesh_file(&second.id).is_ok());
+    let solver = temp.root.join("solver.json");
+    let snapshot = FillPlanSnapshot::load(&project, &part.id, &solver)?;
+    assert!(snapshot.mesh_available);
+    assert!(snapshot.gate.is_some());
+    assert!(!snapshot.gate_ready);
+    assert!(!snapshot.runtime_available);
     let sidecar = temp
         .root
         .join(format!("Cavity/assets/meshes/{}.pmesh", second.id));
@@ -261,8 +266,7 @@ fn fill_binding_accepts_only_compatible_volume_assets_in_the_same_project() -> T
             .require_generated_step_mesh_file(&second.id)
             .is_err()
     );
-    let gate = load_gate(directory)?.ok_or("missing gate")?;
-    assert!(!gate.maps_to(&second.id));
+    assert!(!FillPlanSnapshot::load(&project, &part.id, &solver)?.mesh_available);
     assert!(save_gate(&service, &part.id, &first.id, [0.2, 0.2, 0.0], 0.5, false).is_err());
     let old_plan = serde_json::json!({"asset": second.id, "groups": 4, "inlet": 0});
     fs::write(&plan, serde_json::to_vec(&old_plan)?)?;

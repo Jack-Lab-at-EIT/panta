@@ -58,7 +58,7 @@ Cargo 表覆盖 workspace manifest 中声明的正常、build 与 dev 依赖；C
 - 小数据使用值语义；大对象可使用自有 opaque 所有者。接口必须说明创建、释放、跨调用有效期、借用、可否共享 / 修改、线程以及失效后的行为。只保存整数句柄时必须拒绝释放后复用导致的陈旧引用；进程句柄不能持久化为工程身份。
 - 可恢复 C++ 错误在适配边界统一成结构化错误或受控 CXX Result；非标准库异常也须显式覆盖。panic 不作可恢复错误，CXX Result 不承诺捕获 Rust panic。具体约束见 [CXX](cxx.md) 与 [FFI](ffi.md)。
 - 领域 crate 不依赖 Qt、VTK、CXX 或 `panta-ffi`；业务通过注入的后端接口使用 native 能力。禁止 `panta-core → panta-ffi → panta-core`，也禁止新增领域 crate 与 core 双向依赖；规划依赖图见架构文档。
-- 当前 `panta-core` 内的 project/path/runtime/FSM 与存储实现保持安全 Rust，不依赖 Qt、VTK 或 FFI，按真实职责演进。进程设施归 `panta-foundation`，不能因“属于 Rust”就放进领域 core；`panta-ffi` 可调用两者，反向依赖禁止。当前操作调度边界见[应用与存储架构](../architecture/application-and-storage.md)。
+- 当前 `panta-core` 内的 project/path/runtime/FSM 与存储实现保持安全 Rust，不依赖 Qt、VTK 或 FFI。通用平台进程设施归 `panta-foundation`，求解协议专用的作业生命周期归 `panta-core::solver`。`panta-ffi` 可调用两者，反向依赖禁止。操作调度与求解边界分别见[应用与存储架构](../architecture/application-and-storage.md)和[求解器架构](../architecture/solver-integration.md)。
 
 ## Rust 导入职责（067）
 

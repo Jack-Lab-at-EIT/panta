@@ -32,7 +32,7 @@ bool FillController::canEditGate() const {
     return !m_context.isEmpty() && m_meshType == QStringLiteral("solid-3d") &&
            (m_sequence == QStringLiteral("fill") ||
             m_sequence == QStringLiteral("gate-location")) &&
-           !m_run && !m_gateWork.valid() && !m_meshGenerationBusy;
+           !m_run && !m_gateWork.valid() && !m_meshGenerationBusy && !m_planRead.valid();
 }
 
 bool FillController::gateSaving() const {
@@ -201,12 +201,16 @@ void FillController::pollGateWork() {
                       : outcome.error;
         run.candidates = std::move(outcome.candidates);
         if (run.context == m_context) {
-            openCandidates(run);
+            if (outcome.error.isEmpty()) {
+                openCandidates(run);
+            } else {
+                requestMeshPlan();
+            }
         }
     } else if (m_gateContext == m_context) {
         if (outcome.error.isEmpty()) {
-            loadMeshPlan();
             resetGateDraft();
+            requestMeshPlan();
         } else {
             m_gateError = std::move(outcome.error);
         }

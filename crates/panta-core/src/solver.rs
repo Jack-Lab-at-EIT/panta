@@ -13,8 +13,8 @@ mod fill_run;
 mod gate;
 
 pub use fill_input::{FillInputProfile, FillProcessOverrides};
-pub use fill_run::{FillMeshPlan, FillRun, FillUpdate, ResultFrame};
-pub use gate::{GateDefinition, find_gate_candidates, load_gate, save_gate};
+pub use fill_run::{FillMeshPlan, FillPlanSnapshot, FillRun, FillStage, FillUpdate, ResultFrame};
+pub use gate::{GateDefinition, find_gate_candidates, save_gate};
 
 fn publish_metadata(path: &Path, value: &impl Serialize) -> io::Result<()> {
     let directory = path
