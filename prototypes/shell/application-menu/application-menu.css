@@ -164,7 +164,6 @@ button.backstage-brand:focus-visible { background: #a92320; }
 }
 .backstage-command:hover,
 .backstage-command:focus-visible,
-.backstage-command.is-current { background: #d9e9f7; }
 .backstage-command:disabled { opacity: 1; color: #999; }
 .backstage-icon { width: 18px; height: 18px; justify-self: center; }
 .command-chevron { width: 11px; height: 11px; color: #6a6a6a; }
@@ -207,8 +206,6 @@ button.backstage-brand:focus-visible { background: #a92320; }
 }
 .recent-projects-sort { display: flex; align-items: center; gap: 6px; }
 .recent-projects-sort select { height: 27px; padding: 0 7px; border: 1px solid #aaa; background: #fff; }
-.recent-projects-view { display: grid; place-items: center; width: 28px; height: 27px; border: 1px solid #aaa; background: #fff; }
-.recent-projects-view .icon { width: 16px; height: 16px; }
 .recent-projects-empty {
   display: grid;
   min-height: 220px;
@@ -233,8 +230,6 @@ button.backstage-brand:focus-visible { background: #a92320; }
   text-align: center;
 }
 .backstage-footer button:hover { background: #e9e9e9; }
-.backstage-page h2 { font-size: 21px; font-weight: 400; }
-.backstage-page p { max-width: 520px; color: #555; line-height: 1.5; }
 .backstage[hidden] { display: none !important; }
 
 
@@ -243,12 +238,4 @@ button.backstage-brand:focus-visible { background: #a92320; }
   .backstage-content { padding: 14px 12px; }
   .backstage-header { align-items: stretch; }
   .backstage-search { width: 100%; }
-}
-
-body[data-platform="macos"] .backstage:not([hidden]) {
-  top: calc(var(--prototype-controls-height) + 28px);
-}
-body[data-platform="macos"] .backstage-brand { display: none; }
-body[data-platform="macos"] .backstage-navigation {
-  padding-top: 12px;
 }

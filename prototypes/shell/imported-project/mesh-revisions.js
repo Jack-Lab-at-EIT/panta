@@ -57,6 +57,7 @@ if (new URLSearchParams(location.search).has("mesh-revisions")) {
         part.click();
         preview = revision;
         render();
+        document.dispatchEvent(new Event("panta-show-source-geometry"));
       });
       return button;
     };
@@ -64,6 +65,7 @@ if (new URLSearchParams(location.search).has("mesh-revisions")) {
     const history = document.createElement("button");
     history.type = "button";
     history.className = "tree-node";
+    history.setAttribute("role", "treeitem");
     history.setAttribute("aria-expanded", String(historyOpen));
     history.append(createIcon("i-caret"), document.createTextNode("Mesh history (1)"));
     history.onclick = () => {
@@ -86,6 +88,9 @@ if (new URLSearchParams(location.search).has("mesh-revisions")) {
   });
   bind.addEventListener("click", () => {
     bound = preview;
+    document.dispatchEvent(new CustomEvent("panta-fill-mesh-revision", {
+      detail: {partId: part.dataset.importId, revision: bound, tetrahedra: counts.get(bound)},
+    }));
     render();
   });
   part.click();

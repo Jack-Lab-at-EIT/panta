@@ -224,22 +224,6 @@ shellTemplate.innerHTML = `
           </div>
         </div>
       </section>
-      <section class="panel output-panel" aria-label="Output">
-        <button type="button" class="pane-close" aria-label="Close output" title="Close output"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-close"/></svg></button>
-        <div class="output-toolbar" role="group" aria-label="Output actions">
-          <button type="button" class="tool-button" aria-label="New output" title="New output"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-new"/></svg></button>
-          <button type="button" class="tool-button" aria-label="Open output" title="Open output"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-open"/></svg></button>
-          <button type="button" class="tool-button" aria-label="Save output" title="Save output"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-save"/></svg></button>
-          <button type="button" class="tool-button" aria-label="Check output" title="Check output"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"/></svg></button>
-          <button type="button" class="tool-button" aria-label="Output wizard" title="Output wizard"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-wizard"/></svg></button>
-          <button type="button" class="tool-button" aria-label="Clear output" title="Clear output"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-close"/></svg></button>
-          <button type="button" class="tool-button" aria-label="Copy output" title="Copy output"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg></button>
-          <button type="button" class="tool-button" aria-label="Image" title="Image"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-image"/></svg></button>
-          <button type="button" class="tool-button" aria-label="Export output" title="Export output"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-export"/></svg></button>
-          <button type="button" class="tool-button" aria-label="Delete output" title="Delete output"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-delete"/></svg></button>
-        </div>
-        <div class="panel-content"><template data-slot="inspector"></template></div>
-      </section>
     </div>
     <section class="panel layer-panel" aria-label="Model layers" hidden>
       <button type="button" class="pane-close" aria-label="Close model layers" title="Close model layers"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-close"/></svg></button>
@@ -325,9 +309,9 @@ if (ribbonTemplates.some(name => document.getElementById(`page-ribbon-${name}`))
   });
 }
 
-const selectedPanelTab = document.body.dataset.panelTab || "tasks";
+const sidebarTabs = [...document.querySelectorAll(".tasks-panel [data-panel-tab]")];
 const selectPanelTab = (tabName, showMeshTool = false) => {
-  document.querySelectorAll(".tasks-panel [data-panel-tab]").forEach((tab) => {
+  sidebarTabs.forEach((tab) => {
     const selected = tab.dataset.panelTab === tabName;
     tab.setAttribute("aria-selected", String(selected));
     tab.tabIndex = selected ? 0 : -1;
@@ -341,30 +325,34 @@ const selectPanelTab = (tabName, showMeshTool = false) => {
     document.querySelector('[data-panel-page="tools"] .task-panel-information').hidden = showMeshTool;
   }
 };
-selectPanelTab(selectedPanelTab, document.body.classList.contains("mesh-tool-workspace"));
-document.querySelectorAll(".tasks-panel [data-panel-tab]").forEach((tab) => {
-  tab.addEventListener("click", () => {
-    if (document.body.classList.contains("mesh-tool-workspace") && tab.dataset.panelTab === "tasks") {
-      window.location.href = "../imported-project/imported-project.html";
-      return;
-    }
-    selectPanelTab(tab.dataset.panelTab);
+selectPanelTab("tasks");
+sidebarTabs.forEach((tab, index) => {
+  tab.addEventListener("click", () => selectPanelTab(tab.dataset.panelTab));
+  tab.addEventListener("keydown", (event) => {
+    const last = sidebarTabs.length - 1;
+    const next = {ArrowRight: (index + 1) % sidebarTabs.length,
+      ArrowLeft: (index + last) % sidebarTabs.length, Home: 0, End: last}[event.key];
+    if (!Number.isInteger(next)) return;
+    event.preventDefault();
+    sidebarTabs[next].click();
+    sidebarTabs[next].focus();
   });
 });
 
 if (document.body.classList.contains("project-workspace")) {
   document.querySelector(".tasks-panel")?.setAttribute("aria-label", "Tasks and tools");
-  const partTasks = document.querySelector(".output-panel");
-  partTasks?.setAttribute("aria-label", "Part tasks");
-  partTasks?.querySelector(".pane-close")?.remove();
   const layerPanel = document.querySelector(".layer-panel");
   if (document.getElementById("page-layers")) layerPanel?.removeAttribute("hidden");
   layerPanel?.querySelector(".layer-tabs")?.toggleAttribute("hidden", !document.getElementById("page-layer-tab"));
+  layerPanel.querySelector(".pane-close").addEventListener("click", () => {
+    layerPanel.hidden = true;
+  });
 }
 
 const dialogFocus = new WeakMap();
 const dialogFrameFocus = new WeakMap();
 const openDialog = (dialog) => {
+  if (!dialog) return;
   dialogFocus.set(dialog, document.activeElement);
   document.querySelectorAll('[data-dialog-panel]:not([hidden])').forEach((parent) => { parent.inert = true; });
   dialog.inert = false;
@@ -436,19 +424,15 @@ window.addEventListener("message", (event) => {
 
 document.querySelectorAll("[data-dialog]").forEach((trigger) => {
   trigger.addEventListener("click", () => {
-    const dialogId = trigger.dataset.dialog === 'process-settings' && document.querySelector('[data-analysis-sequence-current]')?.textContent === 'Gate Location' ? 'gate-location-settings' : trigger.dataset.dialog;
-    const dialog = document.querySelector(`[data-dialog-panel="${dialogId}"]`);
-    if (!dialog) return;
-    if (trigger.dataset.dialog === "analysis-sequence") {
-      const options = dialog.querySelector("[data-analysis-sequence-options]");
-      options.value = document.querySelector("[data-analysis-sequence-current]").textContent;
-      dialog.querySelector("[data-analysis-sequence-candidate]").textContent = options.value;
+    const id = trigger.dataset.dialog;
+    // 页面可在打开前填充自己的表单或重定向到对应对话框。
+    const request = new CustomEvent("panta-dialog-request", {
+      cancelable: true,
+      detail: id,
+    });
+    if (document.dispatchEvent(request)) {
+      openDialog(document.querySelector(`[data-dialog-panel="${id}"]`));
     }
-    if (trigger.dataset.dialog === "material") resetMaterialDialog();
-    if (dialogId === "process-settings") resetProcessDialog();
-    if (dialogId === "gate-location-settings") resetGateLocationDialog();
-    if (trigger.dataset.dialog === "holding-profile") resetProfileDialog();
-    openDialog(dialog);
   });
 });
 
@@ -532,58 +516,6 @@ if (document.body.hasAttribute("data-dialog-frame-page") && window.parent !== wi
   });
 }
 
-document.querySelectorAll("[data-file-picker]").forEach((trigger) => {
-  trigger.addEventListener("click", () => {
-    const picker = document.querySelector(`[data-import-file-input="${trigger.dataset.filePicker}"]`);
-    picker?.click();
-  });
-});
-
-document.querySelectorAll("[data-import-file-input]").forEach((picker) => {
-  picker.addEventListener("change", () => {
-    const files = [...(picker.files || [])];
-    if (!files.length) return;
-    document.querySelectorAll("[data-import-count]").forEach((target) => {
-      target.textContent = `${files.length} ${files.length === 1 ? "file" : "files"} selected`;
-    });
-    document.querySelectorAll("[data-import-files]").forEach((target) => {
-      target.replaceChildren(...files.map((file) => {
-        const item = document.createElement("li");
-        item.textContent = file.name;
-        return item;
-      }));
-    });
-    const dialog = document.querySelector('[data-dialog-panel="import"]');
-    if (dialog) {
-      dialog.hidden = false;
-      dialog.querySelector("select")?.focus();
-    }
-  });
-});
-
-const importMeshType = document.querySelector("[data-import-mesh-type]");
-if (importMeshType) {
-  const message = document.querySelector("#import-mesh-support");
-  const confirm = document.querySelector("[data-import-confirm]");
-  const updateImportMeshSupport = () => {
-    const supported = importMeshType.value === "solid-3d";
-    message.hidden = supported;
-    message.textContent = supported ? "" : `${importMeshType.selectedOptions[0].text} is not supported for Fill. Select Solid 3D.`;
-    confirm.disabled = !supported;
-  };
-  importMeshType.addEventListener("change", updateImportMeshSupport);
-  updateImportMeshSupport();
-  if (new URLSearchParams(location.search).has("import")) {
-    openDialog(importMeshType.closest("[data-dialog-panel]"));
-  }
-}
-
-document.querySelectorAll("[data-demo-navigate]").forEach((trigger) => {
-  trigger.addEventListener("click", () => {
-    window.location.href = trigger.dataset.demoNavigate;
-  });
-});
-
 const documentTabList = document.querySelector(".document-tab-list");
 const documentTabBar = document.querySelector(".document-tabs");
 const viewportPanel = document.querySelector("#viewport-document-panel");
@@ -596,13 +528,18 @@ const inspectorList = document.querySelector("[data-inspector-list]");
 
 const updateInspector = (part) => {
   if (!part) return;
-  partNodes.forEach((item) => item.setAttribute("aria-selected", String(item === part)));
   if (inspectorHeading) inspectorHeading.textContent = `Plan tasks: ${part.dataset.studyName || part.dataset.sourceName || "STL"}`;
   const partLabel = document.querySelector(".inspector-part-name");
   if (partLabel && part) partLabel.textContent = `Part (${part.dataset.sourceName || "STL"})`;
   if (inspectorList) inspectorList.hidden = false;
-  document.dispatchEvent(new Event("plan-selection-changed"));
 };
+
+function notifyDocumentActivation(part) {
+  partNodes.forEach(item => item.setAttribute("aria-selected", String(item === part)));
+  if (statusBar) statusBar.textContent = "Ready";
+  document.dispatchEvent(new Event("panta-document-activated"));
+  document.dispatchEvent(new Event("plan-selection-changed"));
+}
 
 const activateDocument = (documentId) => {
   const tabs = [...(documentTabList?.querySelectorAll(".document-tab-select") || [])];
@@ -621,21 +558,16 @@ const activateDocument = (documentId) => {
   if (viewportPanel) viewportPanel.setAttribute("aria-labelledby", activeTab.id);
   const part = partNodes.find((item) => item.dataset.importId === documentId) || null;
   if (part) updateInspector(part);
-  else if (isWelcome) document.dispatchEvent(new Event("plan-selection-changed"));
   const caption = document.querySelector("[data-viewport-caption]");
   if (caption && part) {
     const type = new URLSearchParams(location.search).get("mesh");
     const label = type === "dual-domain" ? "Dual Domain" : type === "midplane" ? "Midplane" : "Solid 3D";
     caption.textContent = `${part.dataset.sourceName} · ${label} · Millimeters`;
   }
-  if (statusBar) {
-    statusBar.textContent = isWelcome
-      ? "Welcome · select an STL in the project tree to open its viewport tab."
-      : `Viewport · ${part?.dataset.sourceName || activeTab.dataset.documentLabel || "STL"}`;
-  }
+  notifyDocumentActivation(part);
 };
 
-// Keep the initial Welcome tab, viewport scene, and accessibility state in sync.
+// 在页面脚本接手前同步初始 Welcome 页签与视口。
 activateDocument("welcome");
 
 const createIcon = (symbolId) => {
@@ -655,7 +587,7 @@ const addDocumentTab = (part) => {
     .find((tab) => tab.dataset.documentId === documentId);
   if (existing) {
     activateDocument(documentId);
-    if (statusBar) statusBar.textContent = `Activated existing tab · ${part.dataset.sourceName}`;
+    document.dispatchEvent(new Event("panta-show-source-geometry"));
     return;
   }
 
@@ -695,25 +627,20 @@ function closeDocumentTab(documentId) {
   if (!closingTab) return;
   const closingIndex = tabs.indexOf(closingTab);
   const wasActive = closingTab.getAttribute("aria-selected") === "true";
-  const label = closingTab.dataset.documentLabel || "STL";
   closingTab.closest(".document-tab-item")?.remove();
-  if (!wasActive) {
-    if (statusBar) statusBar.textContent = `Closed tab · ${label}`;
-    return;
-  }
+  if (!wasActive) return;
   const remaining = [...documentTabList.querySelectorAll(".document-tab-select")];
   if (!remaining.length) {
     if (welcomeScene) welcomeScene.hidden = true;
     if (partScene) partScene.hidden = true;
     viewportPanel?.removeAttribute("aria-labelledby");
     if (documentTabBar) documentTabBar.hidden = true;
-    if (statusBar) statusBar.textContent = "No viewport document open";
+    notifyDocumentActivation(null);
     return;
   }
   const fallback = remaining[Math.min(closingIndex, remaining.length - 1)];
   activateDocument(fallback.dataset.documentId);
   fallback.focus();
-  if (statusBar) statusBar.textContent = `Closed ${label} · showing ${fallback.dataset.documentLabel || "Welcome"}`;
 }
 
 documentTabList?.addEventListener("click", (event) => {
@@ -857,42 +784,6 @@ documentTabList?.addEventListener("keydown", (event) => {
   nextTab.focus();
 });
 
-// 仅演示页签选中状态；工程命令和视图内容由后续 QML 实现承接。
-document.querySelectorAll('[role="tablist"]').forEach((bar) => {
-  if (bar.classList.contains("document-tab-list")) return;
-  const tabs = [...bar.querySelectorAll('[role="tab"]')];
-  const selectTab = (index) => {
-    bar.style.setProperty("--tab-index", index);
-    tabs.forEach((tab, position) => {
-      const selected = position === index;
-      tab.setAttribute("aria-selected", String(selected));
-      tab.tabIndex = selected ? 0 : -1;
-    });
-  };
-  tabs.forEach((tab, index) => {
-    tab.addEventListener("click", () => selectTab(index));
-    tab.addEventListener("keydown", (event) => {
-      let next = index;
-      if (event.key === "ArrowRight") next = (index + 1) % tabs.length;
-      else if (event.key === "ArrowLeft") next = (index + tabs.length - 1) % tabs.length;
-      else if (event.key === "Home") next = 0;
-      else if (event.key === "End") next = tabs.length - 1;
-      else return;
-      event.preventDefault();
-      selectTab(next);
-      tabs[next].focus();
-    });
-  });
-});
-
-const analysisSequenceOptions = document.querySelector("[data-analysis-sequence-options]");
-analysisSequenceOptions?.addEventListener("change", () => {
-  document.querySelector("[data-analysis-sequence-candidate]").textContent = analysisSequenceOptions.value;
-});
-document.querySelector("[data-analysis-sequence-accept]")?.addEventListener("click", () => {
-  document.querySelector("[data-analysis-sequence-current]").textContent = analysisSequenceOptions.value;
-  closeDialog(document.querySelector('[data-dialog-panel="analysis-sequence"]'));
-});
 document.addEventListener("keydown", (event) => {
   const dialog = [...document.querySelectorAll('[data-dialog-panel]:not([hidden])')].at(-1);
   if (!dialog) return;
@@ -916,641 +807,3 @@ document.addEventListener("keydown", (event) => {
     }
   }
 });
-
-const materialDialog = document.querySelector('[data-dialog-panel="material"]');
-const materialDetails = materialDialog?.querySelector('[data-material-details]');
-function updateMaterialMode() {
-  const specific = materialDialog.querySelector('[data-material-mode]:checked').value === 'specific';
-  materialDialog.querySelector('[data-material-common]').disabled = specific;
-  materialDialog.querySelectorAll('[data-material-specific]').forEach((field) => { field.disabled = !specific; });
-}
-function resetMaterialDialog() {
-  materialDialog.querySelector('[data-material-mode][value="common"]').checked = true;
-  updateMaterialMode();
-  materialDialog.querySelector('#material-properties').hidden = true;
-  materialDetails.setAttribute('aria-expanded', 'false');
-}
-materialDialog?.querySelectorAll('[data-material-mode]').forEach((mode) => mode.addEventListener('change', updateMaterialMode));
-materialDetails?.addEventListener('click', () => {
-  const properties = materialDialog.querySelector('#material-properties');
-  properties.hidden = !properties.hidden;
-  materialDetails.setAttribute('aria-expanded', String(!properties.hidden));
-});
-materialDialog?.querySelector('[data-material-accept]')?.addEventListener('click', () => {
-  document.querySelector('[data-material-current]').textContent = 'PP — 25% mineral filler';
-  document.querySelector('[data-material-status]').dataset.completed = 'true';
-  closeDialog(materialDialog);
-});
-
-// 两层编辑各持有草稿，确认子弹窗后才更新父级，确认父级后才更新演示状态。
-const processDialog = document.querySelector('[data-dialog-panel="process-settings"]');
-const processForm = processDialog?.querySelector('[data-process-form]');
-const gateLocationDialog = document.querySelector('[data-dialog-panel="gate-location-settings"]');
-const gateLocationForm = gateLocationDialog?.querySelector('[data-gate-location-form]');
-let confirmedGateLocation = null;
-const profileDialog = document.querySelector('[data-dialog-panel="holding-profile"]');
-const profileForm = profileDialog?.querySelector('[data-profile-form]');
-const profileRows = profileDialog?.querySelector('[data-profile-rows]');
-let confirmedProcess = null;
-let processProfile = [{ duration: 0, pressure: 100 }, { duration: 10, pressure: 100 }];
-let confirmedProfile = structuredClone(processProfile);
-
-function resetProcessDialog() {
-  processForm.reset();
-  if (confirmedProcess) {
-    Object.entries(confirmedProcess).forEach(([name, value]) => {
-      const field = processForm.elements.namedItem(name);
-      if (field.type === 'checkbox') field.checked = value;
-      else field.value = value;
-    });
-  }
-  processProfile = structuredClone(confirmedProfile);
-  updateProfileSummary();
-}
-function updateProfileSummary() {
-  const duration = processProfile.reduce((total, point) => total + point.duration, 0);
-  const pressures = processProfile.map((point) => point.pressure);
-  const min = Math.min(...pressures);
-  const max = Math.max(...pressures);
-  processDialog.querySelector('[data-profile-summary]').textContent = `${min === max ? min : `${min}–${max}`}% filling pressure · ${duration} s`;
-}
-function appendProfileRow(point) {
-  const row = document.createElement('tr');
-  row.innerHTML = `<td></td><td><input type="number" min="0" step="any" data-profile-duration required></td><td><input type="number" min="0" max="200" step="any" data-profile-pressure required></td><td><button type="button" data-profile-remove aria-label="Remove step">×</button></td>`;
-  row.querySelector('[data-profile-duration]').value = point.duration;
-  row.querySelector('[data-profile-pressure]').value = point.pressure;
-  row.querySelector('[data-profile-remove]').addEventListener('click', () => {
-    row.remove();
-    updateProfileRows();
-  });
-  profileRows.append(row);
-  updateProfileRows();
-}
-function updateProfileRows() {
-  validateProfileRows();
-  [...profileRows.children].forEach((row, index) => {
-    row.cells[0].textContent = index + 1;
-    row.querySelector('[data-profile-duration]').setAttribute('aria-label', `Step ${index + 1} duration in seconds`);
-    row.querySelector('[data-profile-pressure]').setAttribute('aria-label', `Step ${index + 1} filling pressure in percent`);
-    row.querySelector('button').disabled = profileRows.children.length <= 3;
-  });
-  updateProfilePlot();
-}
-function validateProfileRows() {
-  [...profileRows.children].forEach((row) => {
-    const duration = row.querySelector('[data-profile-duration]');
-    const pressure = row.querySelector('[data-profile-pressure]');
-    const occupied = duration.value !== '' || pressure.value !== '';
-    duration.required = occupied;
-    pressure.required = occupied;
-    duration.setCustomValidity('');
-  });
-  const occupied = [...profileRows.children].some((row) => row.querySelector('input').value !== '' || row.querySelector('[data-profile-pressure]').value !== '');
-  if (!occupied) profileRows.querySelector('input').setCustomValidity('Enter at least one profile step.');
-}
-function readProfile() {
-  return [...profileRows.children].filter((row) => row.querySelector('[data-profile-duration]').value !== '' || row.querySelector('[data-profile-pressure]').value !== '').map((row) => ({
-    duration: row.querySelector('[data-profile-duration]').valueAsNumber,
-    pressure: row.querySelector('[data-profile-pressure]').valueAsNumber,
-  }));
-}
-function resetProfileDialog() {
-  profileRows.replaceChildren();
-  processProfile.forEach(appendProfileRow);
-  if (profileRows.children.length < 3) {
-    while (profileRows.children.length < 3) appendProfileRow({ duration: '', pressure: '' });
-  }
-  profileDialog.querySelector('#profile-plot').hidden = true;
-  profileDialog.querySelector('[data-profile-plot]').setAttribute('aria-expanded', 'false');
-}
-function updateProfilePlot() {
-  const points = readProfile();
-  const line = profileDialog.querySelector('[data-profile-line]');
-  if (!points.every((point) => Number.isFinite(point.duration) && point.duration >= 0 && Number.isFinite(point.pressure) && point.pressure >= 0 && point.pressure <= 200)) {
-    line.removeAttribute('points');
-    profileDialog.querySelector('[data-profile-end-time]').textContent = '';
-    return;
-  }
-  const total = points.reduce((sum, point) => sum + point.duration, 0);
-  let time = 0;
-  line.setAttribute('points', points.map((point) => {
-    time += point.duration;
-    return `${40 + time / (total || 1) * 385},${120 - point.pressure / 200 * 110}`;
-  }).join(' '));
-  profileDialog.querySelector('[data-profile-end-time]').textContent = `${total} s`;
-}
-profileRows?.addEventListener('input', () => {
-  validateProfileRows();
-  updateProfilePlot();
-});
-profileDialog?.querySelector('[data-profile-add]').addEventListener('click', () => {
-  appendProfileRow({ duration: '', pressure: '' });
-  profileRows.lastElementChild.querySelector('input').focus();
-});
-profileDialog?.querySelector('[data-profile-plot]').addEventListener('click', (event) => {
-  const plot = profileDialog.querySelector('#profile-plot');
-  plot.hidden = !plot.hidden;
-  event.currentTarget.setAttribute('aria-expanded', String(!plot.hidden));
-  updateProfilePlot();
-});
-profileForm?.addEventListener('submit', (event) => {
-  event.preventDefault();
-  processProfile = readProfile();
-  updateProfileSummary();
-  closeDialog(profileDialog);
-});
-processForm?.addEventListener('submit', (event) => {
-  event.preventDefault();
-  confirmedProcess = Object.fromEntries([...processForm.elements].filter((field) => field.name).map((field) => [field.name, field.type === 'checkbox' ? field.checked : field.value]));
-  confirmedProfile = structuredClone(processProfile);
-  updateProcessAvailability();
-  closeDialog(processDialog);
-});
-function resetGateLocationDialog() {
-  gateLocationForm.reset();
-  if (confirmedGateLocation) {
-    Object.entries(confirmedGateLocation).forEach(([name, value]) => {
-      gateLocationForm.elements.namedItem(name).value = value;
-    });
-  }
-}
-gateLocationForm?.addEventListener('submit', (event) => {
-  event.preventDefault();
-  confirmedGateLocation = Object.fromEntries([...gateLocationForm.elements].filter((field) => field.name).map((field) => [field.name, field.value]));
-  updateProcessAvailability();
-  closeDialog(gateLocationDialog);
-});
-function updateProcessAvailability() {
-  const sequence = document.querySelector('[data-analysis-sequence-current]')?.textContent;
-  const available = sequence === 'Fill' || sequence === 'Gate Location';
-  const confirmed = sequence === 'Fill' ? confirmedProcess : sequence === 'Gate Location' ? confirmedGateLocation : null;
-  document.querySelector('[data-process-current]').textContent = `Process Settings (${confirmed ? 'Custom' : 'Default'})`;
-  document.querySelector('[data-process-status]').dataset.completed = String(Boolean(confirmed));
-  document.querySelectorAll('[data-dialog="process-settings"]').forEach((button) => {
-    button.disabled = !available;
-    button.title = available ? '' : 'Process settings for this analysis sequence are not included in this preview.';
-  });
-}
-document.querySelector('[data-analysis-sequence-accept]')?.addEventListener('click', updateProcessAvailability);
-if (processDialog) updateProcessAvailability();
-
-// HTML 演示记录与各方案隔离；Analyze 只演示输出结构，不调用求解器。
-const analysisLogDock = document.querySelector("#analysis-log-dock");
-if (analysisLogDock) {
-  const planOutputs = new Map();
-  const logTabs = analysisLogDock.querySelector(".analysis-log-tabs");
-  const logContent = analysisLogDock.querySelector(".analysis-log-content");
-  const logText = analysisLogDock.querySelector("[data-log-text]");
-  const runSelect = analysisLogDock.querySelector("[data-log-run]");
-  const resultTree = document.querySelector("[data-analysis-results]");
-  const toggles = [...document.querySelectorAll("[data-logs-toggle]")];
-  const analyzeActions = [...document.querySelectorAll("[data-preview-analyze]")];
-  const analyzeHint = document.querySelector("[data-analyze-hint]");
-  const gateTriggers = [...document.querySelectorAll("[data-gate-open]")];
-  const gateHint = document.querySelector("[data-gate-hint]");
-  const gateSurface = document.querySelector("[data-gate-surface]");
-  const gateMarkers = document.querySelector("[data-gate-markers]");
-  const gateCandidateSection = document.querySelector("[data-gate-candidates]");
-  const gateCandidateList = gateCandidateSection.querySelector("[data-gate-candidate-list]");
-  const fillModel = document.querySelector("[data-fill-model]");
-  const colorbar = document.querySelector("[data-fill-colorbar]");
-  const colorbarTicks = colorbar.querySelectorAll("li");
-  const partView = fillModel.closest("[data-document-view]");
-  const animation = document.querySelector(".results-animation");
-  const timeline = animation.querySelector("input[type='range']");
-  const timeDisplay = animation.querySelector(".results-time-display");
-  const transport = new Map([...animation.querySelectorAll(".results-transport button")].map(button => [button.getAttribute("aria-label"), button]));
-  const fixtureMode = new URLSearchParams(location.search);
-  const fields = {
-    "Fill fraction": { unit: "%", min: 0, max: 100, colors: "#315da8, #20aa9a, #eeaa43" },
-    "Pressure": { unit: "MPa", min: 0, max: 12, colors: "#263a74, #3d89c2, #ffe267" },
-    "Temperature": { unit: "°C", min: 40, max: 220, colors: "#2557ab, #f5c35a, #d94142" },
-  };
-  let activeCategory = "Analysis Log";
-  let returnFocus = null;
-  let activeExecution = null;
-  let playbackTimer = null;
-  let gatePick = null;
-  let listedCandidates = null;
-
-  const currentOutput = () => {
-    if (partView.hidden) return null;
-    const part = document.querySelector(".study-node[aria-selected='true']");
-    const key = part?.dataset.importId;
-    if (!key) return null;
-    if (!planOutputs.has(key)) {
-      planOutputs.set(key, { runs: [], selected: 0, mesh: key === "import-1" && (fixtureMode.has("mesh-ready") || fixtureMode.has("pick-gate")), inlet: null });
-    }
-    return planOutputs.get(key);
-  };
-  const selectedRun = () => {
-    const output = currentOutput();
-    return output?.runs[output.selected] || null;
-  };
-  const setLogsVisible = (visible) => {
-    analysisLogDock.hidden = !visible;
-    toggles.forEach(button => button.setAttribute("aria-expanded", String(visible)));
-  };
-  const renderLogContent = () => {
-    const run = selectedRun();
-    if (run && activeCategory === "Analysis Log") {
-      const timestamp = date => date.toLocaleString(undefined, {dateStyle: "short", timeStyle: "medium"});
-      const elapsed = ((run.durationMs ?? (performance.now() - run.startedTick)) / 1000).toFixed(1);
-      const heading = [run.state, `Started ${timestamp(run.startedAt)} · Elapsed ${elapsed} s`];
-      if (run.finishedAt) heading.push(`Finished ${timestamp(run.finishedAt)}`);
-      logText.textContent = heading.join("\n") + "\n\n" + run.logs[activeCategory];
-    } else {
-      logText.textContent = run ? run.logs[activeCategory] : "No analysis logs yet. Run Analyze to preview the output layout.";
-    }
-    [...logTabs.children].forEach((button, index) => {
-      const active = button.dataset.logCategory === activeCategory;
-      button.setAttribute("aria-selected", String(active));
-      button.tabIndex = active ? 0 : -1;
-      button.id = `analysis-log-tab-${index}`;
-      if (active) logContent.setAttribute("aria-labelledby", button.id);
-    });
-  };
-  const resultGroup = (title, symbol) => {
-    const group = document.createElement("details");
-    group.open = true;
-    const summary = document.createElement("summary");
-    summary.append(createIcon(symbol), document.createTextNode(title));
-    group.append(summary);
-    return group;
-  };
-  const renderResults = () => {
-    const run = selectedRun();
-    resultTree.replaceChildren();
-    resultTree.hidden = !run?.results.length;
-    if (!run?.results.length) return;
-    const root = resultGroup("Results", "i-ribbon-results");
-    const children = document.createElement("div");
-    children.className = "result-children";
-    const group = run.sequence === "Gate Location" ? children : resultGroup("Flow", "i-project-folder");
-    const list = document.createElement("div");
-    list.className = "result-children";
-    run.results.forEach(name => {
-      const label = document.createElement("label");
-      label.className = "analysis-result-item";
-      const check = document.createElement("input");
-      check.type = "radio";
-      check.name = "analysis-result";
-      check.checked = run.selectedResult === name;
-      check.addEventListener("change", () => {
-        run.selectedResult = name;
-        if (run.sequence === "Fill") document.querySelector("[data-ribbon-tab='results']").click();
-        syncPlayback();
-      });
-      label.append(check, document.createTextNode(name));
-      list.append(label);
-    });
-    if (run.candidates?.length) {
-      const review = document.createElement("button");
-      review.type = "button";
-      review.className = "analysis-result-item";
-      review.textContent = "Review gate candidates";
-      review.addEventListener("click", () => gateCandidateSection.scrollIntoView({block: "nearest"}));
-      list.append(review);
-    }
-    group.append(list);
-    if (group !== children) children.append(group);
-    root.append(children);
-    resultTree.append(root);
-  };
-  const refreshOutput = () => {
-    const output = currentOutput();
-    const run = selectedRun();
-    runSelect.replaceChildren();
-    if (!output?.runs.length) runSelect.append(new Option("No runs", ""));
-    else output.runs.forEach((item, index) => runSelect.append(new Option(`Run ${index + 1} · ${item.sequence}`, String(index))));
-    runSelect.disabled = !run;
-    runSelect.value = run ? String(output.selected) : "";
-    const categories = run ? Object.keys(run.logs) : ["Mesh Log", "Analysis Log"];
-    if (!categories.includes(activeCategory)) activeCategory = "Analysis Log";
-    logTabs.replaceChildren();
-    categories.forEach(category => {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "analysis-log-tab";
-      button.dataset.logCategory = category;
-      button.setAttribute("role", "tab");
-      button.setAttribute("aria-controls", "analysis-log-content");
-      button.textContent = category;
-      logTabs.append(button);
-    });
-    logContent.id = "analysis-log-content";
-    document.querySelector("[data-logs-label]").textContent = output?.runs.length ? `Logs (${output.runs.length})` : "Logs";
-    renderLogContent();
-    renderResults();
-    updateAnalyzeAvailability();
-    syncPlayback();
-  };
-  toggles.forEach(button => button.addEventListener("click", () => {
-    returnFocus = button;
-    refreshOutput();
-    setLogsVisible(analysisLogDock.hidden);
-    if (!analysisLogDock.hidden) logTabs.querySelector("[aria-selected='true']")?.focus();
-  }));
-  analysisLogDock.querySelector("[data-logs-close]").addEventListener("click", () => {
-    setLogsVisible(false);
-    returnFocus?.focus();
-  });
-  runSelect.addEventListener("change", () => {
-    const output = currentOutput();
-    if (!output) return;
-    output.selected = Number(runSelect.value);
-    refreshOutput();
-  });
-  logTabs.addEventListener("click", event => {
-    const button = event.target.closest("[data-log-category]");
-    if (!button) return;
-    activeCategory = button.dataset.logCategory;
-    renderLogContent();
-  });
-  logTabs.addEventListener("keydown", event => {
-    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-    event.preventDefault();
-    const buttons = [...logTabs.children];
-    const index = buttons.indexOf(document.activeElement);
-    const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length;
-    activeCategory = buttons[next].dataset.logCategory;
-    renderLogContent();
-    buttons[next].focus();
-  });
-  function updateAnalyzeAvailability() {
-    const sequence = document.querySelector("[data-analysis-sequence-current]").textContent;
-    const output = currentOutput();
-    const solid = !["dual-domain", "midplane"].includes(fixtureMode.get("mesh"));
-    const isRunning = output !== null && output === activeExecution?.output;
-    const supported = sequence === "Fill" || sequence === "Gate Location";
-    let reason = "";
-    if (!output) reason = "Open a part to start an analysis.";
-    else if (activeExecution && !isRunning) reason = "A fill analysis is running in another plan.";
-    else if (!supported) reason = "This analysis sequence is not supported.";
-    else if (!solid) reason = "This mesh type is not supported. Select Solid 3D.";
-    else if (!output.mesh) reason = "A Solid 3D volume mesh must be assigned to this part.";
-    else if (sequence === "Fill" && !output.inlet) reason = "Set an injection location to analyze.";
-
-    if (!document.querySelector("[data-section-example]")?.matches("[aria-selected='true']")) {
-      const meshLabel = solid ? "Solid 3D" : fixtureMode.get("mesh") === "midplane" ? "Midplane" : "Dual Domain";
-      document.querySelector("[data-section-mesh-description]").textContent = `Mesh (${meshLabel})${output?.mesh ? " · Ready" : ""}`;
-    }
-    const canEditGate = Boolean(output) && solid && supported && !isRunning;
-    if (gatePick && (!canEditGate || gatePick.output !== output)) {
-      gatePick = null;
-    }
-    gateTriggers.forEach(button => { button.disabled = !canEditGate; });
-    document.querySelector("[data-gate-task-label]").textContent = output?.inlet
-      ? "Injection Location (Set)" : "Set Injection Locations...";
-    renderGateCandidates(output, canEditGate);
-    renderGateMarkers(output, sequence, canEditGate);
-    analyzeHint.hidden = !output || !reason || !solid || !supported;
-    analyzeHint.textContent = reason;
-    analyzeActions.forEach(button => {
-      const label = isRunning ? "Stop analysis" : "Analyze";
-      button.querySelector("[data-analysis-action]").textContent = label;
-      button.setAttribute("aria-label", label);
-      button.disabled = !isRunning && Boolean(reason || gatePick);
-      button.title = button.disabled ? reason : label;
-    });
-  }
-
-  function syncPlayback() {
-    const run = selectedRun();
-    const showModel = run?.state === "Completed" && run.sequence === "Fill" && !gatePick;
-    const field = showModel && fields[run.selectedResult];
-    const available = Boolean(field);
-    fillModel.hidden = !showModel;
-    partView.classList.toggle("is-fill-result", showModel);
-    colorbar.hidden = !available;
-    timeline.disabled = !available;
-    ["First frame", "Last frame", "Play", "Pause", "Stop"].forEach(action => {
-      transport.get(action).disabled = !available;
-    });
-    timeDisplay.textContent = available ? `${(run.frame * 0.1).toFixed(1)} s` : "";
-    if (!available) {
-      fillModel.style.setProperty("--fill-position", "0%");
-      return;
-    }
-    timeline.min = "0";
-    timeline.max = "12";
-    timeline.value = run.frame;
-    fillModel.style.setProperty("--fill-position", `${100 * run.frame / 12}%`);
-    partView.style.setProperty("--fill-colors", field.colors);
-    colorbar.querySelector("strong").textContent = run.selectedResult;
-    colorbar.querySelector("[data-fill-unit]").textContent = `(${field.unit})`;
-    colorbarTicks.forEach((tick, index) => {
-      tick.textContent = field.max - index * (field.max - field.min) / (colorbarTicks.length - 1);
-    });
-  }
-
-  const pausePlayback = () => {
-    clearInterval(playbackTimer);
-    playbackTimer = null;
-  };
-  const seek = frame => {
-    const run = selectedRun();
-    if (run?.state !== "Completed") return;
-    run.frame = frame;
-    syncPlayback();
-  };
-  timeline.addEventListener("input", () => { pausePlayback(); seek(Number(timeline.value)); });
-  transport.get("First frame").addEventListener("click", () => { pausePlayback(); seek(0); });
-  transport.get("Last frame").addEventListener("click", () => { pausePlayback(); seek(12); });
-  transport.get("Pause").addEventListener("click", pausePlayback);
-  transport.get("Stop").addEventListener("click", () => { pausePlayback(); seek(0); });
-  transport.get("Play").addEventListener("click", () => {
-    pausePlayback();
-    const run = selectedRun();
-    if (run?.state !== "Completed") return;
-    if (run.frame === 12) seek(0);
-    playbackTimer = setInterval(() => {
-      if (run !== selectedRun() || run.frame >= 12) { pausePlayback(); return; }
-      seek(run.frame + 1);
-    }, 130);
-  });
-  function renderGateMarkers(output, sequence, canEditGate) {
-    gateSurface.hidden = !gatePick;
-    gateHint.hidden = !gatePick;
-    gateHint.textContent = gatePick ? "Click the cavity surface to set the injection location. Esc to cancel." : "";
-    gateTriggers.forEach(button => button.setAttribute("aria-pressed", String(Boolean(gatePick))));
-    gateMarkers.replaceChildren();
-    if (!output) return;
-    const saved = output.inlet?.point;
-    const candidates = sequence === "Gate Location" && !gatePick && canEditGate ? listedCandidates : null;
-    function marker(point, select) {
-      const pin = document.createElement(select ? "button" : "span");
-      pin.className = "gate-pin";
-      pin.style.left = `${point[0] * 100}%`;
-      pin.style.top = `${point[1] * 100}%`;
-      if (!select) {
-        pin.setAttribute("role", "img");
-        pin.setAttribute("aria-label", "Confirmed gate");
-      }
-      gateMarkers.append(pin);
-      return pin;
-    }
-    if (saved && !candidates?.includes(saved)) marker(saved);
-    candidates?.forEach((point, index) => {
-      const pin = marker(point, true);
-      pin.type = "button";
-      pin.setAttribute("aria-label", `Gate candidate ${index + 1}`);
-      pin.setAttribute("aria-pressed", String(saved === point));
-      pin.addEventListener("click", () => {
-        applyGate(output, point);
-        gateCandidateList.children[index].focus({preventScroll: true});
-      });
-    });
-  }
-
-  function renderGateCandidates(output, canEditGate) {
-    const candidates = output?.mesh ? output.runs.findLast(run => run.candidates.length)?.candidates : null;
-    gateCandidateSection.hidden = !candidates;
-    if (listedCandidates !== candidates) {
-      listedCandidates = candidates;
-      gateCandidateList.replaceChildren();
-      candidates?.forEach((point, index) => {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "inspector-row";
-        button.append(createIcon("i-check"), document.createTextNode(`Candidate ${index + 1}`));
-        button.addEventListener("click", () => applyGate(output, point));
-        gateCandidateList.append(button);
-      });
-    }
-    [...gateCandidateList.children].forEach((button, index) => {
-      button.disabled = !canEditGate || Boolean(gatePick);
-      button.setAttribute("aria-pressed", String(output?.inlet?.point === candidates[index]));
-    });
-  }
-
-  function applyGate(output, point) {
-    const trigger = gatePick?.trigger;
-    gatePick = null;
-    output.inlet = { point };
-    const run = selectedRun();
-    if (run?.sequence === "Fill") run.selectedResult = null;
-    refreshOutput();
-    trigger?.focus({preventScroll: true});
-  }
-
-  function stopGatePicking() {
-    const { trigger } = gatePick;
-    gatePick = null;
-    refreshOutput();
-    trigger.focus({preventScroll: true});
-  }
-
-  gateTriggers.forEach(trigger => trigger.addEventListener("click", () => {
-    if (gatePick) {
-      stopGatePicking();
-      return;
-    }
-    gatePick = { output: currentOutput(), trigger };
-    pausePlayback();
-    updateAnalyzeAvailability();
-    syncPlayback();
-    gateSurface.focus({preventScroll: true});
-  }));
-  gateSurface.addEventListener("click", event => {
-    if (!gatePick) return;
-    const point = event.detail === 0 ? [0.22, 0.65] : [event.offsetX / gateSurface.clientWidth, event.offsetY / gateSurface.clientHeight];
-    const [x, y] = point;
-    const inHole = ((x - 0.50) / 0.19) ** 2 + ((y - 0.45) / 0.22) ** 2 < 1;
-    if (inHole) {
-      gateHint.textContent = "Choose a point on the cavity surface. Esc to cancel.";
-      return;
-    }
-    applyGate(gatePick.output, point);
-  });
-  document.addEventListener("keydown", event => {
-    if (event.key === "Escape" && gatePick && !event.defaultPrevented) stopGatePicking();
-  });
-  const recordState = (run, state, details, percent) => {
-    run.state = state;
-    const sections = [percent === undefined ? details : `${details}\nFill progress · ${percent}% of the 100% target`];
-    const recent = run.progress.slice(-5).filter(step => step !== details);
-    if (recent.length) sections.push(`Recent accepted steps\n${recent.join("\n")}`);
-    run.logs["Analysis Log"] = sections.join("\n\n");
-    if (state === "Running") run.progress.push(details);
-    if (run === selectedRun()) renderLogContent();
-  };
-  const finishFill = (run, state, details, percent) => {
-    clearInterval(activeExecution.timer);
-    activeExecution = null;
-    run.finishedAt = new Date();
-    run.durationMs = performance.now() - run.startedTick;
-    if (state === "Completed") {
-      run.results = Object.keys(fields);
-      run.frame = 12;
-    }
-    recordState(run, state, details, percent);
-    refreshOutput();
-    if (state === "Completed" && run === selectedRun()) resultTree.scrollIntoView({block: "nearest"});
-  };
-  analyzeActions.forEach(button => button.addEventListener("click", () => {
-    const output = currentOutput();
-    const sequence = document.querySelector("[data-analysis-sequence-current]").textContent;
-    if (!output) return;
-    if (activeExecution?.output === output) {
-      finishFill(activeExecution.run, "Stopped", "Fill analysis was stopped.");
-      return;
-    }
-    if (!output.mesh || (sequence === "Fill" && !output.inlet)) return;
-    const results = sequence === "Gate Location" ? ["Flow resistance indicator", "Gating suitability"] : [];
-    const candidates = sequence === "Gate Location" ? [[0.25, 0.32], [0.73, 0.68], [0.42, 0.78]] : [];
-    const number = output.runs.length + 1;
-    const prefix = `Preview run ${number}\nAnalysis sequence: ${sequence}\n\n`;
-    const startedAt = new Date();
-    const run = {
-      sequence, results, candidates, selectedResult: results[0], state: "Completed", frame: 0, progress: [],
-      startedAt, startedTick: performance.now(), finishedAt: candidates.length ? startedAt : null,
-      durationMs: candidates.length ? 0 : null,
-      logs: {
-        "Mesh Log": prefix + (sequence === "Fill" ? "Solid 3D volume mesh\nInjection location: set\n" : "Model and mesh diagnostics\n"),
-        "Analysis Log": candidates.length ? `${candidates.length} gate candidates are ready for review.` : "",
-      },
-    };
-    output.runs.push(run);
-    output.selected = output.runs.length - 1;
-    activeCategory = "Analysis Log";
-    returnFocus = document.querySelector("[data-logs-toggle].inspector-row");
-    if (sequence === "Fill") {
-      pausePlayback();
-      let tick = 0;
-      recordState(run, "Preparing", "Checking mesh and boundary assignments.");
-      const timer = setInterval(() => {
-        tick += 1;
-        if (tick === 1 && fixtureMode.get("fill") === "failed") {
-          finishFill(run, "Failed", "Input check failed. Review the mesh and injection boundary.");
-        } else if (tick < 5) {
-          recordState(run, "Running", `Simulation time ${(tick * 0.25).toFixed(2)} s · ${tick * 20}% filled`, tick * 20);
-        } else {
-          finishFill(run, "Completed", "Simulation time 1.20 s · 100% filled", 100);
-        }
-      }, 650);
-      activeExecution = { output, run, timer };
-    }
-    refreshOutput();
-    setLogsVisible(true);
-    if (candidates.length) gateCandidateSection.scrollIntoView({block: "nearest"});
-  }));
-  document.querySelector("[data-analysis-sequence-accept]")?.addEventListener("click", refreshOutput);
-  document.addEventListener("plan-selection-changed", refreshOutput);
-  if (fixtureMode.has("fill-colorbar") || fixtureMode.has("pick-gate")) {
-    document.querySelector(".study-node[data-import-id='import-1']")?.click();
-    const output = currentOutput();
-    if (output && fixtureMode.has("fill-colorbar")) {
-      const now = new Date();
-      output.mesh = true;
-      output.inlet = { point: [0.25, 0.32] };
-      output.runs.push({
-        sequence: "Fill", state: "Completed", results: Object.keys(fields), candidates: [], frame: 5,
-        startedAt: now, finishedAt: now, durationMs: 0,
-        logs: { "Analysis Log": "Preview of a completed Fill run.\nSimulation time 1.20 s · 100% filled." },
-      });
-    }
-  }
-  refreshOutput();
-  if (fixtureMode.has("pick-gate")) gateTriggers[0]?.click();
-}
