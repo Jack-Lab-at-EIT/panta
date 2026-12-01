@@ -69,6 +69,7 @@ struct Plan {
     cargo_deps: bool,
     rust: bool,
     runner_tests: bool,
+    windows_cargo_compilers: bool,
     cpp: bool,
     cpp_lint: bool,
     cpp_lint_all: bool,
@@ -106,6 +107,7 @@ impl Plan {
             json_array(&self.rust_lint_packages)?
         );
         println!("runner_tests={}", self.runner_tests);
+        println!("windows_cargo_compilers={}", self.windows_cargo_compilers);
         println!("cpp={}", self.cpp);
         println!("cpp_lint={}", self.cpp_lint);
         println!("cpp_lint_all={}", self.cpp_lint_all);
@@ -452,6 +454,7 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
     let mut native_dependency_changed = false;
     let all_native_labels = all_native_labels();
     plan.full = paths.is_empty();
+    plan.windows_cargo_compilers = paths.is_empty();
     if paths.is_empty() {
         plan.cargo_deps = true;
         plan.rust = true;
@@ -472,6 +475,7 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
         if is_document_path(path) {
             continue;
         }
+        plan.windows_cargo_compilers |= windows_cargo_compiler_input(path);
         match Path::new(path).file_name().and_then(|name| name.to_str()) {
             Some(".clang-format") => {
                 plan.cpp = true;
@@ -843,6 +847,28 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
     plan.rust_format_packages = rust_source_packages;
     plan.code = plan.rust || plan.cpp || plan.cmake || plan.native || plan.qml;
     Ok(plan)
+}
+
+fn windows_cargo_compiler_input(path: &str) -> bool {
+    path.starts_with("crates/panta-build/")
+        || matches!(
+            path,
+            ".cargo/windows-clang.ps1"
+                | ".cargo/config.toml"
+                | ".github/actions/changed-paths/action.yml"
+                | ".github/actions/panta-toolchain/action.yml"
+                | ".github/workflows/ci.yml"
+                | "Cargo.toml"
+                | "Cargo.lock"
+                | "crates/panta-ffi/build.rs"
+                | "crates/panta-ffi/Cargo.toml"
+                | "crates/panta-mesh/Cargo.toml"
+                | "rust-toolchain.toml"
+                | "tests/build.rs"
+                | "tests/Cargo.toml"
+                | "tests/src/test_scope.rs"
+                | "tests/src/toolchain.rs"
+        )
 }
 
 fn package_path_affects_qml_bridge(package: &str, path: &str) -> bool {

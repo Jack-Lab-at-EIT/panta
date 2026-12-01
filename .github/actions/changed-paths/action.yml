@@ -7,6 +7,7 @@
 #   cmake / cmake_lint_all / cmake_format_all / layering —— CMake 与分层检查触发域
 #   qml_lint —— QML 源或 bridge/type-info 影响是否需要 qmllint
 #   runner_tests —— selector/CI 路由变化是否需要运行 panta-tests 自测
+#   windows_cargo_compilers —— Windows Cargo 依赖编译器入口或上游输入有变更
 #   test_packages / native_labels —— PR 受影响测试选择；无法计算时回退全量
 #   changed_paths —— 统一的变更路径 JSON，供文件级格式与 lint 复用
 #   full_tests —— 公共边界、空 CI diff 或未知范围时启用完整测试
@@ -28,6 +29,8 @@ outputs:
     value: ${{ steps.filter.outputs.rust_lint_packages }}
   runner_tests:
     value: ${{ steps.filter.outputs.runner_tests }}
+  windows_cargo_compilers:
+    value: ${{ steps.filter.outputs.windows_cargo_compilers }}
   cpp:
     value: ${{ steps.filter.outputs.cpp }}
   cpp_lint:

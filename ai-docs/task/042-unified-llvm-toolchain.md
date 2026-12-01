@@ -5,7 +5,7 @@
 - 依赖：[018](018-cross-platform-ci.md)、[020](020-toolchain-provisioning.md)
 - 优先级：P2
 - 负责人：Yuki
-- 创建 / 更新：2026-09-18 / 2026-10-25
+- 创建 / 更新：2026-09-18 / 2026-12-01
 
 ## 目标
 
@@ -17,6 +17,7 @@
 - `clang-format`、`clang-tidy` 和 native coverage 工具使用同一 LLVM 发行包。Rust 编译器及 Rust coverage 工具继续由 Rust 工具链提供。
 - 编译器、构建工具和依赖资产统一安装到仓库根 `.toolchain/`；构建树及临时产物仍位于 `target/`。显式系统工具旁路只由 `PANTA_USE_SYSTEM_TOOLS=1` 启用。
 - 通过现有三平台构建、测试及工具链核验验证当前 Qt、GoogleTest 和 native SDK 消费路径。
+- Windows 的 Cargo 启动入口补齐传递依赖中的 C/C++ 编译环境。复用托管 clang-cl，继续使用现有 MSVC ABI、SDK、CRT/STL 和 Rust 工具链。
 
 ## 不在本任务范围
 
@@ -30,6 +31,7 @@
 - `crates/panta-build/src/assets.rs` 固定 LLVM 版本及平台资产；供给代码校验摘要并安装到 `.toolchain/tools/`。
 - `crates/panta-build/src/compiler.rs` 为 Cargo CXX、CMake 和质量工具解析共享 LLVM。`native/cmake/build-policy.cmake` 检查托管工具链版本；macOS 的标准库头和运行库仍取自 Apple SDK，Windows 保留 MSVC ABI、CRT/STL 与 Windows SDK。
 - `tests/src/toolchain.rs` 的 `panta-tests toolchain` 核对工具链路径、CMake 配置及实际 native 编译器信息。PR CI 执行受影响范围检查；nightly 执行三平台完整测试、平台工具链核验及 sanitizer 矩阵。
+- `.cargo/windows-clang.ps1` 先用纯 Rust 的 `panta-tests` 解析锁定的 clang-cl，再为当前 PowerShell 进程设置 x64 MSVC target 专用的 `CC` 和 `CXX`。随后启动 Cargo 时，传递依赖与自有 CXX/CMake 都使用同一 LLVM。Windows PR 冒烟仅在启动脚本及其工具链输入变化时触发，并检查 `link-cplusplus` 和 `zstd-sys` 的实际源码编译命令。Windows nightly 和打包也经该 PowerShell 入口准备环境。
 - Windows ASan 链接边界及 Netgen ISA 基线曾在 [049](049-ci-mesh-sigill-windows-asan.md) 单独修复并验收；其历史诊断不在本任务重复维护。
 
 ### Sanitizer 支持范围
@@ -58,6 +60,10 @@ TSan 不支持 Windows，clang-cl 的 UBSan 能力不满足本仓库完整矩阵
 | 2026-10-25：本地 `cargo clean`、`cargo build --locked`、`cargo run --locked --package panta-tests -- toolchain` | `target/` 清理后重建成功；CMake、Ninja、LLVM、Qt 与 GoogleTest 均从 `.toolchain/` 解析。 |
 | 2026-10-25：main commit `ae4f7c5` nightly [run 40125142431](https://github.com/Yuki-Nagori/panta/actions/runs/40125142431) | macOS/Linux/Windows workspace tests 与 `panta-tests toolchain` 全部通过；三平台 sanitizer 全部通过（Windows ASan、macOS/Linux ASan+UBSan 与 TSan），Ubuntu 全量质量检查及 macOS Objective-C++ 检查通过。这是 `.toolchain/` 迁移后的验收证据；其他 nightly job 不属于本任务门槛。 |
 | 2026-10-25：独立只读 final review（`gpt-6.1-sol`, medium） | 检查任务范围、依赖、实现/CI 对齐及 sanitizer 矩阵；补回精简矩阵和插桩/过滤边界后复查通过。review 本身未重跑测试；nightly 证据见上行。 |
+| 2026-12-01：Windows 本机 `cargo run` 报告 | `link-cplusplus` 和 `zstd-sys` 的 cc-rs 在依赖阶段启动 Visual Studio 18 的 `cl.exe`，均退出 2；日志缺少编译器具体诊断。Panta 的后续 CXX/CMake 编译器选择发生在依赖构建之后。 |
+| 2026-12-01：macOS arm64 本地 | `panta-tests` 41 项通过、3 项性能 CLI 检查按既定规则忽略；runner 格式、Clippy 和三个 workflow 的 actionlint 通过。变更路径和正常应用源码分别验证了 Windows 冒烟的启用与跳过。隔离的 `panta-ffi` verbose 检查确认两个依赖的源码编译日志格式。Windows 编译路径由 PR 的 Windows 冒烟验证。 |
+| 2026-12-01：macOS arm64 变更门禁 | `cargo verify-changed` 通过。公共 Cargo 路径触发完整范围，Rust 测试与 97 项 native/QML CTest 通过。 |
+| 2026-12-01：PowerShell 7.7.0 临时 Cargo 夹具与独立复核 | 五项脚本场景通过，覆盖带空格和反斜杠的路径、进程与 Actions 环境传递、错误编译器、缺少实际源码编译和 Cargo 失败码。独立复核未发现阻塞问题。Windows 真机编译证据由 PR 冒烟提供。 |
 
 ## 决策
 
@@ -65,6 +71,7 @@ TSan 不支持 Windows，clang-cl 的 UBSan 能力不满足本仓库完整矩阵
 - 2026-09-21：sanitizer 只按各平台实际支持矩阵验证；Rust 与 C++ coverage 工具分别配套各自编译器工具链。
 - 2026-10-25：任务 130 将已安装工具和依赖迁至 `.toolchain/`，并将 Windows/macOS 完整测试移至 nightly。042 只保留迁移后尚缺的三平台证据；SDK 生产与质量门槛不再作为依赖或阻塞项。
 - 2026-10-25：main commit `ae4f7c5` 的 nightly run `40125142431` 完成三平台 workspace/toolchain 验收与 sanitizer 矩阵，所有 042 验收项通过，状态改为 done。
+- 2026-12-01：为 Windows Cargo 依赖构建增加进程级 LLVM 准备入口。准备命令与应用 Cargo 构建顺序执行，共用托管下载与校验机制。PowerShell 会话关闭后编译器环境随之释放。
 
 ## 完成摘要
 

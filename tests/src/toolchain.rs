@@ -10,12 +10,23 @@ use crate::paths::{native_build_dir, target_root};
 pub(super) fn run(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
     match arguments.split_first() {
         Some((command, args)) if command == "hyperfine" => run_hyperfine(args),
+        Some((command, [])) if command == "--print-windows-clang-cl" => print_windows_clang_cl(),
         Some((command, [])) if command == "--coverage" => {
             verify_toolchain_in(&target_root().join("native/debug-coverage"))
         }
         Some((command, _)) => Err(format!("未知 toolchain 命令：{command}").into()),
         None => verify_toolchain(),
     }
+}
+
+fn print_windows_clang_cl() -> Result<(), Box<dyn Error>> {
+    if env!("PANTA_TEST_HOST") != "x86_64-pc-windows-msvc" {
+        return Err("Windows 编译环境需要 x86_64-pc-windows-msvc Rust 工具链".into());
+    }
+    let llvm = panta_build::resolve_llvm_compilers(target_root())?;
+    let compiler = llvm.clang_cl.ok_or("LLVM 缺少 clang-cl")?;
+    println!("{}", std::path::absolute(compiler)?.display());
+    Ok(())
 }
 
 fn run_hyperfine(arguments: &[String]) -> Result<(), Box<dyn Error>> {

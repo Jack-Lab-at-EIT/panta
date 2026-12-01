@@ -27,6 +27,27 @@ fn clean_local_scope_is_a_noop_but_explicit_empty_ci_scope_fails_closed()
 }
 
 #[test]
+fn windows_cargo_compilers_run_on_toolchain_inputs() -> Result<(), Box<dyn Error>> {
+    let root = repository_root()?;
+    for input in [
+        ".cargo/windows-clang.ps1",
+        "Cargo.lock",
+        "crates/panta-build/src/compiler.rs",
+        "tests/src/toolchain.rs",
+    ] {
+        let plan = make_plan(&[input.into()], &root)?;
+        assert!(plan.windows_cargo_compilers, "{input}");
+        assert!(plan.runner_tests || plan.rust || plan.full, "{input}");
+    }
+    for input in ["README.md", "qml/App.qml", "crates/panta-core/src/lib.rs"] {
+        let plan = make_plan(&[input.into()], &root)?;
+        assert!(!plan.windows_cargo_compilers, "{input}");
+    }
+    assert!(make_plan(&[], &root)?.windows_cargo_compilers);
+    Ok(())
+}
+
+#[test]
 fn local_scope_escalates_to_full_suite_when_impact_is_unknown() -> Result<(), Box<dyn Error>> {
     let plan = Plan {
         packages_l2: BTreeSet::from(["panta-core".into(), "panta-tests".into()]),

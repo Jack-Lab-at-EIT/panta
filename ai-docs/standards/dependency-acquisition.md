@@ -4,7 +4,7 @@
 
 ## 托管原则
 
-- Cargo 引导将固定预编译包安装到仓库根 `.toolchain/tools/`、`.toolchain/deps/`；Cargo 与 native 构建树、临时编译输出保留在 `target/`。普通构建不编译第三方源码，不写入受版本控制的源码文件，也不隐式回退到系统包、Python wheel 或源码。需要新平台制品时，由独立 SDK 管线生产。
+- Cargo 引导将固定预编译包安装到仓库根 `.toolchain/tools/`、`.toolchain/deps/`；Cargo 与 native 构建树、临时编译输出保留在 `target/`。第三方 SDK 由独立管线生产，应用构建直接消费其制品。Cargo 依赖仍按各 crate 的构建脚本编译内置源码，例如 `zstd-sys`。构建不得写入受版本控制的源码文件，SDK 供给不得隐式回退到系统包、Python wheel 或源码。
 - 资产必须匹配平台、架构、编译器 / 运行库 ABI、Qt 兼容范围及模块；缺包、摘要或 target 不匹配立即失败并给出诊断。个人安装的同名库不构成项目基线。
 - 源码固定 tag 和 commit，归档固定 URL 与 SHA256；尽量选择相容的稳定版。升级同一提交更新实际清单、相关说明和任务，记录来源、构建选项、许可证、验证与回退；受依赖约束不能升级时记录重评条件。
 
@@ -19,7 +19,7 @@
 | Linux | glibc/sysroot、Rust 链接用 C 编译器、OpenGL 开发文件；Qt Gui 的 WrapOpenGL 在 configure 时需要 GL。QML 运行另需 EGL、xkbcommon 和软件渲染驱动，Ubuntu 对应 `libgl-dev`、`libegl1`、`libxkbcommon0`、`libgl1-mesa-dri`。 |
 | Windows | MSVC Build Tools、Windows SDK 与 CRT；项目编译器为托管 clang-cl。 |
 
-仅显式设置 `PANTA_USE_SYSTEM_TOOLS=1` 才读取 `CMAKE`、`CC`、`CXX` 或 PATH 中的本机工具。Linux aarch64 缺少固定工具资产时需走此旁路；它只解决工具选择，不保证 Qt / native SDK 对该平台的完整支持。
+托管解析器仅在显式设置 `PANTA_USE_SYSTEM_TOOLS=1` 时读取 `CMAKE`、`CC`、`CXX` 或 PATH 中的本机工具。Windows 的 [PowerShell 准备入口](../architecture/build-and-development.md#cargo-入口) 使用同一个解析器，并在启动依赖构建前为 cc-rs 提供目标专用编译器路径。Linux aarch64 缺少固定工具资产时需走显式旁路；它只解决工具选择，不保证 Qt / native SDK 对该平台的完整支持。
 
 ## 固定清单与验证入口
 
@@ -49,7 +49,7 @@ Qt 缓存为 `.toolchain/deps/qt/staging`，跨 profile 共享。所有归档成
 
 [ci.yml](../../.github/workflows/ci.yml) 在 Ubuntu 构建并按影响范围执行测试及质量检查；Windows/macOS 完整测试与 macOS Objective-C++ 检查由 [nightly.yml](../../.github/workflows/nightly.yml) 承担，nightly 覆盖三平台。纯文档规则与代码目录内 Markdown 夹具的例外以 workflow 为准；选择器与日常验证见 AGENTS.md。CI 的 Linux 宿主前置由独立 action 安装，不属于项目 SDK；工具、Qt 与 SDK 仍经 Cargo 入口供给。
 
-干净检出后安装上述宿主前置，在仓库内由 rustup 按工具链文件补齐组件，再执行 `cargo build --locked`、`cargo run --locked`。构建目录、无桥接诊断和安装命令统一见[构建说明](../architecture/build-and-development.md)。回退时恢复上一版配套配置并重建；删除构建树不影响源码。跨平台窗口及部署限制分别记录在 007 / 013。
+干净检出后安装上述宿主前置，在仓库内由 rustup 按工具链文件补齐组件。Windows 首先准备 PowerShell 会话，再执行 `cargo build --locked`、`cargo run --locked`。构建目录、无桥接诊断和安装命令统一见[构建说明](../architecture/build-and-development.md)。回退时恢复上一版配套配置并重建；删除构建树不影响源码。跨平台窗口及部署限制分别记录在 007 / 013。
 
 ## 质量工具供给与缓存
 

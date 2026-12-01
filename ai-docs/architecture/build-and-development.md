@@ -22,6 +22,16 @@ Qt 入口为 `native/app`；`Panta.App` 包装可复用的 `Panta.Shell`，使�
 
 ## Cargo 入口
 
+Windows 在仓库根目录的当前 PowerShell 会话中执行下列命令。新的会话须重新准备环境。
+
+```powershell
+& ./.cargo/windows-clang.ps1
+cargo build --locked
+cargo run --locked
+```
+
+准备脚本通过纯 Rust 的 `panta-tests` 解析托管 clang-cl。它先设置当前进程的目标专用 `CC` 和 `CXX`，再由随后启动的 Cargo 继承。这样 `link-cplusplus`、`zstd-sys` 等依赖的构建脚本也能在依赖阶段使用同一编译器。Rust 链接和 Windows SDK、CRT 与 STL 继续使用 MSVC 工具链提供的能力。CXX 和 CMake 分别从已有托管工具清单解析 clang-cl。
+
 | 命令 | 行为 |
 |---|---|
 | `cargo build --locked` | 构建默认桌面入口、FFI 及其 native 依赖；`--workspace` 扩大到全部 Rust 成员。 |
