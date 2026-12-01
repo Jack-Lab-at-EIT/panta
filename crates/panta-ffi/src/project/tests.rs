@@ -133,7 +133,7 @@ fn plan_bridge_preserves_catalogs_confirmation_and_reopened_values()
         &source,
         b"solid part\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendsolid\n",
     )?;
-    assert_eq!(crate::default_mesh_type(), "dual-domain");
+    assert_eq!(crate::default_mesh_type(), "solid-3d");
     assert_eq!(crate::mesh_type_catalog().len(), 3);
     assert_eq!(crate::analysis_sequence_catalog().len(), 10);
     let material = crate::default_material()?;

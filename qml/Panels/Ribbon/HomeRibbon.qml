@@ -7,6 +7,10 @@ RibbonContent {
     signal importRequested
     signal resultsRequested
     signal logsRequested
+    signal analyzeRequested
+    signal fillMeshRequested
+    signal injectionLocationsRequested
+    property var fillModel: null
 
     groups: [
         {
@@ -69,7 +73,8 @@ RibbonContent {
                 {
                     key: "injection",
                     label: qsTranslate("RibbonActionInjection", "Injection\nLocations"),
-                    icon: "ribbon-injection-locations"
+                    icon: "ribbon-injection-locations",
+                    enabled: homeRibbon.fillModel ? homeRibbon.fillModel.canEditGate : true
                 },
                 {
                     key: "settings",
@@ -94,9 +99,9 @@ RibbonContent {
                 },
                 {
                     key: "analyze",
-                    label: qsTranslate("UiCommonAnalysis", "Analyze"),
+                    label: homeRibbon.fillModel?.busy ? qsTranslate("FillWorkflow", "Stop analysis") : qsTranslate("UiCommonAnalysis", "Analyze"),
                     icon: "ribbon-analyze",
-                    enabled: false
+                    enabled: homeRibbon.fillModel?.canAnalyze ?? false
                 },
                 {
                     key: "logs",
@@ -146,5 +151,11 @@ RibbonContent {
             homeRibbon.resultsRequested();
         else if (key === "logs")
             homeRibbon.logsRequested();
+        else if (key === "analyze")
+            homeRibbon.analyzeRequested();
+        else if (key === "mesh")
+            homeRibbon.fillMeshRequested();
+        else if (key === "injection")
+            homeRibbon.injectionLocationsRequested();
     }
 }

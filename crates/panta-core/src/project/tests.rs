@@ -227,6 +227,7 @@ fn activation_admission_failure_is_mapped_without_recording_an_attempt()
             units: "millimeters".to_owned(),
             source_revision: None,
             step_generation: None,
+            volume_import: None,
         },
     );
 
@@ -352,6 +353,7 @@ fn opening_saved_import_starts_a_loading_attempt() -> Result<(), Box<dyn std::er
             units: "millimeters".to_owned(),
             source_revision: None,
             step_generation: None,
+            volume_import: None,
         },
     );
 
@@ -409,6 +411,7 @@ fn background_workspace_activation_failure_uses_saved_asset_message()
             units: "millimeters".to_owned(),
             source_revision: None,
             step_generation: None,
+            volume_import: None,
         },
     );
 

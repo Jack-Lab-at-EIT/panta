@@ -57,10 +57,18 @@ fn documents_are_recognized_only_outside_code_and_test_roots() {
 fn prototype_input_runs_qml_tests_and_unknown_document_inputs_fail_closed()
 -> Result<(), Box<dyn Error>> {
     let root = repository_root()?;
-    let prototype = make_plan(&["prototypes/shell/shell.js".into()], &root)?;
-    assert!(prototype.code && prototype.native && prototype.qml);
-    assert!(prototype.native_labels.contains("qml"));
-    assert!(!prototype.full);
+    for input in [
+        "prototypes/shell/shell.js",
+        "prototypes/shell/imported-project/mesh-revisions.js",
+    ] {
+        let prototype = make_plan(&[input.into()], &root)?;
+        assert!(
+            prototype.code && prototype.native && prototype.qml,
+            "{input}"
+        );
+        assert!(prototype.native_labels.contains("qml"), "{input}");
+        assert!(!prototype.full, "{input}");
+    }
     let unknown = make_plan(&["ai-docs/unregistered-input.js".into()], &root)?;
     assert!(unknown.full && unknown.qml_lint && unknown.cpp_lint_all);
     Ok(())
@@ -73,7 +81,9 @@ fn project_boundary_modules_and_shared_qt_support_select_their_consumers()
     for input in [
         "crates/panta-core/src/project/command_job.rs",
         "crates/panta-core/src/project/activation_result.rs",
+        "crates/panta-core/src/project/import_volume_mesh.rs",
         "crates/panta-ffi/src/project_operation.rs",
+        "crates/panta-ffi/src/volume_mesh.rs",
         "crates/panta-ffi/src/display.rs",
     ] {
         let plan = make_plan(&[input.into()], &root)?;

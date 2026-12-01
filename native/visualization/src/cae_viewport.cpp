@@ -6,8 +6,13 @@
 #include <QPointF>
 #include <QPointer>
 #include <QRectF>
+#include <QString>
+#include <QVariant>
+#include <QtCore/qcontainerfwd.h>
 #include <QtCore/qtmetamacros.h>
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <memory>
 #include <panta/visualization/cae_viewport.hpp>
 #include <panta/visualization/render_scene.hpp>
@@ -20,6 +25,7 @@ struct CaeViewport::Impl {
     QPointer<MeshSource> mesh_source;
     QMetaObject::Connection mesh_connection;
     QMetaObject::Connection mesh_destroyed_connection;
+    QVariantList gate_markers;
     std::unique_ptr<ViewportBackend> backend;
 };
 
@@ -34,6 +40,10 @@ CaeViewport::CaeViewport(QQuickItem* parent) : QQuickItem(parent), impl_(std::ma
         if (auto* viewport = qobject_cast<VtkViewport*>(item)) {
             QObject::connect(viewport, &VtkViewport::sceneInitialized, this,
                              &CaeViewport::sceneReady);
+            QObject::connect(viewport, &VtkViewport::surfacePicked, this,
+                             &CaeViewport::surfacePicked);
+            QObject::connect(viewport, &VtkViewport::gateMarkerPicked, this,
+                             &CaeViewport::gateMarkerPicked);
         }
     }
 }
@@ -41,6 +51,44 @@ CaeViewport::CaeViewport(QQuickItem* parent) : QQuickItem(parent), impl_(std::ma
 CaeViewport::~CaeViewport() = default;
 
 QObject* CaeViewport::meshSource() const { return impl_->mesh_source; }
+
+bool CaeViewport::gatePicking() const { return impl_->scene.gate_picking; }
+
+void CaeViewport::setGatePicking(bool enabled) {
+    if (impl_->scene.gate_picking != enabled) {
+        impl_->scene.gate_picking = enabled;
+        submit_scene();
+        emit gatePickingChanged();
+    }
+}
+
+QVariantList CaeViewport::gateMarkers() const { return impl_->gate_markers; }
+
+void CaeViewport::setGateMarkers(const QVariantList& markers) {
+    if (markers == impl_->gate_markers) {
+        return;
+    }
+    impl_->gate_markers = markers;
+    auto& scene_markers = impl_->scene.gate_markers;
+    scene_markers.clear();
+    int index = 0;
+    for (const auto& entry : markers) {
+        const auto marker = entry.toMap();
+        std::array<bool, 3> coordinate_ok{};
+        GateMarker gate{.index = index++,
+                        .center = {marker.value(QStringLiteral("x")).toDouble(&coordinate_ok[0]),
+                                   marker.value(QStringLiteral("y")).toDouble(&coordinate_ok[1]),
+                                   marker.value(QStringLiteral("z")).toDouble(&coordinate_ok[2])},
+                        .selected = marker.value(QStringLiteral("selected")).toBool()};
+        const auto finite = [](double value) { return std::isfinite(value); };
+        if (std::ranges::all_of(coordinate_ok, [](bool valid) { return valid; }) &&
+            std::ranges::all_of(gate.center, finite)) {
+            scene_markers.push_back(gate);
+        }
+    }
+    submit_scene();
+    emit gateMarkersChanged();
+}
 
 void CaeViewport::setMeshSource(QObject* source) {
     auto* mesh_source = qobject_cast<MeshSource*>(source);
@@ -68,6 +116,10 @@ void CaeViewport::refresh_mesh() {
     impl_->scene.primitive_visible =
         impl_->scene.mesh != nullptr ||
         (impl_->mesh_source ? impl_->mesh_source->placeholder_visible() : true);
+    submit_scene();
+}
+
+void CaeViewport::submit_scene() {
     ++impl_->scene.revision;
     impl_->backend->apply_state(impl_->scene);
 }

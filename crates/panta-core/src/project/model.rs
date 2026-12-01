@@ -71,6 +71,8 @@ pub(super) struct MeshAssetRef {
     pub(super) source_revision: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) step_generation: Option<super::step_mesh::StepGeneration>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) volume_import: Option<super::import_volume_mesh::VolumeImport>,
 }
 
 pub(super) fn validate_name(name: &str) -> Result<(), ProjectError> {

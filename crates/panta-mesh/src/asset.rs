@@ -35,6 +35,13 @@ pub enum MeshAssetRef<'a> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VolumeAssetMetadata {
+    pub tet_count: u64,
+    pub region_count: u32,
+    pub boundary_group_count: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MeshAssetError {
     InvalidHeader,
     UnsupportedVersion(u32),
@@ -191,6 +198,67 @@ pub fn mesh_asset_encoded_len(header: &[u8]) -> Result<usize, MeshAssetError> {
     Ok(total_len)
 }
 
+/// 核对已提交资产的固定头，只读取体网格计数所需的压缩前缀。
+/// 头内摘要与清单对照，连接关系及完整载荷摘要留给正式的资产读取。
+pub fn read_volume_asset_metadata(
+    mut reader: impl Read,
+    file_length: u64,
+    expected_digest: &str,
+) -> Result<VolumeAssetMetadata, MeshAssetError> {
+    let mut header = [0; HEADER_SIZE];
+    read_exact(&mut reader, &mut header)?;
+    if mesh_asset_encoded_len(&header)? as u64 != file_length {
+        return Err(MeshAssetError::InvalidLength);
+    }
+    if header[12] != TET_KIND {
+        return Err(MeshAssetError::UnsupportedKind(header[12]));
+    }
+    if !header_digest_matches(&header[24..], expected_digest) {
+        return Err(MeshAssetError::ChecksumMismatch);
+    }
+
+    let block_size = u64::from(zstd::zstd_safe::BLOCKSIZE_MAX);
+    let payload_length = file_length - HEADER_SIZE as u64;
+    // v2 编码的首个 Zstd 块含计数前缀。两块长度留出帧头和块头空间，且可
+    // 限制畸形载荷对元数据读取所需的 I/O；没有足够前缀时不返回估计值。
+    let prefix = reader.take(payload_length.min(block_size * 2));
+    let mut decoder = Decoder::new(prefix)
+        .map_err(map_codec_error)?
+        .single_frame();
+    let counts = VolumePayloadCounts::read(&mut decoder)?;
+    let tet_count = counts.tet_count as u64;
+    // 每个有效 Zstd 块至少占用一个载荷字节，展开最多一个块长度。
+    let expansion_limit = payload_length.saturating_mul(block_size);
+    if counts.decoded_size()? as u64 > expansion_limit
+        || !(4..=u64::from(u32::MAX) + 1).contains(&(counts.node_count as u64))
+        || tet_count == 0
+        || counts.boundary_count > counts.tet_count.saturating_mul(4)
+        || counts.region_count == 0
+        || u64::from(counts.region_count) > tet_count
+        || counts.boundary_group_count as usize > counts.boundary_count
+    {
+        return Err(MeshAssetError::InvalidLength);
+    }
+    Ok(VolumeAssetMetadata {
+        tet_count,
+        region_count: counts.region_count,
+        boundary_group_count: counts.boundary_group_count,
+    })
+}
+
+fn header_digest_matches(header_digest: &[u8], expected: &str) -> bool {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let Some(text) = expected.strip_prefix("sha256:") else {
+        return false;
+    };
+    let (digits, tail) = text.as_bytes().as_chunks::<2>();
+    tail.is_empty()
+        && digits.len() == header_digest.len()
+        && header_digest.iter().zip(digits).all(|(&byte, &pair)| {
+            pair == [HEX[usize::from(byte >> 4)], HEX[usize::from(byte & 0x0f)]]
+        })
+}
+
 fn encode_surface_asset(mesh: &SurfaceMesh) -> Result<(Vec<u8>, String), MeshAssetError> {
     if mesh.triangles.is_empty()
         || mesh
@@ -314,30 +382,50 @@ fn encode_volume_asset(mesh: &TetMesh) -> Result<(Vec<u8>, String), MeshAssetErr
     })
 }
 
+struct VolumePayloadCounts {
+    node_count: usize,
+    tet_count: usize,
+    boundary_count: usize,
+    region_count: u32,
+    boundary_group_count: u32,
+}
+
+impl VolumePayloadCounts {
+    fn read(reader: &mut impl Read) -> Result<Self, MeshAssetError> {
+        let count = |value| usize::try_from(value).map_err(|_| MeshAssetError::InvalidLength);
+        Ok(Self {
+            node_count: count(read_u64(reader)?)?,
+            tet_count: count(read_u64(reader)?)?,
+            boundary_count: count(read_u64(reader)?)?,
+            region_count: read_u32(reader)?,
+            boundary_group_count: read_u32(reader)?,
+        })
+    }
+
+    fn decoded_size(&self) -> Result<usize, MeshAssetError> {
+        let size_overflow = MeshAssetError::SizeOverflow;
+        let nodes = self.node_count.checked_mul(24).ok_or(size_overflow)?;
+        let tets = self.tet_count.checked_mul(20).ok_or(size_overflow)?;
+        let boundary = self.boundary_count.checked_mul(16).ok_or(size_overflow)?;
+        nodes
+            .checked_add(tets)
+            .and_then(|size| size.checked_add(boundary))
+            .and_then(|size| size.checked_add(32))
+            .ok_or(size_overflow)
+    }
+}
+
 fn decode_volume_compressed(payload: &[u8]) -> Result<TetMesh, MeshAssetError> {
     let mut decoder = Decoder::new(payload).map_err(|_| MeshAssetError::CodecFailed)?;
-    let node_count =
-        usize::try_from(read_u64(&mut decoder)?).map_err(|_| MeshAssetError::InvalidLength)?;
-    let tet_count =
-        usize::try_from(read_u64(&mut decoder)?).map_err(|_| MeshAssetError::InvalidLength)?;
-    let boundary_count =
-        usize::try_from(read_u64(&mut decoder)?).map_err(|_| MeshAssetError::InvalidLength)?;
-    let region_count = read_u32(&mut decoder)?;
-    let boundary_group_count = read_u32(&mut decoder)?;
-    node_count
-        .checked_mul(24)
-        .and_then(|size| {
-            tet_count
-                .checked_mul(20)
-                .and_then(|other| size.checked_add(other))
-        })
-        .and_then(|size| {
-            boundary_count
-                .checked_mul(16)
-                .and_then(|other| size.checked_add(other))
-        })
-        .and_then(|size| size.checked_add(32))
-        .ok_or(MeshAssetError::SizeOverflow)?;
+    let counts = VolumePayloadCounts::read(&mut decoder)?;
+    counts.decoded_size()?;
+    let VolumePayloadCounts {
+        node_count,
+        tet_count,
+        boundary_count,
+        region_count,
+        boundary_group_count,
+    } = counts;
     let mut nodes = Vec::new();
     nodes
         .try_reserve_exact(node_count)
@@ -475,8 +563,9 @@ fn ensure_decompressed_eof<R: Read>(reader: &mut R) -> Result<(), MeshAssetError
 #[cfg(test)]
 mod tests {
     use super::{
-        HEADER_SIZE, MeshAsset, MeshAssetError, decode_mesh_asset, encode_mesh_asset,
-        mesh_asset_encoded_len, surface_mesh_expanded_bytes,
+        HEADER_SIZE, MeshAsset, MeshAssetError, VolumeAssetMetadata, decode_mesh_asset,
+        encode_mesh_asset, mesh_asset_encoded_len, read_volume_asset_metadata,
+        surface_mesh_expanded_bytes,
     };
     use crate::{SurfaceMesh, SurfaceTriangle, TetMesh, Tetrahedron};
     use sha2::{Digest, Sha256};
@@ -557,8 +646,24 @@ mod tests {
             region_count: 1,
             boundary_group_count: 1,
         });
-        let (bytes, _) = encode_mesh_asset(&mesh)?;
+        let (bytes, digest) = encode_mesh_asset(&mesh)?;
         assert_eq!(decode_mesh_asset(&bytes)?, mesh);
+        assert_eq!(
+            read_volume_asset_metadata(&bytes[..], bytes.len() as u64, &digest)?,
+            VolumeAssetMetadata {
+                tet_count: 1,
+                region_count: 1,
+                boundary_group_count: 1,
+            }
+        );
+        assert_eq!(
+            read_volume_asset_metadata(&bytes[..], bytes.len() as u64 + 1, &digest),
+            Err(MeshAssetError::InvalidLength)
+        );
+        assert_eq!(
+            read_volume_asset_metadata(&bytes[..], bytes.len() as u64, "unknown"),
+            Err(MeshAssetError::ChecksumMismatch)
+        );
 
         let mut decoder = zstd::stream::read::Decoder::new(&bytes[HEADER_SIZE..])?;
         let mut raw_payload = Vec::new();
@@ -569,6 +674,15 @@ mod tests {
         assert_eq!(
             decode_mesh_asset(&corrupted),
             Err(MeshAssetError::InvalidMesh)
+        );
+
+        // 能够表示的数量也必须符合压缩数据的最大可能展开长度。
+        raw_payload[8..16].copy_from_slice(&10_000_000_000u64.to_le_bytes());
+        let excessive = sidecar_with_repacked_payload(&bytes, &raw_payload)?;
+        let digest = format!("sha256:{:x}", Sha256::digest(&excessive[HEADER_SIZE..]));
+        assert_eq!(
+            read_volume_asset_metadata(&excessive[..], excessive.len() as u64, &digest),
+            Err(MeshAssetError::InvalidLength),
         );
         Ok(())
     }

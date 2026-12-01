@@ -21,6 +21,9 @@ qt_add_qml_module(
   "${CMAKE_BINARY_DIR}/Panta/Bridge"
   ${PANTA_QML_MODULE_OPTIONS}
   SOURCES
+  src/fill_controller.hpp
+  src/fill_controller.cpp
+  src/fill_gate.cpp
   src/import_interaction_controller.hpp
   src/import_interaction_controller.cpp
   src/settings.hpp
@@ -28,15 +31,19 @@ qt_add_qml_module(
   src/path_host.hpp
   src/path_host.cpp
   src/project_view_model.hpp
-  src/project_view_model.cpp)
+  src/project_view_model.cpp
+  src/project_volume_mesh.cpp)
 panta_native_defaults(panta_bridge)
 target_include_directories(panta_bridge PUBLIC src)
 # Rust FFI 生成头与手写支持头（panta/ffi.hpp）公开给消费者；staticlib
 # 及其系统库依赖随 target 传播到最终链接者。
 target_include_directories(panta_bridge PUBLIC "${PANTA_FFI_INCLUDE_DIR}"
                                                "${CMAKE_SOURCE_DIR}/../crates/panta-ffi/include")
-target_link_libraries(panta_bridge PUBLIC Qt6::Core Qt6::Qml Qt6::StateMachine panta::visualization
-                                          panta::qt_adapter "${PANTA_FFI_STATIC_LIB}")
+target_link_libraries(
+  panta_bridge
+  PUBLIC Qt6::Core Qt6::Qml Qt6::StateMachine panta::visualization panta::qt_adapter
+         "${PANTA_FFI_STATIC_LIB}"
+  PRIVATE panta::mesh)
 if(UNIX)
   find_package(Threads REQUIRED)
   target_link_libraries(panta_bridge PUBLIC Threads::Threads ${CMAKE_DL_LIBS})

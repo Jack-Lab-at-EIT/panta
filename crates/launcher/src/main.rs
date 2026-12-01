@@ -41,22 +41,26 @@ fn main() -> ExitCode {
 /// 通过当前 Cargo 构建对应的 CMake install 规则生成可搬迁安装目录。
 /// 默认写入 `target/package/<profile>`；可用第一个参数指定其他前缀。
 fn install_package(arguments: &[OsString]) -> Result<ExitCode, String> {
-    if arguments.len() > 1 {
-        return Err("用法：cargo panta-package [输出目录]".to_owned());
-    }
+    let (prefix, bundle) = package_paths(arguments)?;
     let cmake = option_env!("PANTA_CMAKE_EXECUTABLE")
         .ok_or("构建配置异常：未注入 PANTA_CMAKE_EXECUTABLE")?;
     let build_dir = option_env!("PANTA_NATIVE_BUILD_DIR")
         .ok_or("构建配置异常：未注入 PANTA_NATIVE_BUILD_DIR")?;
     let build_type = option_env!("PANTA_NATIVE_BUILD_TYPE")
         .ok_or("构建配置异常：未注入 PANTA_NATIVE_BUILD_TYPE")?;
-    let prefix = arguments
-        .first()
-        .map(|argument| PathBuf::from(argument.as_os_str()))
+    let prefix = prefix
+        .map(PathBuf::from)
         .or_else(|| option_env!("PANTA_PACKAGE_PREFIX").map(PathBuf::from))
         .ok_or("构建配置异常：未注入 PANTA_PACKAGE_PREFIX")?;
 
-    let status = std::process::Command::new(cmake)
+    let mut install = std::process::Command::new(cmake);
+    install.env_remove("PANTA_SOLID_3D_SOLVER_BUNDLE");
+    if let Some(bundle) = bundle {
+        let bundle = std::path::absolute(bundle)
+            .map_err(|error| format!("无法解析本地运行包路径：{error}"))?;
+        install.env("PANTA_SOLID_3D_SOLVER_BUNDLE", bundle);
+    }
+    let status = install
         .arg("--install")
         .arg(build_dir)
         .arg("--config")
@@ -72,6 +76,20 @@ fn install_package(arguments: &[OsString]) -> Result<ExitCode, String> {
         Ok(ExitCode::SUCCESS)
     } else {
         Ok(exit_code_of(&status))
+    }
+}
+
+fn package_paths(arguments: &[OsString]) -> Result<(Option<&Path>, Option<&Path>), String> {
+    match arguments {
+        [] => Ok((None, None)),
+        [prefix] if prefix != "--solid-3d-solver" => Ok((Some(Path::new(prefix)), None)),
+        [flag, bundle] if flag == "--solid-3d-solver" => Ok((None, Some(Path::new(bundle)))),
+        [prefix, flag, bundle] if prefix != "--solid-3d-solver" && flag == "--solid-3d-solver" => {
+            Ok((Some(Path::new(prefix)), Some(Path::new(bundle))))
+        }
+        _ => {
+            Err("用法：cargo panta-package [输出目录] [--solid-3d-solver <运行包目录>]".to_owned())
+        }
     }
 }
 
@@ -124,6 +142,18 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::*;
+
+    #[test]
+    fn local_solver_packaging_is_explicit() {
+        let paths = package_paths(&[]).unwrap();
+        assert_eq!(paths, (None, None));
+        let arguments = ["安装目录", "--solid-3d-solver", "运行包 space"].map(OsString::from);
+        assert_eq!(
+            package_paths(&arguments).unwrap(),
+            (Some(Path::new("安装目录")), Some(Path::new("运行包 space")))
+        );
+        assert!(package_paths(&[OsString::from("--solid-3d-solver")]).is_err());
+    }
 
     #[test]
     fn missing_product_reports_unavailable() {

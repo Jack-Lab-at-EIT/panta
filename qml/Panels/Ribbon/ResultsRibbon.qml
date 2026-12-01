@@ -1,10 +1,12 @@
-// 结果工具尚无服务与数据；保留完整布局及可访问名称，操作统一禁用。
+// 播放工具绑定当前充填结果；其它结果工具保留各自的能力状态。
 pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
 
 Row {
+    id: ribbon
+    property var fillModel: null
     component CompactAction: ThemedToolButton {
         controlHeight: Theme.ribbonCompactHeight
         contentPadding: Theme.spacingTiny
@@ -33,6 +35,7 @@ Row {
     component ActionGrid: Grid {
         id: actionGrid
         required property var actions
+        property bool animate: false
         spacing: Theme.borderWidth
         Repeater {
             model: actionGrid.actions
@@ -41,6 +44,27 @@ Row {
                 width: Theme.ribbonCompactWidth
                 iconName: modelData.icon
                 accessibleName: modelData.label
+                enabled: actionGrid.animate && (ribbon.fillModel?.resultReady ?? false) && modelData.icon !== "results-loop" && modelData.icon !== "results-ping-pong"
+                onClicked: {
+                    const model = ribbon.fillModel;
+                    switch (modelData.icon) {
+                    case "results-first":
+                    case "results-stop":
+                        model.pause();
+                        model.seek(0);
+                        break;
+                    case "results-last":
+                        model.pause();
+                        model.seek(model.frameCount - 1);
+                        break;
+                    case "results-play":
+                        model.play();
+                        break;
+                    case "results-pause":
+                        model.pause();
+                        break;
+                    }
+                }
             }
         }
     }
@@ -51,7 +75,7 @@ Row {
         height: Theme.ribbonCompactHeight
         leftPadding: Theme.spacingTiny
         rightPadding: Theme.spacingTiny
-        opacity: Theme.disabledOpacity
+        opacity: slider.enabled ? 1 : Theme.disabledOpacity
         background: Rectangle {
             x: slider.leftPadding
             y: (slider.height - height) / 2
@@ -61,7 +85,7 @@ Row {
             color: Theme.colorPanelLine
         }
         handle: Rectangle {
-            x: slider.leftPadding
+            x: slider.leftPadding + slider.visualPosition * (slider.availableWidth - width)
             y: (slider.height - height) / 2
             width: Theme.iconSizeCompact
             height: width
@@ -110,6 +134,7 @@ Row {
         Column {
             width: Theme.ribbonResultsControlWidth
             ActionGrid {
+                animate: true
                 anchors.horizontalCenter: parent.horizontalCenter
                 columns: 7
                 actions: [
@@ -148,11 +173,20 @@ Row {
                 ResultSlider {
                     width: Theme.ribbonResultsControlWidth - timeLabel.width - parent.spacing
                     Accessible.name: qsTr("Animation time")
+                    enabled: ribbon.fillModel?.resultReady ?? false
+                    from: 0
+                    to: Math.max(0, (ribbon.fillModel?.frameCount ?? 0) - 1)
+                    value: ribbon.fillModel?.frame ?? 0
+                    stepSize: 1
+                    onMoved: {
+                        ribbon.fillModel.pause();
+                        ribbon.fillModel.seek(Math.round(value));
+                    }
                 }
                 ThemedLabel {
                     id: timeLabel
                     width: Theme.ribbonTimeDisplayWidth
-                    text: ""
+                    text: ribbon.fillModel?.frameTime ?? ""
                     textSize: Theme.fontRibbon
                     textColor: Theme.colorTextMuted
                     anchors.verticalCenter: parent.verticalCenter

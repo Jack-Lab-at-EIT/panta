@@ -13,6 +13,10 @@ Rectangle {
     signal importRequested
     signal resultsRequested
     signal logsRequested
+    signal analyzeRequested
+    signal fillMeshRequested
+    signal injectionLocationsRequested
+    property var fillModel: null
 
     implicitHeight: Theme.ribbonHeight
     color: Theme.colorRibbon
@@ -50,15 +54,21 @@ Rectangle {
     Component {
         id: homeComponent
         HomeRibbon {
+            fillModel: panel.fillModel
             onImportRequested: panel.importRequested()
             onResultsRequested: panel.resultsRequested()
             onLogsRequested: panel.logsRequested()
+            onAnalyzeRequested: panel.analyzeRequested()
+            onFillMeshRequested: panel.fillMeshRequested()
+            onInjectionLocationsRequested: panel.injectionLocationsRequested()
         }
     }
 
     Component {
         id: resultsComponent
-        ResultsRibbon {}
+        ResultsRibbon {
+            fillModel: panel.fillModel
+        }
     }
 
     Component {

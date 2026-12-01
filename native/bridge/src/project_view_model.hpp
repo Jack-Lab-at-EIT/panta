@@ -14,6 +14,8 @@
 #include <QtQml/qqmlregistration.h>
 #include <cstdint>
 #include <functional>
+#include <future>
+#include <optional>
 #include <panta/visualization/mesh_source.hpp>
 #include <rust/cxx.h>
 
@@ -68,6 +70,12 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     Q_PROPERTY(QVariantList openDocuments READ openDocuments NOTIFY documentsChanged)
     Q_PROPERTY(QString activeDocumentId READ activeDocumentId NOTIFY activeDocumentChanged)
     Q_PROPERTY(QString activeDocumentTitle READ activeDocumentTitle NOTIFY activeDocumentChanged)
+    Q_PROPERTY(bool volumeMeshBusy READ volumeMeshBusy NOTIFY volumeMeshChanged)
+    Q_PROPERTY(bool volumeGenerating READ volumeGenerating NOTIFY volumeMeshChanged)
+    Q_PROPERTY(bool volumeWriting READ volumeWriting NOTIFY volumeMeshChanged)
+    Q_PROPERTY(QString volumeMeshStatus READ volumeMeshStatus NOTIFY volumeMeshChanged)
+    Q_PROPERTY(QString previewedVolumeMesh READ previewedVolumeMesh NOTIFY volumeMeshChanged)
+    Q_PROPERTY(QVariantMap volumeMeshCatalog READ volumeMeshCatalog NOTIFY volumeMeshCatalogChanged)
     Q_PROPERTY(QString variableSource READ variableSource NOTIFY variableDocumentChanged)
     Q_PROPERTY(QVariantList variableValues READ variableValues NOTIFY variableDocumentChanged)
     Q_PROPERTY(
@@ -77,6 +85,7 @@ class ProjectViewModel : public panta::visualization::MeshSource {
 
   public:
     explicit ProjectViewModel(QObject* parent = nullptr);
+    ~ProjectViewModel() override;
     [[nodiscard]] bool projectOperationPending() const { return m_projectOperationPending; }
     [[nodiscard]] bool importPreviewLargeMeshWarning() const {
         return m_importPreviewLargeMeshWarning;
@@ -228,8 +237,24 @@ class ProjectViewModel : public panta::visualization::MeshSource {
 
     /// 拖拽重排的提交入口；from/to 为 openDocuments 下标。
     Q_INVOKABLE void moveDocument(int fromIndex, int toIndex);
+    Q_INVOKABLE void generateVolumeMesh(double sizeMm);
+    Q_INVOKABLE void toggleVolumeMeshPreview();
+    Q_INVOKABLE void cancelVolumeMeshTool();
+    Q_INVOKABLE void previewVolumeMesh(const QString& part, const QString& asset);
+    Q_INVOKABLE void showSourceGeometry();
+    Q_INVOKABLE void bindPreviewedVolumeMesh();
+    Q_INVOKABLE void refreshVolumeMeshCatalog();
+    [[nodiscard]] bool volumeMeshBusy() const { return m_volumeWork.valid(); }
+    [[nodiscard]] bool volumeGenerating() const { return m_volumeCancellation.has_value(); }
+    [[nodiscard]] bool volumeWriting() const { return volumeGenerating() || m_volumeBinding; }
+    [[nodiscard]] QString volumeMeshStatus() const { return m_volumeMeshStatus; }
+    [[nodiscard]] QString previewedVolumeMesh() const { return m_previewedVolumeMesh; }
+    [[nodiscard]] const QVariantMap& volumeMeshCatalog() const { return m_volumeCatalog; }
 
   signals:
+    void volumeMeshChanged();
+    void volumeMeshCommitted();
+    void volumeMeshCatalogChanged();
     void errorChanged();
     void projectOperationPendingChanged();
     /// operation 为 create/open/save/analysis-sequence；成功表示已提交并发布快照。
@@ -267,6 +292,23 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     virtual bool refresh_committed_import_projection(const panta::ffi::ProjectImport& imported);
 
   private:
+    struct VolumeMeshWork {
+        std::optional<rust::Box<panta::ffi::ProjectOperationCompletion>> completion;
+        std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> preview;
+        QString error;
+        QString asset;
+    };
+    struct PendingVolumePreview {
+        QString part;
+        QString asset;
+    };
+    [[nodiscard]] bool hasActiveSolidPart() const;
+    void loadVolumeMeshPreview(const QString& asset = {});
+    void resumeVolumeMeshPreview();
+    void pollVolumeMesh();
+    void resetVolumeMeshTool();
+    void startVolumeMeshCatalogRead();
+    void pollVolumeMeshCatalog();
     bool beginProjectOperation(panta::ffi::ProjectOperationInput input, const QString& operation);
     void prepareActiveMesh();
     bool fail(const panta::ffi::ProjectDiagnostic& diagnostic);
@@ -336,6 +378,21 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     QVariantMap m_planSettings;
     /// 当前活动文档的 C++ 显示 DTO；Rust ProjectService 拥有所有驻留 Mesh 与缓存策略。
     std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> m_activeMesh;
+    std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> m_volumePreview;
+    std::optional<rust::Box<panta::ffi::VolumeMeshCancellation>> m_volumeCancellation;
+    std::future<VolumeMeshWork> m_volumeWork;
+    QTimer m_volumePoll;
+    quint64 m_volumeSelection = 0;
+    bool m_volumeDiscard = false;
+    bool m_volumeBinding = false;
+    QString m_volumeMeshStatus;
+    QString m_previewedVolumeMesh;
+    std::optional<PendingVolumePreview> m_pendingVolumePreview;
+    QString m_volumeCatalogPath;
+    QVariantMap m_volumeCatalog;
+    std::future<QVariantMap> m_volumeCatalogRead;
+    quint64 m_volumeCatalogRequest = 0;
+    quint64 m_volumeCatalogStarted = 0;
     QTimer m_importPreviewPoll;
     QTimer m_stlImportPoll;
     quint64 m_previewRequest = 0;

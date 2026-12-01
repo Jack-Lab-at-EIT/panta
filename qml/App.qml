@@ -73,7 +73,19 @@ ApplicationWindow {
     readonly property bool projectOpen: projectViewModel.currentPath.length > 0
     readonly property real nativeControlsLeftInset: WindowChromeMetrics.leadingSystemControlsInset
     readonly property bool layersDockShown: layersPanel.dockOpen
-    readonly property string statusMessage: projectViewModel.error.length > 0 ? projectViewModel.error : Settings.settingsError.length > 0 ? qsTranslate("App", "Some application preferences could not be applied. (%1)").arg(Settings.settingsError.split(":")[0]) : ""
+    readonly property bool meshStatusVisible: projectViewModel.volumeMeshStatus.length > 0
+    readonly property string statusMessage: {
+        if (projectViewModel.error.length > 0)
+            return projectViewModel.error;
+        if (Settings.settingsError.length > 0)
+            return qsTranslate("App", "Some application preferences could not be applied. (%1)").arg(Settings.settingsError.split(":")[0]);
+        if (meshStatusVisible)
+            return projectViewModel.volumeMeshStatus;
+        if (fillController.resultLegend.length > 0)
+            return fillController.resultLegend;
+        const part = projectViewModel.planSettings.importId;
+        return part && part === projectViewModel.activeDocumentId && !fillController.canAnalyze ? fillController.reason : "";
+    }
     // 展示状态独立于工程快照，浏览开始页不卸载工程或视口。
     property string activeRibbonTab: "start-learn"
 
@@ -100,15 +112,43 @@ ApplicationWindow {
             activeRibbonTab = tab;
     }
 
+    function analyzeFill() {
+        const wasBusy = fillController.busy;
+        if (fillController.analyze()) {
+            viewportPane.logsOpen = true;
+            if (!wasBusy)
+                viewportPane.selectLatestLogRun();
+        }
+    }
+
+    function bindFillPlan() {
+        fillController.bindPlan(projectViewModel.currentPath, projectViewModel.planSettings, projectViewModel.activeDocumentId);
+    }
+
+    FillController {
+        id: fillController
+        objectName: "fillModel"
+        meshGenerationBusy: projectViewModel.volumeWriting
+    }
+
     ProjectViewModel {
         id: projectViewModel
         objectName: "projectModel"
+        onPlanSettingsChanged: shellWindow.bindFillPlan()
+        onActiveDocumentChanged: shellWindow.bindFillPlan()
+        onVolumeMeshCommitted: {
+            fillController.refreshMeshBinding();
+            refreshVolumeMeshCatalog();
+        }
+        onImportsChanged: refreshVolumeMeshCatalog()
         // 仅成功创建 / 打开时导航；改名、保存和失败不打断当前页签。
         onProjectCreated: path => {
+            refreshVolumeMeshCatalog();
             Settings.recordRecentProject(path);
             shellWindow.selectRibbonTab("home");
         }
         onProjectOpened: path => {
+            refreshVolumeMeshCatalog();
             Settings.recordRecentProject(path);
             shellWindow.selectRibbonTab("home");
         }
@@ -233,11 +273,15 @@ ApplicationWindow {
         RibbonPanel {
             Layout.fillWidth: true
             activeRibbonTab: shellWindow.activeRibbonTab
+            fillModel: fillController
             onOpenProjectRequested: openProjectFileDialog.open()
             onNewProjectRequested: newProjectDialog.open()
             onImportRequested: importDialog.open()
             onResultsRequested: shellWindow.selectRibbonTab("results")
             onLogsRequested: viewportPane.logsOpen = !viewportPane.logsOpen
+            onFillMeshRequested: sidebarPanel.openMeshTool()
+            onAnalyzeRequested: shellWindow.analyzeFill()
+            onInjectionLocationsRequested: fillController.openManualGate()
         }
 
         // 先确定左栏比例宽度，再把剩余区域交给原生视口。
@@ -271,6 +315,37 @@ ApplicationWindow {
                     logsOpen: viewportPane.logsOpen
                     logRunCount: viewportPane.logRunCount
                     resultRun: viewportPane.selectedLogRun
+                    fillModel: fillController
+                    meshActionsAvailable: fillController.meshChangeAllowed && projectViewModel.planSettings.importId === projectViewModel.activeDocumentId && meshType === "solid-3d"
+                    meshBusy: projectViewModel.volumeMeshBusy
+                    volumeMeshCatalog: projectViewModel.volumeMeshCatalog
+                    previewedVolumeMesh: projectViewModel.previewedVolumeMesh
+                    volumeMeshBusy: projectViewModel.volumeMeshBusy
+                    onVolumeMeshPreviewRequested: (part, asset) => {
+                        fillController.showGeometry();
+                        projectViewModel.previewVolumeMesh(part, asset);
+                    }
+                    onVolumeMeshBindingRequested: projectViewModel.bindPreviewedVolumeMesh()
+                    onMeshGenerateRequested: sizeMm => {
+                        fillController.showGeometry();
+                        projectViewModel.generateVolumeMesh(sizeMm);
+                    }
+                    onMeshPreviewRequested: {
+                        fillController.showGeometry();
+                        projectViewModel.toggleVolumeMeshPreview();
+                    }
+                    onMeshCancelRequested: {
+                        projectViewModel.cancelVolumeMeshTool();
+                        if (!projectViewModel.volumeMeshBusy)
+                            sidebarPanel.closeMeshTool();
+                    }
+                    onAnalyzeRequested: shellWindow.analyzeFill()
+                    onInjectionLocationsRequested: fillController.openManualGate()
+                    onResultSelected: resultId => {
+                        fillController.selectResult(viewportPane.selectedLogRun.id, resultId);
+                        if (resultId !== "gate-candidates")
+                            shellWindow.selectRibbonTab("results");
+                    }
                     onLogsRequested: viewportPane.logsOpen = !viewportPane.logsOpen
                     importedPartNames: projectViewModel.importedPartNames
                     importedPartIds: projectViewModel.importedPartIds
@@ -299,7 +374,10 @@ ApplicationWindow {
                         projectViewModel.clearError();
                         analysisSequenceDialog.open();
                     }
-                    onOpenImportRequested: recordId => projectViewModel.openImportRecord(recordId)
+                    onOpenImportRequested: recordId => {
+                        projectViewModel.openImportRecord(recordId);
+                        projectViewModel.showSourceGeometry();
+                    }
                     onCloseRequested: sidebarPanel.visible = false
                     onOpenProjectRequested: openProjectFileDialog.open()
                     onNewProjectRequested: newProjectDialog.open()
@@ -337,6 +415,8 @@ ApplicationWindow {
                 id: viewportPane
 
                 meshSource: projectViewModel
+                fillModel: fillController
+                logRuns: fillController.logRuns
                 reducedMotion: Settings.reducedMotion
                 logContextId: projectViewModel.currentPath + ":" + (projectViewModel.planSettings.importId ?? "")
                 anchors.left: workspaceSplit.right
@@ -368,7 +448,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     text: shellWindow.statusMessage.length > 0 ? shellWindow.statusMessage : qsTr("Ready")
                     textSize: Theme.fontSmall
-                    textColor: shellWindow.statusMessage.length > 0 ? Theme.colorError : Theme.colorTextMuted
+                    textColor: shellWindow.statusMessage.length > 0 && !shellWindow.meshStatusVisible ? Theme.colorError : Theme.colorTextMuted
                     elide: Text.ElideRight
                 }
             }

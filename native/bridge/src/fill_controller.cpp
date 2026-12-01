@@ -1,0 +1,453 @@
+#include "fill_controller.hpp"
+
+#include "panta_ffi.h"
+#include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
+#include <QObject>
+#include <QRegularExpression>
+#include <QString>
+#include <QTemporaryDir>
+#include <QVariantMap>
+#include <QtCore/qcontainerfwd.h>
+#include <QtCore/qtmetamacros.h>
+#include <QtEnvironmentVariables>
+#include <algorithm>
+#include <chrono>
+#include <exception>
+#include <future>
+#include <memory>
+#include <panta/visualization/mesh_source.hpp>
+#include <panta/visualization/result_surface.hpp>
+#include <rust/cxx.h>
+#include <utility>
+
+namespace panta::bridge {
+namespace {
+
+QString from_rust(const rust::String& value) {
+    return QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size()));
+}
+
+QString fill_text(const char* source) {
+    return QCoreApplication::translate("FillWorkflow", source);
+}
+
+struct ResultField {
+    const char* array;
+    double scale;
+    double offset;
+    const char* unit;
+};
+
+ResultField result_field(const QString& id) {
+    if (id == QStringLiteral("pressure")) {
+        return {"pressure_gauge_Pa", 1e-6, 0.0, "MPa"};
+    }
+    if (id == QStringLiteral("temperature")) {
+        return {"temperature_K", 1.0, -273.15, "°C"};
+    }
+    return {"fill_fraction", 100.0, 0.0, "%"};
+}
+
+} // namespace
+
+FillController::FillController(QObject* parent) : MeshSource(parent) {
+    m_poll.setInterval(120);
+    m_playback.setInterval(140);
+    connect(&m_poll, &QTimer::timeout, this, &FillController::poll);
+    connect(&m_playback, &QTimer::timeout, this, [this] {
+        if (!resultReady() || m_frame + 1 >= frameCount()) {
+            pause();
+        } else if (!m_frameRead.valid()) {
+            seek(m_frame + 1);
+        }
+    });
+}
+
+FillController::~FillController() {
+    if (m_run) {
+        ffi::fill_cancel(**m_run);
+    }
+}
+
+QString FillController::profilePath() {
+    const QString configured = qEnvironmentVariable("PANTA_SOLID_3D_SOLVER_PROFILE");
+    if (!configured.isEmpty()) {
+        return QFileInfo(configured).absoluteFilePath();
+    }
+    const QDir app(QCoreApplication::applicationDirPath());
+#ifdef Q_OS_MACOS
+    return app.absoluteFilePath(QStringLiteral("../Resources/solver/solid-3d/solver.json"));
+#else
+    return app.absoluteFilePath(QStringLiteral("solver/solid-3d/solver.json"));
+#endif
+}
+
+void FillController::bindPlan(const QString& project, const QVariantMap& plan,
+                              const QString& activeDocument) {
+    const QString part = plan.value(QStringLiteral("importId")).toString();
+    const bool valid = part == activeDocument &&
+                       QRegularExpression(QStringLiteral("^import-[0-9]+$")).match(part).hasMatch();
+    const QString context = project.isEmpty() || !valid ? QString{} : project + ':' + part;
+    if (m_context != context) {
+        m_context = context;
+        m_project = context.isEmpty() ? QString{} : project;
+        m_part = context.isEmpty() ? QString{} : part;
+        resetResult();
+        resetGateDraft();
+        m_directory = context.isEmpty()
+                          ? QString{}
+                          : QDir(QFileInfo(project).absolutePath())
+                                .absoluteFilePath(QStringLiteral("runs/fill/") + part);
+        loadMeshPlan();
+        m_gateDiameter = m_plan.hasGate ? m_plan.gate.diameter : 4.0;
+    }
+    m_meshType = plan.value(QStringLiteral("meshType")).toString();
+    m_sequence = plan.value(QStringLiteral("sequenceId")).toString();
+    m_gateCount = plan.value(QStringLiteral("gateLocationSettings"))
+                      .toMap()
+                      .value(QStringLiteral("numberOfGates"), 1)
+                      .toInt();
+    const auto process = plan.value(QStringLiteral("fillSettingsConfirmed")).toBool()
+                             ? plan.value(QStringLiteral("fillSettings")).toMap()
+                             : QVariantMap{};
+    m_process = {!process.isEmpty(), process.value(QStringLiteral("moldTemperature")).toDouble(),
+                 process.value(QStringLiteral("meltTemperature")).toDouble(),
+                 process.value(QStringLiteral("flowRate")).toDouble(),
+                 process.value(QStringLiteral("switchVolume")).toDouble()};
+    emit changed();
+}
+
+void FillController::loadMeshPlan() {
+    m_plan = {};
+    m_meshError.clear();
+    if (!m_directory.isEmpty()) {
+        try {
+            const auto plan = ffi::fill_load_mesh_plan(
+                m_project.toStdString(), m_part.toStdString(), m_directory.toStdString());
+            m_plan = {from_rust(plan.asset), plan.mesh_available, plan.has_gate, plan.gate_ready,
+                      plan.gate};
+        } catch (const std::exception& error) {
+            m_meshError = QString::fromUtf8(error.what());
+        }
+    }
+}
+
+void FillController::refreshMeshBinding() {
+    loadMeshPlan();
+    m_gateDiameter = m_plan.hasGate ? m_plan.gate.diameter : 4.0;
+    resetGateDraft();
+    emit changed();
+}
+
+void FillController::showGeometry() {
+    resetResult();
+    emit changed();
+}
+
+void FillController::setMeshGenerationBusy(bool busy) {
+    if (m_meshGenerationBusy != busy) {
+        m_meshGenerationBusy = busy;
+        emit changed();
+    }
+}
+
+bool FillController::busy() const { return m_run && m_history.back().context == m_context; }
+
+bool FillController::canAnalyze() const { return busy() || reason().isEmpty(); }
+
+QString FillController::reason() const {
+    if (m_context.isEmpty()) {
+        return fill_text("Open a part to start an analysis.");
+    }
+    if (m_meshType != QStringLiteral("solid-3d")) {
+        return fill_text("This mesh type is not supported for Fill. Select Solid 3D.");
+    }
+    const bool gateLocation = m_sequence == QStringLiteral("gate-location");
+    if (m_sequence != QStringLiteral("fill") && !gateLocation) {
+        return fill_text("This analysis sequence is not supported.");
+    }
+    if ((m_run && !busy()) || m_gateWork.valid() || m_meshGenerationBusy) {
+        return fill_text("Wait for the active operation to finish.");
+    }
+    if (m_gateEditing) {
+        return fill_text("Finish editing the gate before analysis.");
+    }
+    if (!m_meshError.isEmpty()) {
+        return m_meshError;
+    }
+    if (!hasVolumeMesh()) {
+        return fill_text("A Solid 3D volume mesh must be assigned to this part.");
+    }
+    if (gateLocation) {
+        return m_gateCount == 1 ? QString{}
+                                : fill_text("Gate Location currently supports one gate.");
+    }
+    if (!m_plan.gateReady) {
+        return fill_text("A gate must be confirmed for the current mesh before analysis.");
+    }
+    const QFileInfo profile(profilePath());
+    if (!profile.isFile() ||
+        !QFileInfo(profile.dir(), QStringLiteral("fill-input.json")).isFile()) {
+        return fill_text("The local Fill runtime is not configured.");
+    }
+    return {};
+}
+
+bool FillController::analyze() {
+    if (m_run && busy()) {
+        ffi::fill_cancel(**m_run);
+        return true;
+    }
+    const auto asset = m_plan.asset;
+    const bool meshAvailable = hasVolumeMesh();
+    const bool gateReady = m_plan.gateReady;
+    loadMeshPlan();
+    if (asset != m_plan.asset || meshAvailable != hasVolumeMesh() ||
+        gateReady != m_plan.gateReady || !m_meshError.isEmpty()) {
+        emit changed();
+        return false;
+    }
+    if (!canAnalyze()) {
+        return false;
+    }
+    if (m_sequence == QStringLiteral("gate-location")) {
+        return generateGates();
+    }
+    QTemporaryDir directory(QDir(m_directory).absoluteFilePath(QStringLiteral("run-XXXXXX")));
+    if (!directory.isValid()) {
+        return false;
+    }
+    resetResult();
+    try {
+        m_run.emplace(ffi::fill_start(profilePath().toStdString(), m_project.toStdString(),
+                                      m_plan.asset.toStdString(), directory.path().toStdString(),
+                                      m_process));
+    } catch (const std::exception& error) {
+        m_history.push_back({QString::number(m_history.size() + 1),
+                             m_context,
+                             fill_text("Failed"),
+                             QString{},
+                             QString::fromUtf8(error.what()),
+                             {},
+                             {},
+                             {}});
+        emit changed();
+        return true;
+    }
+    directory.setAutoRemove(false);
+    m_history.push_back({QString::number(m_history.size() + 1),
+                         m_context,
+                         fill_text("Preparing"),
+                         directory.path(),
+                         QString{},
+                         {},
+                         {},
+                         {}});
+    m_poll.start();
+    emit changed();
+    return true;
+}
+
+QString FillController::statusText(const QString& stage) {
+    if (stage == QStringLiteral("preparing"))
+        return fill_text("Preparing");
+    if (stage == QStringLiteral("checking"))
+        return fill_text("Checking input");
+    if (stage == QStringLiteral("running"))
+        return fill_text("Running");
+    if (stage == QStringLiteral("stopping"))
+        return fill_text("Stopping");
+    if (stage == QStringLiteral("cancelled"))
+        return fill_text("Stopped");
+    if (stage == QStringLiteral("completed"))
+        return fill_text("Completed");
+    if (stage == QStringLiteral("completed_with_warnings"))
+        return fill_text("Completed with warnings");
+    if (stage == QStringLiteral("incomplete"))
+        return fill_text("Incomplete");
+    return fill_text("Failed");
+}
+
+void FillController::poll() {
+    pollGateWork();
+    if (m_run) {
+        const auto update = ffi::fill_poll(**m_run);
+        const QString stage = from_rust(update.stage);
+        auto& run = m_history.back();
+        run.status = statusText(stage);
+        run.log = from_rust(update.detail) + QStringLiteral("\n") + from_rust(update.log);
+        if (stage != QStringLiteral("preparing") && stage != QStringLiteral("checking") &&
+            stage != QStringLiteral("running") && stage != QStringLiteral("stopping")) {
+            for (const auto& frame : update.frames) {
+                run.frames.push_back({from_rust(frame.path), frame.time_s});
+            }
+            m_run.reset();
+        }
+        emit changed();
+    }
+    if (m_frameRead.valid() &&
+        m_frameRead.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        const auto loaded = m_frameRead.get();
+        if (m_startedFrameRequest == m_frameRequest) {
+            m_resultError = loaded.error;
+            m_resultMesh = loaded.mesh;
+            emit meshChanged();
+            emit changed();
+        } else {
+            startFrameRead();
+        }
+    }
+    if (!m_run && !m_frameRead.valid() && !m_gateWork.valid()) {
+        m_poll.stop();
+    }
+}
+
+QVariantList FillController::logRuns() const {
+    QVariantList runs;
+    for (const auto& run : m_history) {
+        QVariantList results;
+        if (!run.frames.isEmpty()) {
+            results.push_back(
+                QVariantMap{{QStringLiteral("id"), QStringLiteral("fill")},
+                            {QStringLiteral("sourceText"), QStringLiteral("Fill fraction")}});
+            results.push_back(
+                QVariantMap{{QStringLiteral("id"), QStringLiteral("pressure")},
+                            {QStringLiteral("sourceText"), QStringLiteral("Pressure")}});
+            results.push_back(
+                QVariantMap{{QStringLiteral("id"), QStringLiteral("temperature")},
+                            {QStringLiteral("sourceText"), QStringLiteral("Temperature")}});
+        }
+        if (!run.candidates.isEmpty()) {
+            results.push_back(
+                QVariantMap{{QStringLiteral("id"), QStringLiteral("gate-candidates")},
+                            {QStringLiteral("sourceText"), QStringLiteral("Gate candidates")}});
+        }
+        const QVariantList categories{
+            QVariantMap{{QStringLiteral("id"), QStringLiteral("analysis")},
+                        {QStringLiteral("sourceText"), QStringLiteral("Analysis Log")},
+                        {QStringLiteral("text"), run.status + QStringLiteral("\n") + run.log}},
+            QVariantMap{{QStringLiteral("id"), QStringLiteral("files")},
+                        {QStringLiteral("sourceText"), QStringLiteral("Files")},
+                        {QStringLiteral("text"), run.directory}}};
+        const QVariantList groups =
+            results.isEmpty() ? QVariantList{}
+                              : QVariantList{QVariantMap{{QStringLiteral("sourceText"),
+                                                          run.candidates.isEmpty()
+                                                              ? QStringLiteral("Flow")
+                                                              : QStringLiteral("Gate Location")},
+                                                         {QStringLiteral("results"), results}}};
+        runs.push_back(QVariantMap{{QStringLiteral("id"), run.id},
+                                   {QStringLiteral("contextId"), run.context},
+                                   {QStringLiteral("categories"), categories},
+                                   {QStringLiteral("resultGroups"), groups}});
+    }
+    return runs;
+}
+
+const FillController::Run* FillController::selectedRun() const {
+    const auto run = std::ranges::find_if(m_history, [this](const Run& item) {
+        return item.id == m_resultId && item.context == m_context;
+    });
+    return run == m_history.end() ? nullptr : &*run;
+}
+
+void FillController::selectResult(const QString& run, const QString& field) {
+    pause();
+    m_resultId = run;
+    if (field == QStringLiteral("gate-candidates")) {
+        if (const auto* selected = selectedRun()) {
+            openCandidates(*selected);
+        }
+        return;
+    }
+    m_field = field;
+    seek(std::max(0, frameCount() - 1));
+}
+
+void FillController::resetResult() {
+    pause();
+    ++m_frameRequest;
+    m_resultId.clear();
+    m_resultMesh.reset();
+    m_resultError.clear();
+    emit meshChanged();
+}
+
+void FillController::seek(int frame) {
+    if (!resultReady()) {
+        return;
+    }
+    m_frame = std::clamp(frame, 0, frameCount() - 1);
+    ++m_frameRequest;
+    startFrameRead();
+    emit changed();
+}
+
+void FillController::startFrameRead() {
+    const auto* run = selectedRun();
+    if (m_frameRead.valid() || run == nullptr || m_frame >= run->frames.size()) {
+        return;
+    }
+    const auto path = run->frames[m_frame].path;
+    const auto field = result_field(m_field);
+    m_startedFrameRequest = m_frameRequest;
+    m_frameRead = std::async(std::launch::async, [path, field] {
+        try {
+            auto mesh = visualization::read_result_surface(path, field.array, field.scale,
+                                                           field.offset, field.scale == 100.0);
+            return FrameRead{std::move(mesh), QString{}};
+        } catch (const std::exception& error) {
+            return FrameRead{nullptr, QString::fromUtf8(error.what())};
+        }
+    });
+    m_poll.start();
+}
+
+void FillController::play() {
+    if (resultReady()) {
+        if (m_frame == frameCount() - 1) {
+            seek(0);
+        }
+        m_playback.start();
+    }
+}
+
+void FillController::pause() { m_playback.stop(); }
+
+bool FillController::resultReady() const { return frameCount() > 0; }
+
+int FillController::frameCount() const {
+    const auto* run = selectedRun();
+    return run == nullptr ? 0 : static_cast<int>(run->frames.size());
+}
+
+int FillController::frame() const { return m_frame; }
+
+QString FillController::frameTime() const {
+    const auto* run = selectedRun();
+    return run == nullptr || m_frame >= run->frames.size()
+               ? QString{}
+               : fill_text("%1 s").arg(run->frames[m_frame].time, 0, 'f', 3);
+}
+
+QString FillController::resultLegend() const {
+    if (!m_resultError.isEmpty()) {
+        return m_resultError;
+    }
+    if (!m_resultMesh) {
+        return {};
+    }
+    const auto field = result_field(m_field);
+    return fill_text("%1 – %2 %3")
+        .arg(m_resultMesh->scalar_range[0], 0, 'g', 4)
+        .arg(m_resultMesh->scalar_range[1], 0, 'g', 4)
+        .arg(QString::fromUtf8(field.unit));
+}
+
+std::shared_ptr<const visualization::SurfaceMeshSnapshot> FillController::mesh_snapshot() const {
+    return m_resultMesh;
+}
+
+} // namespace panta::bridge

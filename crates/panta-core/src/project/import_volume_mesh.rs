@@ -1,0 +1,271 @@
+//! 从工程内的导入表面生成四面体资产，并保持来源和修订的关联。
+
+use super::command_job::PendingProjectOperation;
+use super::mesh_assets::{self, VolumeOrigin};
+use super::model::{MeshAssetRef, next_revision};
+use super::{
+    ImportRecord, ProjectError, ProjectOperationCompletion, ProjectService, ProjectState,
+    resolve_asset_path,
+};
+use panta_mesh::{MeshAsset, SurfaceMesh, TetMesh};
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(super) struct VolumeImport {
+    pub(super) import_id: String,
+    pub(super) surface_asset_id: String,
+    surface_revision: u64,
+    max_size_mm: f64,
+}
+
+impl VolumeImport {
+    pub(super) fn matches_source(&self, record: &ImportRecord, surface: &MeshAssetRef) -> bool {
+        record.id == self.import_id
+            && record.mesh_type == "solid-3d"
+            && record.format == "stl"
+            && self.surface_asset_id == record.mesh_asset_id
+            && surface.id == record.mesh_asset_id
+            && surface.kind == "surface"
+            && surface.revision == self.surface_revision
+            && surface.source_revision == record.source_digest
+            && self.max_size_mm.is_finite()
+            && self.max_size_mm > 0.0
+    }
+}
+
+/// 后台网格任务的拥有式输入。来源读写由 worker 完成，服务只准入及消费终态。
+#[derive(Debug)]
+pub struct PreparedImportVolumeMesh {
+    identity: Arc<()>,
+    cancelled: Arc<AtomicBool>,
+    candidate: ProjectState,
+    generation: VolumeImport,
+}
+
+impl PreparedImportVolumeMesh {
+    pub fn max_size_mm(&self) -> f64 {
+        self.generation.max_size_mm
+    }
+
+    pub fn cancellation(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.cancelled)
+    }
+
+    /// 读取已提交的毫米坐标。不会读取导入时记录的原始文件路径。
+    pub fn read_surface(&self) -> Result<SurfaceMesh, ProjectError> {
+        check_cancelled(&self.cancelled)?;
+        let source = &self.candidate.mesh_assets[&self.generation.surface_asset_id];
+        let path = resolve_asset_path(
+            mesh_assets::project_root(&self.candidate)?,
+            &source.relative_path,
+        )?;
+        let MeshAsset::Surface(mesh) = mesh_assets::read_verified_mesh(&path, &source.digest)?
+        else {
+            return Err(ProjectError::ManifestInvalid(
+                "import asset is not a surface".to_owned(),
+            ));
+        };
+        check_cancelled(&self.cancelled)?;
+        Ok(mesh)
+    }
+
+    /// 无论生成、读取或提交是否成功，都返回同一请求的一个完成值。
+    pub fn finish(self, outcome: Result<TetMesh, ProjectError>) -> ProjectOperationCompletion {
+        let Self {
+            identity,
+            cancelled,
+            candidate,
+            generation,
+        } = self;
+        let result = (|| {
+            check_cancelled(&cancelled)?;
+            let mesh = outcome?;
+            let digest = candidate.mesh_assets[&generation.surface_asset_id]
+                .digest
+                .clone();
+            let (state, _) = mesh_assets::publish_generated_volume(
+                candidate,
+                mesh,
+                VolumeOrigin::Import { digest, generation },
+                || check_cancelled(&cancelled),
+            )?;
+            Ok(state)
+        })();
+        ProjectOperationCompletion::update(identity, result)
+    }
+}
+
+impl ProjectService {
+    /// 准入当前工程内的 Solid 3D 导入件；worker 消费前保持清单写操作排他。
+    pub fn begin_import_volume_mesh(
+        &mut self,
+        part: &str,
+        max_size_mm: f64,
+    ) -> Result<PreparedImportVolumeMesh, ProjectError> {
+        self.ensure_project_writable()?;
+        let state = self.current.as_ref().ok_or(ProjectError::NoProject)?;
+        next_revision(state.revision)?;
+        let record = state
+            .imports
+            .iter()
+            .find(|record| record.id == part)
+            .ok_or_else(|| ProjectError::ImportRecordMissing(part.to_owned()))?;
+        let surface = state
+            .mesh_assets
+            .get(&record.mesh_asset_id)
+            .ok_or_else(|| {
+                ProjectError::ManifestInvalid("import surface asset is missing".to_owned())
+            })?;
+        let generation = VolumeImport {
+            import_id: part.to_owned(),
+            surface_asset_id: surface.id.clone(),
+            surface_revision: surface.revision,
+            max_size_mm,
+        };
+        if !generation.matches_source(record, surface) {
+            return Err(ProjectError::CommandInvalid(
+                "meshing requires a Solid 3D STL import and a positive finite size in millimeters"
+                    .to_owned(),
+            ));
+        }
+        let candidate = state.clone();
+        let identity = Arc::new(());
+        self.pending_project = Some(PendingProjectOperation {
+            identity: Arc::clone(&identity),
+            expected: Some(self.current()?),
+        });
+        Ok(PreparedImportVolumeMesh {
+            identity,
+            cancelled: Arc::new(AtomicBool::new(false)),
+            candidate,
+            generation,
+        })
+    }
+
+    /// 查找同一零件及来源表面修订最后发布的体网格，旧修订仍可独立读取。
+    pub fn generated_volume_for_import(&self, part: &str) -> Option<(String, u64)> {
+        self.volume_mesh_refs_for_import(part)
+            .max_by_key(|asset| asset.revision)
+            .map(|asset| (asset.id.clone(), asset.revision))
+    }
+
+    /// 列出同一导入表面的已提交体网格修订，从新到旧，不读取载荷。
+    pub fn volume_mesh_versions_for_import(&self, part: &str) -> Vec<(String, u64)> {
+        let mut versions: Vec<_> = self
+            .volume_mesh_refs_for_import(part)
+            .map(|asset| (asset.id.clone(), asset.revision))
+            .collect();
+        versions.sort_unstable_by(|first, second| {
+            second.1.cmp(&first.1).then_with(|| second.0.cmp(&first.0))
+        });
+        versions
+    }
+
+    fn volume_mesh_refs_for_import(&self, part: &str) -> impl Iterator<Item = &MeshAssetRef> {
+        let source = self.current.as_ref().and_then(|state| {
+            let record = state.imports.iter().find(|record| record.id == part)?;
+            let surface = state.mesh_assets.get(&record.mesh_asset_id)?;
+            Some((state, record, surface))
+        });
+        source.into_iter().flat_map(|(state, record, surface)| {
+            state.mesh_assets.values().filter(move |asset| {
+                asset
+                    .volume_import
+                    .as_ref()
+                    .is_some_and(|origin| origin.matches_source(record, surface))
+                    && asset.source_revision.as_ref() == Some(&surface.digest)
+            })
+        })
+    }
+
+    pub fn volume_asset_revision(&self, id: &str) -> Option<u64> {
+        self.generated_volume_asset(id)
+            .ok()
+            .map(|(_, asset)| asset.revision)
+    }
+
+    pub fn generated_volume_provenance(&self, id: &str) -> Option<(u64, String)> {
+        let (_, asset) = self.generated_volume_asset(id).ok()?;
+        Some((asset.revision, asset.source_revision.clone()?))
+    }
+
+    pub fn volume_asset_import_id(&self, id: &str) -> Option<&str> {
+        let (_, asset) = self.generated_volume_asset(id).ok()?;
+        asset
+            .volume_import
+            .as_ref()
+            .map(|origin| origin.import_id.as_str())
+    }
+
+    pub fn require_generated_volume_mesh_file(&self, id: &str) -> Result<(), ProjectError> {
+        let (state, asset) = self.generated_volume_asset(id)?;
+        let path = resolve_asset_path(mesh_assets::project_root(state)?, &asset.relative_path)?;
+        mesh_assets::require_volume_file(&path)
+    }
+
+    /// 读取已提交体网格的四面体数量，只核对格式、清单摘要与计数前缀。
+    pub fn generated_volume_tet_count(&self, id: &str) -> Result<u64, ProjectError> {
+        let (state, asset) = self.generated_volume_asset(id)?;
+        let path = resolve_asset_path(mesh_assets::project_root(state)?, &asset.relative_path)?;
+        let counts = mesh_assets::read_volume_metadata(&path, &asset.digest)?;
+        if counts.region_count != 1
+            || counts.boundary_group_count == 0
+            || asset.step_generation.as_ref().is_some_and(|generation| {
+                generation.boundary_group_face_ids.len() != counts.boundary_group_count as usize
+            })
+        {
+            return Err(ProjectError::ManifestInvalid(format!(
+                "volume mesh metadata does not match asset {id}"
+            )));
+        }
+        Ok(counts.tet_count)
+    }
+
+    pub fn read_generated_volume_mesh(&self, id: &str) -> Result<TetMesh, ProjectError> {
+        let (state, asset) = self.generated_volume_asset(id)?;
+        if asset.step_generation.is_some() {
+            return self.read_generated_step_mesh(id).map(|(_, mesh)| mesh);
+        }
+        let path = resolve_asset_path(mesh_assets::project_root(state)?, &asset.relative_path)?;
+        let MeshAsset::Volume(mesh) = mesh_assets::read_verified_mesh(&path, &asset.digest)? else {
+            return Err(ProjectError::ManifestInvalid(
+                "generated mesh asset is not a volume".to_owned(),
+            ));
+        };
+        if mesh.region_count != 1 || mesh.boundary_group_count == 0 {
+            return Err(ProjectError::ManifestInvalid(
+                "generated mesh asset requires one bounded volume region".to_owned(),
+            ));
+        }
+        Ok(mesh)
+    }
+
+    fn generated_volume_asset(
+        &self,
+        id: &str,
+    ) -> Result<(&ProjectState, &MeshAssetRef), ProjectError> {
+        let state = self.current.as_ref().ok_or(ProjectError::NoProject)?;
+        let asset = state
+            .mesh_assets
+            .get(id)
+            .filter(|asset| {
+                asset.kind == "volume"
+                    && (asset.step_generation.is_some() || asset.volume_import.is_some())
+            })
+            .ok_or_else(|| {
+                ProjectError::CommandInvalid(format!("unknown generated mesh asset {id}"))
+            })?;
+        Ok((state, asset))
+    }
+}
+
+fn check_cancelled(cancelled: &AtomicBool) -> Result<(), ProjectError> {
+    if cancelled.load(Ordering::Acquire) {
+        return Err(ProjectError::CommandInvalid(
+            "volume mesh generation cancelled".to_owned(),
+        ));
+    }
+    Ok(())
+}

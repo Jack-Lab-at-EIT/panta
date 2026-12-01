@@ -7,6 +7,7 @@
 #include <memory>
 #include <vtkActor.h>
 #include <vtkCamera.h>
+#include <vtkLookupTable.h>
 #include <vtkNew.h>
 #include <vtkPolyDataMapper.h>
 #include <vtkPolyDataNormals.h>
@@ -60,7 +61,16 @@ void replace_primitive_geometry(vtkActor* actor, vtkRenderWindow* window,
     vtkNew<vtkPolyDataMapper> mapper;
     if (imported_mesh) {
         mapper->SetInputData(geometry);
-        mapper->ScalarVisibilityOff();
+        if (mesh->cell_scalars.empty()) {
+            mapper->ScalarVisibilityOff();
+        } else {
+            vtkNew<vtkLookupTable> colors;
+            colors->SetHueRange(0.66, 0.0);
+            colors->Build();
+            mapper->SetLookupTable(colors);
+            mapper->SetScalarModeToUseCellData();
+            mapper->SetScalarRange(mesh->scalar_range.data());
+        }
     } else {
         vtkNew<vtkPolyDataNormals> normals;
         normals->SetInputData(geometry);
@@ -78,6 +88,8 @@ void replace_primitive_geometry(vtkActor* actor, vtkRenderWindow* window,
         actor->SetOrientation(16.0, -18.0, -4.0);
     }
     auto* material = actor->GetProperty();
+    material->SetEdgeVisibility(imported_mesh && mesh->draw_edges);
+    material->SetEdgeColor(0.16, 0.27, 0.40);
     material->SetInterpolationToPhong();
     material->SetAmbient(0.22);
     material->SetDiffuse(0.78);

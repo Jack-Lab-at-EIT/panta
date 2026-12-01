@@ -149,10 +149,10 @@
           <p class="dialog-intro">Selected files will be added to this project as separate parts. Choose the mesh type and units to apply to all of them:</p>
           <div class="form-grid import-form-grid">
             <label for="mesh-type">Mesh type</label>
-            <select id="mesh-type">
-              <option>Midplane</option>
-              <option selected>Dual Domain</option>
-              <option>Solid 3D</option>
+            <select id="mesh-type" data-import-mesh-type aria-describedby="import-mesh-support">
+              <option value="midplane">Midplane</option>
+              <option value="dual-domain">Dual Domain</option>
+              <option value="solid-3d" selected>Solid 3D</option>
             </select>
             <label for="mesh-units">Units</label>
             <select id="mesh-units">
@@ -161,6 +161,7 @@
               <option>Inches</option>
             </select>
           </div>
+          <p id="import-mesh-support" class="import-warning" role="status" hidden></p>
           <p class="import-warning">The units for this file are not specified. Select the units used by the STL source.</p>
           <p class="import-selection-count" data-import-count>2 files selected</p>
           <ul class="import-file-list" data-import-files aria-label="Selected STL files">
@@ -171,7 +172,7 @@
           <label class="checkbox-row"><input type="checkbox" checked><span>Show import log</span></label>
         </div>
         <div class="dialog-actions import-actions">
-          <button type="button" class="dialog-primary" data-demo-navigate="../imported-project/imported-project.html">OK</button>
+          <button type="button" class="dialog-primary" data-import-confirm data-demo-navigate="../imported-project/imported-project.html">OK</button>
           <button type="button" class="dialog-secondary" data-dialog-close>Cancel</button>
           <button type="button" class="dialog-secondary">Help</button>
         </div>

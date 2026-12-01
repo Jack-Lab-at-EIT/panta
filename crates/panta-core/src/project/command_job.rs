@@ -46,6 +46,15 @@ pub struct ProjectOperationCompletion {
     result: Result<PreparedOperation, ProjectError>,
 }
 
+impl ProjectOperationCompletion {
+    pub(super) fn update(identity: Arc<()>, result: Result<ProjectState, ProjectError>) -> Self {
+        Self {
+            identity,
+            result: result.map(PreparedOperation::Update),
+        }
+    }
+}
+
 impl ProjectOperationRequest {
     pub fn wait(self) -> ProjectOperationCompletion {
         ProjectOperationCompletion {
@@ -61,8 +70,8 @@ impl ProjectOperationRequest {
 
 #[derive(Debug)]
 pub(super) struct PendingProjectOperation {
-    identity: Arc<()>,
-    expected: Option<ProjectSnapshot>,
+    pub(super) identity: Arc<()>,
+    pub(super) expected: Option<ProjectSnapshot>,
 }
 
 #[derive(Debug)]

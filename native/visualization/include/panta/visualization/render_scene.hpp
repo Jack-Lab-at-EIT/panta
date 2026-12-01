@@ -8,14 +8,24 @@
 #pragma once
 
 #include <QColor>
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <panta/visualization/mesh_source.hpp>
+#include <vector>
 
 namespace panta::visualization {
 
 /// 场景修订号：GUI 侧每次状态提交自增；后端回调携带旧值即视为迟到更新。
 using SceneRevision = std::uint64_t;
+
+struct GateMarker {
+    int index;
+    std::array<double, 3> center;
+    bool selected;
+
+    bool operator==(const GateMarker&) const = default;
+};
 
 struct RenderScene {
     /// 状态版本：后端已应用的修订低于此值时必须重新应用。
@@ -26,6 +36,8 @@ struct RenderScene {
     bool primitive_visible = true;
     /// Rust 工程服务已校验的表面网格快照；为空时显示默认欢迎图形。
     std::shared_ptr<const SurfaceMeshSnapshot> mesh;
+    bool gate_picking = false;
+    std::vector<GateMarker> gate_markers;
 };
 
 } // namespace panta::visualization

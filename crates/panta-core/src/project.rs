@@ -49,6 +49,8 @@ pub use gate_location::{GateLocationSettings, GateLocatorAlgorithm, NUMBER_OF_GA
 mod material;
 pub use material::{MaterialDefinition, MaterialProperty, default_material};
 mod import;
+mod import_volume_mesh;
+pub use import_volume_mesh::PreparedImportVolumeMesh;
 mod mesh_assets;
 mod step_mesh;
 pub use step_mesh::section::StepMeshSectionCompletion;

@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="cutting-plane.css">
   <script src="../shell.js" defer></script>
   <script src="cutting-plane.js" defer></script>
+  <script src="mesh-revisions.js" defer></script>
 </head>
 <body class="project-workspace imported-project-workspace">
 <template id="page-menu">
@@ -47,7 +48,7 @@
         <button type="button" class="ribbon-button" aria-label="Thermoplastics Injection Molding"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-thermoplastics-injection-molding"/></svg><span class="label">Thermoplastics<br>Injection Molding</span></button>
         <button type="button" class="ribbon-button" aria-label="Analysis Sequence"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-analysis-sequence"/></svg><span class="label">Analysis<br>Sequence</span></button>
         <button type="button" class="ribbon-button" aria-label="Select Material"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-select-material"/></svg><span class="label">Select<br>Material</span></button>
-        <button type="button" class="ribbon-button" aria-label="Injection Locations"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-injection-locations"/></svg><span class="label">Injection<br>Locations</span></button>
+        <button type="button" class="ribbon-button" aria-label="Injection Locations" data-gate-open aria-controls="gate-editor"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-injection-locations"/></svg><span class="label">Injection<br>Locations</span></button>
         <button type="button" class="ribbon-button" aria-label="Process Settings"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-process-settings"/></svg><span class="label">Process<br>Settings</span></button>
       </div>
       <span class="ribbon-label">Molding Process Setup</span>
@@ -56,7 +57,7 @@
       <div class="ribbon-tools">
         <button type="button" class="ribbon-button" aria-label="Optimization"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-optimization"/></svg><span class="label">Optimization</span></button>
         <button type="button" class="ribbon-button" aria-label="Boundary Conditions"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-boundary-conditions"/></svg><span class="label">Boundary<br>Conditions</span></button>
-        <button type="button" class="ribbon-button" aria-label="Analyze" data-preview-analyze title="Generate sample output for this HTML preview"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-analyze"/></svg><span class="label">Analyze</span></button>
+        <button type="button" class="ribbon-button" aria-label="Analyze" data-preview-analyze><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-analyze"/></svg><span class="label" data-analysis-action>Analyze</span></button>
         <button type="button" class="ribbon-button" aria-label="Logs" data-logs-toggle aria-controls="analysis-log-dock" aria-expanded="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-logs"/></svg><span class="label">Logs</span></button>
         <button type="button" class="ribbon-button" aria-label="Job Manager"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-job-manager"/></svg><span class="label">Job<br>Manager</span></button>
       </div>
@@ -282,13 +283,14 @@
         </div>
         <div class="inspector-list" data-inspector-list role="list">
           <div class="inspector-row" role="listitem"><svg class="status-icon icon" aria-hidden="true" focusable="false"><use href="#i-status-ok"/></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-stl-file"/></svg><span class="inspector-part-name">Part (iPhone17_Pro_TPU_Case.stl)</span></div>
-          <button type="button" class="inspector-row" role="listitem" aria-label="Create Mesh" data-demo-navigate="../mesh-tool/mesh-tool.html"><span class="status-placeholder" aria-hidden="true"></span><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-mesh"/></svg><span data-section-mesh-description>Mesh (Dual Domain)</span></button>
+          <button type="button" class="inspector-row" role="listitem" aria-label="Create Mesh" data-demo-navigate="../mesh-tool/mesh-tool.html"><span class="status-placeholder" aria-hidden="true"></span><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-mesh"/></svg><span data-section-mesh-description>Mesh (Solid 3D)</span></button>
+          <button type="button" class="inspector-row inspector-indent" data-bind-preview hidden></button>
           <button type="button" class="inspector-row" data-dialog="analysis-sequence" aria-label="Select Analysis Sequence"><svg class="status-icon icon" aria-hidden="true" focusable="false"><use href="#i-status-ok"/></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-analysis-sequence"/></svg><span data-analysis-sequence-current>Fill</span></button>
           <button type="button" class="inspector-row" data-dialog="material" aria-label="Select Material"><svg class="status-icon icon" data-material-status data-completed="false" aria-hidden="true" focusable="false"><use href="#i-status-ok"/></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-material"/></svg><span data-material-current>Material Data</span></button>
-          <div class="inspector-row" role="listitem"><span class="status-placeholder" aria-hidden="true"></span><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-injection"/></svg><span>Set Injection Locations...</span></div>
+          <button type="button" class="inspector-row" data-gate-open aria-controls="gate-editor" disabled><span class="status-placeholder" aria-hidden="true"></span><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-injection"/></svg><span data-gate-task-label>Set Injection Locations...</span></button>
           <button type="button" class="inspector-row" data-dialog="process-settings" aria-label="Edit Process Settings"><svg class="status-icon icon" data-process-status data-completed="false" aria-hidden="true" focusable="false"><use href="#i-status-ok"/></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-settings"/></svg><span data-process-current>Process Settings (Default)</span></button>
           <div class="inspector-row" role="listitem"><span class="status-placeholder" aria-hidden="true"></span><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-optimization"/></svg><span>Optimization (None)</span></div>
-          <button type="button" class="inspector-row" data-preview-analyze title="Generate sample output for this HTML preview"><span class="status-placeholder" aria-hidden="true"></span><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-analysis"/></svg><span>Analyze</span></button>
+          <button type="button" class="inspector-row" data-preview-analyze><span class="status-placeholder" aria-hidden="true"></span><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-analysis"/></svg><span data-analysis-action>Analyze</span></button>
           <button type="button" class="inspector-row" data-logs-toggle aria-controls="analysis-log-dock" aria-expanded="false"><span class="logs-visibility-check status-placeholder" aria-hidden="true"><svg class="icon"><use href="#i-check"/></svg></span><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-log"/></svg><span data-logs-label>Logs</span></button>
           <div class="analysis-results" data-analysis-results hidden></div>
         </div>
@@ -321,8 +323,21 @@
       <span class="model-facet facet-one"></span>
       <span class="model-facet facet-two"></span>
       <span class="model-hole"></span>
+      <button type="button" class="gate-pick-surface" data-gate-surface aria-label="Place a gate on the cavity surface" hidden></button>
+      <div class="gate-markers" data-gate-markers></div>
     </div>
+    <section class="gate-editor" id="gate-editor" aria-labelledby="gate-editor-title" hidden>
+      <h2 id="gate-editor-title">Injection Locations</h2>
+      <p data-gate-hint role="status"></p>
+      <label for="gate-diameter">Gate diameter <span><input id="gate-diameter" type="number" min="0" step="any" value="4" required> mm</span></label>
+      <footer><button type="button" data-gate-cancel>Cancel</button><button type="button" data-gate-confirm disabled>Confirm</button></footer>
+    </section>
     <canvas class="section-demo-model" data-section-model width="640" height="400" role="img" aria-label="Sample cavity with cutting plane" hidden></canvas>
+    <canvas class="mesh-revision-preview" data-mesh-revision-preview width="300" height="400" role="img" aria-label="Boundary triangles of the selected volume mesh" hidden></canvas>
+    <div class="fill-playback-model" data-fill-model role="img" aria-label="Preview of a filling result" hidden>
+      <div class="fill-playback-shape"></div>
+      <div class="fill-playback-legend"><strong data-fill-field></strong><span data-fill-field-range></span></div>
+    </div>
     <span class="viewport-caption" data-viewport-caption></span>
   </div>
 </template>

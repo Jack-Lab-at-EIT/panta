@@ -4,6 +4,11 @@ import QtQuick
 Item {
     id: page
     property bool meshToolOpen: false
+    property alias meshActionsAvailable: meshTool.meshActionsAvailable
+    property alias meshBusy: meshTool.meshBusy
+    signal generateRequested(real sizeMm)
+    signal previewRequested
+    signal cancelRequested
 
     objectName: "toolsPage"
 
@@ -16,7 +21,11 @@ Item {
     }
 
     MeshToolPanel {
+        id: meshTool
         anchors.fill: parent
         visible: page.meshToolOpen
+        onGenerateRequested: sizeMm => page.generateRequested(sizeMm)
+        onPreviewRequested: page.previewRequested()
+        onCancelRequested: page.cancelRequested()
     }
 }

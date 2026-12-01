@@ -7,8 +7,7 @@ use std::collections::{HashMap, hash_map::Entry};
 pub fn orient_cavity_boundary(mesh: &mut TetMesh) -> Result<(), String> {
     let mut faces = HashMap::new();
     for tet in &mesh.tets {
-        let [a, b, c, d] = tet.nodes;
-        for oriented in [[b, c, d], [a, d, c], [a, b, d], [a, c, b]] {
+        for oriented in oriented_faces(tet.nodes) {
             let key = sorted(oriented);
             match faces.entry(key) {
                 Entry::Vacant(entry) => {
@@ -39,7 +38,11 @@ pub fn orient_cavity_boundary(mesh: &mut TetMesh) -> Result<(), String> {
     Ok(())
 }
 
-fn sorted(mut face: [MeshIndex; 3]) -> [MeshIndex; 3] {
+pub(crate) fn oriented_faces([a, b, c, d]: [MeshIndex; 4]) -> [[MeshIndex; 3]; 4] {
+    [[b, c, d], [a, d, c], [a, b, d], [a, c, b]]
+}
+
+pub(crate) fn sorted(mut face: [MeshIndex; 3]) -> [MeshIndex; 3] {
     face.sort_unstable();
     face
 }

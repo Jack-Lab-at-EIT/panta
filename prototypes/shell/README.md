@@ -9,7 +9,7 @@ QML 页面设计的视觉原型目录（任务 050 确立工作流，任务 120 
 - [shell.js](shell.js)：公共壳层、SVG 图标、通用页签状态和视口文档页签交互。
 - [homepage/homepage.html](homepage/homepage.html)：启动 / 学习首页。
 - [open-project/open-project.html](open-project/open-project.html)：工程任务项与项目工具 Ribbon。
-- [imported-project/imported-project.html](imported-project/imported-project.html)：STL 导入后的工程树与视口状态，Create Mesh 可进入 Mesh Tool；Fill 行打开 Analysis Sequence 选择弹窗；Material Data 行打开材料选择弹窗（内置 PP / 25% 矿物填充摘要）；Process Settings 根据分析序列打开 Fill 工艺设置及保压曲线编辑（[任务 094](../../ai-docs/task/094-fill-process-settings.md)），或 Gate Location 浇口定位设置（[任务 095](../../ai-docs/task/095-gate-location-process-settings.md)）；Mesh 行展示示例导入类型 Dual Domain，并保留进入工具的点击行为；Home / Results / Tools / View 在原工程页切换工具栏，保留工程树、任务与视口状态；Results 内容见 [任务 096](../../ai-docs/task/096-results-ribbon.md)，Tools 内容见 [任务 113](../../ai-docs/task/113-tools-ribbon.md)，View 内容见 [任务 114](../../ai-docs/task/114-view-ribbon.md)。
+- [imported-project/imported-project.html](imported-project/imported-project.html)：STL 导入后的工程树与视口状态，Create Mesh 可进入 Mesh Tool；Fill 行打开 Analysis Sequence 选择弹窗；Material Data 行打开材料选择弹窗（内置 PP / 25% 矿物填充摘要）；Process Settings 根据分析序列打开 Fill 工艺设置及保压曲线编辑（[任务 094](../../ai-docs/task/094-fill-process-settings.md)），或 Gate Location 浇口定位设置（[任务 095](../../ai-docs/task/095-gate-location-process-settings.md)）；Mesh 行展示默认导入类型 Solid 3D，并保留进入工具的点击行为；Home / Results / Tools / View 在原工程页切换工具栏，保留工程树、任务与视口状态；Results 内容见 [任务 096](../../ai-docs/task/096-results-ribbon.md)，Tools 内容见 [任务 113](../../ai-docs/task/113-tools-ribbon.md)，View 内容见 [任务 114](../../ai-docs/task/114-view-ribbon.md)。
 - [mesh-tool/mesh-tool.html](mesh-tool/mesh-tool.html)：Mesh Tool 操作与 General 网格参数布局。
 - [application-menu/application-menu.html](application-menu/application-menu.html)：任务 115 的 Windows/Linux P 后台面板（约 440 × 560 CSS px，面板从应用窗口顶部展开并包含完整 P 品牌块，覆盖标题栏和菜单行；左侧显示工程命令，右侧显示最近项目，右下角为 Settings）、macOS 无 P 的系统菜单栏（panta 与 File 由应用定义，Edit/Window 等使用系统项）。菜单图标复用 `shell.js` 的 SVG symbol；共享弹窗见独立的 [settings-dialog.html](application-menu/settings-dialog.html)，由通用弹窗框架打开，使用一致的 SVG 图标和 `shell.css` 对话框样式，底部提供 Cancel / OK。任务 087 在其中增加 General / Appearance / Language 分类与语言选择原型；候选语言暂存至 OK，Cancel 丢弃，`?preview-failure` 可查看提交失败状态。
 
@@ -26,6 +26,10 @@ JavaScript。可直接打开 HTML；复制参考件时应保留整个目录结�
 视口与标签栏留空。关闭标签不会删除示例工程树记录。这些页面只演示交互状态，不写工程文件，
 不执行 STL 读取、解析或真实 VTK 渲染。
 `mesh-tool` 用相同 Shell 组合 Mesh Tool 页面；从 Plan tasks 点击 Create Mesh 后，上方页签选中 Tools，原 Tasks 页的工程树和 Plan tasks 一并切换为工具内容。Cancel 返回导入工程。截图只作为控件与分区参考，页面样式沿用当前 Shell。
+
+Solid 3D 充填原型使用 [已有体网格的工程](imported-project/imported-project.html?mesh-ready) 演示浇口放置、Analyze、日志、停止和播放。打开零件后，点击 Set Injection Locations 直接在模型上手动点选。自动候选经 Fill 行打开 Analysis Sequence，选择 Gate Location 后运行 Analyze，并在视口选择生成的示例候选。设置直径和确认后可切回 Fill，取消保留原设置。省略 `mesh-ready` 时可先手动放置，候选生成和分析会等待体网格。Mesh Tool 保留自身原型和入口。网格类型的单元定义见 [网格架构](../../ai-docs/architecture/mesh.md#注塑分析的网格类型)。
+
+[网格修订原型](imported-project/imported-project.html?mesh-revisions&mesh-ready) 显示当前分析网格和可展开的历史。点选历史版本只预览，显式使用后更新分析标记和单元数。实现见 [147](../../ai-docs/task/147-volume-mesh-revisions.md)。
 
 [切片原型](imported-project/imported-project.html?cutting-plane) 打开合成四面体型腔。View 的 Cutting Plane 分组打开下方控制条，可选择轴向、编辑法向或移动位置。切换文档和关闭控制条会清除截面。待迁移范围见 [任务 140](../../ai-docs/task/140-resident-mesh-section-scheduling.md)。
 

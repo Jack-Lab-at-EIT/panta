@@ -1,12 +1,10 @@
 //! 已冻结的 STEP 内容、工程网格发布和只读检查入口。
 use super::model::{MeshAssetRef, next_revision};
-use super::repository::WriteLease;
 use super::{ProjectError, ProjectService, mesh_assets, resolve_asset_path};
 use crate::fsm::open_saved_stl::ActivationCoordinator;
 use panta_mesh::{
-    MESH_ASSET_FORMAT_VERSION, MeshAsset, TetMesh, TetQuality, VtuProvenance,
-    decode_mesh_asset_with_digest, encode_mesh_asset_ref, orient_cavity_boundary, section_tet_mesh,
-    tet_quality, validate_tet_mesh, write_section_vtu, write_tet_vtu,
+    MeshAsset, TetMesh, TetQuality, VtuProvenance, section_tet_mesh, tet_quality,
+    validate_tet_mesh, write_section_vtu, write_tet_vtu,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -101,14 +99,10 @@ impl StepMeshSource {
     fn read(&self) -> Result<TetMesh, ProjectError> {
         let asset_id = &self.record.id;
         let path = resolve_asset_path(&self.root, &self.relative_path)?;
-        let bytes = fs::read(&path).map_err(|error| io_error(&path, error))?;
-        let (mesh, digest) = decode_mesh_asset_with_digest(&bytes)
-            .map_err(|error| invalid(format!("cannot read mesh asset {asset_id}: {error}")))?;
-        let MeshAsset::Volume(mesh) = mesh else {
+        let MeshAsset::Volume(mesh) = mesh_assets::read_verified_mesh(&path, &self.digest)? else {
             return Err(invalid(format!("mesh asset {asset_id} is not a volume")));
         };
-        if self.digest != digest
-            || mesh.region_count != 1
+        if mesh.region_count != 1
             || mesh.boundary_group_count as usize
                 != self.record.generation.boundary_group_face_ids.len()
         {
@@ -164,7 +158,7 @@ impl ProjectService {
     pub fn commit_step_mesh(
         &mut self,
         request: PreparedStepMesh,
-        mut mesh: TetMesh,
+        mesh: TetMesh,
         source_face_count: u32,
         boundary_group_face_ids: Vec<u32>,
         cancelled: impl Fn() -> bool,
@@ -196,74 +190,29 @@ impl ProjectService {
                 "expected one volume region and complete STEP face mapping",
             ));
         }
-        // 连接校验仍由 sidecar 编码执行，先确认外表面完整并统一法向。
-        orient_cavity_boundary(&mut mesh).map_err(ProjectError::CommandInvalid)?;
-        let (bytes, digest) = encode_mesh_asset_ref(panta_mesh::MeshAssetRef::Volume(&mesh))
-            .map_err(|error| invalid(format!("invalid generated mesh: {error}")))?;
-
-        let mut candidate = current.clone();
-        candidate.revision = next_revision(current.revision)?;
-        candidate.dirty = false;
-        let lease = WriteLease::acquire(current)?;
-        let base_id = format!("mesh-step-r{}", candidate.revision);
-        let project_root = candidate
-            .path
-            .parent()
-            .ok_or_else(|| invalid("project has no package directory"))?;
-
-        for attempt in 0..32 {
-            let id = if attempt == 0 {
-                base_id.clone()
-            } else {
-                format!("{base_id}-recovery-{attempt}")
-            };
-            if candidate.mesh_assets.contains_key(&id) {
-                continue;
-            }
-            let relative_path = format!("assets/meshes/{id}.pmesh");
-            let path = resolve_asset_path(project_root, &relative_path)?;
-            let Some(created) = mesh_assets::write_mesh_bytes_or_reuse(&path, &bytes)? else {
-                continue;
-            };
-            let mut published = mesh_assets::MeshAssetPublication {
-                path,
-                created,
-                committed: false,
-            };
-            let record = GeneratedStepMesh {
-                id: id.clone(),
-                revision: candidate.revision,
-                source_digest: request.source_digest.clone(),
+        let (candidate, id) = mesh_assets::publish_generated_volume(
+            current.clone(),
+            mesh,
+            mesh_assets::VolumeOrigin::Step {
+                digest: request.source_digest.clone(),
                 generation: generation.clone(),
-            };
-            candidate.mesh_assets.insert(
-                id.clone(),
-                MeshAssetRef {
-                    id,
-                    revision: record.revision,
-                    format_version: MESH_ASSET_FORMAT_VERSION,
-                    kind: "volume".to_owned(),
-                    relative_path,
-                    digest,
-                    units: "millimeters".to_owned(),
-                    source_revision: Some(request.source_digest),
-                    step_generation: Some(generation),
-                },
-            );
-            lease.commit_with_before_replace(&mut candidate, || {
+            },
+            || {
                 if cancelled() {
                     Err(invalid("STEP mesh commit cancelled"))
                 } else {
                     Ok(())
                 }
-            })?;
-            published.committed = true;
-            self.current = Some(candidate);
-            return Ok(record);
-        }
-        Err(ProjectError::Io(
-            "STEP mesh asset recovery path limit reached".to_owned(),
-        ))
+            },
+        )?;
+        let record = GeneratedStepMesh {
+            id,
+            revision: candidate.revision,
+            source_digest: request.source_digest,
+            generation,
+        };
+        self.current = Some(candidate);
+        Ok(record)
     }
 
     pub fn generated_step_meshes(&self) -> Result<Vec<GeneratedStepMesh>, ProjectError> {
@@ -281,6 +230,13 @@ impl ProjectService {
         let source = self.generated_step_mesh_source(asset_id)?;
         let mesh = source.read()?;
         Ok((source.record, mesh))
+    }
+
+    /// 核对已提交的体网格文件，桌面据此判断分析入口是否可用。
+    pub fn require_generated_step_mesh_file(&self, asset_id: &str) -> Result<(), ProjectError> {
+        let source = self.generated_step_mesh_source(asset_id)?;
+        let path = resolve_asset_path(&source.root, &source.relative_path)?;
+        mesh_assets::require_volume_file(&path)
     }
 
     fn generated_step_mesh_source(&self, asset_id: &str) -> Result<StepMeshSource, ProjectError> {

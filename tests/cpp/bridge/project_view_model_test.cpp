@@ -17,6 +17,7 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QUrl>
+#include <QVariantList>
 #include <QVariantMap>
 #include <QtCore/qcontainerfwd.h>
 #include <QtCore/qtestsupport_core.h>
@@ -275,6 +276,97 @@ TEST(ProjectViewModelTest, DisplayPreparationCoalescesSelectionAndRejectsTheOldD
     model.releaseFirst();
     ASSERT_TRUE(wait_for_active_mesh(model, QStringLiteral("import-2")));
     EXPECT_EQ(model.mesh_snapshot()->vertices[1], (std::array<double, 3>{2.0, 0.0, 0.0}));
+}
+
+TEST(ProjectViewModelTest, VolumeMeshPublishesAndRefreshesTheActivePartRevision) {
+    QTemporaryDir fixture;
+    ASSERT_TRUE(fixture.isValid());
+    const auto sourcePath = fixture.filePath(QStringLiteral("tetrahedron.stl"));
+    QFile source(sourcePath);
+    ASSERT_TRUE(source.open(QIODevice::WriteOnly));
+    ASSERT_GT(source.write("vertex 10 0 0\nvertex 0 10 0\nvertex 0 0 10\n"
+                           "vertex 0 0 0\nvertex 0 0 10\nvertex 0 10 0\n"
+                           "vertex 0 0 0\nvertex 10 0 0\nvertex 0 0 10\n"
+                           "vertex 0 0 0\nvertex 0 10 0\nvertex 10 0 0\n"),
+              0);
+    source.close();
+    ProjectViewModel model;
+    ASSERT_TRUE(finish_project_operation(
+        model, model.createProject(QStringLiteral("Volume"), fixture.path())));
+    ASSERT_TRUE(model.importStl(sourcePath, QStringLiteral("solid-3d"),
+                                QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(QFile::remove(sourcePath));
+    const auto part = model.activeDocumentId();
+    ASSERT_TRUE(wait_for_active_mesh(model, part));
+    const auto revisionKey = QStringLiteral("revision");
+    const auto before = model.planSettings().value(revisionKey).toULongLong();
+    model.generateVolumeMesh(2.0);
+    ASSERT_TRUE(model.volumeGenerating()) << model.volumeMeshStatus().toStdString();
+    QTRY_VERIFY_WITH_TIMEOUT(!model.volumeMeshBusy(), 20000);
+    const auto after = model.planSettings().value(revisionKey).toULongLong();
+    EXPECT_EQ(after, before + 1);
+    ASSERT_TRUE(model.mesh_snapshot());
+    EXPECT_TRUE(model.mesh_snapshot()->draw_edges) << model.volumeMeshStatus().toStdString();
+    EXPECT_GT(model.mesh_snapshot()->vertices.size(), 12U);
+    const auto older = model.previewedVolumeMesh();
+    ASSERT_FALSE(older.isEmpty());
+    model.toggleVolumeMeshPreview();
+    ASSERT_TRUE(model.mesh_snapshot());
+    EXPECT_FALSE(model.mesh_snapshot()->draw_edges);
+    ASSERT_TRUE(finish_project_operation(
+        model, model.setAnalysisSequence(model.currentPath(), after, part,
+                                         QStringLiteral("gate-location"))));
+
+    ProjectViewModel reopened;
+    ASSERT_TRUE(finish_project_operation(reopened, reopened.openProject(model.currentPath())));
+    reopened.previewVolumeMesh(part, older);
+    QTRY_COMPARE_WITH_TIMEOUT(reopened.previewedVolumeMesh(), older, 20000);
+    ASSERT_TRUE(reopened.mesh_snapshot());
+    EXPECT_TRUE(reopened.mesh_snapshot()->draw_edges);
+
+    reopened.generateVolumeMesh(1.5);
+    ASSERT_TRUE(reopened.volumeGenerating());
+    QTRY_VERIFY_WITH_TIMEOUT(!reopened.volumeMeshBusy(), 20000);
+    const auto recent = reopened.previewedVolumeMesh();
+    ASSERT_NE(older, recent);
+
+    const auto versions = [&] { return reopened.volumeMeshCatalog().value(part).toList(); };
+    const auto bound = [&] {
+        for (const auto& entry : versions()) {
+            const auto mesh = entry.toMap();
+            if (mesh.value(QStringLiteral("analysis")).toBool()) {
+                return mesh;
+            }
+        }
+        return QVariantMap{};
+    };
+    const auto assetKey = QStringLiteral("asset");
+    const auto countKey = QStringLiteral("tetrahedra");
+    reopened.refreshVolumeMeshCatalog();
+    QTRY_COMPARE(versions().size(), 2);
+    EXPECT_EQ(bound().value(assetKey).toString(), recent);
+    const auto recentCount = bound().value(countKey).toULongLong();
+    ASSERT_GT(recentCount, 0U);
+
+    reopened.previewVolumeMesh(part, older);
+    QTRY_VERIFY_WITH_TIMEOUT(!reopened.volumeMeshBusy(), 20000);
+    ASSERT_EQ(reopened.previewedVolumeMesh(), older);
+    QSignalSpy catalogUpdated(&reopened, &ProjectViewModel::volumeMeshCatalogChanged);
+    reopened.refreshVolumeMeshCatalog();
+    QTRY_COMPARE(catalogUpdated.count(), 1);
+    EXPECT_EQ(bound().value(assetKey).toString(), recent);
+
+    reopened.bindPreviewedVolumeMesh();
+    ASSERT_TRUE(reopened.volumeWriting());
+    QTRY_VERIFY_WITH_TIMEOUT(!reopened.volumeMeshBusy(), 20000);
+    reopened.refreshVolumeMeshCatalog();
+    QTRY_COMPARE(bound().value(assetKey).toString(), older);
+    EXPECT_GT(bound().value(countKey).toULongLong(), 0U);
+    EXPECT_LT(bound().value(countKey).toULongLong(), recentCount);
+    reopened.showSourceGeometry();
+    EXPECT_TRUE(reopened.previewedVolumeMesh().isEmpty());
+    ASSERT_TRUE(wait_for_active_mesh(reopened, part));
+    EXPECT_FALSE(reopened.mesh_snapshot()->draw_edges);
 }
 
 TEST(ProjectViewModelTest, GpuSamplingRejectsEmptyFramesAndWaitsForTheTargetScene) {

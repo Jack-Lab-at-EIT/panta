@@ -1,12 +1,16 @@
 /// 任务 010 的 Netgen 生成冒烟：简单闭合实体（复用 009 的 box_mm.step，
 /// 10×20×30 mm）→ 体网格 → 自有 IR 的转换与失败边界。
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstddef>
 #include <filesystem>
 #include <gtest/gtest.h>
 #include <panta/geometry/step_import.hpp>
 #include <panta/mesh/mesh_ir.hpp>
 #include <panta/mesh/netgen_mesher.hpp>
+#include <span>
+#include <string>
 #include <vector>
 
 #ifndef PANTA_STRINGIFY
@@ -42,6 +46,27 @@ struct ShapeGuard {
             release_shape(shape);
     }
 };
+
+using StlVertex = std::array<double, 3>;
+
+std::array<StlVertex, 36> box_stl_vertices() {
+    const std::array<StlVertex, 8> corners = {{{0.0, 0.0, 0.0},
+                                               {10.0, 0.0, 0.0},
+                                               {10.0, 20.0, 0.0},
+                                               {0.0, 20.0, 0.0},
+                                               {0.0, 0.0, 30.0},
+                                               {10.0, 0.0, 30.0},
+                                               {10.0, 20.0, 30.0},
+                                               {0.0, 20.0, 30.0}}};
+    const std::array<std::size_t, 36> triangles = {0, 3, 2, 0, 2, 1, 4, 5, 6, 4, 6, 7,
+                                                   0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5,
+                                                   2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7};
+    std::array<StlVertex, triangles.size()> vertices{};
+    for (std::size_t index = 0; index < vertices.size(); ++index) {
+        vertices[index] = corners[triangles[index]];
+    }
+    return vertices;
+}
 
 TEST(NetgenMesher, BoxYieldsValidTetMeshWithExpectedVolumeAndGroups) {
     TetMeshGenerationParameters parameters;
@@ -124,7 +149,7 @@ TEST(NetgenMesher, MaxLengthControlsElementCount) {
 }
 
 TEST(NetgenMesher, UnknownShapeIsRejectedWithoutOutput) {
-    const auto result = generate_tet_mesh({}, {});
+    const auto result = generate_tet_mesh(ShapeRef{}, {});
     EXPECT_EQ(result.status, TetMeshGenerationStatus::kShapeNotFound);
     EXPECT_TRUE(result.mesh.tets.empty());
     EXPECT_NEAR(result.volume_mm3, 0.0, 1e-12);
@@ -142,7 +167,7 @@ TEST(NetgenMesher, StaleRevisionIsRejectedWithoutOutput) {
 }
 
 TEST(NetgenMesher, FailureDoesNotCorruptSubsequentGeneration) {
-    const auto failed = generate_tet_mesh({}, {});
+    const auto failed = generate_tet_mesh(ShapeRef{}, {});
     ASSERT_EQ(failed.status, TetMeshGenerationStatus::kShapeNotFound);
 
     const auto imported = import_step(fixture_dir() / "box_mm.step");
@@ -168,6 +193,59 @@ TEST(NetgenMesher, RepeatedGenerationsReleaseNativeMeshes) {
         ASSERT_EQ(result.status, TetMeshGenerationStatus::kNone) << result.detail;
         EXPECT_FALSE(result.mesh.tets.empty());
     }
+}
+
+TEST(NetgenMesher, StlBoxGeneratesVolumeAndGeometricBoundaryGroups) {
+    const auto vertices = box_stl_vertices();
+    const auto coarse = generate_tet_mesh(vertices, TetMeshGenerationParameters{9.0});
+    ASSERT_EQ(coarse.status, TetMeshGenerationStatus::kNone) << coarse.detail;
+    const auto fine = generate_tet_mesh(vertices, TetMeshGenerationParameters{3.0});
+    ASSERT_EQ(fine.status, TetMeshGenerationStatus::kNone) << fine.detail;
+    EXPECT_LT(coarse.mesh.tets.size(), fine.mesh.tets.size());
+    EXPECT_EQ(fine.mesh.region_count, 1u);
+    ASSERT_EQ(fine.mesh.boundary_group_count, 6u);
+    EXPECT_TRUE(fine.mesh.boundary_group_face_ids.empty());
+    EXPECT_NEAR(coarse.volume_mm3, 6000.0, 60.0);
+    EXPECT_NEAR(fine.volume_mm3, 6000.0, 60.0);
+    ASSERT_TRUE(validate_native_mesh_with_rust(fine.mesh).ok);
+
+    constexpr std::array upper = {10.0, 20.0, 30.0};
+    constexpr double tolerance = 1e-5;
+    std::array<std::size_t, 6> group_by_plane{};
+    group_by_plane.fill(fine.mesh.boundary_group_count);
+    for (const auto& triangle : fine.mesh.boundary) {
+        std::size_t plane = 0;
+        for (; plane < group_by_plane.size(); ++plane) {
+            const auto axis = plane / 2;
+            const double level = (plane % 2 == 0) ? 0.0 : upper[axis];
+            if (std::all_of(triangle.nodes.begin(), triangle.nodes.end(), [&](auto node) {
+                    return std::abs(fine.mesh.nodes[node][axis] - level) <= tolerance;
+                })) {
+                break;
+            }
+        }
+        ASSERT_LT(plane, group_by_plane.size());
+        if (group_by_plane[plane] == fine.mesh.boundary_group_count) {
+            group_by_plane[plane] = triangle.group;
+        } else {
+            EXPECT_EQ(group_by_plane[plane], triangle.group);
+        }
+    }
+    std::sort(group_by_plane.begin(), group_by_plane.end());
+    EXPECT_EQ(group_by_plane, (std::array<std::size_t, 6>{0, 1, 2, 3, 4, 5}));
+}
+
+TEST(NetgenMesher, StlOpenShellIsRejectedAndDoesNotPoisonNextMesh) {
+    const auto vertices = box_stl_vertices();
+    const auto broken = generate_tet_mesh(std::span{vertices}.first(vertices.size() - 3),
+                                          TetMeshGenerationParameters{5.0});
+    EXPECT_EQ(broken.status, TetMeshGenerationStatus::kMeshingFailed);
+    EXPECT_NE(broken.detail.find("closed"), std::string::npos) << broken.detail;
+    EXPECT_TRUE(broken.mesh.tets.empty());
+
+    const auto recovered = generate_tet_mesh(vertices, TetMeshGenerationParameters{5.0});
+    ASSERT_EQ(recovered.status, TetMeshGenerationStatus::kNone) << recovered.detail;
+    EXPECT_NEAR(recovered.volume_mm3, 6000.0, 60.0);
 }
 
 } // namespace

@@ -757,14 +757,14 @@ pub(super) fn validate_schema_four_mesh_assets(
     imports: &[ImportRecord],
     mesh_assets: &std::collections::BTreeMap<String, MeshAssetRef>,
 ) -> Result<(), ProjectError> {
-    let mut import_ids = std::collections::BTreeSet::new();
+    let mut imports_by_id = std::collections::BTreeMap::new();
     let mut asset_ids = std::collections::BTreeSet::new();
     if imports.iter().any(|import| {
         import.id.is_empty()
             || import.record_version != IMPORT_RECORD_VERSION
             || import.display_name.is_empty()
             || import.mesh_asset_id.is_empty()
-            || !import_ids.insert(import.id.as_str())
+            || imports_by_id.insert(import.id.as_str(), import).is_some()
             || !asset_ids.insert(import.mesh_asset_id.as_str())
             || import
                 .source_digest
@@ -793,6 +793,24 @@ pub(super) fn validate_schema_four_mesh_assets(
                         .as_deref()
                         .is_some_and(is_sha256_digest)
                     || !generation.is_valid()
+            })
+            || asset.volume_import.as_ref().is_some_and(|origin| {
+                asset.kind != "volume"
+                    || asset.step_generation.is_some()
+                    || Path::new(&asset.relative_path)
+                        .extension()
+                        .is_none_or(|ext| ext != "pmesh")
+                    || !imports_by_id
+                        .get(origin.import_id.as_str())
+                        .is_some_and(|record| {
+                            mesh_assets
+                                .get(&origin.surface_asset_id)
+                                .is_some_and(|source| {
+                                    origin.matches_source(record, source)
+                                        && asset.source_revision.as_ref() == Some(&source.digest)
+                                        && asset.revision > source.revision
+                                })
+                        })
             })
         {
             return Err(ProjectError::ManifestInvalid(

@@ -1,13 +1,160 @@
 //! Mesh sidecar 的工程内发布与安全读取边界。
 
-use super::ProjectError;
-use panta_mesh::{MeshAssetRef, encode_mesh_asset_ref};
+use super::import_volume_mesh::VolumeImport;
+use super::model::{self, next_revision};
+use super::repository::WriteLease;
+use super::step_mesh::StepGeneration;
+use super::{ProjectError, ProjectState, resolve_asset_path};
+use panta_mesh::{
+    MESH_ASSET_FORMAT_VERSION, MeshAsset, MeshAssetRef, TetMesh, VolumeAssetMetadata,
+    decode_mesh_asset_with_digest, encode_mesh_asset_ref, orient_cavity_boundary,
+    read_volume_asset_metadata,
+};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
+
+pub(super) enum VolumeOrigin {
+    Step {
+        digest: String,
+        generation: StepGeneration,
+    },
+    Import {
+        digest: String,
+        generation: VolumeImport,
+    },
+}
+
+/// 校验体单元及外边界，再在同一个写租约中发布不可变资产和来源记录。
+pub(super) fn publish_generated_volume(
+    mut candidate: ProjectState,
+    mut mesh: TetMesh,
+    origin: VolumeOrigin,
+    before_replace: impl FnOnce() -> Result<(), ProjectError>,
+) -> Result<(ProjectState, String), ProjectError> {
+    if mesh.region_count != 1 || mesh.boundary_group_count == 0 {
+        return Err(ProjectError::CommandInvalid(
+            "expected one volume region with an external boundary".to_owned(),
+        ));
+    }
+    orient_cavity_boundary(&mut mesh).map_err(ProjectError::CommandInvalid)?;
+    let (bytes, digest) = encode_mesh_asset_ref(MeshAssetRef::Volume(&mesh)).map_err(|error| {
+        ProjectError::CommandInvalid(format!("invalid generated mesh: {error}"))
+    })?;
+    drop(mesh);
+
+    candidate.revision = next_revision(candidate.revision)?;
+    candidate.dirty = false;
+    let lease = WriteLease::acquire(&candidate)?;
+    let (kind, source_revision, step_generation, volume_import) = match origin {
+        VolumeOrigin::Step { digest, generation } => ("step", digest, Some(generation), None),
+        VolumeOrigin::Import { digest, generation } => ("stl", digest, None, Some(generation)),
+    };
+    let base_id = format!("mesh-{kind}-r{}", candidate.revision);
+    let root = project_root(&candidate)?;
+    for attempt in 0..32 {
+        let id = if attempt == 0 {
+            base_id.clone()
+        } else {
+            format!("{base_id}-recovery-{attempt}")
+        };
+        if candidate.mesh_assets.contains_key(&id) {
+            continue;
+        }
+        let relative_path = format!("assets/meshes/{id}.pmesh");
+        let path = resolve_asset_path(root, &relative_path)?;
+        let Some(created) = write_mesh_bytes_or_reuse(&path, &bytes)? else {
+            continue;
+        };
+        let mut published = MeshAssetPublication {
+            path,
+            created,
+            committed: false,
+        };
+        candidate.mesh_assets.insert(
+            id.clone(),
+            model::MeshAssetRef {
+                id: id.clone(),
+                revision: candidate.revision,
+                format_version: MESH_ASSET_FORMAT_VERSION,
+                kind: "volume".to_owned(),
+                relative_path,
+                digest,
+                units: "millimeters".to_owned(),
+                source_revision: Some(source_revision),
+                step_generation,
+                volume_import,
+            },
+        );
+        lease.commit_with_before_replace(&mut candidate, before_replace)?;
+        published.committed = true;
+        return Ok((candidate, id));
+    }
+    Err(ProjectError::Io(
+        "volume mesh asset recovery path limit reached".to_owned(),
+    ))
+}
+
+pub(super) fn project_root(state: &ProjectState) -> Result<&Path, ProjectError> {
+    state
+        .path
+        .parent()
+        .ok_or_else(|| ProjectError::Io("project has no package directory".to_owned()))
+}
+
+pub(super) fn read_verified_mesh(
+    path: &Path,
+    expected_digest: &str,
+) -> Result<MeshAsset, ProjectError> {
+    let bytes =
+        fs::read(path).map_err(|error| ProjectError::Io(format!("{}: {error}", path.display())))?;
+    let (mesh, digest) = decode_mesh_asset_with_digest(&bytes).map_err(|error| {
+        ProjectError::CommandInvalid(format!(
+            "cannot read mesh asset {}: {error}",
+            path.display()
+        ))
+    })?;
+    if digest != expected_digest {
+        return Err(ProjectError::CommandInvalid(format!(
+            "mesh asset {} does not match the manifest",
+            path.display()
+        )));
+    }
+    Ok(mesh)
+}
+
+pub(super) fn require_volume_file(path: &Path) -> Result<(), ProjectError> {
+    volume_file_length(path).map(|_| ())
+}
+
+pub(super) fn read_volume_metadata(
+    path: &Path,
+    expected_digest: &str,
+) -> Result<VolumeAssetMetadata, ProjectError> {
+    let file_length = volume_file_length(path)?;
+    let file = File::open(path)
+        .map_err(|error| ProjectError::Io(format!("{}: {error}", path.display())))?;
+    read_volume_asset_metadata(file, file_length, expected_digest).map_err(|error| {
+        ProjectError::ManifestInvalid(format!(
+            "cannot read volume mesh metadata {}: {error}",
+            path.display()
+        ))
+    })
+}
+
+fn volume_file_length(path: &Path) -> Result<u64, ProjectError> {
+    let metadata = fs::symlink_metadata(path)
+        .map_err(|error| ProjectError::Io(format!("{}: {error}", path.display())))?;
+    if !metadata.is_file() || metadata.len() == 0 {
+        return Err(ProjectError::CommandInvalid(
+            "generated volume mesh is not a nonempty file".to_owned(),
+        ));
+    }
+    Ok(metadata.len())
+}
 
 /// 崩溃后重试可复用内容完全相同的孤立 sidecar；不同内容不得覆盖不可变路径。
 pub(super) fn write_mesh_asset_or_reuse(
