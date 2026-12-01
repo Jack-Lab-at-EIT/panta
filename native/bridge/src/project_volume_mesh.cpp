@@ -70,9 +70,9 @@ void ProjectViewModel::generateVolumeMesh(double sizeMm) {
     auto input = std::make_shared<std::optional<Request>>();
     auto result = std::make_shared<std::promise<VolumeMeshWork>>();
     try {
-        input->emplace(
+        const auto& started = input->emplace(
             ffi::volume_mesh_begin(*m_service, m_activeDocumentId.toStdString(), sizeMm));
-        m_volumeCancellation.emplace(ffi::volume_mesh_cancellation(***input));
+        m_volumeCancellation.emplace(ffi::volume_mesh_cancellation(*started));
         startBackgroundWaiter([input, result, sizeMm] {
             auto request = std::move(**input);
             ffi::TetMeshData data{};
