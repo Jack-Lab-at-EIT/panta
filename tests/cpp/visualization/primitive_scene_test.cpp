@@ -1,17 +1,33 @@
 // 私有场景构建的 CPU 回归；不创建图形 surface 或提交 GPU 帧。
 #include "primitive_scene.hpp"
+#include <QByteArray>
+#include <QColor>
+#include <QFile>
+#include <QIODevice>
 #include <QObject>
+#include <QString>
+#include <QTemporaryDir>
 #include <QtCore/qtmetamacros.h>
 #include <QtTest/qtest.h>
 #include <QtTest/qtestcase.h>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <memory>
 #include <panta/visualization/mesh_source.hpp>
+#include <panta/visualization/result_surface.hpp>
+#include <vtkAbstractMapper.h>
 #include <vtkActor.h>
 #include <vtkCamera.h>
+#include <vtkDataArray.h>
+#include <vtkLookupTable.h>
 #include <vtkMapper.h>
 #include <vtkNew.h>
+#include <vtkPointData.h>
+#include <vtkPolyData.h>
+#include <vtkPolyDataMapper.h>
 #include <vtkProperty.h>
+#include <vtkType.h>
 #include <vtkWeakPointer.h>
 #include <vtkWebGPURenderer.h>
 
@@ -47,6 +63,103 @@ class PrimitiveSceneTest final : public QObject {
         panta::visualization::replace_primitive_geometry(actor, nullptr, {}, true);
         QVERIFY(actor->GetMapper() != nullptr);
         QCOMPARE(actor->GetOrientation()[1], -18.0);
+    }
+    void interpolates_fill_result_fields_across_shared_edges() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QFile frame(directory.filePath(QStringLiteral("result.vtu")));
+        QVERIFY(frame.open(QIODevice::WriteOnly));
+        const QByteArray contents =
+            R"(<VTKFile type="UnstructuredGrid" version="0.1" byte_order="LittleEndian">
+<UnstructuredGrid><Piece NumberOfPoints="5" NumberOfCells="2">
+<CellData>
+<DataArray type="Float64" Name="fill_fraction" format="ascii">0.25 0.75</DataArray>
+<DataArray type="Float64" Name="pressure_gauge_Pa" format="ascii">1000000 3000000</DataArray>
+<DataArray type="Float64" Name="temperature_K" format="ascii">293.15 333.15</DataArray>
+</CellData>
+<Points><DataArray type="Float64" NumberOfComponents="3" format="ascii">0 0 0 0.01 0 0 0 0.01 0 0 0 0.01 0 0 -0.01</DataArray></Points>
+<Cells>
+<DataArray type="Int32" Name="connectivity" format="ascii">0 1 2 3 0 2 1 4</DataArray>
+<DataArray type="Int32" Name="offsets" format="ascii">4 8</DataArray>
+<DataArray type="UInt8" Name="types" format="ascii">10 10</DataArray>
+</Cells></Piece></UnstructuredGrid></VTKFile>)";
+        QCOMPARE(frame.write(contents), contents.size());
+        frame.close();
+        using panta::visualization::FillField;
+        struct Field {
+            FillField name;
+            double upper;
+            double lower;
+            double shared;
+            std::array<double, 2> range;
+        };
+        const Field fields[]{
+            {FillField::Fraction, 25.0, 75.0, 50.0, {0.0, 100.0}},
+            {FillField::Pressure, 1.0, 3.0, 2.0, {1.0, 3.0}},
+            {FillField::Temperature, 20.0, 60.0, 40.0, {20.0, 60.0}},
+        };
+        vtkNew<vtkActor> actor;
+        for (const auto& field : fields) {
+            const auto mesh =
+                panta::visualization::read_result_surface(frame.fileName(), field.name);
+            QCOMPARE(mesh->vertices.size(), std::size_t{18});
+            QCOMPARE(mesh->point_scalars.size(), mesh->vertices.size());
+            QCOMPARE(mesh->scalar_range[0], field.range[0]);
+            QCOMPARE(mesh->scalar_range[1], field.range[1]);
+            panta::visualization::replace_primitive_geometry(actor, nullptr, mesh, false);
+            auto* mapper = vtkPolyDataMapper::SafeDownCast(actor->GetMapper());
+            QVERIFY(mapper != nullptr);
+            QVERIFY(mapper->GetScalarVisibility());
+            QCOMPARE(mapper->GetScalarMode(), VTK_SCALAR_MODE_USE_POINT_DATA);
+            QVERIFY(mapper->GetInterpolateScalarsBeforeMapping());
+            auto* colors = vtkLookupTable::SafeDownCast(mapper->GetLookupTable());
+            QVERIFY(colors != nullptr);
+            const auto low = QColor::fromRgb(mesh->scalar_colors.front());
+            const auto high = QColor::fromRgb(mesh->scalar_colors.back());
+            QCOMPARE(colors->GetTableValue(0)[0], static_cast<double>(low.red()) / 255.0);
+            QCOMPARE(colors->GetTableValue(colors->GetNumberOfTableValues() - 1)[2],
+                     static_cast<double>(high.blue()) / 255.0);
+            QCOMPARE(colors->GetNanColor()[0], 0.75);
+            auto* scalars = mapper->GetInput()->GetPointData()->GetScalars();
+            QVERIFY(scalars != nullptr);
+            QCOMPARE(scalars->GetNumberOfTuples(), vtkIdType{18});
+            for (std::size_t index = 0; index < mesh->vertices.size(); ++index) {
+                const auto z = mesh->vertices[index][2];
+                double expected = field.shared;
+                if (z > 0.0) {
+                    expected = field.upper;
+                } else if (z < 0.0) {
+                    expected = field.lower;
+                }
+                QCOMPARE(scalars->GetComponent(static_cast<vtkIdType>(index), 0), expected);
+            }
+        }
+
+        // 单元 0 模拟空气。它仍占据表面，却不会带入升温、压力或填充率色阶。
+        QVERIFY(frame.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        auto partially_filled = contents;
+        partially_filled.replace(">0.25 0.75<", ">0.0 0.75<");
+        QCOMPARE(frame.write(partially_filled), partially_filled.size());
+        frame.close();
+        for (const auto& field : fields) {
+            const auto mesh =
+                panta::visualization::read_result_surface(frame.fileName(), field.name);
+            if (field.name != FillField::Fraction) {
+                QCOMPARE(mesh->scalar_range, (std::array{field.lower, field.lower}));
+            }
+            for (std::size_t face = 0; face < mesh->vertices.size(); face += 3) {
+                const bool dry = mesh->vertices[face][2] > 0.0 ||
+                                 mesh->vertices[face + 1][2] > 0.0 ||
+                                 mesh->vertices[face + 2][2] > 0.0;
+                for (std::size_t corner = face; corner < face + 3; ++corner) {
+                    if (dry) {
+                        QVERIFY(std::isnan(mesh->point_scalars[corner]));
+                    } else {
+                        QCOMPARE(mesh->point_scalars[corner], field.lower);
+                    }
+                }
+            }
+        }
     }
     void fits_camera_to_aspect_and_margin() {
         vtkNew<vtkActor> actor;

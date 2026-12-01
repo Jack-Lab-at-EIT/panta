@@ -1107,16 +1107,14 @@ if (analysisLogDock) {
   const analyzeActions = [...document.querySelectorAll("[data-preview-analyze]")];
   const analyzeHint = document.querySelector("[data-analyze-hint]");
   const gateTriggers = [...document.querySelectorAll("[data-gate-open]")];
-  const gateEditor = document.querySelector("#gate-editor");
-  const gateTitle = gateEditor.querySelector("#gate-editor-title");
-  const gateHint = gateEditor.querySelector("[data-gate-hint]");
-  const gateDiameter = gateEditor.querySelector("#gate-diameter");
-  const gateConfirm = gateEditor.querySelector("[data-gate-confirm]");
+  const gateHint = document.querySelector("[data-gate-hint]");
   const gateSurface = document.querySelector("[data-gate-surface]");
   const gateMarkers = document.querySelector("[data-gate-markers]");
   const gateCandidateSection = document.querySelector("[data-gate-candidates]");
   const gateCandidateList = gateCandidateSection.querySelector("[data-gate-candidate-list]");
   const fillModel = document.querySelector("[data-fill-model]");
+  const colorbar = document.querySelector("[data-fill-colorbar]");
+  const colorbarTicks = colorbar.querySelectorAll("li");
   const partView = fillModel.closest("[data-document-view]");
   const animation = document.querySelector(".results-animation");
   const timeline = animation.querySelector("input[type='range']");
@@ -1124,15 +1122,15 @@ if (analysisLogDock) {
   const transport = new Map([...animation.querySelectorAll(".results-transport button")].map(button => [button.getAttribute("aria-label"), button]));
   const fixtureMode = new URLSearchParams(location.search);
   const fields = {
-    "Fill fraction": ["0–100%", "#315da8, #20aa9a, #eeaa43"],
-    "Pressure": ["0–12 MPa", "#263a74, #3d89c2, #ffe267"],
-    "Temperature": ["40–220 °C", "#2557ab, #f5c35a, #d94142"],
+    "Fill fraction": { unit: "%", min: 0, max: 100, colors: "#315da8, #20aa9a, #eeaa43" },
+    "Pressure": { unit: "MPa", min: 0, max: 12, colors: "#263a74, #3d89c2, #ffe267" },
+    "Temperature": { unit: "°C", min: 40, max: 220, colors: "#2557ab, #f5c35a, #d94142" },
   };
   let activeCategory = "Analysis Log";
   let returnFocus = null;
   let activeExecution = null;
   let playbackTimer = null;
-  let gateDraft = null;
+  let gatePick = null;
   let listedCandidates = null;
 
   const currentOutput = () => {
@@ -1141,7 +1139,7 @@ if (analysisLogDock) {
     const key = part?.dataset.importId;
     if (!key) return null;
     if (!planOutputs.has(key)) {
-      planOutputs.set(key, { runs: [], selected: 0, mesh: key === "import-1" && fixtureMode.has("mesh-ready"), inlet: null });
+      planOutputs.set(key, { runs: [], selected: 0, mesh: key === "import-1" && (fixtureMode.has("mesh-ready") || fixtureMode.has("pick-gate")), inlet: null });
     }
     return planOutputs.get(key);
   };
@@ -1211,7 +1209,7 @@ if (analysisLogDock) {
       review.type = "button";
       review.className = "analysis-result-item";
       review.textContent = "Review gate candidates";
-      review.addEventListener("click", () => openGateEditor(currentOutput(), review, run.candidates));
+      review.addEventListener("click", () => gateCandidateSection.scrollIntoView({block: "nearest"}));
       list.append(review);
     }
     group.append(list);
@@ -1291,39 +1289,40 @@ if (analysisLogDock) {
     else if (!supported) reason = "This analysis sequence is not supported.";
     else if (!solid) reason = "This mesh type is not supported. Select Solid 3D.";
     else if (!output.mesh) reason = "A Solid 3D volume mesh must be assigned to this part.";
-    else if (sequence === "Fill" && !output.inlet) reason = "Confirm the injection location to analyze.";
+    else if (sequence === "Fill" && !output.inlet) reason = "Set an injection location to analyze.";
 
     if (!document.querySelector("[data-section-example]")?.matches("[aria-selected='true']")) {
       const meshLabel = solid ? "Solid 3D" : fixtureMode.get("mesh") === "midplane" ? "Midplane" : "Dual Domain";
       document.querySelector("[data-section-mesh-description]").textContent = `Mesh (${meshLabel})${output?.mesh ? " · Ready" : ""}`;
     }
     const canEditGate = Boolean(output) && solid && supported && !isRunning;
-    if (gateDraft && (!canEditGate || gateDraft.output !== output)) {
-      gateDraft = null;
+    if (gatePick && (!canEditGate || gatePick.output !== output)) {
+      gatePick = null;
     }
     gateTriggers.forEach(button => { button.disabled = !canEditGate; });
     document.querySelector("[data-gate-task-label]").textContent = output?.inlet
-      ? `Injection Location (Ø ${output.inlet.diameter} mm)` : "Set Injection Locations...";
-    renderGateEditor();
+      ? "Injection Location (Set)" : "Set Injection Locations...";
     renderGateCandidates(output, canEditGate);
+    renderGateMarkers(output, sequence, canEditGate);
     analyzeHint.hidden = !output || !reason || !solid || !supported;
     analyzeHint.textContent = reason;
     analyzeActions.forEach(button => {
       const label = isRunning ? "Stop analysis" : "Analyze";
       button.querySelector("[data-analysis-action]").textContent = label;
       button.setAttribute("aria-label", label);
-      button.disabled = !isRunning && Boolean(reason || gateDraft);
+      button.disabled = !isRunning && Boolean(reason || gatePick);
       button.title = button.disabled ? reason : label;
     });
   }
 
   function syncPlayback() {
     const run = selectedRun();
-    const field = run?.state === "Completed" && fields[run.selectedResult];
+    const showModel = run?.state === "Completed" && run.sequence === "Fill" && !gatePick;
+    const field = showModel && fields[run.selectedResult];
     const available = Boolean(field);
-    fillModel.hidden = !available || gateDraft !== null;
-    partView.classList.toggle("is-fill-result", !fillModel.hidden);
-    fillModel.querySelector(".fill-playback-legend").hidden = !available;
+    fillModel.hidden = !showModel;
+    partView.classList.toggle("is-fill-result", showModel);
+    colorbar.hidden = !available;
     timeline.disabled = !available;
     ["First frame", "Last frame", "Play", "Pause", "Stop"].forEach(action => {
       transport.get(action).disabled = !available;
@@ -1337,9 +1336,12 @@ if (analysisLogDock) {
     timeline.max = "12";
     timeline.value = run.frame;
     fillModel.style.setProperty("--fill-position", `${100 * run.frame / 12}%`);
-    fillModel.style.setProperty("--fill-colors", field[1]);
-    fillModel.querySelector("[data-fill-field]").textContent = run.selectedResult;
-    fillModel.querySelector("[data-fill-field-range]").textContent = field[0];
+    partView.style.setProperty("--fill-colors", field.colors);
+    colorbar.querySelector("strong").textContent = run.selectedResult;
+    colorbar.querySelector("[data-fill-unit]").textContent = `(${field.unit})`;
+    colorbarTicks.forEach((tick, index) => {
+      tick.textContent = field.max - index * (field.max - field.min) / (colorbarTicks.length - 1);
+    });
   }
 
   const pausePlayback = () => {
@@ -1367,48 +1369,42 @@ if (analysisLogDock) {
       seek(run.frame + 1);
     }, 130);
   });
-  function renderGateEditor() {
-    const draft = gateDraft;
-    const generated = draft?.mode === "generated";
-    const diameter = gateDiameter.valueAsNumber;
-    gateEditor.hidden = !draft;
-    gateSurface.hidden = !draft || generated;
+  function renderGateMarkers(output, sequence, canEditGate) {
+    gateSurface.hidden = !gatePick;
+    gateHint.hidden = !gatePick;
+    gateHint.textContent = gatePick ? "Click the cavity surface to set the injection location. Esc to cancel." : "";
+    gateTriggers.forEach(button => button.setAttribute("aria-pressed", String(Boolean(gatePick))));
     gateMarkers.replaceChildren();
-    gateTriggers.forEach(button => button.setAttribute("aria-expanded", String(Boolean(draft))));
-    if (draft) {
-      gateTitle.textContent = generated ? "Gate Location Results" : "Injection Locations";
-      gateConfirm.disabled = !draft.point || !(diameter > 0);
-      const ready = draft.output.mesh ? "Confirm to apply this gate." : "You can save this location now. Fill also requires a volume mesh.";
-      gateHint.textContent = draft.message || (draft.point ? ready : generated
-        ? "Select a candidate on the model." : "Click the cavity surface to place the gate.");
-    }
-    const saved = currentOutput()?.inlet;
-    const points = draft ? draft.candidates.length ? draft.candidates : draft.point ? [draft.point] : [] : saved ? [saved.point] : [];
-    points.forEach((point, index) => {
-      const candidate = Boolean(draft?.candidates.length);
-      const pin = document.createElement(candidate ? "button" : "span");
+    if (!output) return;
+    const saved = output.inlet?.point;
+    const candidates = sequence === "Gate Location" && !gatePick && canEditGate ? listedCandidates : null;
+    function marker(point, select) {
+      const pin = document.createElement(select ? "button" : "span");
       pin.className = "gate-pin";
       pin.style.left = `${point[0] * 100}%`;
       pin.style.top = `${point[1] * 100}%`;
-      if (candidate) {
-        pin.type = "button";
-        pin.setAttribute("aria-label", `Gate candidate ${index + 1}`);
-        pin.setAttribute("aria-pressed", String(draft.point === point));
-        pin.addEventListener("click", () => {
-          selectGatePoint(point);
-          gateMarkers.children[index].focus();
-        });
-      } else {
+      if (!select) {
         pin.setAttribute("role", "img");
-        pin.setAttribute("aria-label", draft ? "Draft gate" : "Confirmed gate");
+        pin.setAttribute("aria-label", "Confirmed gate");
       }
       gateMarkers.append(pin);
+      return pin;
+    }
+    if (saved && !candidates?.includes(saved)) marker(saved);
+    candidates?.forEach((point, index) => {
+      const pin = marker(point, true);
+      pin.type = "button";
+      pin.setAttribute("aria-label", `Gate candidate ${index + 1}`);
+      pin.setAttribute("aria-pressed", String(saved === point));
+      pin.addEventListener("click", () => {
+        applyGate(output, point);
+        gateCandidateList.children[index].focus({preventScroll: true});
+      });
     });
   }
 
   function renderGateCandidates(output, canEditGate) {
-    const candidates = gateDraft?.mode === "generated" ? gateDraft.candidates
-      : output?.mesh ? output.runs.findLast(run => run.candidates.length)?.candidates : null;
+    const candidates = output?.mesh ? output.runs.findLast(run => run.candidates.length)?.candidates : null;
     gateCandidateSection.hidden = !candidates;
     if (listedCandidates !== candidates) {
       listedCandidates = candidates;
@@ -1418,77 +1414,57 @@ if (analysisLogDock) {
         button.type = "button";
         button.className = "inspector-row";
         button.append(createIcon("i-check"), document.createTextNode(`Candidate ${index + 1}`));
-        button.setAttribute("aria-controls", "gate-editor");
-        button.addEventListener("click", () => {
-          if (gateDraft) selectGatePoint(point);
-          else openGateEditor(currentOutput(), button, candidates, point);
-        });
+        button.addEventListener("click", () => applyGate(output, point));
         gateCandidateList.append(button);
       });
     }
-    const selectedPoint = gateDraft ? gateDraft.point : output?.inlet?.mode === "generated" ? output.inlet.point : null;
     [...gateCandidateList.children].forEach((button, index) => {
-      button.disabled = !canEditGate || gateDraft?.mode === "manual";
-      button.setAttribute("aria-pressed", String(selectedPoint === candidates[index]));
+      button.disabled = !canEditGate || Boolean(gatePick);
+      button.setAttribute("aria-pressed", String(output?.inlet?.point === candidates[index]));
     });
   }
 
-  function selectGatePoint(point) {
-    gateDraft.point = point;
-    gateDraft.message = "";
-    renderGateEditor();
-    renderGateCandidates(gateDraft.output, true);
+  function applyGate(output, point) {
+    const trigger = gatePick?.trigger;
+    gatePick = null;
+    output.inlet = { point };
+    const run = selectedRun();
+    if (run?.sequence === "Fill") run.selectedResult = null;
+    refreshOutput();
+    trigger?.focus({preventScroll: true});
   }
 
-  function openGateEditor(output, trigger, candidates = [], candidate = candidates[0]) {
-    if (gateDraft) return;
-    const mode = candidates.length ? "generated" : "manual";
-    const point = candidate ?? (output.inlet?.mode === "manual" ? output.inlet.point : null);
-    gateDraft = { output, trigger, point, mode, candidates, message: "" };
-    gateDiameter.value = output.inlet?.diameter ?? 4;
+  function stopGatePicking() {
+    const { trigger } = gatePick;
+    gatePick = null;
+    refreshOutput();
+    trigger.focus({preventScroll: true});
+  }
+
+  gateTriggers.forEach(trigger => trigger.addEventListener("click", () => {
+    if (gatePick) {
+      stopGatePicking();
+      return;
+    }
+    gatePick = { output: currentOutput(), trigger };
+    pausePlayback();
     updateAnalyzeAvailability();
     syncPlayback();
-    (candidate ? gateMarkers.children[candidates.indexOf(candidate)] : gateSurface).focus({ preventScroll: true });
-  }
-  gateTriggers.forEach(trigger => trigger.addEventListener("click", () => openGateEditor(currentOutput(), trigger)));
+    gateSurface.focus({preventScroll: true});
+  }));
   gateSurface.addEventListener("click", event => {
-    if (!gateDraft) return;
+    if (!gatePick) return;
     const point = event.detail === 0 ? [0.22, 0.65] : [event.offsetX / gateSurface.clientWidth, event.offsetY / gateSurface.clientHeight];
     const [x, y] = point;
     const inHole = ((x - 0.50) / 0.19) ** 2 + ((y - 0.45) / 0.22) ** 2 < 1;
     if (inHole) {
-      gateDraft.message = "Choose a point on the cavity surface.";
-    } else {
-      gateDraft.point = point;
-      gateDraft.message = "";
-    }
-    renderGateEditor();
-  });
-  gateDiameter.addEventListener("input", () => {
-    if (gateDraft) gateDraft.message = "";
-    renderGateEditor();
-  });
-  const closeGateEditor = () => {
-    const { trigger } = gateDraft;
-    gateDraft = null;
-    updateAnalyzeAvailability();
-    syncPlayback();
-    trigger.focus();
-  };
-  gateEditor.querySelector("[data-gate-cancel]").addEventListener("click", closeGateEditor);
-  gateEditor.querySelector("[data-gate-close]").addEventListener("click", closeGateEditor);
-  gateConfirm.addEventListener("click", () => {
-    const { output, point, mode } = gateDraft;
-    if (output.mesh && fixtureMode.has("coarse-gate") && gateDiameter.valueAsNumber < 2) {
-      gateDraft.message = "The mesh is too coarse for this gate. Set a smaller global edge length in Mesh and regenerate the volume mesh, or use a larger gate if the design allows.";
-      renderGateEditor();
+      gateHint.textContent = "Choose a point on the cavity surface. Esc to cancel.";
       return;
     }
-    output.inlet = { point, mode, diameter: gateDiameter.valueAsNumber };
-    closeGateEditor();
+    applyGate(gatePick.output, point);
   });
   document.addEventListener("keydown", event => {
-    if (event.key === "Escape" && gateDraft && !event.defaultPrevented) closeGateEditor();
+    if (event.key === "Escape" && gatePick && !event.defaultPrevented) stopGatePicking();
   });
   const recordState = (run, state, details, percent) => {
     run.state = state;
@@ -1506,7 +1482,6 @@ if (analysisLogDock) {
     run.durationMs = performance.now() - run.startedTick;
     if (state === "Completed") {
       run.results = Object.keys(fields);
-      run.selectedResult = run.results[0];
       run.frame = 12;
     }
     recordState(run, state, details, percent);
@@ -1532,7 +1507,7 @@ if (analysisLogDock) {
       startedAt, startedTick: performance.now(), finishedAt: candidates.length ? startedAt : null,
       durationMs: candidates.length ? 0 : null,
       logs: {
-        "Mesh Log": prefix + (sequence === "Fill" ? `Solid 3D volume mesh\nInjection gate diameter: ${output.inlet.diameter} mm\n` : "Model and mesh diagnostics\n"),
+        "Mesh Log": prefix + (sequence === "Fill" ? "Solid 3D volume mesh\nInjection location: set\n" : "Model and mesh diagnostics\n"),
         "Analysis Log": candidates.length ? `${candidates.length} gate candidates are ready for review.` : "",
       },
     };
@@ -1558,10 +1533,24 @@ if (analysisLogDock) {
     }
     refreshOutput();
     setLogsVisible(true);
-    if (candidates.length) openGateEditor(output, button, candidates);
+    if (candidates.length) gateCandidateSection.scrollIntoView({block: "nearest"});
   }));
-  document.querySelector("[data-analysis-sequence-accept]")?.addEventListener("click", updateAnalyzeAvailability);
+  document.querySelector("[data-analysis-sequence-accept]")?.addEventListener("click", refreshOutput);
   document.addEventListener("plan-selection-changed", refreshOutput);
-  updateAnalyzeAvailability();
+  if (fixtureMode.has("fill-colorbar") || fixtureMode.has("pick-gate")) {
+    document.querySelector(".study-node[data-import-id='import-1']")?.click();
+    const output = currentOutput();
+    if (output && fixtureMode.has("fill-colorbar")) {
+      const now = new Date();
+      output.mesh = true;
+      output.inlet = { point: [0.25, 0.32] };
+      output.runs.push({
+        sequence: "Fill", state: "Completed", results: Object.keys(fields), candidates: [], frame: 5,
+        startedAt: now, finishedAt: now, durationMs: 0,
+        logs: { "Analysis Log": "Preview of a completed Fill run.\nSimulation time 1.20 s · 100% filled." },
+      });
+    }
+  }
   refreshOutput();
+  if (fixtureMode.has("pick-gate")) gateTriggers[0]?.click();
 }

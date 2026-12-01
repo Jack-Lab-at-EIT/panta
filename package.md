@@ -42,7 +42,7 @@ cargo panta-run --locked --release -p panta-launcher -- package "target/package/
 
 示例中的摘要版本是合成值。把实际描述、程序和许可证保存在忽略目录里。Windows PowerShell 可用以下命令生成内部 Release 包，输出路径应为新目录。
 
-GUI 的 Fill 还需要同目录的 `fill-input.json`。它包含 `version`（当前为 1）、`mesh_schema`（目标网格版本）及 `case_template`（目标求解器的算例对象）。由本地维护者提供真实模板，包含所需材料和数值配置。Panta 用已选网格替换模板内的网格引用。已确认的熔体温度、模壁温度、流量和截止填充率从工程读取。只使用 CLI 运行现成算例时可省略此文件。
+GUI 的 Fill 还需要同目录的 `fill-input.json`。它包含 `version`（当前为 1）、`mesh_schema`（目标网格版本）及 `case_template`（目标求解器的算例对象）。由本地维护者提供真实模板，包含所需材料和数值配置。Panta 用已选网格替换模板内的网格引用。未确认工艺时使用模板中的流量或名义充填时间。确认后从工程读取熔体温度、模壁温度、流量和截止填充率，并用工程流量替换模板中的名义充填时间。复跑归档算例时，CLI 可直接使用原算例和原网格。只使用 CLI 运行现成算例时可省略此文件。
 
 ```powershell
 cargo panta-run --locked --release -p panta-launcher -- package "target/package/internal-windows" --solid-3d-solver "3rdparty/solid-3d-runtime"

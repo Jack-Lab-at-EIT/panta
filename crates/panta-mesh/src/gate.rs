@@ -1,4 +1,4 @@
-//! 圆形浇口在已定向型腔边界上的局部离散与位置推荐。
+//! 在已定向的型腔边界上确定入口面并推荐浇口位置。
 
 mod paths;
 
@@ -13,6 +13,7 @@ const MIN_NORMAL_DOT: f64 = 0.965_925_826_289_068_3; // cos(15°)
 const MAX_VERTEX_RADIUS_RATIO: f64 = 1.25;
 const AREA_RATIO: std::ops::RangeInclusive<f64> = 0.8..=1.2;
 const MAX_CANDIDATE_SAMPLES: usize = 96;
+const LOCAL_RADIUS_IN_EDGES: f64 = 3.0;
 
 type Point = [f64; 3];
 type Edge = [MeshIndex; 2];
@@ -150,7 +151,7 @@ impl GateSurface {
         if !face_indices.contains(&seed) || !AREA_RATIO.contains(&(area / (PI * radius * radius))) {
             return Err("The mesh is too coarse to resolve this gate.".to_owned());
         }
-        if !self.connected(&face_indices, seed) {
+        if self.connected_faces(&face_indices, seed).len() != face_indices.len() {
             return Err("The gate must form one connected mesh patch.".to_owned());
         }
         Ok(GatePatch {
@@ -161,7 +162,32 @@ impl GateSurface {
         })
     }
 
-    fn connected(&self, faces: &[usize], seed: usize) -> bool {
+    fn local_patch(&self, seed: usize, center: Point) -> GatePatch {
+        let anchor = self.triangles[seed];
+        let radius = anchor.longest_edge * LOCAL_RADIUS_IN_EDGES;
+        let faces = self.groups[&anchor.group]
+            .iter()
+            .copied()
+            .filter(|&index| {
+                let face = self.triangles[index];
+                norm(sub(face.center, center)) <= radius
+                    && dot(face.normal, anchor.normal) >= MIN_NORMAL_DOT
+            })
+            .collect::<Vec<_>>();
+        let face_indices = self.connected_faces(&faces, seed);
+        let area_mm2 = face_indices
+            .iter()
+            .map(|&index| self.triangles[index].area)
+            .sum();
+        GatePatch {
+            center_mm: center,
+            normal: anchor.normal,
+            face_indices,
+            area_mm2,
+        }
+    }
+
+    fn connected_faces(&self, faces: &[usize], seed: usize) -> Vec<usize> {
         let mut edge_faces = HashMap::<Edge, Vec<usize>>::new();
         for &index in faces {
             for (edge, _, _) in self.triangles[index].edges() {
@@ -170,7 +196,9 @@ impl GateSurface {
         }
         let mut seen = HashSet::from([seed]);
         let mut pending = vec![seed];
+        let mut connected = Vec::new();
         while let Some(index) = pending.pop() {
+            connected.push(index);
             for (edge, _, _) in self.triangles[index].edges() {
                 for &neighbor in &edge_faces[&edge] {
                     if seen.insert(neighbor) {
@@ -179,7 +207,23 @@ impl GateSurface {
                 }
             }
         }
-        seen.len() == faces.len()
+        connected
+    }
+
+    fn nearest(&self, center: Point) -> Result<(usize, Point, f64), String> {
+        if center.iter().any(|value| !value.is_finite()) {
+            return Err("The gate location must be finite.".to_owned());
+        }
+        self.triangles
+            .iter()
+            .enumerate()
+            .map(|(index, triangle)| {
+                let projected = triangle.nearest(center);
+                (index, projected, norm(sub(projected, center)))
+            })
+            .min_by(|(_, _, a), (_, _, b)| a.total_cmp(b))
+            .filter(|(_, _, distance)| distance.is_finite())
+            .ok_or_else(|| "The cavity has an invalid boundary.".to_owned())
     }
 }
 
@@ -194,26 +238,25 @@ pub fn map_circular_gate(
 ) -> Result<GatePatch, String> {
     let radius = gate_radius(diameter_mm)
         .ok_or_else(|| "The gate diameter must be finite and positive.".to_owned())?;
-    if center_mm.iter().any(|value| !value.is_finite()) {
-        return Err("The gate location must be finite.".to_owned());
-    }
     let surface =
         GateSurface::new(mesh).ok_or_else(|| "The cavity has an invalid boundary.".to_owned())?;
-    let (seed, projected, distance) = surface
-        .triangles
-        .iter()
-        .enumerate()
-        .map(|(index, triangle)| {
-            let projected = triangle.nearest(center_mm);
-            (index, projected, norm(sub(projected, center_mm)))
-        })
-        .min_by(|(_, _, a), (_, _, b)| a.total_cmp(b))
-        .filter(|(_, _, distance)| distance.is_finite())
-        .ok_or_else(|| "The cavity has an invalid boundary.".to_owned())?;
+    let (seed, projected, distance) = surface.nearest(center_mm)?;
     if distance > radius * MAX_SURFACE_OFFSET_RATIO {
         return Err("The gate is not on the cavity surface.".to_owned());
     }
     surface.patch(seed, projected, radius)
+}
+
+/// 在已校验、已定向的体网格上将毫米坐标投影到最近的边界三角形。
+/// 投影偏移大于基准面最长边的 10% 时返回错误。返回同组、近共面、与基准面连通的局部三角形。
+pub fn map_local_gate(mesh: &TetMesh, center_mm: [f64; 3]) -> Result<GatePatch, String> {
+    let surface =
+        GateSurface::new(mesh).ok_or_else(|| "The cavity has an invalid boundary.".to_owned())?;
+    let (seed, projected, distance) = surface.nearest(center_mm)?;
+    if distance > surface.triangles[seed].longest_edge * MAX_SURFACE_OFFSET_RATIO {
+        return Err("The gate is not on the cavity surface.".to_owned());
+    }
+    Ok(surface.local_patch(seed, projected))
 }
 
 /// 从已定向的单型腔体网格中选取几何有效的圆形浇口，直径以毫米计。
@@ -226,14 +269,30 @@ pub fn gate_candidates(
 ) -> Result<Vec<GatePatch>, String> {
     let radius = gate_radius(diameter_mm)
         .ok_or_else(|| "The gate diameter must be finite and positive.".to_owned())?;
+    rank_gate_candidates(mesh, Some(radius), limit)
+}
+
+/// 对已校验、已定向的单型腔网格推荐至多 `limit` 个局部入口。
+/// 按最远可达体单元的最短流路升序排列，无法从单入口覆盖型腔时返回错误。
+pub fn local_gate_candidates(mesh: &TetMesh, limit: usize) -> Result<Vec<GatePatch>, String> {
+    rank_gate_candidates(mesh, None, limit)
+}
+
+fn rank_gate_candidates(
+    mesh: &TetMesh,
+    radius: Option<f64>,
+    limit: usize,
+) -> Result<Vec<GatePatch>, String> {
     let surface =
         GateSurface::new(mesh).ok_or_else(|| "The cavity has an invalid boundary.".to_owned())?;
     let mut patches = surface_samples(&surface.triangles)
         .into_iter()
         .filter_map(|index| {
-            surface
-                .patch(index, surface.triangles[index].center, radius)
-                .ok()
+            let center = surface.triangles[index].center;
+            match radius {
+                Some(radius) => surface.patch(index, center, radius).ok(),
+                None => Some(surface.local_patch(index, center)),
+            }
         })
         .peekable();
     if limit == 0 || patches.peek().is_none() {
@@ -253,8 +312,12 @@ pub fn gate_candidates(
     let mut candidates: Vec<GatePatch> = Vec::new();
     for (_, patch) in ranked {
         if candidates.iter().any(|other| {
+            let separation = radius.map_or_else(
+                || (other.area_mm2 / PI).sqrt() + (patch.area_mm2 / PI).sqrt(),
+                |radius| radius * 2.0,
+            );
             dot(other.normal, patch.normal) >= MIN_NORMAL_DOT
-                && norm(sub(other.center_mm, patch.center_mm)) < diameter_mm
+                && norm(sub(other.center_mm, patch.center_mm)) < separation
         }) {
             continue;
         }
@@ -433,6 +496,20 @@ mod tests {
         assert_eq!(patch.center_mm, [0.2, 0.1, 0.0]);
         assert!(patch.face_indices.len() < mesh.boundary.len());
         assert!((patch.area_mm2 - PI * 4.0).abs() < 0.5);
+        Ok(())
+    }
+
+    #[test]
+    fn local_gate_stops_at_the_pick_surface_edge() -> Result<(), String> {
+        let mesh = flat_boundary(0.25, 20);
+        let point = [0.0, 2.4, 0.0];
+        assert!(matches!(map_circular_gate(&mesh, point, 1.5),
+                         Err(error) if error == "The gate crosses a boundary or sharp feature."));
+        let patch = map_local_gate(&mesh, point)?;
+        assert_eq!(patch.center_mm, point);
+        assert!(patch.face_indices.len() > 1);
+        assert!(patch.area_mm2 > 0.0);
+        assert!(map_local_gate(&mesh, [0.0, 2.4, 3.0]).is_err());
         Ok(())
     }
 

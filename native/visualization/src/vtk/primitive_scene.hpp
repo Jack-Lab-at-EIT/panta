@@ -10,6 +10,8 @@ class vtkWebGPURenderer;
 namespace panta::visualization {
 struct SurfaceMeshSnapshot;
 
+void style_surface_material(vtkActor& actor, bool neutral);
+
 /// GUI 线程调用，actor 非空，window 可空。有窗口时先释放旧 mapper 的图形资源。
 /// 空 mesh 仅在 show_welcome 为真时创建欢迎几何。
 void replace_primitive_geometry(vtkActor* actor, vtkRenderWindow* window,

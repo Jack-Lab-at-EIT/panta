@@ -33,7 +33,7 @@
 | 079 | [清理 Netgen mesh 销毁 workaround](task/079-remove-netgen-mesh-cleanup-workaround.md) | CAE 接入基础维护 | 010, 038 | planned |
 | 011 | [统一测试与质量入口](task/011-test-quality-entrypoints.md) | 验证基础 | 007, 008, 010 | done |
 | 012 | [CI 与依赖缓存](task/012-ci-reproducibility.md) | 验证基础 | 011 | done |
-| 013 | [桌面安装布局与部署冒烟](task/013-desktop-deployment-smoke.md) | 交付基础 | 011 | deferred |
+| 013 | [桌面安装布局与部署冒烟](task/013-desktop-deployment-smoke.md)（macOS Qt Quick Dialogs 依赖修复） | 交付基础 | 011 | deferred |
 | 014 | [Python/uv 质量工具环境](task/014-python-tooling-foundation.md) | 验证基础 | 001 | done |
 | 018 | [三平台 CI 基础](task/018-cross-platform-ci.md) | 验证基础 | 001, 002 | done |
 | 019 | [GTest 测试配置与规则](task/019-gtest-native-testing.md) | 验证基础 | 003 | done |
@@ -72,7 +72,7 @@
 | 060 | [已验收 HTML 的 QML 工程工作区同步](task/060-qml-project-workspace-reference.md) | 应用平台扩展 | 059, 057, 055 | done |
 | 061 | [Home 与 Start & Learn 工具栏切换](task/061-ribbon-tab-navigation.md) | 应用平台扩展 | 060, 057 | done |
 | 062 | [Ribbon 页签内容与公共渲染拆分](task/062-ribbon-tab-components.md) | 应用平台扩展 | 061, 060 | done |
-| 063 | [STL 导入、导入选项持久化与工程工作区](task/063-stl-import-and-mesh-workspace.md) | 应用平台扩展 | 057, 060, 062 | done |
+| 063 | [STL 导入、导入选项持久化与工程工作区](task/063-stl-import-and-mesh-workspace.md)（中文 STL 文件筛选器复测） | 应用平台扩展 | 057, 060, 062 | done |
 | 064 | [VTK 视口导航、笛卡尔坐标系与六面体定位](task/064-vtk-navigation-and-orientation.md) | 应用平台扩展 | 007, 063 | implemented |
 | 065 | [VTK 视口缩放、右键旋转与方向过渡](task/065-vtk-zoom-and-cube-transition.md) | 应用平台扩展 | 007, 064 | done |
 | 067 | [Rust 统一 STL 解析与 Mesh IR 领域校验](task/067-rust-mesh-domain-migration.md) | CAE 领域模块迁移 | 010, 063, 066 | done |
@@ -119,7 +119,9 @@
 | 135 | [STEP 注塑型腔四面体网格](task/135-step-volume-mesh-for-molding.md) | CAE 领域模块迁移 | 067, 088, 121, 126 | done |
 | 145 | [本地求解器进程适配](task/145-local-solver-adapter.md) | CAE 领域模块迁移 | 121 | implemented |
 | 136 | [3D 充填网格交接与自动浇口](task/136-molding-solver-mesh-handoff.md) | CAE 领域模块迁移 | 135, 145 | implemented |
-| 146 | [桌面 Solid 3D 充填流程](task/146-solid-3d-gui-filling.md) | 应用平台扩展 | 097, 136, 145 | implemented |
+| 146 | [桌面 Solid 3D 充填流程](task/146-solid-3d-gui-filling.md)（杯型演示、云图与作业终态恢复） | 应用平台扩展 | 097, 136, 145 | implemented |
+| 148 | [清理仅有求解摘要的 Fill 历史恢复](task/148-retire-fill-summary-only-history.md) | 应用平台维护 | 146 | planned |
+| 149 | [复查圆形入口的兼容映射](task/149-review-round-gate-compatibility.md) | CAE 领域维护 | 146 | planned |
 | 137 | [四面体网格质量统计](task/137-tetrahedral-mesh-quality.md) | CAE 领域模块迁移 | 135 | done |
 | 138 | [四面体网格 VTU 检查导出](task/138-vtu-mesh-inspection-export.md) | CAE 领域模块迁移 | 135 | done |
 | 139 | [四面体网格任意平面切片](task/139-tetrahedral-plane-section.md) | CAE 领域模块迁移 | 135, 138 | done |

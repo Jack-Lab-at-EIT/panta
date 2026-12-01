@@ -11,8 +11,11 @@ namespace panta::visualization {
 
 struct SurfaceMeshSnapshot {
     std::vector<std::array<double, 3>> vertices;
-    std::vector<double> cell_scalars;
+    /// 与展开后的顶点一一对应的显示标量，空三角面使用 NaN。普通网格为空。
+    std::vector<double> point_scalars;
     std::array<double, 2> scalar_range{};
+    /// 色标从低到高的三个 0xRRGGBB 颜色，由渲染和界面共用。
+    std::array<std::uint32_t, 3> scalar_colors{};
     std::uint64_t project_revision = 0;
     bool draw_edges = false;
 };

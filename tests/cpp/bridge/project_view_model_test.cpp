@@ -12,6 +12,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QIODevice>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QPair>
 #include <QScopeGuard>
 #include <QSignalSpy>
@@ -60,16 +62,21 @@ int simulate_fill_process(const QStringList& arguments) {
         return 1;
     }
     const auto summary = output.filePath(QStringLiteral("run-summary.json"));
+    QFile input(arguments.at(arguments.indexOf(QStringLiteral("--case")) + 1));
+    if (!input.open(QIODevice::ReadOnly)) {
+        return 1;
+    }
+    const auto testCase = input.readAll();
     if (arguments.contains(QStringLiteral("--check-input"))) {
+        if (testCase.contains("invalid-input")) {
+            qWarning("Fixture input diagnostic");
+            return 1;
+        }
         return write_fixture_file(
                    summary,
                    R"({"status":"input_initialized","completed":false,"time_advancement_calls":0})")
                    ? 0
                    : 1;
-    }
-    QFile input(arguments.at(arguments.indexOf(QStringLiteral("--case")) + 1));
-    if (!input.open(QIODevice::ReadOnly)) {
-        return 1;
     }
     const QByteArray vtu =
         R"(<VTKFile type="UnstructuredGrid" version="0.1" byte_order="LittleEndian">
@@ -77,6 +84,7 @@ int simulate_fill_process(const QStringList& arguments) {
 <CellData>
 <DataArray type="Float64" Name="fill_fraction" format="ascii">0.75</DataArray>
 <DataArray type="Float64" Name="pressure_gauge_Pa" format="ascii">5000000</DataArray>
+<DataArray type="Float64" Name="temperature_K" format="ascii">323.15</DataArray>
 </CellData>
 <Points><DataArray type="Float64" NumberOfComponents="3" format="ascii">0 0 0 0.01 0 0 0 0.01 0 0 0 0.01</DataArray></Points>
 <Cells>
@@ -84,7 +92,6 @@ int simulate_fill_process(const QStringList& arguments) {
 <DataArray type="Int32" Name="offsets" format="ascii">4</DataArray>
 <DataArray type="UInt8" Name="types" format="ascii">10</DataArray>
 </Cells></Piece></UnstructuredGrid></VTKFile>)";
-    const auto testCase = input.readAll();
     const auto frame = testCase.contains("invalid-frame") ? QByteArray("invalid VTU") : vtu;
     auto summaryText = QByteArray(
         R"({"schema":"example.result.v1","status":"completed","completed":true,"all_accepted_steps_converged":true,"final":{"time_s":1.5,"geometric_fill_fraction":0.75}})");
@@ -95,7 +102,8 @@ int simulate_fill_process(const QStringList& arguments) {
                        QByteArray::number(step / 10.0) + R"(,"geometric_fill_fraction":0.75}})" +
                        '\n';
         }
-        if (!write_fixture_file(output.filePath(QStringLiteral("history.jsonl")), history)) {
+        if (!write_fixture_file(output.filePath(QStringLiteral("history.jsonl")), history) ||
+            !write_fixture_file(output.filePath(QStringLiteral("initial.vtu")), vtu)) {
             return 1;
         }
         qWarning("Fixture solver diagnostic");
@@ -104,10 +112,15 @@ int simulate_fill_process(const QStringList& arguments) {
             .replace("\"all_accepted_steps_converged\":true",
                      "\"all_accepted_steps_converged\":false");
     }
-    return write_fixture_file(output.filePath(QStringLiteral("final.vtu")), frame) &&
-                   write_fixture_file(summary, summaryText)
-               ? 0
-               : 1;
+    if (!write_fixture_file(output.filePath(QStringLiteral("final.vtu")), frame) ||
+        !write_fixture_file(summary, summaryText)) {
+        return 1;
+    }
+    if (testCase.contains("failing-after-output")) {
+        qWarning("Fixture failed after writing completed outputs");
+        return 1;
+    }
+    return 0;
 }
 
 class VariableWaiterFailureViewModel : public ProjectViewModel {
@@ -554,14 +567,14 @@ TEST(ProjectViewModelTest, FillPlanReadKeepsGuiResponsiveAndDropsThePreviousPart
     const auto secondPart = model.activeDocumentId();
     ASSERT_NE(firstPart, secondPart);
     const QDir root(QFileInfo(model.currentPath()).absolutePath());
-    const auto saved_gate = [&root](const QString& part, double diameter) {
+    const auto saved_gate = [&root](const QString& part, double x) {
         const auto directory = QStringLiteral("runs/fill/") + part;
         return root.mkpath(directory) &&
                write_fixture_file(
                    root.filePath(directory + QStringLiteral("/gate.json")),
                    QStringLiteral(
-                       R"({"center_mm":[0,0,0],"normal":[0,0,0],"diameter_mm":%1,"area_mm2":0,"generated":false,"source_digest":"synthetic","mapped_asset":null})")
-                       .arg(diameter)
+                       R"({"center_mm":[%1,0,0],"normal":[0,0,0],"diameter_mm":4,"area_mm2":0,"generated":false,"source_digest":"synthetic","mapped_asset":null})")
+                       .arg(x)
                        .toUtf8());
     };
     ASSERT_TRUE(saved_gate(firstPart, 9.0));
@@ -574,7 +587,7 @@ TEST(ProjectViewModelTest, FillPlanReadKeepsGuiResponsiveAndDropsThePreviousPart
     ASSERT_FALSE(fill.reads[0]->onGuiThread.load());
     EXPECT_FALSE(fill.canAnalyze());
     EXPECT_FALSE(fill.canEditGate());
-    EXPECT_DOUBLE_EQ(fill.gateDiameter(), 4.0);
+    EXPECT_TRUE(fill.gateMarkers().isEmpty());
 
     bool switched = false;
     QTimer::singleShot(0, &fill, [&] {
@@ -587,12 +600,13 @@ TEST(ProjectViewModelTest, FillPlanReadKeepsGuiResponsiveAndDropsThePreviousPart
     QTRY_COMPARE(fill.reads.size(), 2U);
     QTRY_VERIFY(fill.reads[1]->entered.load());
     EXPECT_FALSE(fill.reads[1]->onGuiThread.load());
-    EXPECT_DOUBLE_EQ(fill.gateDiameter(), 4.0);
+    EXPECT_TRUE(fill.gateMarkers().isEmpty());
     EXPECT_FALSE(fill.canEditGate());
 
     fill.reads[1]->release.set_value();
     QTRY_VERIFY(fill.canEditGate());
-    EXPECT_DOUBLE_EQ(fill.gateDiameter(), 6.0);
+    ASSERT_EQ(fill.gateMarkers().size(), 1);
+    EXPECT_DOUBLE_EQ(fill.gateMarkers().front().toMap().value(QStringLiteral("x")).toDouble(), 6.0);
 
     fill.refreshMeshBinding();
     ASSERT_EQ(fill.reads.size(), 3U);
@@ -649,35 +663,42 @@ TEST(ProjectViewModelTest, FillValidatesTerminalFrameAndExcludesResultsDuringGat
     QTRY_VERIFY(fill.hasVolumeMesh());
     fill.openManualGate();
     ASSERT_TRUE(fill.gateEditing());
-    fill.placeGate(3.0, 3.0, 0.0);
-    fill.setGateDiameter(0.1);
-    fill.confirmGate();
-    QTRY_VERIFY(!fill.gateSaving());
-    EXPECT_TRUE(fill.gateError().contains(QStringLiteral("smaller global edge length")))
-        << fill.gateError().toStdString();
+    fill.placeGate(30.0, 3.0, 0.0);
+    QTRY_VERIFY(!fill.gateError().isEmpty());
     EXPECT_TRUE(fill.gateEditing());
     EXPECT_FALSE(fill.gateConfirmed());
     EXPECT_FALSE(fill.canAnalyze());
-    fill.setGateDiameter(4.0);
-    fill.confirmGate();
+    fill.placeGate(0.12, 3.0, 0.0);
     QTRY_VERIFY(fill.gateConfirmed());
+    EXPECT_FALSE(fill.gateEditing());
+    const auto gatePath =
+        QDir(QFileInfo(model.currentPath()).absolutePath())
+            .filePath(QStringLiteral("runs/fill/") + part + QStringLiteral("/gate.json"));
+    QFile savedGate(gatePath);
+    ASSERT_TRUE(savedGate.open(QIODevice::ReadOnly));
+    EXPECT_FALSE(savedGate.readAll().contains("diameter_mm"));
     ASSERT_TRUE(fill.analyze()) << fill.reason().toStdString();
     ASSERT_TRUE(fill.busy());
     QTRY_VERIFY(!fill.busy());
-    const auto log = [&fill] {
-        return fill.logRuns()
-            .back()
-            .toMap()
-            .value(QStringLiteral("categories"))
-            .toList()
-            .front()
-            .toMap()
-            .value(QStringLiteral("text"))
-            .toString();
+    const auto category_text = [](const QVariantMap& run, const QString& id) {
+        for (const auto& category : run.value(QStringLiteral("categories")).toList()) {
+            const auto entry = category.toMap();
+            if (entry.value(QStringLiteral("id")).toString() == id) {
+                return entry.value(QStringLiteral("text")).toString();
+            }
+        }
+        return QString{};
+    };
+    const auto log = [&] {
+        return category_text(fill.logRuns().back().toMap(), QStringLiteral("analysis"));
+    };
+    const auto directory = [&] {
+        return category_text(fill.logRuns().back().toMap(), QStringLiteral("files"));
     };
     EXPECT_TRUE(log().startsWith(QStringLiteral("Failed"))) << log().toStdString();
     EXPECT_TRUE(log().contains(QStringLiteral("result frame"))) << log().toStdString();
     EXPECT_FALSE(fill.selectResult(QStringLiteral("1"), QStringLiteral("fill")));
+    const auto invalidFrameRun = directory();
 
     ASSERT_TRUE(write_fixture_file(
         input, R"({"version":1,"mesh_schema":"example.mesh.v1","case_template":{}})"));
@@ -685,15 +706,8 @@ TEST(ProjectViewModelTest, FillValidatesTerminalFrameAndExcludesResultsDuringGat
     QTRY_VERIFY(!fill.busy());
     EXPECT_TRUE(log().startsWith(QStringLiteral("Completed"))) << log().toStdString();
     EXPECT_FALSE(log().contains(QStringLiteral("Fill progress")));
-    const auto files = fill.logRuns()
-                           .back()
-                           .toMap()
-                           .value(QStringLiteral("categories"))
-                           .toList()
-                           .back()
-                           .toMap()
-                           .value(QStringLiteral("text"))
-                           .toString();
+    EXPECT_FALSE(log().contains(QStringLiteral("Run parameters")));
+    const auto files = directory();
     const auto fillRoot = QDir(QFileInfo(model.currentPath()).absolutePath())
                               .absoluteFilePath(QStringLiteral("runs/fill/") + part);
     EXPECT_EQ(QDir(files).absolutePath(),
@@ -719,37 +733,31 @@ TEST(ProjectViewModelTest, FillValidatesTerminalFrameAndExcludesResultsDuringGat
     gatePlan[QStringLiteral("sequenceId")] = QStringLiteral("gate-location");
     fill.bindPlan(model.currentPath(), gatePlan, part);
     ASSERT_TRUE(fill.analyze());
-    QTRY_VERIFY(fill.choosingGateCandidate());
+    QTRY_VERIFY(fill.reviewingGateCandidates());
     EXPECT_TRUE(log().contains(QStringLiteral("candidates ranked by flow path length")));
     EXPECT_TRUE(log().contains(QStringLiteral(" · Elapsed ")));
     EXPECT_TRUE(log().contains(QStringLiteral("Finished ")));
     const int candidateCount = fill.gateCandidateCount();
     ASSERT_GT(candidateCount, 0);
-    EXPECT_EQ(fill.selectedGateCandidate(), 0);
-    fill.cancelGate();
+    EXPECT_EQ(fill.selectedGateCandidate(), -1);
+    EXPECT_FALSE(fill.gateEditing());
     fill.bindPlan(model.currentPath(), model.planSettings(), part);
     EXPECT_EQ(fill.gateCandidateCount(), candidateCount);
     fill.selectCachedGateCandidate(candidateCount - 1);
-    EXPECT_TRUE(fill.choosingGateCandidate());
-    EXPECT_EQ(fill.selectedGateCandidate(), candidateCount - 1);
+    QTRY_COMPARE(fill.selectedGateCandidate(), candidateCount - 1);
     EXPECT_TRUE(fill.gateMarkers().back().toMap().value(QStringLiteral("selected")).toBool());
-    fill.cancelGate();
     EXPECT_TRUE(fill.gateConfirmed());
-    EXPECT_EQ(fill.selectedGateCandidate(), -1);
+    fill.openManualGate();
+    fill.cancelGate();
+    EXPECT_EQ(fill.selectedGateCandidate(), candidateCount - 1);
     fill.bindPlan(model.currentPath(), model.planSettings(), QStringLiteral("welcome"));
     EXPECT_EQ(fill.gateCandidateCount(), 0);
     fill.bindPlan(model.currentPath(), model.planSettings(), part);
     QTRY_COMPARE(fill.gateCandidateCount(), candidateCount);
-    fill.selectCachedGateCandidate(candidateCount - 1);
-    fill.confirmGate();
-    QTRY_VERIFY(!fill.gateEditing() && fill.gateConfirmed());
-    EXPECT_EQ(fill.selectedGateCandidate(), candidateCount - 1);
-    fill.selectCachedGateCandidate(0);
-    fill.cancelGate();
-    EXPECT_EQ(fill.selectedGateCandidate(), candidateCount - 1);
+    QTRY_COMPARE(fill.selectedGateCandidate(), candidateCount - 1);
     ASSERT_TRUE(write_fixture_file(
         input,
-        R"({"version":1,"mesh_schema":"example.mesh.v1","case_template":{"mode":"iteration-limit","process":{"target_fill":0.75}}})"));
+        R"({"version":1,"mesh_schema":"example.mesh.v1","case_template":{"mode":"iteration-limit","process":{"feed_temperature_K":503.15,"wall_temperature_K":323.15,"volume_flow_rate_m3_s":0.000002,"target_fill":0.75}}})"));
     ASSERT_TRUE(fill.analyze()) << fill.reason().toStdString();
     QTRY_VERIFY(!fill.busy());
     const auto summary = log();
@@ -757,6 +765,8 @@ TEST(ProjectViewModelTest, FillValidatesTerminalFrameAndExcludesResultsDuringGat
         << summary.toStdString();
     EXPECT_TRUE(summary.contains(QStringLiteral("Started ")));
     EXPECT_TRUE(summary.contains(QStringLiteral("Finished ")));
+    EXPECT_TRUE(summary.contains(QStringLiteral(
+        "Run parameters\nMelt 230 °C · Mold 50 °C · Flow 2 cm³/s · Fill target 75%")));
     EXPECT_TRUE(summary.contains(QStringLiteral("Fill progress · 100.0% of the 75% target")));
     EXPECT_EQ(summary.count(QStringLiteral("1.500 s · 75.0%")), 1);
     EXPECT_FALSE(summary.contains(QStringLiteral("0.100 s")));
@@ -765,6 +775,50 @@ TEST(ProjectViewModelTest, FillValidatesTerminalFrameAndExcludesResultsDuringGat
     EXPECT_TRUE(summary.contains(
         QStringLiteral("Some accepted steps reached the solver iteration limit.")));
     EXPECT_TRUE(summary.contains(QStringLiteral("Solver diagnostics\nFixture solver diagnostic")));
+    const auto warningRun = directory();
+
+    ASSERT_TRUE(write_fixture_file(
+        input,
+        R"({"version":1,"mesh_schema":"example.mesh.v1","case_template":{"mode":"invalid-input","process":{"feed_temperature_K":483.15,"target_fill":0.98}}})"));
+    ASSERT_TRUE(fill.analyze());
+    QTRY_VERIFY(!fill.busy());
+    EXPECT_TRUE(log().startsWith(QStringLiteral("Failed")));
+    EXPECT_TRUE(log().contains(QStringLiteral("Run parameters\nMelt 210 °C · Fill target 98%")));
+    EXPECT_TRUE(log().contains(QStringLiteral("Fixture input diagnostic")));
+    const auto invalidInputRun = directory();
+    QTRY_VERIFY(fill.canAnalyze());
+
+    ASSERT_TRUE(write_fixture_file(
+        input, R"({"version":1,"mesh_schema":"example.mesh.v1","case_template":{}})"));
+    bool stoppedDuringValidation = false;
+    {
+        const auto stop =
+            QObject::connect(&fill, &panta::bridge::FillController::changed, &fill, [&] {
+                if (!stoppedDuringValidation &&
+                    log().startsWith(QStringLiteral("Validating results"))) {
+                    stoppedDuringValidation = true;
+                    EXPECT_TRUE(fill.analyze());
+                }
+            });
+        const auto disconnect = qScopeGuard([stop] { QObject::disconnect(stop); });
+        ASSERT_TRUE(fill.analyze());
+        QTRY_VERIFY(!fill.busy());
+    }
+    ASSERT_TRUE(stoppedDuringValidation);
+    EXPECT_TRUE(log().startsWith(QStringLiteral("Stopped"))) << log().toStdString();
+    const auto stoppedRun = directory();
+    EXPECT_TRUE(QDir(stoppedRun).exists(QStringLiteral("run/results/final.vtu")));
+
+    ASSERT_TRUE(write_fixture_file(
+        input,
+        R"({"version":1,"mesh_schema":"example.mesh.v1","case_template":{"mode":"failing-after-output"}})"));
+    ASSERT_TRUE(fill.analyze());
+    QTRY_VERIFY(!fill.busy());
+    EXPECT_TRUE(log().startsWith(QStringLiteral("Failed"))) << log().toStdString();
+    EXPECT_TRUE(log().contains(QStringLiteral("Fixture failed after writing completed outputs")));
+    const auto failedRun = directory();
+    EXPECT_TRUE(QDir(failedRun).exists(QStringLiteral("run/results/final.vtu")));
+    QTRY_VERIFY(fill.canAnalyze());
 
     const auto volumeAssets = QDir(QFileInfo(model.currentPath()).absolutePath())
                                   .filePath(QStringLiteral("assets/meshes"));
@@ -779,6 +833,96 @@ TEST(ProjectViewModelTest, FillValidatesTerminalFrameAndExcludesResultsDuringGat
     EXPECT_FALSE(fill.hasVolumeMesh());
     EXPECT_EQ(fill.gateCandidateCount(), 0);
     EXPECT_FALSE(fill.canAnalyze());
+
+    // 两份同样的求解输出只有旧格式允许在缺少 Panta 终态时恢复。
+    const QDir legacyRun(files);
+    const QDir unresolvedRun(QDir(fillRoot).filePath(QStringLiteral("run-1-1-0")));
+    ASSERT_TRUE(QDir().mkpath(unresolvedRun.filePath(QStringLiteral("run/results"))));
+    const auto provenanceName = QStringLiteral("mesh-provenance.json");
+    for (const auto& file : {provenanceName, QStringLiteral("run/results/run-summary.json"),
+                             QStringLiteral("run/results/final.vtu")}) {
+        ASSERT_TRUE(QFile::copy(legacyRun.filePath(file), unresolvedRun.filePath(file)))
+            << file.toStdString();
+    }
+    QFile provenanceFile(legacyRun.filePath(provenanceName));
+    ASSERT_TRUE(provenanceFile.open(QIODevice::ReadOnly));
+    auto provenance = QJsonDocument::fromJson(provenanceFile.readAll()).object();
+    provenanceFile.close();
+    ASSERT_TRUE(provenance.take(QStringLiteral("requires_terminal_state")).toBool());
+    ASSERT_TRUE(write_fixture_file(provenanceFile.fileName(), QJsonDocument(provenance).toJson()));
+    ASSERT_TRUE(QFile::remove(legacyRun.filePath(QStringLiteral("job-state.json"))));
+
+    // 新窗口从工程目录恢复可用终场，即使本地求解器和原体网格文件已不可用。
+    ASSERT_TRUE(qputenv("PANTA_SOLID_3D_SOLVER_PROFILE",
+                        fixture.filePath(QStringLiteral("missing-solver.json")).toUtf8()));
+    ProjectViewModel reopened;
+    ASSERT_TRUE(finish_project_operation(reopened, reopened.openProject(model.currentPath())));
+    panta::bridge::FillController restored;
+    restored.bindPlan(reopened.currentPath(), reopened.planSettings(), part);
+    QTRY_VERIFY(restored.canEditGate());
+    const auto restored_runs = restored.logRuns();
+    EXPECT_EQ(restored_runs.size(), 6);
+    const auto run_at = [&](const QString& path) {
+        for (const auto& entry : restored_runs) {
+            const auto run = entry.toMap();
+            if (category_text(run, QStringLiteral("files")) == path) {
+                return run;
+            }
+        }
+        return QVariantMap{};
+    };
+    EXPECT_TRUE(run_at(unresolvedRun.path()).isEmpty());
+    for (const auto& [path, status] : {std::pair{stoppedRun, QStringLiteral("Stopped")},
+                                       std::pair{failedRun, QStringLiteral("Failed")},
+                                       std::pair{invalidFrameRun, QStringLiteral("Failed")},
+                                       std::pair{invalidInputRun, QStringLiteral("Failed")}}) {
+        const auto run = run_at(path);
+        ASSERT_FALSE(run.isEmpty()) << path.toStdString();
+        const auto restoredLog = category_text(run, QStringLiteral("analysis"));
+        EXPECT_TRUE(restoredLog.startsWith(status)) << restoredLog.toStdString();
+        EXPECT_TRUE(run.value(QStringLiteral("resultGroups")).toList().isEmpty());
+        const auto id = run.value(QStringLiteral("id")).toString();
+        EXPECT_FALSE(restored.selectResult(id, QStringLiteral("fill")));
+    }
+    const auto restoredRun = run_at(warningRun);
+    const auto restoredLog = category_text(restoredRun, QStringLiteral("analysis"));
+    EXPECT_TRUE(restoredLog.startsWith(QStringLiteral("Completed with warnings")));
+    EXPECT_TRUE(restoredLog.contains(QStringLiteral("Flow 2 cm³/s")));
+    EXPECT_TRUE(restoredLog.contains(QStringLiteral("Fixture solver diagnostic")));
+    EXPECT_FALSE(restored.canAnalyze());
+    EXPECT_TRUE(restored.hasFillResults());
+    EXPECT_TRUE(restored.resultScale().isEmpty());
+    const auto restoredLegacyRun = run_at(legacyRun.path());
+    EXPECT_TRUE(category_text(restoredLegacyRun, QStringLiteral("analysis"))
+                    .startsWith(QStringLiteral("Completed")));
+    ASSERT_TRUE(restored.selectResult(restoredLegacyRun.value(QStringLiteral("id")).toString(),
+                                      QStringLiteral("fill")));
+    QTRY_VERIFY(restored.showingResult());
+    EXPECT_EQ(restored.frameCount(), 1);
+    restored.showGeometry();
+
+    const auto restoredId = restoredRun.value(QStringLiteral("id")).toString();
+    ASSERT_TRUE(restored.selectResult(restoredId, QStringLiteral("fill")));
+    QTRY_VERIFY(restored.showingResult());
+    EXPECT_EQ(restored.resultScale().value(QStringLiteral("unit")).toString(), QStringLiteral("%"));
+    EXPECT_EQ(restored.frameCount(), 2);
+    restored.seek(0);
+    EXPECT_EQ(restored.frameTime(), QStringLiteral("0.000 s"));
+    ASSERT_TRUE(restored.selectResult(restoredId, QStringLiteral("pressure")));
+    QTRY_COMPARE(restored.mesh_snapshot()->scalar_range[0], 5.0);
+    EXPECT_EQ(restored.resultScale().value(QStringLiteral("unit")).toString(),
+              QStringLiteral("MPa"));
+    ASSERT_TRUE(restored.selectResult(restoredId, QStringLiteral("temperature")));
+    EXPECT_EQ(restored.resultScale().value(QStringLiteral("unit")).toString(),
+              QStringLiteral("MPa"));
+    QTRY_COMPARE(restored.mesh_snapshot()->scalar_range[0], 50.0);
+    EXPECT_EQ(restored.resultScale().value(QStringLiteral("unit")).toString(),
+              QStringLiteral("°C"));
+    restored.showGeometry();
+    EXPECT_TRUE(restored.resultScale().isEmpty());
+    restored.refreshMeshBinding();
+    QTRY_VERIFY(restored.canEditGate());
+    EXPECT_EQ(restored.logRuns().size(), 6);
 }
 
 TEST(ProjectViewModelTest, GpuSamplingRejectsEmptyFramesAndWaitsForTheTargetScene) {

@@ -2,8 +2,9 @@
 
 use super::gate::{fill_directory, load_gate};
 use super::{
-    FillInputProfile, FillProcessOverrides, GateDefinition, SolverAdapter, SolverJob, SolverResult,
-    SolverStatus, invalid, publish_metadata,
+    FillInputProfile, FillProcessOverrides, FillRunParameters, GateDefinition, SolverAdapter,
+    SolverJob, SolverResult, SolverStatus, at_path, finalized_result, invalid, publish_metadata,
+    read_metadata, read_result_summary,
 };
 use crate::project::{ProjectCommand, ProjectService};
 use serde::{Deserialize, Serialize};
@@ -11,11 +12,13 @@ use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const INPUT_PROFILE: &str = "fill-input.json";
+const JOB_STATE: &str = "job-state.json";
 const RECENT_STEP_COUNT: usize = 5;
 
 #[derive(Debug, Clone)]
@@ -142,11 +145,14 @@ impl FillPlanSnapshot {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum FillStage {
     Preparing,
     Checking,
     Running,
+    Validating,
+    Finalizing,
     Stopping,
     Cancelled,
     Completed,
@@ -158,7 +164,12 @@ pub enum FillStage {
 impl FillStage {
     pub fn is_terminal(self) -> bool {
         match self {
-            Self::Preparing | Self::Checking | Self::Running | Self::Stopping => false,
+            Self::Preparing
+            | Self::Checking
+            | Self::Running
+            | Self::Validating
+            | Self::Finalizing
+            | Self::Stopping => false,
             Self::Cancelled
             | Self::Completed
             | Self::CompletedWithWarnings
@@ -173,11 +184,207 @@ pub struct FillUpdate {
     pub stage: FillStage,
     pub detail: String,
     pub progress: Option<FillProgress>,
-    pub target_fill: Option<f64>,
+    pub parameters: FillRunParameters,
     pub recent_progress: String,
     pub diagnostics: String,
     pub directory: Option<PathBuf>,
     pub frames: Vec<ResultFrame>,
+}
+
+/// 从工程运行目录恢复的 Fill 结果及日志。
+pub struct FillHistoryRun {
+    pub started_ms: i64,
+    pub finished_ms: i64,
+    pub update: FillUpdate,
+}
+
+#[derive(Deserialize)]
+struct MeshProvenance {
+    asset_id: String,
+    mesh_revision: u64,
+    source_digest: String,
+    #[serde(default)]
+    requires_terminal_state: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct JobState {
+    stage: FillStage,
+    detail: String,
+    finished_ms: i64,
+}
+
+impl FillHistoryRun {
+    /// 从工程包读取指定零件的已结束作业。此操作访问磁盘，桌面应在后台调用。
+    /// 工程或历史根目录不可读时返回错误，单个损坏作业不会阻断其它记录。
+    pub fn load(project_path: &Path, part: &str) -> io::Result<Vec<Self>> {
+        let project = open_project(project_path)?;
+        if !project
+            .imports()
+            .map_err(io::Error::other)?
+            .iter()
+            .any(|record| record.id == part && record.mesh_type == "solid-3d")
+        {
+            return Ok(Vec::new());
+        }
+        let root = fill_directory(&project, part)?;
+        for parent in root.ancestors().take(3) {
+            match fs::symlink_metadata(parent) {
+                Ok(metadata) if metadata.is_dir() => {}
+                Ok(_) => return Err(invalid("充填历史目录无效")),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+                Err(error) => return Err(error),
+            }
+        }
+        let mut runs: Vec<_> = fs::read_dir(root)?
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .filter_map(|entry| Self::read(&project, part, entry.path()).ok())
+            .collect();
+        runs.sort_by_key(|run| run.started_ms);
+        Ok(runs)
+    }
+
+    fn read(project: &ProjectService, part: &str, directory: PathBuf) -> io::Result<Self> {
+        let name = directory
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix("run-"))
+            .ok_or_else(|| invalid("充填作业目录名无效"))?;
+        let provenance: MeshProvenance =
+            read_metadata(&directory.join("mesh-provenance.json"), 64 * 1024)?;
+        if project
+            .volume_asset_import_id(&provenance.asset_id)
+            .is_some_and(|owner| owner != part)
+            || project.generated_volume_provenance(&provenance.asset_id)
+                != Some((provenance.mesh_revision, provenance.source_digest))
+        {
+            return Err(invalid("充填作业与当前零件的网格来源不匹配"));
+        }
+        let job = directory.join("run");
+        let (stage, detail, finished, frames, final_progress) =
+            match read_metadata::<JobState>(&directory.join(JOB_STATE), 64 * 1024) {
+                Ok(state) if state.stage.is_terminal() => {
+                    let (frames, progress) = match state.stage {
+                        FillStage::Failed | FillStage::Cancelled => (Vec::new(), None),
+                        _ => {
+                            let (stage, result) = archived_result(&job)?;
+                            if stage != state.stage {
+                                return Err(invalid("充填作业终态与求解摘要不一致"));
+                            }
+                            (result_frames(&result)?, result_progress(&result))
+                        }
+                    };
+                    (
+                        state.stage,
+                        state.detail,
+                        Some(state.finished_ms),
+                        frames,
+                        progress,
+                    )
+                }
+                Ok(_) => return Err(invalid("充填作业的终态记录无效")),
+                // COMPAT(task 146; remove-task 148): 旧目录只有求解摘要，继续恢复可验证的终场。
+                Err(error)
+                    if error.kind() == io::ErrorKind::NotFound
+                        && !provenance.requires_terminal_state =>
+                {
+                    let (stage, result) = archived_result(&job)?;
+                    let frames = result_frames(&result)?;
+                    if frames.is_empty() {
+                        return Err(invalid("充填作业没有终场"));
+                    }
+                    let finished = fs::metadata(job.join("results/run-summary.json"))?
+                        .modified()
+                        .ok()
+                        .and_then(unix_millis);
+                    (
+                        stage,
+                        String::new(),
+                        finished,
+                        frames,
+                        result_progress(&result),
+                    )
+                }
+                Err(error) => return Err(error),
+            };
+        let started_ms = name
+            .split('-')
+            .nth(1)
+            .and_then(|stamp| stamp.parse::<u128>().ok())
+            .and_then(|stamp| i64::try_from(stamp / 1_000_000).ok())
+            .or_else(|| {
+                fs::metadata(&directory)
+                    .ok()?
+                    .created()
+                    .ok()
+                    .and_then(unix_millis)
+            })
+            .or(finished)
+            .unwrap_or_default();
+        let finished_ms = finished.unwrap_or(started_ms).max(started_ms);
+        let (recent_progress, diagnostics, last_step) = [job, directory.join("check")]
+            .into_iter()
+            .find(|path| fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir()))
+            .map_or_else(Default::default, |path| run_activity(&path));
+        let input = directory.join("input");
+        let parameters = if fs::symlink_metadata(&input).is_ok_and(|metadata| metadata.is_dir()) {
+            read_metadata(&input.join("case.json"), 4 * 1024 * 1024)
+                .map(|case| FillRunParameters::from_case(&case))
+                .unwrap_or_default()
+        } else {
+            FillRunParameters::default()
+        };
+        Ok(Self {
+            started_ms,
+            finished_ms,
+            update: FillUpdate {
+                stage,
+                detail,
+                progress: final_progress.or(last_step),
+                parameters,
+                recent_progress,
+                diagnostics,
+                directory: Some(directory),
+                frames,
+            },
+        })
+    }
+}
+
+fn archived_result(job: &Path) -> io::Result<(FillStage, SolverResult)> {
+    if !fs::symlink_metadata(job)?.is_dir() {
+        return Err(invalid("充填作业结果目录无效"));
+    }
+    let (output, summary) = read_result_summary(job)?;
+    let status = summary
+        .run_status()
+        .filter(|_| {
+            summary
+                .schema
+                .as_ref()
+                .is_some_and(|schema| !schema.is_empty())
+        })
+        .ok_or_else(|| invalid("充填作业没有有效的终态摘要"))?;
+    Ok((
+        terminal_stage(&status)?,
+        finalized_result(job, &output, &summary, status)?,
+    ))
+}
+
+fn unix_millis(time: SystemTime) -> Option<i64> {
+    i64::try_from(time.duration_since(UNIX_EPOCH).ok()?.as_millis()).ok()
+}
+
+fn result_progress(result: &SolverResult) -> Option<FillProgress> {
+    result
+        .final_time_s
+        .zip(result.fill_fraction)
+        .map(|(time_s, fill_fraction)| FillProgress {
+            time_s,
+            fill_fraction,
+        })
 }
 
 /// 上一个已接受步或终场的模拟时间与几何填充比。
@@ -196,6 +403,7 @@ impl FillProgress {
 pub struct FillRun {
     cancel: Arc<AtomicBool>,
     update: Arc<Mutex<FillUpdate>>,
+    validation: Sender<Result<(), String>>,
     worker: Option<thread::JoinHandle<()>>,
 }
 
@@ -208,7 +416,8 @@ struct FillRequest {
 }
 
 impl FillRun {
-    /// 准入一个后台作业。在读取工程、确认绑定并准备目录之前返回可取消的句柄。
+    /// 准入一个后台作业，返回持有工作线程的可取消句柄。
+    /// 线程启动失败时返回错误，工程或输入错误随后通过快照返回。丢弃句柄会请求停止并等待回收。
     pub fn start(
         solver: PathBuf,
         mesh_project: PathBuf,
@@ -221,13 +430,14 @@ impl FillRun {
             stage: FillStage::Preparing,
             detail: String::new(),
             progress: None,
-            target_fill: None,
+            parameters: FillRunParameters::default(),
             recent_progress: String::new(),
             diagnostics: String::new(),
             directory: None,
             frames: Vec::new(),
         }));
         let (worker_cancel, worker_update) = (Arc::clone(&cancel), Arc::clone(&update));
+        let (validation, validation_receiver) = mpsc::channel();
         let request = FillRequest {
             solver,
             mesh_project,
@@ -238,13 +448,14 @@ impl FillRun {
         let worker = thread::Builder::new()
             .name("panta-fill".to_owned())
             .spawn(move || {
-                if let Err(error) = run_fill(request, &worker_cancel, &worker_update) {
-                    report(&worker_update, FillStage::Failed, &error.to_string());
-                }
+                let outcome =
+                    run_fill(request, &worker_cancel, &worker_update, validation_receiver);
+                finish_run(&worker_update, &worker_cancel, outcome);
             })?;
         Ok(Self {
             cancel,
             update,
+            validation,
             worker: Some(worker),
         })
     }
@@ -257,10 +468,28 @@ impl FillRun {
             .clone()
     }
 
-    /// 请求停止。用户界面随后读取实际终态。
-    pub fn cancel(&self) {
+    /// 请求停止并返回是否已受理。终态开始持久化后返回 `false`，受理后的实际状态由快照给出。
+    pub fn cancel(&self) -> bool {
+        let state = self
+            .update
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.stage == FillStage::Finalizing || state.stage.is_terminal() {
+            return false;
+        }
         self.cancel.store(true, Ordering::Relaxed);
         if let Some(worker) = &self.worker {
+            worker.thread().unpark();
+        }
+        true
+    }
+
+    /// 桌面读取终场后，在 `FillStage::Validating` 提交一次校验结论。
+    /// `Err` 携带可显示的诊断。作业线程执行终态写入，已受理的停止请求优先。
+    pub fn complete_validation(&self, outcome: Result<(), String>) {
+        if self.validation.send(outcome).is_ok()
+            && let Some(worker) = &self.worker
+        {
             worker.thread().unpark();
         }
     }
@@ -311,10 +540,10 @@ fn run_fill(
     request: FillRequest,
     cancel: &AtomicBool,
     update: &Mutex<FillUpdate>,
-) -> io::Result<()> {
+    validation: Receiver<Result<(), String>>,
+) -> io::Result<FillStage> {
     if cancel.load(Ordering::Relaxed) {
-        report(update, FillStage::Cancelled, "");
-        return Ok(());
+        return Ok(FillStage::Cancelled);
     }
     let FillRequest {
         solver,
@@ -343,39 +572,36 @@ fn run_fill(
         .ok_or_else(|| invalid("The volume mesh has no source revision."))?;
     let patch = gate.patch(&mesh)?;
     if cancel.load(Ordering::Relaxed) {
-        report(update, FillStage::Cancelled, "");
-        return Ok(());
+        return Ok(FillStage::Cancelled);
     }
     let directory = create_run_directory(&root)?;
+    publish_metadata(
+        &directory.join("mesh-provenance.json"),
+        &serde_json::json!({
+            "asset_id": mesh_id, "mesh_revision": mesh_revision,
+            "source_digest": source_digest, "requires_terminal_state": true,
+            "gate": gate, "inlet_area_mm2": patch.area_mm2, "inlet_face_count": patch.face_indices.len()
+        }),
+    )?;
     update
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .directory = Some(directory.clone());
-    let (input, target_fill) =
+    let (input, parameters) =
         profile.prepare_gate(&mesh, &patch, &directory.join("input"), process)?;
     update
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .target_fill = target_fill;
-    fs::write(
-        directory.join("mesh-provenance.json"),
-        serde_json::to_vec(&serde_json::json!({
-            "asset_id": mesh_id, "mesh_revision": mesh_revision,
-            "source_digest": source_digest,
-            "gate": gate, "inlet_area_mm2": patch.area_mm2, "inlet_face_count": patch.face_indices.len()
-        }))?,
-    )?;
+        .parameters = parameters;
     drop(mesh);
     if cancel.load(Ordering::Relaxed) {
-        report(update, FillStage::Cancelled, "");
-        return Ok(());
+        return Ok(FillStage::Cancelled);
     }
     report(update, FillStage::Checking, "");
     let check = directory.join("check");
     let checked = watch(adapter.start_check(&input, &check)?, &check, cancel, update)?;
     if checked.status == SolverStatus::Cancelled || cancel.load(Ordering::Relaxed) {
-        report(update, FillStage::Cancelled, "");
-        return Ok(());
+        return Ok(FillStage::Cancelled);
     }
     report(update, FillStage::Running, "");
     let directory = directory.join("run");
@@ -385,26 +611,87 @@ fn run_fill(
         cancel,
         update,
     )?;
-    let state = match result.status {
+    let state = terminal_stage(&result.status)?;
+    let frames = result_frames(&result)?;
+    let needs_validation = !frames.is_empty();
+    let mut current = update
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    current.frames = frames;
+    if let Some(progress) = result_progress(&result) {
+        current.progress = Some(progress);
+    }
+    if needs_validation {
+        current.stage = FillStage::Validating;
+        drop(current);
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Ok(FillStage::Cancelled);
+            }
+            match validation.try_recv() {
+                Ok(outcome) => outcome.map_err(invalid)?,
+                Err(TryRecvError::Disconnected) => return Ok(FillStage::Cancelled),
+                Err(TryRecvError::Empty) => {
+                    thread::park();
+                    continue;
+                }
+            }
+            break;
+        }
+    }
+    Ok(state)
+}
+
+fn finish_run(update: &Mutex<FillUpdate>, cancel: &AtomicBool, outcome: io::Result<FillStage>) {
+    let mut current = update
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (mut stage, mut detail) = if cancel.load(Ordering::Relaxed) {
+        (FillStage::Cancelled, String::new())
+    } else {
+        outcome.map_or_else(
+            |error| (FillStage::Failed, error.to_string()),
+            |stage| (stage, String::new()),
+        )
+    };
+    if let Some(directory) = current.directory.clone() {
+        current.stage = FillStage::Finalizing;
+        drop(current);
+        let path = directory.join(JOB_STATE);
+        let recorded = publish_metadata(
+            &path,
+            &JobState {
+                stage,
+                detail: detail.clone(),
+                finished_ms: unix_millis(SystemTime::now()).unwrap_or_default(),
+            },
+        );
+        current = update
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Err(error) = recorded {
+            stage = FillStage::Failed;
+            if !detail.is_empty() {
+                detail.push('\n');
+            }
+            detail.push_str(&at_path("无法保存充填作业终态", &path, error).to_string());
+        }
+    }
+    current.stage = stage;
+    current.detail = detail;
+    if matches!(stage, FillStage::Failed | FillStage::Cancelled) {
+        current.frames.clear();
+    }
+}
+
+fn terminal_stage(status: &SolverStatus) -> io::Result<FillStage> {
+    Ok(match status {
         SolverStatus::Completed => FillStage::Completed,
         SolverStatus::CompletedWithWarnings => FillStage::CompletedWithWarnings,
         SolverStatus::Incomplete => FillStage::Incomplete,
         SolverStatus::Cancelled => FillStage::Cancelled,
         SolverStatus::InputChecked => return Err(invalid("求解作业返回了预检状态")),
-    };
-    let frames = result_frames(&result)?;
-    let mut current = update
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    current.stage = state;
-    current.frames = frames;
-    if let (Some(time), Some(fraction)) = (result.final_time_s, result.fill_fraction) {
-        current.progress = Some(FillProgress {
-            time_s: time,
-            fill_fraction: fraction,
-        });
-    }
-    Ok(())
+    })
 }
 
 fn report(update: &Mutex<FillUpdate>, stage: FillStage, detail: &str) {
@@ -423,23 +710,14 @@ fn watch(
 ) -> io::Result<SolverResult> {
     loop {
         let terminal = job.poll();
-        let history = read_tail(&directory.join("results/history.jsonl"), 24 * 1024);
-        let stderr = read_tail(&directory.join("stderr.log"), 8 * 1024);
-        let mut steps = history.lines().rev().filter_map(read_progress).peekable();
-        let progress = steps.peek().copied();
-        let mut recent = steps
-            .take(RECENT_STEP_COUNT)
-            .map(|step| step.log_line())
-            .collect::<Vec<_>>();
-        recent.reverse();
-        recent.dedup();
+        let (recent, stderr, progress) = run_activity(directory);
         let mut state = update
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if progress.is_some() {
             state.progress = progress;
         }
-        state.recent_progress = recent.join("\n");
+        state.recent_progress = recent;
         state.diagnostics = stderr;
         drop(state);
         if let Some(result) = terminal? {
@@ -453,8 +731,30 @@ fn watch(
     }
 }
 
+fn run_activity(directory: &Path) -> (String, String, Option<FillProgress>) {
+    let results = directory.join("results");
+    let history = if fs::symlink_metadata(&results).is_ok_and(|metadata| metadata.is_dir()) {
+        read_tail(&results.join("history.jsonl"), 24 * 1024)
+    } else {
+        String::new()
+    };
+    let mut steps = history.lines().rev().filter_map(read_progress).peekable();
+    let progress = steps.peek().copied();
+    let mut recent = steps
+        .take(RECENT_STEP_COUNT)
+        .map(|step| step.log_line())
+        .collect::<Vec<_>>();
+    recent.reverse();
+    recent.dedup();
+    let stderr = read_tail(&directory.join("stderr.log"), 8 * 1024);
+    (recent.join("\n"), stderr, progress)
+}
+
 fn read_tail(path: &Path, limit: u64) -> String {
     let result = (|| -> io::Result<String> {
+        if !fs::symlink_metadata(path)?.is_file() {
+            return Ok(String::new());
+        }
         let mut file = File::open(path)?;
         let start = file.metadata()?.len().saturating_sub(limit);
         file.seek(SeekFrom::Start(start))?;
@@ -491,19 +791,18 @@ fn result_frames(result: &SolverResult) -> io::Result<Vec<ResultFrame>> {
     let root = result.job_directory.join("results");
     let index = root.join("frames.jsonl");
     let mut frames = Vec::new();
-    if root.join("initial.vtu").is_file() {
+    if fs::symlink_metadata(root.join("initial.vtu")).is_ok_and(|metadata| metadata.is_file()) {
         frames.push(ResultFrame {
             path: root.join("initial.vtu"),
             time_s: 0.0,
         });
     }
-    let file = match File::open(&index) {
-        Ok(file) => {
-            let metadata = fs::symlink_metadata(&index)?;
+    let file = match fs::symlink_metadata(&index) {
+        Ok(metadata) => {
             if !metadata.is_file() || metadata.len() > 4 * 1024 * 1024 {
                 return Err(invalid("结果帧索引无效或过大"));
             }
-            Some(file)
+            Some(File::open(&index)?)
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
@@ -559,7 +858,7 @@ mod tests {
             stage: FillStage::Running,
             detail: String::new(),
             progress: None,
-            target_fill: None,
+            parameters: FillRunParameters::default(),
             recent_progress: String::new(),
             diagnostics: String::new(),
             directory: None,
@@ -577,6 +876,7 @@ mod tests {
         drop(FillRun {
             cancel: Arc::clone(&cancel),
             update: Arc::clone(&update),
+            validation: mpsc::channel().0,
             worker: Some(worker),
         });
         assert!(cancel.load(Ordering::Relaxed));

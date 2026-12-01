@@ -92,10 +92,10 @@ ColumnLayout {
         },
         {
             id: "injection-locations",
-            text: qsTranslate("ImportTask", "Set Injection Locations..."),
+            text: panel.fillModel?.gateConfirmed ? qsTranslate("FillWorkflow", "Injection Location (Set)") : qsTranslate("ImportTask", "Set Injection Locations..."),
             icon: "task-injection",
             completed: panel.fillModel?.gateConfirmed ?? false,
-            enabled: panel.fillModel ? panel.fillModel.canEditGate && !panel.fillModel.gateEditing : true
+            enabled: panel.fillModel?.canEditGate ?? true
         },
         {
             id: "gate-candidates",
@@ -112,7 +112,7 @@ ColumnLayout {
                     candidateIndex: index,
                     text: qsTranslate("FillWorkflow", "Candidate %1").arg(index + 1),
                     icon: "",
-                    enabled: panel.fillModel.canEditGate && (!panel.fillModel.gateEditing || panel.fillModel.choosingGateCandidate),
+                    enabled: panel.fillModel.canEditGate && !panel.fillModel.gateEditing,
                     selected: panel.fillModel.selectedGateCandidate === index,
                     indented: true
                 })),

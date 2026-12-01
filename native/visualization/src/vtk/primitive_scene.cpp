@@ -2,6 +2,7 @@
 
 #include "surface_mesh.hpp"
 #include "welcome/welcome_scene.hpp"
+#include <QColor>
 #include <algorithm>
 #include <cmath>
 #include <memory>
@@ -9,13 +10,41 @@
 #include <vtkCamera.h>
 #include <vtkLookupTable.h>
 #include <vtkNew.h>
+#include <vtkPointData.h>
+#include <vtkPolyData.h>
 #include <vtkPolyDataMapper.h>
 #include <vtkPolyDataNormals.h>
 #include <vtkProperty.h>
 #include <vtkRenderWindow.h>
+#include <vtkSmartPointer.h>
+#include <vtkType.h>
 #include <vtkWebGPURenderer.h>
 
 namespace panta::visualization {
+namespace {
+
+vtkSmartPointer<vtkLookupTable> make_result_colors(const SurfaceMeshSnapshot& mesh) {
+    auto colors = vtkSmartPointer<vtkLookupTable>::New();
+    colors->SetNanColor(0.75, 0.76, 0.77, 1.0);
+    colors->Build();
+    const auto low = QColor::fromRgb(mesh.scalar_colors[0]);
+    const auto middle = QColor::fromRgb(mesh.scalar_colors[1]);
+    const auto high = QColor::fromRgb(mesh.scalar_colors[2]);
+    const auto count = colors->GetNumberOfTableValues();
+    for (vtkIdType index = 0; index < count; ++index) {
+        const double position = static_cast<double>(index) / static_cast<double>(count - 1);
+        const auto& from = position <= 0.5 ? low : middle;
+        const auto& to = position <= 0.5 ? middle : high;
+        const double ratio = position <= 0.5 ? position * 2.0 : (position - 0.5) * 2.0;
+        colors->SetTableValue(index, std::lerp(from.redF(), to.redF(), static_cast<float>(ratio)),
+                              std::lerp(from.greenF(), to.greenF(), static_cast<float>(ratio)),
+                              std::lerp(from.blueF(), to.blueF(), static_cast<float>(ratio)));
+    }
+    colors->BuildSpecialColors();
+    return colors;
+}
+
+} // namespace
 
 // 按视口宽高比和调用者边距适配透视相机，窄窗口也能容纳完整几何。
 void configure_default_camera(vtkWebGPURenderer* renderer, vtkActor* actor, double aspect,
@@ -61,14 +90,12 @@ void replace_primitive_geometry(vtkActor* actor, vtkRenderWindow* window,
     vtkNew<vtkPolyDataMapper> mapper;
     if (imported_mesh) {
         mapper->SetInputData(geometry);
-        if (mesh->cell_scalars.empty()) {
+        if (geometry->GetPointData()->GetScalars() == nullptr) {
             mapper->ScalarVisibilityOff();
         } else {
-            vtkNew<vtkLookupTable> colors;
-            colors->SetHueRange(0.66, 0.0);
-            colors->Build();
-            mapper->SetLookupTable(colors);
-            mapper->SetScalarModeToUseCellData();
+            mapper->SetLookupTable(make_result_colors(*mesh));
+            mapper->SetScalarModeToUsePointData();
+            mapper->InterpolateScalarsBeforeMappingOn();
             mapper->SetScalarRange(mesh->scalar_range.data());
         }
     } else {
@@ -89,14 +116,23 @@ void replace_primitive_geometry(vtkActor* actor, vtkRenderWindow* window,
     }
     auto* material = actor->GetProperty();
     material->SetEdgeVisibility(imported_mesh && mesh->draw_edges);
-    material->SetEdgeColor(0.16, 0.27, 0.40);
     material->SetInterpolationToPhong();
     material->SetAmbient(0.22);
     material->SetDiffuse(0.78);
     material->SetSpecular(0.28);
     material->SetSpecularPower(28.0);
     if (imported_mesh) {
-        material->SetColor(0.72, 0.82, 0.94);
+        style_surface_material(*actor, false);
+    }
+}
+
+void style_surface_material(vtkActor& actor, bool neutral) {
+    if (neutral) {
+        actor.GetProperty()->SetColor(0.75, 0.76, 0.77);
+        actor.GetProperty()->SetEdgeColor(0.31, 0.33, 0.35);
+    } else {
+        actor.GetProperty()->SetColor(0.72, 0.82, 0.94);
+        actor.GetProperty()->SetEdgeColor(0.16, 0.27, 0.40);
     }
 }
 

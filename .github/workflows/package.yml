@@ -184,9 +184,17 @@ jobs:
             Windows)
               test -f "$PACKAGE_DIR/bin/panta.exe"
               test -f "$PACKAGE_DIR/bin/d3dcompiler_47.dll"
+              for module in QuickDialogs2 QuickDialogs2QuickImpl QuickDialogs2Utils; do
+                test -f "$PACKAGE_DIR/bin/Qt6$module.dll"
+              done
+              test -f "$PACKAGE_DIR/qml/QtQuick/Dialogs/quickimpl/qtquickdialogs2quickimplplugin.dll"
               ;;
             Linux)
               test -x "$PACKAGE_DIR/bin/panta"
+              for module in QuickDialogs2 QuickDialogs2QuickImpl QuickDialogs2Utils; do
+                test -f "$PACKAGE_DIR/lib/libQt6$module.so.6"
+              done
+              test -f "$PACKAGE_DIR/qml/QtQuick/Dialogs/quickimpl/libqtquickdialogs2quickimplplugin.so"
               ;;
           esac
 

@@ -48,7 +48,7 @@
         <button type="button" class="ribbon-button" aria-label="Thermoplastics Injection Molding"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-thermoplastics-injection-molding"/></svg><span class="label">Thermoplastics<br>Injection Molding</span></button>
         <button type="button" class="ribbon-button" aria-label="Analysis Sequence"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-analysis-sequence"/></svg><span class="label">Analysis<br>Sequence</span></button>
         <button type="button" class="ribbon-button" aria-label="Select Material"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-select-material"/></svg><span class="label">Select<br>Material</span></button>
-        <button type="button" class="ribbon-button" aria-label="Injection Locations" data-gate-open aria-controls="gate-editor"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-injection-locations"/></svg><span class="label">Injection<br>Locations</span></button>
+        <button type="button" class="ribbon-button" aria-label="Injection Locations" data-gate-open aria-controls="gate-surface"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-injection-locations"/></svg><span class="label">Injection<br>Locations</span></button>
         <button type="button" class="ribbon-button" aria-label="Process Settings"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-process-settings"/></svg><span class="label">Process<br>Settings</span></button>
       </div>
       <span class="ribbon-label">Molding Process Setup</span>
@@ -287,7 +287,7 @@
           <button type="button" class="inspector-row inspector-indent" data-bind-preview hidden></button>
           <button type="button" class="inspector-row" data-dialog="analysis-sequence" aria-label="Select Analysis Sequence"><svg class="status-icon icon" aria-hidden="true" focusable="false"><use href="#i-status-ok"/></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-analysis-sequence"/></svg><span data-analysis-sequence-current>Fill</span></button>
           <button type="button" class="inspector-row" data-dialog="material" aria-label="Select Material"><svg class="status-icon icon" data-material-status data-completed="false" aria-hidden="true" focusable="false"><use href="#i-status-ok"/></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-material"/></svg><span data-material-current>Material Data</span></button>
-          <button type="button" class="inspector-row" data-gate-open aria-controls="gate-editor" disabled><span class="status-placeholder" aria-hidden="true"></span><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-injection"/></svg><span data-gate-task-label>Set Injection Locations...</span></button>
+          <button type="button" class="inspector-row" data-gate-open aria-controls="gate-surface" disabled><span class="status-placeholder" aria-hidden="true"></span><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-injection"/></svg><span data-gate-task-label>Set Injection Locations...</span></button>
           <section class="gate-candidates inspector-indent" aria-label="Gate candidates" data-gate-candidates hidden>
             <div class="gate-candidates-heading">Gate candidates</div>
             <div data-gate-candidate-list></div>
@@ -328,29 +328,25 @@
       <span class="model-facet facet-one"></span>
       <span class="model-facet facet-two"></span>
       <span class="model-hole"></span>
-      <button type="button" class="gate-pick-surface" data-gate-surface aria-label="Place a gate on the cavity surface" hidden></button>
+      <button type="button" id="gate-surface" class="gate-pick-surface" data-gate-surface aria-label="Set injection location on the cavity surface" hidden></button>
       <div class="gate-markers" data-gate-markers></div>
     </div>
-    <section class="dialog gate-editor" id="gate-editor" role="dialog" aria-labelledby="gate-editor-title" hidden>
-      <header class="dialog-titlebar">
-        <h2 id="gate-editor-title">Injection Locations</h2>
-        <button type="button" class="dialog-close" data-gate-close aria-label="Close gate settings"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
-      </header>
-      <div class="dialog-body">
-        <p class="dialog-note" data-gate-hint role="status"></p>
-        <div class="form-grid gate-form">
-          <label for="gate-diameter">Gate diameter</label>
-          <span><input id="gate-diameter" type="number" min="0" step="any" value="4" required> mm</span>
-        </div>
-        <footer class="dialog-actions"><button type="button" data-gate-cancel>Cancel</button><button type="button" class="dialog-primary" data-gate-confirm disabled>Confirm</button></footer>
-      </div>
-    </section>
+    <p class="gate-pick-hint" data-gate-hint role="status" hidden></p>
     <canvas class="section-demo-model" data-section-model width="640" height="400" role="img" aria-label="Sample cavity with cutting plane" hidden></canvas>
     <canvas class="mesh-revision-preview" data-mesh-revision-preview width="300" height="400" role="img" aria-label="Boundary triangles of the selected volume mesh" hidden></canvas>
     <div class="fill-playback-model" data-fill-model role="img" aria-label="Preview of a filling result" hidden>
       <div class="fill-playback-shape"></div>
-      <div class="fill-playback-legend"><strong data-fill-field></strong><span data-fill-field-range></span></div>
     </div>
+    <section class="fill-colorbar" data-fill-colorbar aria-labelledby="fill-colorbar-field" tabindex="0" hidden>
+      <header><strong id="fill-colorbar-field"></strong> <span data-fill-unit></span></header>
+      <ol class="fill-colorbar-scale" aria-label="Scale from maximum to minimum">
+        <li style="--tick-position: 0%"></li>
+        <li style="--tick-position: 25%" class="fill-colorbar-detail"></li>
+        <li style="--tick-position: 50%" class="fill-colorbar-detail"></li>
+        <li style="--tick-position: 75%" class="fill-colorbar-detail"></li>
+        <li style="--tick-position: 100%"></li>
+      </ol>
+    </section>
     <span class="viewport-caption" data-viewport-caption></span>
   </div>
 </template>

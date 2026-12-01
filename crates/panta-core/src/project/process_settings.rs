@@ -114,10 +114,11 @@ pub struct FillSettings {
 impl Default for FillSettings {
     fn default() -> Self {
         Self {
-            mold_temperature_celsius: 40.0,
-            melt_temperature_celsius: 230.0,
-            flow_rate_cm3_per_second: 94.7,
-            switch_over_volume_percent: 99.0,
+            mold_temperature_celsius: 50.0,
+            melt_temperature_celsius: 200.0,
+            // 展示流量来自演示型腔的体积除以名义充填时间。
+            flow_rate_cm3_per_second: 16.06,
+            switch_over_volume_percent: 100.0,
             fiber_orientation: true,
             crystallization: false,
             holding_profile: vec![

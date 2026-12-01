@@ -78,7 +78,7 @@ TSan 不支持 Windows，clang-cl 的 UBSan 能力不满足本仓库完整矩阵
 | 2026-12-01：`cargo verify-changed` | macOS 变更门禁通过，覆盖 Rust 测试和 97 项 native/QML CTest。按维护者要求，合并后在 Windows 上手动验证新入口。 |
 | 2026-12-01：Windows LLVM 供给修复的本地验证 | macOS arm64 上 `cargo test --locked -p panta-build` 26 项通过，`cargo clippy --locked -p panta-build --all-targets -- -D warnings` 通过。核对 7-Zip x64 官方文件 SHA256，并用同系 libarchive 的 bsdtar 提取 x64 7z.exe、7z.dll 和许可证。核对 455,582,838 字节的 LLVM 22.1.7 Windows 官方文件 SHA256，以同版本 7-Zip 按实际参数解到含空格和中文的目录，耗时约 14 秒。确认 clang 系编译器、lld-link、质量工具、内建头和 ASan DLL 存在，安装器插件和卸载器未提取。尚未在 Windows 实机冷缓存上运行。 |
 | 2026-12-01：Windows nightly EXE 占用修复 | 使用 `gh api` 核实失败为正在执行的 `target/debug/panta-tests.exe` 无法替换。macOS arm64 用 `cargo run --quiet --locked --release -p panta-tests -- with-cargo test --locked -p panta-tests --bin panta-tests` 验证两个 profile 的调用，43 项通过，3 项既有性能检查忽略。nightly workflow 通过 actionlint。独立静态复审确认外层 release、内层 debug 及 CTest 路径分离，同时检查归档校验、解包参数与缓存锁。Windows 冷缓存和远端 nightly 复验待运行。 |
-| 2026-12-01：Windows 链接临时目录 | 维护者在 Windows 确认会话内将 `TMP`、`TEMP` 指向仓库下的可写目录后恢复构建。macOS arm64 上的干净 Cargo 夹具及独立评审验证了外层编译、命令参数、子目录、嵌套 Cargo 环境和普通 Cargo 行为。`cargo panta-run --locked -- --version` 输出应用版本。`cargo test-scope l1` 回退到完整范围，Rust 测试及 96 项 CTest 在沙箱内通过，余下的 `QtAdapter.UserSettingsStore` 需要写入用户偏好目录，在沙箱外定向复跑通过。PowerShell 生成 OpenFill3D 运行包，CMake 脚本验证 Windows 安装布局。新配置仍需在 Windows 复跑完整链接和打包。 |
+| 2026-12-01：Windows 链接临时目录 | 维护者在 Windows 确认会话内将 `TMP`、`TEMP` 指向仓库下的可写目录后恢复构建。macOS arm64 上的干净 Cargo 夹具及独立评审验证了外层编译、命令参数、子目录、嵌套 Cargo 环境和普通 Cargo 行为。`cargo panta-run --locked -- --version` 输出应用版本。`cargo test-scope l1` 回退到完整范围，Rust 测试及 96 项 CTest 在沙箱内通过，余下的 `QtAdapter.UserSettingsStore` 需要写入用户偏好目录，在沙箱外定向复跑通过。PowerShell 生成本地求解器运行包，CMake 脚本验证 Windows 安装布局。新配置仍需在 Windows 复跑完整链接和打包。 |
 
 ## 决策
 

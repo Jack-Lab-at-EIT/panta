@@ -3,7 +3,8 @@
 use super::{FillMeshPlan, invalid, publish_metadata, read_metadata};
 use crate::project::ProjectService;
 use panta_mesh::{
-    GatePatch, TetMesh, gate_candidates, map_circular_gate, validate_cavity_connectivity,
+    GatePatch, TetMesh, local_gate_candidates, map_circular_gate, map_local_gate,
+    validate_cavity_connectivity,
 };
 use serde::{Deserialize, Serialize};
 use std::io;
@@ -16,7 +17,9 @@ const GATE_FILE: &str = "gate.json";
 pub struct GateDefinition {
     pub center_mm: [f64; 3],
     pub normal: [f64; 3],
-    pub diameter_mm: f64,
+    /// COMPAT(task 146; remove-task 149): 既有工程使用直径重放圆形入口。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diameter_mm: Option<f64>,
     pub area_mm2: f64,
     pub generated: bool,
     source_digest: String,
@@ -35,7 +38,11 @@ impl GateDefinition {
 
     /// 调用方先用 `matches_mesh` 核对工程、零件与网格绑定。
     pub(super) fn patch(&self, mesh: &TetMesh) -> io::Result<GatePatch> {
-        map_circular_gate(mesh, self.center_mm, self.diameter_mm).map_err(invalid)
+        match self.diameter_mm {
+            Some(diameter) => map_circular_gate(mesh, self.center_mm, diameter),
+            None => map_local_gate(mesh, self.center_mm),
+        }
+        .map_err(invalid)
     }
 }
 
@@ -61,13 +68,11 @@ pub fn save_gate(
     part: &str,
     expected_asset: &str,
     center_mm: [f64; 3],
-    diameter_mm: f64,
+    diameter_mm: Option<f64>,
     generated: bool,
 ) -> io::Result<GateDefinition> {
     if !valid_gate(center_mm, diameter_mm) {
-        return Err(invalid(
-            "Enter a valid gate position and positive diameter.",
-        ));
+        return Err(invalid("The injection location is invalid."));
     }
     let source_digest = source_digest(project, part)?;
     let directory = fill_directory(project, part)?;
@@ -75,7 +80,7 @@ pub fn save_gate(
     let asset = binding.as_ref().map_or("", |state| state.asset.as_str());
     if asset != expected_asset {
         return Err(invalid(
-            "The volume mesh binding changed. Reopen the gate editor.",
+            "The volume mesh binding changed. Select the injection location again.",
         ));
     }
     let mut definition = GateDefinition {
@@ -91,7 +96,7 @@ pub fn save_gate(
         let mesh = project
             .read_generated_volume_mesh(&binding.asset)
             .map_err(io::Error::other)?;
-        let patch = map_circular_gate(&mesh, center_mm, diameter_mm).map_err(invalid)?;
+        let patch = definition.patch(&mesh)?;
         validate_cavity_connectivity(&mesh).map_err(invalid)?;
         definition.normal = patch.normal;
         definition.area_mm2 = patch.area_mm2;
@@ -103,7 +108,7 @@ pub fn save_gate(
         != expected_asset
     {
         return Err(invalid(
-            "The volume mesh binding changed. Reopen the gate editor.",
+            "The volume mesh binding changed. Select the injection location again.",
         ));
     }
     publish_metadata(&directory.join(GATE_FILE), &definition)?;
@@ -114,7 +119,6 @@ pub fn find_gate_candidates(
     project: &ProjectService,
     part: &str,
     asset: &str,
-    diameter_mm: f64,
 ) -> io::Result<Vec<GatePatch>> {
     source_digest(project, part)?;
     if !FillMeshPlan::for_part(project, part)?.is_some_and(|state| state.asset == asset) {
@@ -125,17 +129,16 @@ pub fn find_gate_candidates(
     let mesh = project
         .read_generated_volume_mesh(asset)
         .map_err(io::Error::other)?;
-    let candidates = gate_candidates(&mesh, diameter_mm, 3).map_err(invalid)?;
+    let candidates = local_gate_candidates(&mesh, 3).map_err(invalid)?;
     if candidates.is_empty() {
-        return Err(invalid(
-            "No valid gate candidates. Check the diameter and local mesh resolution.",
-        ));
+        return Err(invalid("No valid gate candidates were found on the mesh."));
     }
     Ok(candidates)
 }
 
-fn valid_gate(center_mm: [f64; 3], diameter_mm: f64) -> bool {
-    center_mm.iter().all(|value| value.is_finite()) && diameter_mm.is_finite() && diameter_mm > 0.0
+fn valid_gate(center_mm: [f64; 3], diameter_mm: Option<f64>) -> bool {
+    center_mm.iter().all(|value| value.is_finite())
+        && diameter_mm.is_none_or(|diameter| diameter.is_finite() && diameter > 0.0)
 }
 
 fn source_digest(project: &ProjectService, part: &str) -> io::Result<String> {

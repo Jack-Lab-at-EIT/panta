@@ -74,15 +74,22 @@ ApplicationWindow {
     readonly property real nativeControlsLeftInset: WindowChromeMetrics.leadingSystemControlsInset
     readonly property bool layersDockShown: layersPanel.dockOpen
     readonly property bool meshStatusVisible: projectViewModel.volumeMeshStatus.length > 0
+    readonly property bool gateStatusVisible: fillController.gateEditing || fillController.gateSaving || fillController.gateError.length > 0
     readonly property string statusMessage: {
         if (projectViewModel.error.length > 0)
             return projectViewModel.error;
         if (Settings.settingsError.length > 0)
             return qsTranslate("App", "Some application preferences could not be applied. (%1)").arg(Settings.settingsError.split(":")[0]);
+        if (fillController.gateError.length > 0)
+            return fillController.gateError;
+        if (fillController.gateSaving)
+            return qsTranslate("FillWorkflow", "Applying the injection location…");
+        if (fillController.gateEditing)
+            return qsTranslate("FillWorkflow", "Click the cavity surface to set the injection location. Esc to cancel.");
+        if (fillController.resultError.length > 0)
+            return fillController.resultError;
         if (meshStatusVisible)
             return projectViewModel.volumeMeshStatus;
-        if (fillController.resultLegend.length > 0)
-            return fillController.resultLegend;
         const part = projectViewModel.planSettings.importId;
         return part && part === projectViewModel.activeDocumentId && !fillController.canAnalyze ? fillController.reason : "";
     }
@@ -249,7 +256,7 @@ ApplicationWindow {
         title: qsTranslate("IconActionOpenProject", "Open Project")
         currentFolder: projectViewModel.defaultLocationUrl
         fileMode: FileDialog.OpenFile
-        nameFilters: [qsTranslate("ProjectFileDialog", "Panta project files (*.panta)")]
+        nameFilters: [qsTranslate("ProjectFileDialog", "Panta project files") + " (*.panta)"]
         onAccepted: {
             projectViewModel.openProjectUrl(selectedFile);
         }
@@ -421,7 +428,6 @@ ApplicationWindow {
             ViewportPane {
                 id: viewportPane
 
-                ownerWindow: shellWindow
                 meshSource: projectViewModel
                 fillModel: fillController
                 logRuns: fillController.logRuns
@@ -456,7 +462,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     text: shellWindow.statusMessage.length > 0 ? shellWindow.statusMessage : qsTr("Ready")
                     textSize: Theme.fontSmall
-                    textColor: shellWindow.statusMessage.length > 0 && !shellWindow.meshStatusVisible ? Theme.colorError : Theme.colorTextMuted
+                    textColor: fillController.gateError.length > 0 || (!shellWindow.gateStatusVisible && shellWindow.statusMessage.length > 0 && !shellWindow.meshStatusVisible) ? Theme.colorError : Theme.colorTextMuted
                     elide: Text.ElideRight
                 }
             }

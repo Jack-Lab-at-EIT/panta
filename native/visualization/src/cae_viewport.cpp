@@ -2,6 +2,7 @@
 /// 适配层驱动渲染；第三方实现细节全部在 src/vtk/。
 #include "mesh_source.hpp"
 #include "vtk/vtk_viewport.hpp"
+#include <QColor>
 #include <QObject>
 #include <QPointF>
 #include <QPointer>
@@ -50,7 +51,19 @@ CaeViewport::CaeViewport(QQuickItem* parent) : QQuickItem(parent), impl_(std::ma
 
 CaeViewport::~CaeViewport() = default;
 
+QColor CaeViewport::backgroundColor() const { return impl_->scene.background; }
+
 QObject* CaeViewport::meshSource() const { return impl_->mesh_source; }
+
+bool CaeViewport::neutralGeometry() const { return impl_->scene.neutral_geometry; }
+
+void CaeViewport::setNeutralGeometry(bool enabled) {
+    if (impl_->scene.neutral_geometry != enabled) {
+        impl_->scene.neutral_geometry = enabled;
+        submit_scene();
+        emit neutralGeometryChanged();
+    }
+}
 
 bool CaeViewport::gatePicking() const { return impl_->scene.gate_picking; }
 
@@ -79,7 +92,8 @@ void CaeViewport::setGateMarkers(const QVariantList& markers) {
                         .center = {marker.value(QStringLiteral("x")).toDouble(&coordinate_ok[0]),
                                    marker.value(QStringLiteral("y")).toDouble(&coordinate_ok[1]),
                                    marker.value(QStringLiteral("z")).toDouble(&coordinate_ok[2])},
-                        .selected = marker.value(QStringLiteral("selected")).toBool()};
+                        .selected = marker.value(QStringLiteral("selected")).toBool(),
+                        .selectable = marker.value(QStringLiteral("selectable")).toBool()};
         const auto finite = [](double value) { return std::isfinite(value); };
         if (std::ranges::all_of(coordinate_ok, [](bool valid) { return valid; }) &&
             std::ranges::all_of(gate.center, finite)) {

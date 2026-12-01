@@ -143,6 +143,7 @@ if(BUILD_TESTING)
     panta_qml_shell_module_test
     PRIVATE panta::shell
             panta_shellplugin
+            panta::i18n
             Qt6::Gui
             Qt6::Qml
             Qt6::Quick
@@ -212,11 +213,15 @@ set(PANTA_NATIVE_QML_DEPLOY_SCRIPT
     "${panta_native_qml_deploy_script}"
     PARENT_SCOPE)
 if(APPLE)
+  # FileDialog 的内部实现是 Framework 的传递依赖，也由原生安装步骤收集，
+  # 避免只部署主 framework 时产生无法启动的 app。
   install(
     RUNTIME_DEPENDENCY_SET
     panta_native_runtime_dependencies
     DIRECTORIES
     ${PANTA_RUNTIME_DEPENDENCY_DIRS}
+    POST_INCLUDE_REGEXES
+    "/QtQuickDialogs2(QuickImpl|Utils)?\\.framework/"
     POST_EXCLUDE_REGEXES
     "^/System/Library/.*"
     "^/usr/lib/.*"

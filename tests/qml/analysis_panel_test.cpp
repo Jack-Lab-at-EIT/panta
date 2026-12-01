@@ -15,6 +15,7 @@ using panta::bridge::ProjectViewModel;
 #include <QImage>
 #include <QImageReader>
 #include <QJSValue>
+#include <QLocale>
 #include <QMetaType>
 #include <QObject>
 #include <QPointer>
@@ -203,12 +204,12 @@ class AnalysisPanelTest final : public QObject {
         auto* root = qobject_cast<QQuickItem*>(tree);
         root->setParentItem(window.contentItem());
         root->setWidth(400);
-        QTRY_COMPARE(tree->property("selectedResultId").toString(), QStringLiteral("fill"));
+        QTRY_VERIFY(tree->property("selectedResultId").toString().isEmpty());
         auto* fill = visual_item(root, QStringLiteral("analysisResult_fill"));
         auto* temperature = visual_item(root, QStringLiteral("analysisResult_temperature"));
         auto* gate = visual_item(root, QStringLiteral("analysisResult_gate"));
         QVERIFY(fill && temperature && gate);
-        QVERIFY(fill->property("checked").toBool());
+        QVERIFY(!fill->property("checked").toBool());
         QSignalSpy selected(tree, SIGNAL(resultSelected(QString)));
         QVERIFY(selected.isValid());
         QVERIFY(QMetaObject::invokeMethod(gate, "clicked"));
@@ -227,7 +228,7 @@ class AnalysisPanelTest final : public QObject {
         auto other = run;
         other[QStringLiteral("id")] = QStringLiteral("run-2");
         tree->setProperty("run", other);
-        QTRY_COMPARE(tree->property("selectedResultId").toString(), QStringLiteral("fill"));
+        QTRY_VERIFY(tree->property("selectedResultId").toString().isEmpty());
         tree->setProperty("run", run);
         QTRY_COMPARE(tree->property("selectedResultId").toString(), QStringLiteral("temperature"));
         tree->setProperty("run", QVariant{});
@@ -282,6 +283,10 @@ class AnalysisPanelTest final : public QObject {
         QCOMPARE(tabs->property("currentIndex").toInt(), 1);
         QVERIFY(!information->property("visible").toBool());
         QVERIFY(mesh_tool->property("visible").toBool());
+        const auto* edgeLength =
+            mesh_tool->findChild<QObject*>(QStringLiteral("globalEdgeLengthField"));
+        QVERIFY(edgeLength != nullptr);
+        QCOMPARE(QLocale().toDouble(edgeLength->property("text").toString()), 1.5);
 
         QVERIFY(QMetaObject::invokeMethod(tabs, "tabActivated", Q_ARG(int, 1)));
         QVERIFY(information->property("visible").toBool());

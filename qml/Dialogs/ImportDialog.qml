@@ -256,9 +256,10 @@ DialogWindow {
 
     FileDialog {
         id: fileDialog
+        objectName: "importFileDialog"
         title: qsTranslate("ImportDialogFile", "Choose STL File")
         fileMode: FileDialog.OpenFile
-        nameFilters: [qsTranslate("ImportDialogFile", "STL files (*.stl)")]
+        nameFilters: [qsTranslate("ImportDialogFile", "STL files") + " (*.stl)"]
         onAccepted: {
             if (!dialog.visible)
                 return;

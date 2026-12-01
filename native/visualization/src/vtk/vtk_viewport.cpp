@@ -270,6 +270,11 @@ bool VtkViewport::test_camera_transition_timer_active() const {
     return impl_->camera_transition_timer.isActive();
 }
 
+std::array<double, 3> VtkViewport::test_camera_position() const {
+    const auto* position = impl_->renderer->GetActiveCamera()->GetPosition();
+    return {position[0], position[1], position[2]};
+}
+
 QSize VtkViewport::test_applied_pixel_size() const { return impl_->applied_pixel_size; }
 
 bool VtkViewport::test_render_resources_absent() const {
@@ -301,6 +306,7 @@ void VtkViewport::apply_state(const RenderScene& state) {
     const bool markers_changed = state.gate_markers != impl_->pending.gate_markers;
     impl_->scene_dirty |= state.background != impl_->pending.background ||
                           state.primitive_visible != impl_->pending.primitive_visible ||
+                          state.neutral_geometry != impl_->pending.neutral_geometry ||
                           geometry_changed || markers_changed;
     if (!state.gate_picking || geometry_changed || markers_changed) {
         impl_->gate_press.reset();
@@ -414,8 +420,6 @@ void VtkViewport::ensure_render_window() {
     impl_->render_window->SetHardwareWindow(impl_->hardware_window.get());
     impl_->render_window->SetSize(pixel_width, pixel_height);
     impl_->renderer = vtkSmartPointer<vtkWebGPURenderer>::New();
-    impl_->renderer->SetBackground2(0.98, 0.98, 0.98);
-    impl_->renderer->GradientBackgroundOn();
     impl_->primitive_actor = vtkSmartPointer<vtkActor>::New();
 
     update_mesh_actor();
@@ -558,8 +562,10 @@ void VtkViewport::pick_gate_at(int x, int y) {
     vtkNew<vtkCellPicker> picker;
     picker->PickFromListOn();
     picker->AddPickList(impl_->primitive_actor);
-    for (const auto& actor : impl_->gate_actors) {
-        picker->AddPickList(actor);
+    for (std::size_t index = 0; index < impl_->gate_actors.size(); ++index) {
+        if (impl_->applied_gate_markers[index].selectable) {
+            picker->AddPickList(impl_->gate_actors[index]);
+        }
     }
     if (picker->Pick(x, y, 0.0, impl_->renderer) == 0) {
         return;
@@ -772,23 +778,44 @@ void VtkViewport::sync_native_surface() {
     qCDebug(viewport_log) << "surface synchronized";
     const qreal scale = window()->devicePixelRatio();
     const QSize pixel_size(qMax(1, qRound(width() * scale)), qMax(1, qRound(height() * scale)));
+    const auto& next_mesh = impl_->pending.mesh;
+    const auto& previous_mesh = impl_->applied_mesh;
+    const bool result_frame_changed = previous_mesh != next_mesh && previous_mesh && next_mesh &&
+                                      !previous_mesh->point_scalars.empty() &&
+                                      !next_mesh->point_scalars.empty();
+    std::array<double, 6> previous_bounds{};
+    if (result_frame_changed) {
+        impl_->primitive_actor->GetBounds(previous_bounds.data());
+    }
     const bool geometry_changed = update_mesh_actor();
+    bool refit_camera = geometry_changed;
+    if (result_frame_changed) {
+        std::array<double, 6> next_bounds{};
+        impl_->primitive_actor->GetBounds(next_bounds.data());
+        // 连续结果帧的范围一致时保留交互后的相机，避免播放中重新构图。
+        refit_camera = previous_bounds != next_bounds;
+    }
     update_gate_actors();
-    const bool resized = geometry_changed || pixel_size != impl_->applied_pixel_size;
-    if (!impl_->scene_dirty && !resized) {
+    const bool resized = pixel_size != impl_->applied_pixel_size;
+    if (!impl_->scene_dirty && !geometry_changed && !resized) {
         return;
     }
     // ResetCameraClippingRange 只计算可见 prop；恢复网格时先更新 actor 可见性。
     impl_->primitive_actor->SetVisibility(impl_->pending.primitive_visible);
+    if (impl_->pending.mesh) {
+        style_surface_material(*impl_->primitive_actor, impl_->pending.neutral_geometry);
+    }
     // 欢迎页覆盖整个第二渲染层；导入场景时移除它，避免遮挡导航覆盖层。
     impl_->welcome_scene.sync(impl_->render_window, impl_->pending.primitive_visible,
                               impl_->pending.mesh != nullptr);
     if (resized) {
-        stop_camera_transition();
         impl_->render_window->SetSize(pixel_size.width(), pixel_size.height());
         if (impl_->interactor != nullptr) {
             impl_->interactor->UpdateSize(pixel_size.width(), pixel_size.height());
         }
+    }
+    if (resized || refit_camera) {
+        stop_camera_transition();
         configure_default_camera(impl_->renderer, impl_->primitive_actor,
                                  static_cast<double>(pixel_size.width()) / pixel_size.height(),
                                  impl_->pending.mesh == nullptr ? kWelcomeCameraFitMargin

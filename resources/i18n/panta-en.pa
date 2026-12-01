@@ -255,8 +255,8 @@ choose-title:
   tr: Choose STL File
 
 file-filter:
-  src: STL files (*.stl)
-  tr: STL files (*.stl)
+  src: STL files
+  tr: STL files
 
 [DialogAction]
 ok:
@@ -316,8 +316,8 @@ label:
 
 [ProjectFileDialog]
 filter:
-  src: Panta project files (*.panta)
-  tr: Panta project files (*.panta)
+  src: Panta project files
+  tr: Panta project files
 
 [TopChromePanel]
 application-menu:
@@ -2013,8 +2013,8 @@ entry-10:
   tr: A Solid 3D volume mesh must be assigned to this part.
 
 entry-11:
-  src: A gate must be confirmed for the current mesh before analysis.
-  tr: A gate must be confirmed for the current mesh before analysis.
+  src: Set an injection location on the current mesh before analysis.
+  tr: Set an injection location on the current mesh before analysis.
 
 entry-12:
   src: The local Fill runtime is not configured.
@@ -2035,6 +2035,10 @@ entry-18:
 validating-results:
   src: Validating results
   tr: Validating results
+
+saving-run-status:
+  src: Saving run status
+  tr: Saving run status
 
 entry-19:
   src: Stopping
@@ -2065,48 +2069,24 @@ entry-25:
   tr: %1 s
 
 entry-26:
-  src: %1 – %2 %3
-  tr: %1 – %2 %3
+  src: %1 to %2
+  tr: %1 to %2
 
-gate-1:
-  src: Gate Location Results
-  tr: Gate Location Results
+gate-apply:
+  src: Applying the injection location…
+  tr: Applying the injection location…
 
-gate-2:
-  src: Injection Locations
-  tr: Injection Locations
+gate-pick:
+  src: Click the cavity surface to set the injection location. Esc to cancel.
+  tr: Click the cavity surface to set the injection location. Esc to cancel.
 
-gate-3:
-  src: Checking the gate against the current mesh…
-  tr: Checking the gate against the current mesh…
-
-gate-4:
-  src: Inlet area %1 mm²
-  tr: Inlet area %1 mm²
-
-gate-5:
-  src: Confirm to apply this gate.
-  tr: Confirm to apply this gate.
-
-gate-6:
-  src: Select a candidate on the model.
-  tr: Select a candidate on the model.
-
-gate-7:
-  src: Click the cavity surface to place the gate.
-  tr: Click the cavity surface to place the gate.
-
-gate-8:
-  src: Gate diameter
-  tr: Gate diameter
-
-gate-9:
-  src: Confirm
-  tr: Confirm
+gate-set:
+  src: Injection Location (Set)
+  tr: Injection Location (Set)
 
 gate-10:
-  src: Finish editing the gate before analysis.
-  tr: Finish editing the gate before analysis.
+  src: Set the injection location or exit picking before analysis.
+  tr: Set the injection location or exit picking before analysis.
 
 gate-11:
   src: Gate Location currently supports one gate.
@@ -2119,10 +2099,6 @@ gate-12:
 gate-13:
   src: %1 gate candidates ranked by flow path length.
   tr: %1 gate candidates ranked by flow path length.
-
-gate-14:
-  src: The mesh is too coarse for this gate. Set a smaller global edge length in Mesh and regenerate the volume mesh, or use a larger gate if the design allows.
-  tr: The mesh is too coarse for this gate. Set a smaller global edge length in Mesh and regenerate the volume mesh, or use a larger gate if the design allows.
 
 gate-15:
   src: Gate candidates
@@ -2157,8 +2133,36 @@ log-finished:
   tr: Finished %1
 
 log-fill-target:
-  src: Fill target · %1%
-  tr: Fill target · %1%
+  src: Fill target %1%
+  tr: Fill target %1%
+
+log-run-parameters:
+  src: Run parameters
+  tr: Run parameters
+
+log-melt-temperature:
+  src: Melt %1 °C
+  tr: Melt %1 °C
+
+log-mold-temperature:
+  src: Mold %1 °C
+  tr: Mold %1 °C
+
+log-flow-rate:
+  src: Flow %1 cm³/s
+  tr: Flow %1 cm³/s
+
+log-nominal-fill-time:
+  src: Nominal fill time %1 s
+  tr: Nominal fill time %1 s
+
+log-injection-pressure-limit:
+  src: Injection pressure limit %1 MPa
+  tr: Injection pressure limit %1 MPa
+
+log-wall-heat-transfer:
+  src: Wall heat transfer %1 W/(m²·K)
+  tr: Wall heat transfer %1 W/(m²·K)
 
 log-fill-progress:
   src: Fill progress · %1% of the %2% target

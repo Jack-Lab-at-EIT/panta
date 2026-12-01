@@ -90,8 +90,8 @@ mod fill;
 mod step_mesh;
 mod volume_mesh;
 use fill::{
-    FillRun, fill_cancel, fill_confirm_gate, fill_generate_gate_candidates, fill_load_mesh_plan,
-    fill_poll, fill_start,
+    FillRun, fill_cancel, fill_complete_validation, fill_confirm_gate,
+    fill_generate_gate_candidates, fill_load_history, fill_load_mesh_plan, fill_poll, fill_start,
 };
 use step_mesh::{
     PreparedStepMesh, mesh_cli_open_project, prepared_step_mesh_size, prepared_step_mesh_source,
@@ -396,6 +396,8 @@ pub mod bridge {
         Preparing,
         Checking,
         Running,
+        Validating,
+        Finalizing,
         Stopping,
         Cancelled,
         Completed,
@@ -410,7 +412,13 @@ pub mod bridge {
         detail: String,
         progress_text: String,
         fill_fraction: f64,
-        /// 值为 0 表示本次算例没有可显示的截止填充比。
+        /// 运行参数为 0 时，算例未提供对应的正数值。
+        melt_temperature_k: f64,
+        mold_temperature_k: f64,
+        flow_m3_s: f64,
+        nominal_fill_time_s: f64,
+        injection_limit_pa: f64,
+        wall_heat_transfer_w_m2k: f64,
         target_fill: f64,
         recent_progress: String,
         diagnostics: String,
@@ -424,6 +432,12 @@ pub mod bridge {
         melt_celsius: f64,
         flow_cm3_s: f64,
         target_percent: f64,
+    }
+
+    struct FillHistory {
+        started_ms: i64,
+        finished_ms: i64,
+        update: FillPoll,
     }
 
     struct FillMeshPlan {
@@ -946,11 +960,11 @@ pub mod bridge {
             part: &str,
             profile: &str,
         ) -> Result<FillMeshPlan>;
+        fn fill_load_history(project: &str, part: &str) -> Result<Vec<FillHistory>>;
         fn fill_generate_gate_candidates(
             project: &str,
             part: &str,
             asset: &str,
-            diameter: f64,
         ) -> Result<Vec<FillGatePoint>>;
         fn fill_confirm_gate(
             project: &str,
@@ -966,7 +980,9 @@ pub mod bridge {
             process: FillOverrides,
         ) -> Result<Box<FillRun>>;
         fn fill_poll(run: &FillRun) -> FillPoll;
-        fn fill_cancel(run: &FillRun);
+        fn fill_cancel(run: &FillRun) -> bool;
+        /// 终场读取成功时传空字符串，失败时传可显示的诊断。
+        fn fill_complete_validation(run: &FillRun, error: &str);
 
         /// QML 服务销毁、事件循环退出后等待已接受写入；禁止在写入 worker 调用。
         fn finish_background_writes();

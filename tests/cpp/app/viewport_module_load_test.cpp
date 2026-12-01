@@ -70,6 +70,9 @@ class ViewportTestAccess final {
     static bool camera_transition_timer_active(const VtkViewport& viewport) {
         return viewport.test_camera_transition_timer_active();
     }
+    static auto camera_position(const VtkViewport& viewport) {
+        return viewport.test_camera_position();
+    }
     static QSize applied_pixel_size(const VtkViewport& viewport) {
         return viewport.test_applied_pixel_size();
     }
@@ -239,6 +242,15 @@ class ViewportModuleLoadTest final : public QObject {
         QVERIFY(
             panta::visualization::ViewportTestAccess::interaction_observers_registered(viewport));
 
+        // 完成 Fill 后只改变预览材质。相同网格也要独立提交一帧。
+        scene.neutral_geometry = true;
+        ++scene.revision;
+        capture.reset();
+        viewport.apply_state(scene);
+        QTRY_VERIFY_WITH_TIMEOUT(capture.count() > 0, 10000);
+        QCOMPARE(panta::visualization::ViewportTestAccess::actor_identity(viewport),
+                 actor_identity);
+
         std::vector<std::weak_ptr<const panta::visualization::SurfaceMeshSnapshot>> old_snapshots;
         old_snapshots.push_back(snapshot_lifetime);
         for (int cycle = 0; cycle < 12; ++cycle) {
@@ -262,6 +274,41 @@ class ViewportModuleLoadTest final : public QObject {
             }
         }
 
+        auto result = std::make_shared<panta::visualization::SurfaceMeshSnapshot>(*scene.mesh);
+        result->point_scalars = {0.0, 10.0, 20.0};
+        result->scalar_range = {0.0, 100.0};
+        scene.mesh = std::move(result);
+        ++scene.revision;
+        capture.reset();
+        viewport.apply_state(scene);
+        QTRY_VERIFY_WITH_TIMEOUT(capture.count() > 0, 10000);
+        const auto front = panta::visualization::ViewportTestAccess::camera_position(viewport);
+        panta::visualization::ViewportTestAccess::start_camera_transition(viewport);
+        QTRY_VERIFY(!panta::visualization::ViewportTestAccess::camera_transition_active(viewport));
+        const auto rotated = panta::visualization::ViewportTestAccess::camera_position(viewport);
+        QVERIFY(rotated != front);
+
+        // 播放更新有自己的网格快照，但同一模型的旋转、缩放和位置应保留。
+        auto next_frame = std::make_shared<panta::visualization::SurfaceMeshSnapshot>(*scene.mesh);
+        next_frame->point_scalars = {40.0, 50.0, 60.0};
+        scene.mesh = std::move(next_frame);
+        ++scene.revision;
+        capture.reset();
+        viewport.apply_state(scene);
+        QTRY_VERIFY_WITH_TIMEOUT(capture.count() > 0, 10000);
+        QCOMPARE(panta::visualization::ViewportTestAccess::camera_position(viewport), rotated);
+
+        auto widened = std::make_shared<panta::visualization::SurfaceMeshSnapshot>(*scene.mesh);
+        widened->vertices[1][0] += 1.0;
+        const std::weak_ptr<const panta::visualization::SurfaceMeshSnapshot> frame_lifetime =
+            widened;
+        scene.mesh = std::move(widened);
+        ++scene.revision;
+        capture.reset();
+        viewport.apply_state(scene);
+        QTRY_VERIFY_WITH_TIMEOUT(capture.count() > 0, 10000);
+        QVERIFY(panta::visualization::ViewportTestAccess::camera_position(viewport) != rotated);
+
         panta::visualization::ViewportTestAccess::start_camera_transition(viewport);
         QVERIFY(panta::visualization::ViewportTestAccess::camera_transition_active(viewport));
         QVERIFY(panta::visualization::ViewportTestAccess::camera_transition_timer_active(viewport));
@@ -272,7 +319,7 @@ class ViewportModuleLoadTest final : public QObject {
         scene.mesh.reset();
         ++scene.revision;
         viewport.apply_state(scene);
-        QTRY_VERIFY_WITH_TIMEOUT(old_snapshots.back().expired(), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(frame_lifetime.expired(), 5000);
         QVERIFY(panta::visualization::ViewportTestAccess::previous_mapper_released(viewport));
         capture.reset();
         viewport.setVisible(true);

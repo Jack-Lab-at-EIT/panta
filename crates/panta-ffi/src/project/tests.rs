@@ -157,6 +157,11 @@ fn plan_bridge_preserves_catalogs_confirmation_and_reopened_values()
     let initial = project_service_plan_settings(&service, &record.id);
     assert_eq!(initial.mesh_type, "solid-3d");
     assert_eq!(initial.sequence_id, "fill");
+    assert!(!initial.fill_settings_confirmed);
+    assert_eq!(initial.fill_settings.mold_temperature_celsius, 50.0);
+    assert_eq!(initial.fill_settings.melt_temperature_celsius, 200.0);
+    assert_eq!(initial.fill_settings.flow_rate_cm3_per_second, 16.06);
+    assert_eq!(initial.fill_settings.switch_over_volume_percent, 100.0);
     assert!(
         project_service_set_analysis_sequence(
             &mut service,
@@ -207,6 +212,7 @@ fn plan_bridge_preserves_catalogs_confirmation_and_reopened_values()
     )?);
     let mut fill = selected.fill_settings;
     fill.melt_temperature_celsius = 240.0;
+    fill.flow_rate_cm3_per_second = 94.7;
     fill.holding_profile.push(bridge::HoldingProfilePoint {
         duration_seconds: 5.0,
         pressure_percent: 70.0,
@@ -299,6 +305,7 @@ fn plan_bridge_preserves_catalogs_confirmation_and_reopened_values()
     assert_eq!(snapshot.material_id, material.id);
     assert_eq!(snapshot.fill_settings.holding_profile.len(), 3);
     assert_eq!(snapshot.fill_settings.melt_temperature_celsius, 240.0);
+    assert_eq!(snapshot.fill_settings.flow_rate_cm3_per_second, 94.7);
     assert_eq!(snapshot.gate_location_settings.number_of_gates, 3);
     assert!(snapshot.fill_settings_confirmed && snapshot.gate_location_settings_confirmed);
     assert!(crate::project_service_activate_mesh_document(
