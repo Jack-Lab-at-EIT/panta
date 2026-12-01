@@ -194,7 +194,7 @@ ScrollView {
                             objectName: "globalEdgeLengthField"
                             Layout.preferredWidth: Theme.controlHeight * 3
                             Layout.preferredHeight: Theme.controlHeight
-                            text: Number(12).toLocaleString(Qt.locale(), 'f', 2)
+                            text: Number(1.5).toLocaleString(Qt.locale(), 'f', 2)
                             enabled: !meshTool.meshBusy
                             horizontalAlignment: TextInput.AlignRight
                             Accessible.name: qsTranslate("MeshTool", "Global edge length:")

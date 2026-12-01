@@ -8,7 +8,6 @@
 #include <limits>
 #include <numeric>
 #include <vtkCellArray.h>
-#include <vtkCellData.h>
 #include <vtkDoubleArray.h>
 #include <vtkFloatArray.h>
 #include <vtkMath.h>
@@ -88,11 +87,11 @@ vtkSmartPointer<vtkPolyData> make_surface_poly_data(const SurfaceMeshSnapshot& m
     data->SetPolys(cells);
     // 当前三角面快照每面独占三个顶点，直接写面法线以避免重复三角化和拆点。
     data->GetPointData()->SetNormals(normals);
-    if (!mesh.cell_scalars.empty() && mesh.cell_scalars.size() == mesh.vertices.size() / 3) {
+    if (point_count > 0 && mesh.point_scalars.size() == static_cast<std::size_t>(point_count)) {
         vtkNew<vtkDoubleArray> scalars;
-        scalars->SetNumberOfValues(triangle_count);
-        std::ranges::copy(mesh.cell_scalars, scalars->GetPointer(0));
-        data->GetCellData()->SetScalars(scalars);
+        scalars->SetNumberOfValues(point_count);
+        std::ranges::copy(mesh.point_scalars, scalars->GetPointer(0));
+        data->GetPointData()->SetScalars(scalars);
     }
     return data;
 }

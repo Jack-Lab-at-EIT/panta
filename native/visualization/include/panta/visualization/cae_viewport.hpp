@@ -6,6 +6,7 @@
 /// 头文件保持自包含：QML 类型注册只解析本头，不依赖第三方头。
 #pragma once
 
+#include <QColor>
 #include <QPointer>
 #include <QQuickItem>
 #include <QVariantList>
@@ -17,7 +18,10 @@ namespace panta::visualization {
 class CaeViewport : public QQuickItem {
     Q_OBJECT
     QML_NAMED_ELEMENT(CaeViewport)
+    Q_PROPERTY(QColor backgroundColor READ backgroundColor CONSTANT)
     Q_PROPERTY(QObject* meshSource READ meshSource WRITE setMeshSource NOTIFY meshSourceChanged)
+    Q_PROPERTY(bool neutralGeometry READ neutralGeometry WRITE setNeutralGeometry NOTIFY
+                   neutralGeometryChanged)
     Q_PROPERTY(bool gatePicking READ gatePicking WRITE setGatePicking NOTIFY gatePickingChanged)
     Q_PROPERTY(
         QVariantList gateMarkers READ gateMarkers WRITE setGateMarkers NOTIFY gateMarkersChanged)
@@ -26,8 +30,12 @@ class CaeViewport : public QQuickItem {
     explicit CaeViewport(QQuickItem* parent = nullptr);
     ~CaeViewport() override;
 
+    [[nodiscard]] QColor backgroundColor() const;
     [[nodiscard]] QObject* meshSource() const;
     void setMeshSource(QObject* source);
+    [[nodiscard]] bool neutralGeometry() const;
+    /// 设置普通预览网格的中性材质。结果颜色仍由网格标量决定。
+    void setNeutralGeometry(bool enabled);
     [[nodiscard]] bool gatePicking() const;
     void setGatePicking(bool enabled);
     [[nodiscard]] QVariantList gateMarkers() const;
@@ -37,6 +45,7 @@ class CaeViewport : public QQuickItem {
     /// 后端完成场景构建后通知 GUI；渲染错误经 qWarning 上报，不静默。
     void sceneReady();
     void meshSourceChanged();
+    void neutralGeometryChanged();
     void gatePickingChanged();
     void gateMarkersChanged();
     void surfacePicked(double x, double y, double z);

@@ -29,7 +29,7 @@ ColumnLayout {
             }
         }
         const remembered = selections?.[selectionKey()];
-        selectedResultId = ids.includes(remembered) ? remembered : ids[0] ?? "";
+        selectedResultId = ids.includes(remembered) ? remembered : "";
     }
     onRunChanged: restoreSelection()
     Component.onCompleted: restoreSelection()

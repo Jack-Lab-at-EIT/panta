@@ -23,6 +23,8 @@ struct GateMarker {
     int index;
     std::array<double, 3> center;
     bool selected;
+    /// 仅候选标记参与拾取，返回渲染输入中的从 0 开始的索引。
+    bool selectable = false;
 
     bool operator==(const GateMarker&) const = default;
 };
@@ -30,12 +32,13 @@ struct GateMarker {
 struct RenderScene {
     /// 状态版本：后端已应用的修订低于此值时必须重新应用。
     SceneRevision revision = 0;
-    /// 视口背景基色（演示阶段的可恢复状态之一；VTK 以轻微渐变呈现）。
+    /// 视口背景色。相邻的结果色标使用相同颜色。
     QColor background{248, 249, 250};
     /// 默认欢迎字样可见性；为空 mesh 时由 VTK 适配器显示欢迎几何。
     bool primitive_visible = true;
     /// Rust 工程服务已校验的表面网格快照；为空时显示默认欢迎图形。
     std::shared_ptr<const SurfaceMeshSnapshot> mesh;
+    bool neutral_geometry = false;
     bool gate_picking = false;
     std::vector<GateMarker> gate_markers;
 };

@@ -29,6 +29,35 @@ pub struct FillProcessOverrides {
     pub target_percent: f64,
 }
 
+/// 从最终算例读取的工艺参数。单位为 K、m³/s、s、Pa、W/(m²·K)，填充比为 0–1。
+/// `None` 表示算例未提供该项的有效值。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FillRunParameters {
+    pub melt_temperature_k: Option<f64>,
+    pub mold_temperature_k: Option<f64>,
+    pub flow_m3_s: Option<f64>,
+    pub nominal_fill_time_s: Option<f64>,
+    pub injection_limit_pa: Option<f64>,
+    pub wall_heat_transfer_w_m2k: Option<f64>,
+    pub target_fill: Option<f64>,
+}
+
+impl FillRunParameters {
+    pub(super) fn from_case(case: &Value) -> Self {
+        let process = &case["process"];
+        let positive_number = |key: &str| process[key].as_f64().filter(|value| *value > 0.0);
+        Self {
+            melt_temperature_k: positive_number("feed_temperature_K"),
+            mold_temperature_k: positive_number("wall_temperature_K"),
+            flow_m3_s: positive_number("volume_flow_rate_m3_s"),
+            nominal_fill_time_s: positive_number("nominal_filling_time_s"),
+            injection_limit_pa: positive_number("maximum_injection_pressure_Pa"),
+            wall_heat_transfer_w_m2k: positive_number("wall_heat_transfer_coefficient_W_m2K"),
+            target_fill: positive_number("target_fill").filter(|target| *target <= 1.0),
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct MeshDocument<'a> {
     schema: &'a str,
@@ -68,7 +97,8 @@ impl FillInputProfile {
         self.prepare_with_process(mesh, inlet_group, directory, None)
     }
 
-    /// 覆盖已确认的工程工艺参数，保留本地模板的材料和其它选项。
+    /// 准备新目录并返回算例文件路径。使用从 0 开始的入口组，网格坐标以毫米提供。
+    /// 提供工艺覆盖时用工程流量替换模板进料方式。输入无效或写入失败时保留任何原有目录。
     pub fn prepare_with_process(
         &self,
         mesh: &TetMesh,
@@ -86,7 +116,7 @@ impl FillInputProfile {
         gate: &panta_mesh::GatePatch,
         directory: &Path,
         overrides: Option<FillProcessOverrides>,
-    ) -> io::Result<(PathBuf, Option<f64>)> {
+    ) -> io::Result<(PathBuf, FillRunParameters)> {
         let indices: std::collections::HashSet<_> = gate.face_indices.iter().copied().collect();
         self.prepare_with_boundaries(mesh, directory, overrides, |face, _| {
             indices.contains(&face)
@@ -99,7 +129,7 @@ impl FillInputProfile {
         directory: &Path,
         overrides: Option<FillProcessOverrides>,
         is_inlet: impl Fn(usize, u32) -> bool,
-    ) -> io::Result<(PathBuf, Option<f64>)> {
+    ) -> io::Result<(PathBuf, FillRunParameters)> {
         let validation = validate_tet_mesh(mesh);
         if !validation.is_ok() {
             return Err(invalid(validation.issues.join("; ")));
@@ -160,6 +190,8 @@ impl FillInputProfile {
                 .get_mut("process")
                 .and_then(Value::as_object_mut)
                 .ok_or_else(|| invalid("本地充填模板缺少工艺设置"))?;
+            // 给定流量与名义充填时间是求解器的互斥进料方式。
+            process.remove("nominal_filling_time_s");
             for (key, value) in values {
                 process.insert(key.to_owned(), Value::from(value));
             }
@@ -178,10 +210,7 @@ impl FillInputProfile {
             let _ = fs::remove_dir(directory);
             return Err(error);
         }
-        let target_fill = case["process"]["target_fill"]
-            .as_f64()
-            .filter(|target| *target > 0.0 && *target <= 1.0);
-        Ok((case_path, target_fill))
+        Ok((case_path, FillRunParameters::from_case(&case)))
     }
 }
 
@@ -196,7 +225,7 @@ fn write_json(path: &Path, document: &impl Serialize) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{FillInputProfile, FillProcessOverrides};
+    use super::{FillInputProfile, FillProcessOverrides, FillRunParameters};
     use crate::project::temp_directory;
     use panta_mesh::{GatePatch, SurfaceTriangle, TetMesh, Tetrahedron};
     use serde_json::{Value, json};
@@ -242,7 +271,14 @@ mod tests {
         let profile = FillInputProfile {
             version: 1,
             mesh_schema: "example.mesh.v1".to_owned(),
-            case_template: json!({ "material": { "name": "Synthetic example" }, "process": {} }),
+            case_template: json!({
+                "material": { "name": "Synthetic example" },
+                "process": {
+                    "nominal_filling_time_s": 2.25,
+                    "maximum_injection_pressure_Pa": 150e6,
+                    "wall_heat_transfer_coefficient_W_m2K": 4500.0,
+                }
+            }),
         };
         let directory = fixture.root.join("input");
         let case = profile.prepare_with_process(
@@ -261,6 +297,7 @@ mod tests {
         assert_eq!(input["mesh"]["file"], "mesh.json");
         assert_eq!(input["material"]["name"], "Synthetic example");
         assert_eq!(input["process"]["volume_flow_rate_m3_s"], 2e-6);
+        assert!(input["process"].get("nominal_filling_time_s").is_none());
         assert_eq!(input["process"]["target_fill"], 0.98);
         assert_eq!(geometry["length_unit"], "m");
         assert_eq!(geometry["nodes"][1], json!([0.01, 0.0, 0.0]));
@@ -279,9 +316,10 @@ mod tests {
             area_mm2: 50.0,
         };
         let local = fixture.root.join("local-gate");
-        let (_, target) = profile.prepare_gate(&mesh, &gate, &local, None)?;
-        assert_eq!(target, None);
-        let (_, target) = profile.prepare_gate(
+        let (_, parameters) = profile.prepare_gate(&mesh, &gate, &local, None)?;
+        assert_eq!(parameters.nominal_fill_time_s, Some(2.25));
+        assert_eq!(parameters.flow_m3_s, None);
+        let (_, parameters) = profile.prepare_gate(
             &mesh,
             &gate,
             &fixture.root.join("gate-with-target"),
@@ -292,7 +330,18 @@ mod tests {
                 target_percent: 5.0,
             }),
         )?;
-        assert_eq!(target, Some(0.05));
+        assert_eq!(
+            parameters,
+            FillRunParameters {
+                melt_temperature_k: Some(503.15),
+                mold_temperature_k: Some(323.15),
+                flow_m3_s: Some(2e-6),
+                nominal_fill_time_s: None,
+                injection_limit_pa: Some(150e6),
+                wall_heat_transfer_w_m2k: Some(4500.0),
+                target_fill: Some(0.05),
+            }
+        );
         let output: Value = serde_json::from_slice(&fs::read(local.join("mesh.json"))?)?;
         assert_eq!(output["boundary_faces"][1]["kind"], "inlet");
         assert_eq!(output["boundary_faces"][2]["kind"], "wall");

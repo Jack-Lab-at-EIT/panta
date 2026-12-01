@@ -231,7 +231,7 @@ fn fill_binding_accepts_only_compatible_volume_assets_in_the_same_project() -> T
     let project = service.create(&temp.root, "Cavity")?.path;
     let part = service.import_stl(&surface, "solid-3d", "millimeters", false)?;
     let unsupported = service.import_stl(&surface, "dual-domain", "millimeters", false)?;
-    let pending = save_gate(&service, &part.id, "", [0.2, 0.2, 0.0], 0.5, false)?;
+    let pending = save_gate(&service, &part.id, "", [0.2, 0.2, 0.0], Some(0.5), false)?;
     assert_eq!(pending.area_mm2, 0.0);
     let request = service.prepare_step_mesh(&source, 1.0)?;
     let first = commit(&mut service, request, || false)?;
@@ -267,7 +267,17 @@ fn fill_binding_accepts_only_compatible_volume_assets_in_the_same_project() -> T
             .is_err()
     );
     assert!(!FillPlanSnapshot::load(&project, &part.id, &solver)?.mesh_available);
-    assert!(save_gate(&service, &part.id, &first.id, [0.2, 0.2, 0.0], 0.5, false).is_err());
+    assert!(
+        save_gate(
+            &service,
+            &part.id,
+            &first.id,
+            [0.2, 0.2, 0.0],
+            Some(0.5),
+            false
+        )
+        .is_err()
+    );
     let old_plan = serde_json::json!({"asset": second.id, "groups": 4, "inlet": 0});
     fs::write(&plan, serde_json::to_vec(&old_plan)?)?;
     assert!(FillMeshPlan::for_part(&service, &part.id).is_err());

@@ -718,11 +718,7 @@ button.inspector-row:hover { background: linear-gradient(to right, transparent c
 .gate-pin { position: absolute; width: 10px; aspect-ratio: 1; transform: translate(-50%, -50%); border: 2px solid #fff; border-radius: 50%; background: #006c68; box-shadow: 0 0 0 1px #006c68; }
 button.gate-pin { pointer-events: auto; cursor: pointer; }
 button.gate-pin[aria-pressed="false"] { background: #fff; color: #064b61; box-shadow: 0 0 0 2px #064b61; }
-.dialog.gate-editor { position: absolute; z-index: 6; top: 12px; right: 12px; width: min(320px, calc(100% - 24px)); max-height: calc(100% - 24px); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); }
-.gate-editor .dialog-body { gap: 12px; padding: 12px 16px 16px; }
-.gate-editor .dialog-note { min-height: 2.9em; }
-.gate-form span { justify-self: end; white-space: nowrap; }
-.gate-editor .gate-form input { width: 72px; }
+.gate-pick-hint { position: absolute; z-index: 2; left: 16px; top: 12px; margin: 0; color: var(--color-text); font-size: var(--font-small); pointer-events: none; }
 .gate-candidates { padding: 2px 8px 4px 0; }
 .gate-candidates-heading { padding: 4px 8px; color: var(--color-muted); }
 .analyze-hint { margin-block: 0 4px; padding-left: 8px; color: var(--color-muted); line-height: 1.35; }
@@ -730,7 +726,6 @@ button.gate-pin[aria-pressed="false"] { background: #fff; color: #064b61; box-sh
 .gate-candidates .inspector-row .icon { visibility: hidden; color: var(--color-focus); }
 .gate-candidates [aria-pressed="true"] { background: var(--color-hover); box-shadow: inset 2px 0 var(--color-focus); }
 .gate-candidates [aria-pressed="true"] .icon { visibility: visible; }
-.viewport:has(.gate-editor:not([hidden])) > .pane-close { visibility: hidden; }
 .viewport-caption { position: absolute; z-index: 2; right: 14px; bottom: 12px; padding: 4px 8px; color: var(--color-muted); background: rgba(255, 255, 255, .78); border: 1px solid var(--color-panel-line); font-size: var(--font-small); }
 
 /* 参考件中的模态窗口只表达状态和层级，真实对话框由 QML 实现。 */
@@ -931,21 +926,33 @@ body.settings-dialog-document .statusbar { display: none !important; }
 .analysis-log-header select { max-width: 180px; min-width: 90px; height: 26px; border: 1px solid var(--color-panel-line); border-radius: var(--radius); background: var(--color-panel); color: var(--color-text); }
 .analysis-log-preview { color: var(--color-muted); font-size: var(--font-ribbon); }
 .analysis-log-close { width: 26px; height: 26px; }
-.fill-playback-model { position: absolute; inset: 22% 15% 20%; display: grid; place-items: center; }
+.fill-playback-model { position: absolute; inset: 0 4% 0 max(105px, 13%); display: grid; place-items: center; }
 .is-fill-result .stl-model { visibility: hidden; }
 .fill-playback-shape {
   width: 74%;
   aspect-ratio: 5 / 1;
   transform: perspective(460px) rotateX(25deg) rotateZ(-8deg);
   background: linear-gradient(90deg, var(--fill-colors, #315da8, #20aa9a, #eeaa43));
-  border: 1px solid #526779;
+  border: 1px solid #74797e;
   border-radius: var(--radius);
-  box-shadow: 0 9px 0 #869cae, 0 15px 22px #52677940;
+  box-shadow: 0 9px 0 #888d92, 0 15px 22px #52677940;
   position: relative;
   overflow: hidden;
 }
-.fill-playback-shape::after { content: ""; position: absolute; inset: 0 0 0 var(--fill-position, 0%); background: #e0e7ed; }
-.fill-playback-legend { position: absolute; right: 0; bottom: 0; display: grid; gap: 4px; text-align: right; padding: 8px 10px; background: var(--color-panel); border: 1px solid var(--color-panel-line); border-radius: var(--radius); font-size: var(--font-small); }
+.fill-playback-shape::after { content: ""; position: absolute; inset: 0 0 0 var(--fill-position, 0%); background: #c1c4c7; }
+.fill-colorbar {
+  position: absolute; z-index: 2; left: 12px; top: 50%; transform: translateY(-50%);
+  height: clamp(96px, 66%, 280px); display: grid; grid-template-rows: auto 1fr; gap: 12px;
+  padding: 8px; font-size: var(--font-small); color: var(--color-text);
+}
+.fill-colorbar header { white-space: nowrap; }
+.fill-colorbar header span { color: var(--color-muted); }
+.fill-colorbar-scale { list-style: none; margin: 0; padding: 0; position: relative; font-variant-numeric: tabular-nums; }
+.fill-colorbar-scale::before { content: ""; display: block; width: 12px; height: 100%; border: 1px solid var(--color-panel-line); background: linear-gradient(to top, var(--fill-colors)); }
+.fill-colorbar-scale li { position: absolute; top: var(--tick-position); left: 12px; display: flex; gap: 4px; align-items: center; transform: translateY(-50%); }
+.fill-colorbar-scale li::before { content: ""; width: 4px; border-top: 1px solid var(--color-muted); }
+.fill-colorbar-detail { visibility: hidden; }
+.fill-colorbar:is(:hover, :focus-visible) .fill-colorbar-detail { visibility: visible; }
 .analysis-log-content { flex: 1; min-height: 0; overflow: auto; }
 .analysis-log-content pre { margin: 0; padding: 12px 16px; font: 12px/1.65 ui-monospace, monospace; white-space: pre; tab-size: 4; }
 .logs-visibility-check { display: flex; align-items: center; justify-content: center; }

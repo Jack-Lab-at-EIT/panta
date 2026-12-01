@@ -6,6 +6,7 @@
 
 #include <QQuickItem>
 #include <QSize>
+#include <array>
 #include <memory>
 #include <panta/visualization/render_scene.hpp>
 #include <panta/visualization/viewport_backend.hpp>
@@ -65,6 +66,7 @@ class VtkViewport final : public QQuickItem, public ViewportBackend {
     bool test_previous_window_resources_released() const;
     bool test_camera_transition_active() const;
     bool test_camera_transition_timer_active() const;
+    std::array<double, 3> test_camera_position() const;
     QSize test_applied_pixel_size() const;
     /// 当前没有 render window、hardware window、interactor 或已接入的原生 view。
     bool test_render_resources_absent() const;

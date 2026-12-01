@@ -12,9 +12,10 @@ mod fill_input;
 mod fill_run;
 mod gate;
 
-pub use fill_input::{FillInputProfile, FillProcessOverrides};
+pub use fill_input::{FillInputProfile, FillProcessOverrides, FillRunParameters};
 pub use fill_run::{
-    FillMeshPlan, FillPlanSnapshot, FillProgress, FillRun, FillStage, FillUpdate, ResultFrame,
+    FillHistoryRun, FillMeshPlan, FillPlanSnapshot, FillProgress, FillRun, FillStage, FillUpdate,
+    ResultFrame,
 };
 pub use gate::{GateDefinition, find_gate_candidates, save_gate};
 
@@ -97,6 +98,23 @@ struct Summary {
 struct FinalState {
     time_s: f64,
     geometric_fill_fraction: f64,
+}
+
+impl Summary {
+    fn run_status(&self) -> Option<SolverStatus> {
+        match (
+            self.completed,
+            self.status.as_str(),
+            self.all_accepted_steps_converged,
+        ) {
+            (true, "completed", Some(true)) => Some(SolverStatus::Completed),
+            (true, "completed_with_iteration_limits", Some(false)) => {
+                Some(SolverStatus::CompletedWithWarnings)
+            }
+            (false, "incomplete" | "short_shot", _) => Some(SolverStatus::Incomplete),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -249,14 +267,7 @@ impl SolverJob {
         if !(exit.success() || (self.operation == Operation::Run && exit.code() == Some(2))) {
             return Err(process_failed(exit, &self.job_directory));
         }
-        let output = self.job_directory.join("results");
-        let output_metadata = fs::symlink_metadata(&output)
-            .map_err(|error| at_path("无法读取求解输出目录", &output, error))?;
-        if !output_metadata.is_dir() {
-            return Err(invalid("求解输出必须是作业内的实际目录"));
-        }
-        let summary_path = output.join("run-summary.json");
-        let summary: Summary = read_metadata(&summary_path, 4 * 1024 * 1024)?;
+        let (output, summary) = read_result_summary(&self.job_directory)?;
         self.result(exit, &summary, &output)
     }
 
@@ -283,63 +294,79 @@ impl SolverJob {
             {
                 SolverStatus::InputChecked
             }
-            (Operation::Run, Some(0), true, "completed")
-                if summary.all_accepted_steps_converged == Some(true) =>
-            {
-                SolverStatus::Completed
-            }
-            (Operation::Run, Some(0), true, "completed_with_iteration_limits")
-                if summary.all_accepted_steps_converged == Some(false) =>
-            {
-                SolverStatus::CompletedWithWarnings
-            }
-            (Operation::Run, Some(2), false, "incomplete" | "short_shot") => {
-                SolverStatus::Incomplete
-            }
             (Operation::Run, _, false, "failed") => {
                 return Err(process_failed(exit, &self.job_directory));
             }
+            (Operation::Run, code, ..) => summary
+                .run_status()
+                .filter(|status| match status {
+                    SolverStatus::Completed | SolverStatus::CompletedWithWarnings => {
+                        code == Some(0)
+                    }
+                    SolverStatus::Incomplete => code == Some(2),
+                    _ => false,
+                })
+                .ok_or_else(|| invalid("求解退出状态和摘要不一致"))?,
             _ => return Err(invalid("求解退出状态和摘要不一致")),
         };
+        finalized_result(&self.job_directory, output, summary, status)
+    }
+}
 
-        let (final_frame, final_time_s, fill_fraction) = if status == SolverStatus::InputChecked {
-            (None, None, None)
-        } else {
-            let state = summary
-                .final_state
-                .as_ref()
-                .filter(|state| {
-                    state.time_s >= 0.0 && (0.0..=1.0).contains(&state.geometric_fill_fraction)
-                })
-                .ok_or_else(|| invalid("求解摘要缺少有效的终场时间或填充率"))?;
-            let final_frame = output.join("final.vtu");
-            match require_file(&final_frame) {
-                Ok(()) => (
-                    Some(final_frame),
+fn read_result_summary(job_directory: &Path) -> io::Result<(PathBuf, Summary)> {
+    let output = job_directory.join("results");
+    let output_metadata = fs::symlink_metadata(&output)
+        .map_err(|error| at_path("无法读取求解输出目录", &output, error))?;
+    if !output_metadata.is_dir() {
+        return Err(invalid("求解输出必须是作业内的实际目录"));
+    }
+    let summary = read_metadata(&output.join("run-summary.json"), 4 * 1024 * 1024)?;
+    Ok((output, summary))
+}
+
+fn finalized_result(
+    job_directory: &Path,
+    output: &Path,
+    summary: &Summary,
+    status: SolverStatus,
+) -> io::Result<SolverResult> {
+    let (final_frame, final_time_s, fill_fraction) = if status == SolverStatus::InputChecked {
+        (None, None, None)
+    } else {
+        let state = summary
+            .final_state
+            .as_ref()
+            .filter(|state| {
+                state.time_s >= 0.0 && (0.0..=1.0).contains(&state.geometric_fill_fraction)
+            })
+            .ok_or_else(|| invalid("求解摘要缺少有效的终场时间或填充率"))?;
+        let final_frame = output.join("final.vtu");
+        match require_file(&final_frame) {
+            Ok(()) => (
+                Some(final_frame),
+                Some(state.time_s),
+                Some(state.geometric_fill_fraction),
+            ),
+            Err(error)
+                if error.kind() == io::ErrorKind::NotFound
+                    && status == SolverStatus::Incomplete =>
+            {
+                (
+                    None,
                     Some(state.time_s),
                     Some(state.geometric_fill_fraction),
-                ),
-                Err(error)
-                    if error.kind() == io::ErrorKind::NotFound
-                        && status == SolverStatus::Incomplete =>
-                {
-                    (
-                        None,
-                        Some(state.time_s),
-                        Some(state.geometric_fill_fraction),
-                    )
-                }
-                Err(error) => return Err(error),
+                )
             }
-        };
-        Ok(SolverResult {
-            job_directory: self.job_directory.clone(),
-            status,
-            final_frame,
-            final_time_s,
-            fill_fraction,
-        })
-    }
+            Err(error) => return Err(error),
+        }
+    };
+    Ok(SolverResult {
+        job_directory: job_directory.to_path_buf(),
+        status,
+        final_frame,
+        final_time_s,
+        fill_fraction,
+    })
 }
 
 impl Drop for SolverJob {

@@ -15,6 +15,7 @@
 #include <QUrl>
 #include <QtCore/qobjectdefs.h>
 #include <QtCore/qtmetamacros.h>
+#include <QtGui/qtestsupport_gui.h>
 #include <QtQml/qqmlextensionplugin.h>
 #include <QtQuickControls2/qquickstyle.h>
 #include <QtTest/qtest.h>
@@ -1278,6 +1279,75 @@ class ShellModuleLoadTest final : public QObject {
                                    .filePath(openExisting ? QStringLiteral("opened.png")
                                                           : QStringLiteral("created.png"))));
         }
+    }
+
+    void fill_colorbar_reveals_intermediate_ticks_on_hover_or_focus() {
+        QQmlApplicationEngine engine;
+        panta::install_icon_provider(engine);
+        QQmlComponent component(
+            &engine, QUrl(QStringLiteral("qrc:/qt/qml/Panta/Shell/Panels/ViewportPane.qml")));
+        std::unique_ptr<QObject> instance(component.create());
+        auto* pane = qobject_cast<QQuickItem*>(instance.get());
+        QVERIFY2(pane, qPrintable(component.errorString()));
+
+        QQuickWindow window;
+        window.resize(640, 400);
+        pane->setParentItem(window.contentItem());
+        pane->setSize(QSizeF(640, 400));
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+        auto* bar = visual_item(pane, QStringLiteral("fillColorbar"));
+        auto* title = visual_item(pane, QStringLiteral("fillColorbarTitle"));
+        auto* top = visual_item(pane, QStringLiteral("fillColorbarTick0"));
+        auto* middle = visual_item(pane, QStringLiteral("fillColorbarTick2"));
+        auto* bottom = visual_item(pane, QStringLiteral("fillColorbarTick4"));
+        auto* topValue = visual_item(pane, QStringLiteral("fillColorbarValue0"));
+        auto* middleValue = visual_item(pane, QStringLiteral("fillColorbarValue2"));
+        auto* bottomValue = visual_item(pane, QStringLiteral("fillColorbarValue4"));
+        auto* background = visual_item(pane, QStringLiteral("fillColorbarBackground"));
+        auto* viewport = visual_item(pane, QStringLiteral("caeViewport"));
+        QVERIFY(bar && title && top && middle && bottom && topValue && middleValue && bottomValue &&
+                background && viewport);
+        QVERIFY(!bar->isVisible());
+        QCOMPARE(background->property("color"), viewport->property("backgroundColor"));
+
+        QVariantMap scale{{QStringLiteral("sourceText"), QStringLiteral("Pressure")},
+                          {QStringLiteral("unit"), QStringLiteral("MPa")},
+                          {QStringLiteral("minimum"), 0.0},
+                          {QStringLiteral("maximum"), 12.0}};
+        QQmlComponent modelComponent(&engine);
+        modelComponent.setData("import QtQuick\nQtObject { property bool showingResult: true; "
+                               "property string gateError; property var resultScale }",
+                               QUrl{});
+        std::unique_ptr<QObject> model(modelComponent.create());
+        QVERIFY2(model, qPrintable(modelComponent.errorString()));
+        QVERIFY(model->setProperty("resultScale", scale));
+        QVERIFY(pane->setProperty("fillModel", QVariant::fromValue(model.get())));
+        QTRY_VERIFY(bar->isVisible());
+        QCOMPARE(title->property("text").toString(), QStringLiteral("Pressure (MPa)"));
+        QCOMPARE(topValue->property("text").toString(), QStringLiteral("12"));
+        QCOMPARE(bottomValue->property("text").toString(), QStringLiteral("0"));
+        QVERIFY(top->isVisible());
+        QVERIFY(bottom->isVisible());
+        QVERIFY(!middle->isVisible());
+
+        window.requestActivate();
+        QTRY_COMPARE(QGuiApplication::focusWindow(), &window);
+        QTRY_VERIFY(bar->width() > 0 && bar->height() > 100);
+        QTest::mouseMove(&window, bar->mapToScene(QPointF(8, bar->height() / 2)).toPoint());
+        QTRY_VERIFY(middle->isVisible());
+        QCOMPARE(middleValue->property("text").toString(), QStringLiteral("6"));
+        QTest::mouseMove(&window, QPoint(540, 30));
+        QTRY_VERIFY(!middle->isVisible());
+        bar->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(middle->isVisible());
+
+        scale[QStringLiteral("minimum")] = 12.0;
+        QVERIFY(model->setProperty("resultScale", scale));
+        QVERIFY(!top->isVisible());
+        QVERIFY(!middle->isVisible());
+        QVERIFY(bottom->isVisible());
     }
 
     void import_preview_waits_for_background_result_and_close_cancels() {

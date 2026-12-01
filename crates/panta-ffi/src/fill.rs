@@ -1,7 +1,9 @@
 //! Solid 3D 作业的 CXX DTO 与所有者适配。
 
 use crate::{bridge, step_mesh::mesh_cli_open_project};
-use panta_core::solver::{FillPlanSnapshot, FillStage, find_gate_candidates, save_gate};
+use panta_core::solver::{
+    FillHistoryRun, FillPlanSnapshot, FillStage, FillUpdate, find_gate_candidates, save_gate,
+};
 use std::io;
 use std::path::Path;
 
@@ -19,12 +21,12 @@ pub(super) fn fill_load_mesh_plan(
         runtime_available: plan.runtime_available,
         has_gate: plan.gate.is_some(),
         gate: plan.gate.map_or_else(
-            || gate_point([0.0; 3], [0.0; 3], 4.0, 0.0, false),
+            || gate_point([0.0; 3], [0.0; 3], 0.0, 0.0, false),
             |gate| {
                 gate_point(
                     gate.center_mm,
                     gate.normal,
-                    gate.diameter_mm,
+                    gate.diameter_mm.unwrap_or(0.0),
                     gate.area_mm2,
                     gate.generated,
                 )
@@ -58,21 +60,12 @@ pub(super) fn fill_generate_gate_candidates(
     project: &str,
     part: &str,
     asset: &str,
-    diameter: f64,
 ) -> io::Result<Vec<bridge::FillGatePoint>> {
     let project = mesh_cli_open_project(project).map_err(io::Error::other)?;
-    find_gate_candidates(&project.service, part, asset, diameter).map(|patches| {
+    find_gate_candidates(&project.service, part, asset).map(|patches| {
         patches
             .into_iter()
-            .map(|patch| {
-                gate_point(
-                    patch.center_mm,
-                    patch.normal,
-                    diameter,
-                    patch.area_mm2,
-                    true,
-                )
-            })
+            .map(|patch| gate_point(patch.center_mm, patch.normal, 0.0, patch.area_mm2, true))
             .collect()
     })
 }
@@ -89,7 +82,7 @@ pub(super) fn fill_confirm_gate(
         part,
         asset,
         [point.x, point.y, point.z],
-        point.diameter,
+        (point.diameter != 0.0).then_some(point.diameter),
         point.generated,
     )?;
     Ok(())
@@ -120,12 +113,28 @@ pub(super) fn fill_start(
 }
 
 pub(super) fn fill_poll(run: &FillRun) -> bridge::FillPoll {
-    let update = run.0.snapshot();
+    fill_update(run.0.snapshot())
+}
+
+pub(super) fn fill_load_history(project: &str, part: &str) -> io::Result<Vec<bridge::FillHistory>> {
+    Ok(FillHistoryRun::load(Path::new(project), part)?
+        .into_iter()
+        .map(|run| bridge::FillHistory {
+            started_ms: run.started_ms,
+            finished_ms: run.finished_ms,
+            update: fill_update(run.update),
+        })
+        .collect())
+}
+
+fn fill_update(update: FillUpdate) -> bridge::FillPoll {
     bridge::FillPoll {
         stage: match update.stage {
             FillStage::Preparing => bridge::FillStage::Preparing,
             FillStage::Checking => bridge::FillStage::Checking,
             FillStage::Running => bridge::FillStage::Running,
+            FillStage::Validating => bridge::FillStage::Validating,
+            FillStage::Finalizing => bridge::FillStage::Finalizing,
             FillStage::Stopping => bridge::FillStage::Stopping,
             FillStage::Cancelled => bridge::FillStage::Cancelled,
             FillStage::Completed => bridge::FillStage::Completed,
@@ -139,7 +148,13 @@ pub(super) fn fill_poll(run: &FillRun) -> bridge::FillPoll {
             .progress
             .map_or_else(String::new, |step| step.log_line()),
         fill_fraction: update.progress.map_or(0.0, |step| step.fill_fraction),
-        target_fill: update.target_fill.unwrap_or(0.0),
+        melt_temperature_k: update.parameters.melt_temperature_k.unwrap_or(0.0),
+        mold_temperature_k: update.parameters.mold_temperature_k.unwrap_or(0.0),
+        flow_m3_s: update.parameters.flow_m3_s.unwrap_or(0.0),
+        nominal_fill_time_s: update.parameters.nominal_fill_time_s.unwrap_or(0.0),
+        injection_limit_pa: update.parameters.injection_limit_pa.unwrap_or(0.0),
+        wall_heat_transfer_w_m2k: update.parameters.wall_heat_transfer_w_m2k.unwrap_or(0.0),
+        target_fill: update.parameters.target_fill.unwrap_or(0.0),
         recent_progress: update.recent_progress,
         diagnostics: update.diagnostics,
         directory: update.directory.map_or_else(String::new, |directory| {
@@ -156,8 +171,16 @@ pub(super) fn fill_poll(run: &FillRun) -> bridge::FillPoll {
     }
 }
 
-pub(super) fn fill_cancel(run: &FillRun) {
-    run.0.cancel();
+pub(super) fn fill_cancel(run: &FillRun) -> bool {
+    run.0.cancel()
+}
+
+pub(super) fn fill_complete_validation(run: &FillRun, error: &str) {
+    run.0.complete_validation(if error.is_empty() {
+        Ok(())
+    } else {
+        Err(error.to_owned())
+    });
 }
 
 #[cfg(test)]

@@ -2095,8 +2095,8 @@ entry-10:
   tr: 此零件需要先绑定 Solid 3D 体网格。
 
 entry-11:
-  src: A gate must be confirmed for the current mesh before analysis.
-  tr: 分析前需要确认当前网格上的浇口。
+  src: Set an injection location on the current mesh before analysis.
+  tr: 请先在当前网格上设置注射位置。
 
 entry-12:
   src: The local Fill runtime is not configured.
@@ -2117,6 +2117,10 @@ entry-18:
 validating-results:
   src: Validating results
   tr: 正在验证结果
+
+saving-run-status:
+  src: Saving run status
+  tr: 正在保存运行状态
 
 entry-19:
   src: Stopping
@@ -2147,48 +2151,24 @@ entry-25:
   tr: %1 s
 
 entry-26:
-  src: %1 – %2 %3
-  tr: %1 – %2 %3
+  src: %1 to %2
+  tr: %1 至 %2
 
-gate-1:
-  src: Gate Location Results
-  tr: 浇口定位结果
+gate-apply:
+  src: Applying the injection location…
+  tr: 正在应用注射位置…
 
-gate-2:
-  src: Injection Locations
-  tr: 注射位置
+gate-pick:
+  src: Click the cavity surface to set the injection location. Esc to cancel.
+  tr: 点击型腔表面设置注射位置。按 Esc 取消。
 
-gate-3:
-  src: Checking the gate against the current mesh…
-  tr: 正在校验浇口对应的网格区域…
-
-gate-4:
-  src: Inlet area %1 mm²
-  tr: 入口面面积 %1 mm²
-
-gate-5:
-  src: Confirm to apply this gate.
-  tr: 确认后应用此浇口。
-
-gate-6:
-  src: Select a candidate on the model.
-  tr: 在模型上选择一个候选位置。
-
-gate-7:
-  src: Click the cavity surface to place the gate.
-  tr: 点击型腔表面放置浇口。
-
-gate-8:
-  src: Gate diameter
-  tr: 浇口直径
-
-gate-9:
-  src: Confirm
-  tr: 确认
+gate-set:
+  src: Injection Location (Set)
+  tr: 注射位置（已设置）
 
 gate-10:
-  src: Finish editing the gate before analysis.
-  tr: 请先完成浇口编辑。
+  src: Set the injection location or exit picking before analysis.
+  tr: 请先设置注射位置或退出拾取。
 
 gate-11:
   src: Gate Location currently supports one gate.
@@ -2201,10 +2181,6 @@ gate-12:
 gate-13:
   src: %1 gate candidates ranked by flow path length.
   tr: 找到 %1 个浇口候选，已按流路长度排序。
-
-gate-14:
-  src: The mesh is too coarse for this gate. Set a smaller global edge length in Mesh and regenerate the volume mesh, or use a larger gate if the design allows.
-  tr: 当前网格过粗，无法解析此浇口。请在网格工具中减小全局边长并重新划分。如果设计允许，也可以增大浇口直径。
 
 gate-15:
   src: Gate candidates
@@ -2231,7 +2207,7 @@ log-diagnostics:
   tr: 求解器诊断
 
 log-started:
-  src: 开始于 %1 · 已用 %2 秒
+  src: Started %1 · Elapsed %2 s
   tr: 开始于 %1 · 已用 %2 秒
 
 log-finished:
@@ -2239,8 +2215,36 @@ log-finished:
   tr: 结束于 %1
 
 log-fill-target:
-  src: Fill target · %1%
-  tr: 目标填充率 · %1%
+  src: Fill target %1%
+  tr: 目标填充率 %1%
+
+log-run-parameters:
+  src: Run parameters
+  tr: 运行参数
+
+log-melt-temperature:
+  src: Melt %1 °C
+  tr: 熔体温度 %1 °C
+
+log-mold-temperature:
+  src: Mold %1 °C
+  tr: 模壁温度 %1 °C
+
+log-flow-rate:
+  src: Flow %1 cm³/s
+  tr: 体积流量 %1 cm³/s
+
+log-nominal-fill-time:
+  src: Nominal fill time %1 s
+  tr: 名义填充时间 %1 s
+
+log-injection-pressure-limit:
+  src: Injection pressure limit %1 MPa
+  tr: 注射压力上限 %1 MPa
+
+log-wall-heat-transfer:
+  src: Wall heat transfer %1 W/(m²·K)
+  tr: 模壁换热系数 %1 W/(m²·K)
 
 log-fill-progress:
   src: Fill progress · %1% of the %2% target

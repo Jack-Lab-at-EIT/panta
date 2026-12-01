@@ -27,9 +27,11 @@ JavaScript。可直接打开 HTML；复制参考件时应保留整个目录结�
 不执行 STL 读取、解析或真实 VTK 渲染。
 `mesh-tool` 用相同 Shell 组合 Mesh Tool 页面；从 Plan tasks 点击 Create Mesh 后，上方页签选中 Tools，原 Tasks 页的工程树和 Plan tasks 一并切换为工具内容。Cancel 返回导入工程。截图只作为控件与分区参考，页面样式沿用当前 Shell。
 
-Solid 3D 充填原型使用 [已有体网格的工程](imported-project/imported-project.html?mesh-ready) 演示浇口放置、Analyze、日志、停止和播放。打开零件后，点击 Set Injection Locations 直接在模型上手动点选。自动候选经 Fill 行打开 Analysis Sequence，选择 Gate Location 后运行 Analyze，并在视口选择生成的示例候选。设置直径和确认后可切回 Fill，取消保留原设置。省略 `mesh-ready` 时可先手动放置，候选生成和分析会等待体网格。Mesh Tool 保留自身原型和入口。网格类型的单元定义见 [网格架构](../../ai-docs/architecture/mesh.md#注塑分析的网格类型)。
+Solid 3D 充填原型使用 [已有体网格的工程](imported-project/imported-project.html?mesh-ready) 演示浇口放置、Analyze、日志、停止和播放。打开零件后，点击 Set Injection Locations 直接在模型上手动点选。自动候选经 Fill 行打开 Analysis Sequence，选择 Gate Location 后运行 Analyze，应用候选后可切回 Fill。省略 `mesh-ready` 时可先手动放置，候选生成和分析会等待体网格。Mesh Tool 保留自身原型和入口。网格类型的单元定义见 [网格架构](../../ai-docs/architecture/mesh.md#注塑分析的网格类型)。
 
-浇口编辑使用非模态弹窗，模型和日志仍可操作。自动候选保留在左侧 Plan tasks，关闭弹窗后可点选候选重新打开。使用 [粗网格校验示例](imported-project/imported-project.html?mesh-ready&coarse-gate) 输入 1 mm 预览失败提示和禁用的 Fill 入口。
+[直接点选入口原型](imported-project/imported-project.html?pick-gate) 可在型腔上点一下并立即应用。Esc 退出拾取并保留已有入口。自动候选保留在左侧 Plan tasks，点击某个候选后即应用，在模型上回显入口和左侧勾选。
+
+[Fill 色标原型](imported-project/imported-project.html?fill-colorbar) 打开已完成运行。初始显示灰色型腔，从左侧 Results → Flow 选择填充率、压力或温度后显示相应色标。移入色标或用 Tab 聚焦可查看中间刻度。拖动时间线可查看未填充区域的中性显示。
 
 [网格修订原型](imported-project/imported-project.html?mesh-revisions&mesh-ready) 显示当前分析网格和可展开的历史。点选历史版本只预览，显式使用后更新分析标记和单元数。实现见 [147](../../ai-docs/task/147-volume-mesh-revisions.md)。
 
