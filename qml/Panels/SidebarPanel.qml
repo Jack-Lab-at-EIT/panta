@@ -5,6 +5,8 @@ import QtQuick.Layouts
 PanelSurface {
     id: panel
     property bool meshToolOpen: false
+    property alias meshActionsAvailable: toolsPage.meshActionsAvailable
+    property alias meshBusy: toolsPage.meshBusy
     property alias projectOpen: tasksPage.projectOpen
     property alias projectName: tasksPage.projectName
     property alias importedPartNames: tasksPage.importedPartNames
@@ -23,6 +25,10 @@ PanelSurface {
     property alias logsOpen: tasksPage.logsOpen
     property alias logRunCount: tasksPage.logRunCount
     property alias resultRun: tasksPage.resultRun
+    property alias fillModel: tasksPage.fillModel
+    property alias volumeMeshCatalog: tasksPage.volumeMeshCatalog
+    property alias previewedVolumeMesh: tasksPage.previewedVolumeMesh
+    property alias volumeMeshBusy: tasksPage.volumeMeshBusy
     readonly property string activePartTitle: tasksPage.activePartTitle
     signal closeRequested
     signal openProjectRequested
@@ -30,10 +36,27 @@ PanelSurface {
     signal processSettingsRequested
     signal logsRequested
     signal resultSelected(string resultId)
+    signal analyzeRequested
+    signal injectionLocationsRequested
     signal materialRequested
     signal newProjectRequested
     signal openImportRequested(string recordId)
+    signal meshGenerateRequested(real sizeMm)
+    signal meshPreviewRequested
+    signal meshCancelRequested
+    signal volumeMeshPreviewRequested(string part, string asset)
+    signal volumeMeshBindingRequested
     implicitWidth: Theme.leftPanelMinimumWidth
+    function openMeshTool() {
+        if (panel.importedPartIds.length > 0 && panel.importedPartIds.indexOf(panel.activeDocumentId) < 0)
+            panel.openImportRequested(panel.importedPartIds[panel.importedPartIds.length - 1]);
+        panelTabs.currentIndex = 1;
+        panel.meshToolOpen = true;
+    }
+    function closeMeshTool() {
+        panelTabs.currentIndex = 0;
+        panel.meshToolOpen = false;
+    }
     PaneCloseButton {
         onCloseRequested: panel.closeRequested()
     }
@@ -55,10 +78,9 @@ PanelSurface {
             currentIndex: panelTabs.currentIndex
             ProjectTasksPage {
                 id: tasksPage
-                onMeshToolRequested: {
-                    panelTabs.currentIndex = 1;
-                    panel.meshToolOpen = true;
-                }
+                onMeshToolRequested: panel.openMeshTool()
+                onAnalyzeRequested: panel.analyzeRequested()
+                onInjectionLocationsRequested: panel.injectionLocationsRequested()
                 onOpenProjectRequested: panel.openProjectRequested()
                 onAnalysisSequenceRequested: panel.analysisSequenceRequested()
                 onProcessSettingsRequested: panel.processSettingsRequested()
@@ -67,9 +89,15 @@ PanelSurface {
                 onMaterialRequested: panel.materialRequested()
                 onNewProjectRequested: panel.newProjectRequested()
                 onOpenImportRequested: recordId => panel.openImportRequested(recordId)
+                onVolumeMeshPreviewRequested: (part, asset) => panel.volumeMeshPreviewRequested(part, asset)
+                onVolumeMeshBindingRequested: panel.volumeMeshBindingRequested()
             }
             ToolsPage {
+                id: toolsPage
                 meshToolOpen: panel.meshToolOpen
+                onGenerateRequested: sizeMm => panel.meshGenerateRequested(sizeMm)
+                onPreviewRequested: panel.meshPreviewRequested()
+                onCancelRequested: panel.meshCancelRequested()
             }
             SharedViewsPage {}
         }

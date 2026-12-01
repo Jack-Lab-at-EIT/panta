@@ -8,6 +8,7 @@
 
 #include <QPointer>
 #include <QQuickItem>
+#include <QVariantList>
 #include <memory>
 #include <panta/visualization/mesh_source.hpp>
 
@@ -17,6 +18,9 @@ class CaeViewport : public QQuickItem {
     Q_OBJECT
     QML_NAMED_ELEMENT(CaeViewport)
     Q_PROPERTY(QObject* meshSource READ meshSource WRITE setMeshSource NOTIFY meshSourceChanged)
+    Q_PROPERTY(bool gatePicking READ gatePicking WRITE setGatePicking NOTIFY gatePickingChanged)
+    Q_PROPERTY(
+        QVariantList gateMarkers READ gateMarkers WRITE setGateMarkers NOTIFY gateMarkersChanged)
 
   public:
     explicit CaeViewport(QQuickItem* parent = nullptr);
@@ -24,11 +28,19 @@ class CaeViewport : public QQuickItem {
 
     [[nodiscard]] QObject* meshSource() const;
     void setMeshSource(QObject* source);
+    [[nodiscard]] bool gatePicking() const;
+    void setGatePicking(bool enabled);
+    [[nodiscard]] QVariantList gateMarkers() const;
+    void setGateMarkers(const QVariantList& markers);
 
   signals:
     /// 后端完成场景构建后通知 GUI；渲染错误经 qWarning 上报，不静默。
     void sceneReady();
     void meshSourceChanged();
+    void gatePickingChanged();
+    void gateMarkersChanged();
+    void surfacePicked(double x, double y, double z);
+    void gateMarkerPicked(int index);
 
   protected:
     void componentComplete() override;
@@ -36,6 +48,7 @@ class CaeViewport : public QQuickItem {
 
   private:
     void refresh_mesh();
+    void submit_scene();
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

@@ -687,6 +687,34 @@ preview:
   src: Preview
   tr: 预览
 
+enter-positive-edge-length:
+  src: Enter a positive global edge length.
+  tr: 输入大于零的全局边长。
+
+generate-volume-first:
+  src: Generate a volume mesh first.
+  tr: 请先生成体网格。
+
+generating-volume:
+  src: Generating volume mesh…
+  tr: 正在生成体网格…
+
+loading-preview:
+  src: Loading mesh preview…
+  tr: 正在加载网格预览…
+
+volume-preview:
+  src: Volume mesh preview
+  tr: 体网格预览
+
+cancel-volume:
+  src: Cancelling mesh generation…
+  tr: 正在取消网格生成…
+
+assign-volume:
+  src: Assigning analysis mesh…
+  tr: 正在绑定分析网格…
+
 remesh:
   src: Remesh already meshed parts of the model
   tr: 重新划分模型中已有网格的零件
@@ -714,6 +742,27 @@ match-mesh:
 dual-domain-thickness:
   src: Calculate thickness for Dual Domain meshes
   tr: 计算双层面网格厚度
+
+[VolumeMeshRevision]
+mesh-with-count:
+  src: Mesh (%1) · %2 tetrahedra
+  tr: 网格（%1）· %2 个四面体
+
+revision:
+  src: Solid 3D mesh · r%1
+  tr: Solid 3D 网格 · r%1
+
+analysis:
+  src: · Analysis
+  tr: · 用于分析
+
+history:
+  src: Mesh history (%1)
+  tr: 网格历史（%1）
+
+bind:
+  src: Use r%1 for analysis
+  tr: 将 r%1 用于分析
 
 [LayerPanelTitle]
 label:
@@ -1455,6 +1504,10 @@ entry-7:
   src: Gate Location Check
   tr: 浇口定位检查
 
+entry-8:
+  src: Files
+  tr: 文件
+
 [AnalysisResult]
 entry-1:
   src: Flow
@@ -1523,6 +1576,26 @@ entry-16:
 entry-17:
   src: Frozen layer fraction at end of fill
   tr: 填充结束时的冻结层比例
+
+entry-18:
+  src: Fill fraction
+  tr: 填充率
+
+entry-19:
+  src: Pressure
+  tr: 压力
+
+entry-20:
+  src: Temperature
+  tr: 温度
+
+gate-1:
+  src: Gate Location
+  tr: 浇口定位
+
+gate-2:
+  src: Gate candidates
+  tr: 浇口候选位置
 
 [ViewRibbon]
 entry-1:
@@ -1979,3 +2052,136 @@ language-unavailable:
 language-apply-failed:
   src: The selected language could not be applied. Your current language is unchanged.
   tr: 无法应用所选语言。当前语言保持不变。
+
+[FillWorkflow]
+entry-5:
+  src: Stop analysis
+  tr: 停止分析
+
+entry-6:
+  src: This mesh type is not supported for Fill. Select Solid 3D.
+  tr: 填充暂不支持该网格类型，请选择 Solid 3D。
+
+entry-7:
+  src: Open a part to start an analysis.
+  tr: 打开零件以开始分析。
+
+entry-8:
+  src: This analysis sequence is not supported.
+  tr: 当前暂不支持该分析序列。
+
+entry-9:
+  src: Wait for the active operation to finish.
+  tr: 请等待当前操作结束。
+
+entry-10:
+  src: A Solid 3D volume mesh must be assigned to this part.
+  tr: 此零件需要先绑定 Solid 3D 体网格。
+
+entry-11:
+  src: A gate must be confirmed for the current mesh before analysis.
+  tr: 分析前需要确认当前网格上的浇口。
+
+entry-12:
+  src: The local Fill runtime is not configured.
+  tr: 本地填充运行环境未配置。
+
+entry-16:
+  src: Preparing
+  tr: 准备中
+
+entry-17:
+  src: Checking input
+  tr: 检查输入
+
+entry-18:
+  src: Running
+  tr: 运行中
+
+validating-results:
+  src: Validating results
+  tr: 正在验证结果
+
+entry-19:
+  src: Stopping
+  tr: 正在停止
+
+entry-20:
+  src: Stopped
+  tr: 已停止
+
+entry-21:
+  src: Completed
+  tr: 已完成
+
+entry-22:
+  src: Completed with warnings
+  tr: 已完成，有警告
+
+entry-23:
+  src: Incomplete
+  tr: 未完成
+
+entry-24:
+  src: Failed
+  tr: 失败
+
+entry-25:
+  src: %1 s
+  tr: %1 s
+
+entry-26:
+  src: %1 – %2 %3
+  tr: %1 – %2 %3
+
+gate-1:
+  src: Gate Location Results
+  tr: 浇口定位结果
+
+gate-2:
+  src: Injection Locations
+  tr: 注射位置
+
+gate-3:
+  src: Checking the gate against the current mesh…
+  tr: 正在校验浇口对应的网格区域…
+
+gate-4:
+  src: Inlet area %1 mm²
+  tr: 入口面面积 %1 mm²
+
+gate-5:
+  src: Confirm to apply this gate.
+  tr: 确认后应用此浇口。
+
+gate-6:
+  src: Select a candidate on the model.
+  tr: 在模型上选择一个候选位置。
+
+gate-7:
+  src: Click the cavity surface to place the gate.
+  tr: 点击型腔表面放置浇口。
+
+gate-8:
+  src: Gate diameter
+  tr: 浇口直径
+
+gate-9:
+  src: Confirm
+  tr: 确认
+
+gate-10:
+  src: Finish editing the gate before analysis.
+  tr: 请先完成浇口编辑。
+
+gate-11:
+  src: Gate Location currently supports one gate.
+  tr: 浇口定位当前支持一个浇口。
+
+gate-12:
+  src: Finding gate candidates
+  tr: 正在寻找浇口候选位置
+
+gate-13:
+  src: %1 gate candidates ranked by flow path length.
+  tr: 找到 %1 个浇口候选，已按流路长度排序。

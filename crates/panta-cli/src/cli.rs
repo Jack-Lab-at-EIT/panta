@@ -4,19 +4,26 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use panta_core::project::{ProjectService, ProjectSnapshot};
+use panta_core::project::{ProjectCommand, ProjectService, ProjectSnapshot};
+use panta_core::solver::{
+    FillInputProfile, FillMeshPlan, SolverAdapter, SolverResult, SolverStatus,
+};
 
 mod project;
 mod stl;
 
 const EXIT_COMMAND_FAILED: u8 = 2;
+const EXIT_SOLVER_INCOMPLETE: u8 = 3;
 const USAGE: &str = concat!(
     "用法：panta-cli ",
     "project inspect <工程文件.panta> | ",
     "project create <父目录> <工程名> | ",
     "stl inspect <文件.stl> | ",
     "stl import <工程文件.panta> <文件.stl> ",
-    "[--mesh-type <id>] [--units <unit>]"
+    "[--mesh-type <id>] [--units <unit>] | ",
+    "solver <check|run> <求解器描述.json> <输入文件> <新作业目录> | ",
+    "solver bind-mesh <工程文件.panta> <导入ID> <体网格资产ID> | ",
+    "solver prepare <工程文件.panta> <网格资产ID> <入口组编号> <输入配置.json> <新输入目录>"
 );
 
 enum CommandOutput {
@@ -27,6 +34,8 @@ enum CommandOutput {
     ProjectCreate(ProjectSnapshot),
     StlInspect(panta_core::project::StlImportPreview),
     StlImport(panta_core::project::ImportRecord),
+    Solver(SolverResult),
+    WrittenPath(PathBuf),
 }
 
 pub fn run_process() -> ExitCode {
@@ -85,6 +94,35 @@ pub fn run_process() -> ExitCode {
             );
             ExitCode::SUCCESS
         }
+        Ok(CommandOutput::Solver(result)) => {
+            let status = match result.status {
+                SolverStatus::InputChecked => "input_checked",
+                SolverStatus::Completed => "completed",
+                SolverStatus::CompletedWithWarnings => "completed_with_warnings",
+                SolverStatus::Incomplete => "incomplete",
+                SolverStatus::Cancelled => "cancelled",
+            };
+            println!("Status: {status}");
+            println!("Job directory: {}", result.job_directory.display());
+            if let Some(time) = result.final_time_s {
+                println!("Simulation time (s): {time}");
+            }
+            if let Some(fill) = result.fill_fraction {
+                println!("Fill fraction: {fill}");
+            }
+            if let Some(frame) = result.final_frame {
+                println!("Final frame: {}", frame.display());
+            }
+            if result.status == SolverStatus::Incomplete {
+                ExitCode::from(EXIT_SOLVER_INCOMPLETE)
+            } else {
+                ExitCode::SUCCESS
+            }
+        }
+        Ok(CommandOutput::WrittenPath(path)) => {
+            println!("{}", path.display());
+            ExitCode::SUCCESS
+        }
         Err(message) => {
             eprintln!("panta-cli: {message}");
             ExitCode::from(EXIT_COMMAND_FAILED)
@@ -122,6 +160,69 @@ fn run(arguments: &[OsString]) -> Result<CommandOutput, String> {
             let source_path = resolve_project_path(PathBuf::from(source_path), &current_directory);
             stl::import(&mut service, project_path, source_path, options)
                 .map(CommandOutput::StlImport)
+        }
+        [command, operation, project, part, asset]
+            if command == "solver" && operation == "bind-mesh" =>
+        {
+            let part = part
+                .to_str()
+                .ok_or_else(|| "导入 ID 必须是有效 UTF-8".to_owned())?;
+            let asset = asset
+                .to_str()
+                .ok_or_else(|| "网格资产 ID 必须是有效 UTF-8".to_owned())?;
+            service
+                .execute(ProjectCommand::Open {
+                    path: resolve_project_path(PathBuf::from(project), &current_directory),
+                })
+                .map_err(|error| error.to_string())?;
+            FillMeshPlan::bind(&service, part, asset)
+                .map(CommandOutput::WrittenPath)
+                .map_err(|error| error.to_string())
+        }
+        [command, operation, profile, input, job]
+            if command == "solver" && (operation == "check" || operation == "run") =>
+        {
+            let adapter =
+                SolverAdapter::load(Path::new(profile)).map_err(|error| error.to_string())?;
+            let input = Path::new(input);
+            let job = Path::new(job);
+            let result = match operation.to_str() {
+                Some("check") => adapter.check_input(input, job),
+                Some("run") => adapter.run(input, job),
+                _ => return Err(USAGE.to_owned()),
+            };
+            result
+                .map(CommandOutput::Solver)
+                .map_err(|error| error.to_string())
+        }
+        [
+            command,
+            operation,
+            project,
+            asset,
+            group,
+            profile,
+            directory,
+        ] if command == "solver" && operation == "prepare" => {
+            let asset = asset
+                .to_str()
+                .ok_or_else(|| "网格资产 ID 必须是有效 UTF-8".to_owned())?;
+            let group = group
+                .to_str()
+                .and_then(|value| value.parse::<u32>().ok())
+                .ok_or_else(|| "入口组必须是从 0 开始的编号".to_owned())?;
+            service
+                .execute(ProjectCommand::Open {
+                    path: resolve_project_path(PathBuf::from(project), &current_directory),
+                })
+                .map_err(|error| error.to_string())?;
+            let (_, mesh) = service
+                .read_generated_step_mesh(asset)
+                .map_err(|error| error.to_string())?;
+            FillInputProfile::load(Path::new(profile))
+                .and_then(|profile| profile.prepare(&mesh, group, Path::new(directory)))
+                .map(CommandOutput::WrittenPath)
+                .map_err(|error| error.to_string())
         }
         _ => Err(USAGE.to_owned()),
     }

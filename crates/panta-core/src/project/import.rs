@@ -357,6 +357,7 @@ fn new_surface_asset_ref(record: &ImportRecord, units: &str) -> MeshAssetRef {
         units: units.to_owned(),
         source_revision: record.source_digest.clone(),
         step_generation: None,
+        volume_import: None,
     }
 }
 

@@ -29,6 +29,20 @@ ColumnLayout {
     property bool logsOpen: false
     property int logRunCount: 0
     property var resultRun: null
+    property var fillModel: null
+    property var volumeMeshCatalog: ({})
+    property string previewedVolumeMesh: ""
+    property bool volumeMeshBusy: false
+    property var expandedMeshHistory: ({})
+    readonly property var activeVolumeMeshes: volumeMeshCatalog[activeDocumentId] ?? []
+    readonly property var analysisVolumeMesh: activeVolumeMeshes.find(mesh => mesh.analysis)
+    readonly property var previewedVersion: activeVolumeMeshes.find(mesh => mesh.asset === previewedVolumeMesh)
+
+    function toggleMeshHistory(part) {
+        const next = Object.assign({}, expandedMeshHistory);
+        next[part] = !next[part];
+        expandedMeshHistory = next;
+    }
 
     function meshTypeText() {
         const entry = meshTypes.find(entry => entry.id === meshType);
@@ -53,9 +67,16 @@ ColumnLayout {
         },
         {
             id: "create-mesh",
-            text: panel.meshType.length > 0 ? qsTranslate("ImportTask", "Mesh (%1)").arg(panel.meshTypeText()) : qsTranslate("ImportTask", "Create Mesh..."),
+            text: panel.analysisVolumeMesh?.tetrahedra > 0 ? qsTranslate("VolumeMeshRevision", "Mesh (%1) · %2 tetrahedra").arg(panel.meshTypeText()).arg(Number(panel.analysisVolumeMesh.tetrahedra).toLocaleString(Qt.locale(), 'f', 0)) : panel.meshType.length > 0 ? qsTranslate("ImportTask", "Mesh (%1)").arg(panel.meshTypeText()) : qsTranslate("ImportTask", "Create Mesh..."),
             icon: "task-mesh",
-            completed: false
+            completed: panel.fillModel?.hasVolumeMesh ?? false
+        },
+        {
+            id: "bind-volume-mesh",
+            text: qsTranslate("VolumeMeshRevision", "Use r%1 for analysis").arg(panel.previewedVersion?.revision ?? ""),
+            icon: "",
+            visible: panel.previewedVersion !== undefined && !panel.previewedVersion.analysis && panel.previewedVersion.available,
+            enabled: !panel.volumeMeshBusy && (panel.fillModel?.meshChangeAllowed ?? false)
         },
         {
             id: "analysis-sequence",
@@ -73,7 +94,8 @@ ColumnLayout {
             id: "injection-locations",
             text: qsTranslate("ImportTask", "Set Injection Locations..."),
             icon: "task-injection",
-            completed: false
+            completed: panel.fillModel?.gateConfirmed ?? false,
+            enabled: panel.fillModel ? panel.fillModel.canEditGate : true
         },
         {
             id: "process-settings",
@@ -90,10 +112,10 @@ ColumnLayout {
         },
         {
             id: "analyze",
-            text: qsTranslate("UiCommonAnalysis", "Analyze"),
+            text: panel.fillModel?.busy ? qsTranslate("FillWorkflow", "Stop analysis") : qsTranslate("UiCommonAnalysis", "Analyze"),
             icon: "task-analysis",
             completed: false,
-            enabled: false
+            enabled: panel.fillModel?.canAnalyze ?? false
         },
         {
             id: "logs",
@@ -109,19 +131,29 @@ ColumnLayout {
     signal processSettingsRequested
     signal logsRequested
     signal resultSelected(string resultId)
+    signal analyzeRequested
+    signal injectionLocationsRequested
     signal materialRequested
     signal newProjectRequested
     signal openImportRequested(string recordId)
+    signal volumeMeshPreviewRequested(string part, string asset)
+    signal volumeMeshBindingRequested
 
     function openPlanTask(taskId) {
         if (taskId === "create-mesh") {
             meshToolRequested();
+        } else if (taskId === "bind-volume-mesh") {
+            volumeMeshBindingRequested();
         } else if (taskId === "analysis-sequence") {
             analysisSequenceRequested();
         } else if (taskId === "process-settings" && panel.processSettingsAvailable) {
             processSettingsRequested();
         } else if (taskId === "material-data") {
             materialRequested();
+        } else if (taskId === "injection-locations") {
+            injectionLocationsRequested();
+        } else if (taskId === "analyze") {
+            analyzeRequested();
         } else if (taskId === "logs") {
             logsRequested();
         }
@@ -131,6 +163,28 @@ ColumnLayout {
     readonly property string activePartTitle: importedPartIds.indexOf(activeDocumentId) >= 0 ? importedPartDisplayName(importedPartIds.indexOf(activeDocumentId)) : importedPartDisplayName(importedPartNames.length - 1)
 
     spacing: 0
+
+    component VolumeMeshRow: ThemedToolButton {
+        id: versionRow
+        required property var version
+        required property string recordId
+        readonly property bool showing: panel.activeDocumentId === recordId && panel.previewedVolumeMesh === version?.asset
+        objectName: "volumeMeshRevision_" + (version?.asset ?? "")
+        text: qsTranslate("VolumeMeshRevision", "Solid 3D mesh · r%1").arg(version?.revision ?? "")
+        dimText: version?.analysis ? qsTranslate("VolumeMeshRevision", "· Analysis") : ""
+        accessibleName: dimText.length > 0 ? text + " " + dimText : text
+        iconName: "task-mesh"
+        iconSize: Theme.iconSizeSmall
+        preserveIconColors: true
+        contentPadding: Theme.spacingSmall
+        contentAlignLeft: true
+        contentColor: Theme.colorText
+        primaryAction: showing
+        Accessible.selected: showing
+        clip: true
+        enabled: version?.available === true && !panel.volumeMeshBusy && (panel.fillModel?.meshChangeAllowed ?? true)
+        onClicked: panel.volumeMeshPreviewRequested(versionRow.recordId, versionRow.version.asset)
+    }
 
     ListView {
         id: projectTree
@@ -215,44 +269,97 @@ ColumnLayout {
             }
         }
 
-        delegate: Rectangle {
-            id: importedPartEntry
-            objectName: "importedPartEntry"
+        delegate: Column {
+            id: partDelegate
             required property int index
-
             readonly property string recordId: panel.importedPartIds[index] ?? ""
             readonly property bool isActiveDocument: recordId !== "" && recordId === panel.activeDocumentId
+            readonly property var versions: panel.volumeMeshCatalog[recordId] ?? []
+            readonly property var analysis: versions.find(mesh => mesh.analysis)
+            readonly property var history: versions.filter(mesh => !mesh.analysis)
+            readonly property bool historyOpen: panel.expandedMeshHistory[recordId] === true
 
             width: projectTree.width
-            height: Theme.controlHeight
-            color: isActiveDocument ? Theme.colorSelected : partHover.hovered ? Theme.colorDocumentHover : Theme.colorTransparent
+            spacing: 0
 
-            HoverHandler {
-                id: partHover
-                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-            }
-            TapHandler {
-                id: partTap
-                gesturePolicy: TapHandler.ReleaseWithinBounds
-                onTapped: panel.openImportRequested(importedPartEntry.recordId)
-            }
+            Rectangle {
+                id: importedPartEntry
+                objectName: "importedPartEntry"
+                width: partDelegate.width
+                height: Theme.controlHeight
+                color: partDelegate.isActiveDocument ? Theme.colorSelected : partHover.hovered ? Theme.colorDocumentHover : Theme.colorTransparent
 
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: Theme.spacingLarge * 2
-                anchors.rightMargin: Theme.spacingSmall
-                spacing: Theme.spacingSmall
-
-                ThemedIcon {
-                    name: "stl-file"
-                    iconSize: Theme.iconSizeSmall
-                    preserveSourceColors: true
+                HoverHandler {
+                    id: partHover
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                 }
-                ThemedLabel {
-                    Layout.fillWidth: true
-                    text: panel.importedPartDisplayName(importedPartEntry.index)
-                    textSize: Theme.fontBody
-                    elide: Text.ElideRight
+                TapHandler {
+                    id: partTap
+                    gesturePolicy: TapHandler.ReleaseWithinBounds
+                    onTapped: panel.openImportRequested(partDelegate.recordId)
+                }
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: Theme.spacingLarge * 2
+                    anchors.rightMargin: Theme.spacingSmall
+                    spacing: Theme.spacingSmall
+
+                    ThemedIcon {
+                        name: "stl-file"
+                        iconSize: Theme.iconSizeSmall
+                        preserveSourceColors: true
+                    }
+                    ThemedLabel {
+                        Layout.fillWidth: true
+                        text: panel.importedPartDisplayName(partDelegate.index)
+                        textSize: Theme.fontBody
+                        elide: Text.ElideRight
+                    }
+                }
+            }
+
+            Column {
+                x: Theme.spacingLarge * 3
+                width: partDelegate.width - x
+                spacing: 0
+                visible: partDelegate.versions.length > 0
+
+                VolumeMeshRow {
+                    width: parent.width
+                    visible: partDelegate.analysis !== undefined
+                    version: partDelegate.analysis
+                    recordId: partDelegate.recordId
+                }
+
+                ThemedToolButton {
+                    objectName: "meshHistory_" + partDelegate.recordId
+                    width: parent.width
+                    visible: partDelegate.history.length > 0
+                    text: qsTranslate("VolumeMeshRevision", "Mesh history (%1)").arg(partDelegate.history.length)
+                    contentAlignLeft: true
+                    contentPadding: Theme.spacingSmall
+                    contentColor: Theme.colorText
+                    iconName: "caret"
+                    iconSize: Theme.iconSizeCompact
+                    Accessible.expandable: true
+                    Accessible.expanded: partDelegate.historyOpen
+                    onClicked: panel.toggleMeshHistory(partDelegate.recordId)
+                }
+
+                Column {
+                    x: Theme.spacingLarge
+                    width: parent.width - x
+                    visible: partDelegate.historyOpen
+                    Repeater {
+                        model: partDelegate.historyOpen ? partDelegate.history : []
+                        delegate: VolumeMeshRow {
+                            required property var modelData
+                            width: parent.width
+                            version: modelData
+                            recordId: partDelegate.recordId
+                        }
+                    }
                 }
             }
         }
@@ -313,9 +420,10 @@ ColumnLayout {
                     id: taskRow
                     required property var modelData
                     objectName: "planTaskItem_" + taskRow.modelData.id
+                    visible: taskRow.modelData.visible !== false
 
                     Layout.fillWidth: true
-                    Layout.leftMargin: Theme.spacingMedium
+                    Layout.leftMargin: taskRow.modelData.id === "bind-volume-mesh" ? Theme.spacingLarge * 2 : Theme.spacingMedium
                     Layout.rightMargin: Theme.spacingSmall
                     spacing: Theme.spacingSmall
 
@@ -346,6 +454,7 @@ ColumnLayout {
                         preserveIconColors: true
                         iconSize: Theme.iconSizeSmall
                         accessibleName: taskRow.modelData.id === "material-data" ? qsTranslate("MaterialDialog", "Select Material") : taskRow.modelData.id === "analysis-sequence" ? qsTranslate("AnalysisSequenceDialog", "Select Analysis Sequence") : taskRow.modelData.id === "create-mesh" ? qsTranslate("ImportTask", "Create Mesh...") : text
+                        Accessible.description: taskRow.modelData.id === "create-mesh" ? text : ""
                         enabled: taskRow.modelData.enabled !== false
                         contentAlignLeft: true
                         contentColor: Theme.colorText
@@ -360,6 +469,7 @@ ColumnLayout {
                 Layout.leftMargin: Theme.iconSizeSmall + Theme.spacingMedium + Theme.spacingSmall
                 Layout.rightMargin: Theme.spacingSmall
                 visible: panel.resultRun !== null && panel.resultRun.resultGroups.length > 0
+                enabled: !(panel.fillModel?.gateEditing ?? false) && !(panel.fillModel?.gateSaving ?? false)
                 run: panel.resultRun
                 onResultSelected: resultId => panel.resultSelected(resultId)
             }

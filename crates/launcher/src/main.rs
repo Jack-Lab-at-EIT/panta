@@ -8,10 +8,17 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+#[cfg(all(test, not(miri)))]
+mod package_tests;
+#[cfg(all(test, not(miri)))]
+#[path = "../../../tests/support/rust/temp_directory.rs"]
+mod temp_directory;
+
 /// native 产物缺失或无法启动；取 BSD sysexits.h 的 EX_UNAVAILABLE。
 const EXIT_PRODUCT_UNAVAILABLE: u8 = 69;
 /// 子进程被信号终止且平台无法给出信号号时的回退退出码（对应 SIGINT 约定）。
 const EXIT_SIGNAL_FALLBACK: u8 = 130;
+const SOLVER_BUNDLE_ENV: &str = "PANTA_SOLID_3D_SOLVER_BUNDLE";
 
 fn main() -> ExitCode {
     let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
@@ -41,22 +48,41 @@ fn main() -> ExitCode {
 /// 通过当前 Cargo 构建对应的 CMake install 规则生成可搬迁安装目录。
 /// 默认写入 `target/package/<profile>`；可用第一个参数指定其他前缀。
 fn install_package(arguments: &[OsString]) -> Result<ExitCode, String> {
-    if arguments.len() > 1 {
-        return Err("用法：cargo panta-package [输出目录]".to_owned());
-    }
     let cmake = option_env!("PANTA_CMAKE_EXECUTABLE")
         .ok_or("构建配置异常：未注入 PANTA_CMAKE_EXECUTABLE")?;
     let build_dir = option_env!("PANTA_NATIVE_BUILD_DIR")
         .ok_or("构建配置异常：未注入 PANTA_NATIVE_BUILD_DIR")?;
     let build_type = option_env!("PANTA_NATIVE_BUILD_TYPE")
         .ok_or("构建配置异常：未注入 PANTA_NATIVE_BUILD_TYPE")?;
-    let prefix = arguments
-        .first()
-        .map(|argument| PathBuf::from(argument.as_os_str()))
-        .or_else(|| option_env!("PANTA_PACKAGE_PREFIX").map(PathBuf::from))
+    install_package_from(
+        arguments,
+        Path::new(cmake),
+        Path::new(build_dir),
+        build_type,
+        option_env!("PANTA_PACKAGE_PREFIX").map(Path::new),
+    )
+}
+
+fn install_package_from(
+    arguments: &[OsString],
+    cmake: &Path,
+    build_dir: &Path,
+    build_type: &str,
+    default_prefix: Option<&Path>,
+) -> Result<ExitCode, String> {
+    let (prefix, bundle) = package_paths(arguments)?;
+    let prefix = prefix
+        .or(default_prefix)
         .ok_or("构建配置异常：未注入 PANTA_PACKAGE_PREFIX")?;
 
-    let status = std::process::Command::new(cmake)
+    let mut install = std::process::Command::new(cmake);
+    install.env_remove(SOLVER_BUNDLE_ENV);
+    if let Some(bundle) = bundle {
+        let bundle = std::path::absolute(bundle)
+            .map_err(|error| format!("无法解析本地运行包路径：{error}"))?;
+        install.env(SOLVER_BUNDLE_ENV, bundle);
+    }
+    let status = install
         .arg("--install")
         .arg(build_dir)
         .arg("--config")
@@ -64,7 +90,7 @@ fn install_package(arguments: &[OsString]) -> Result<ExitCode, String> {
         .arg("--component")
         .arg("Runtime")
         .arg("--prefix")
-        .arg(&prefix)
+        .arg(prefix)
         .status()
         .map_err(|error| format!("无法启动 CMake install：{error}"))?;
     if status.success() {
@@ -72,6 +98,20 @@ fn install_package(arguments: &[OsString]) -> Result<ExitCode, String> {
         Ok(ExitCode::SUCCESS)
     } else {
         Ok(exit_code_of(&status))
+    }
+}
+
+fn package_paths(arguments: &[OsString]) -> Result<(Option<&Path>, Option<&Path>), String> {
+    match arguments {
+        [] => Ok((None, None)),
+        [prefix] if prefix != "--solid-3d-solver" => Ok((Some(Path::new(prefix)), None)),
+        [flag, bundle] if flag == "--solid-3d-solver" => Ok((None, Some(Path::new(bundle)))),
+        [prefix, flag, bundle] if prefix != "--solid-3d-solver" && flag == "--solid-3d-solver" => {
+            Ok((Some(Path::new(prefix)), Some(Path::new(bundle))))
+        }
+        _ => {
+            Err("用法：cargo panta-package [输出目录] [--solid-3d-solver <运行包目录>]".to_owned())
+        }
     }
 }
 
@@ -124,6 +164,18 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::*;
+
+    #[test]
+    fn parses_local_solver_package_arguments() {
+        let paths = package_paths(&[]).unwrap();
+        assert_eq!(paths, (None, None));
+        let arguments = ["安装目录", "--solid-3d-solver", "运行包 space"].map(OsString::from);
+        assert_eq!(
+            package_paths(&arguments).unwrap(),
+            (Some(Path::new("安装目录")), Some(Path::new("运行包 space")))
+        );
+        assert!(package_paths(&[OsString::from("--solid-3d-solver")]).is_err());
+    }
 
     #[test]
     fn missing_product_reports_unavailable() {

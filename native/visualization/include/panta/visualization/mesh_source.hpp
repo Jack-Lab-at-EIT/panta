@@ -11,7 +11,10 @@ namespace panta::visualization {
 
 struct SurfaceMeshSnapshot {
     std::vector<std::array<double, 3>> vertices;
+    std::vector<double> cell_scalars;
+    std::array<double, 2> scalar_range{};
     std::uint64_t project_revision = 0;
+    bool draw_edges = false;
 };
 
 class MeshSource : public QObject {

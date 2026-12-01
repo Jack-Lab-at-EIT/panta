@@ -8,7 +8,7 @@ pub struct ProjectOperationRequest {
 }
 
 pub struct ProjectOperationCompletion {
-    completion: Result<panta_core::project::ProjectOperationCompletion, ProjectError>,
+    pub(super) completion: Result<panta_core::project::ProjectOperationCompletion, ProjectError>,
 }
 
 pub(super) fn project_service_begin_operation(

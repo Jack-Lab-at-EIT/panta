@@ -86,11 +86,22 @@ pub use display::MeshDisplayInput;
 use display::{prepare_mesh_display, project_service_mesh_display_input};
 mod mesh;
 use mesh::{mesh_coordinates, mesh_validate_tet};
+mod fill;
 mod step_mesh;
+mod volume_mesh;
+use fill::{
+    FillRun, fill_cancel, fill_confirm_gate, fill_generate_gate_candidates, fill_load_mesh_plan,
+    fill_poll, fill_start,
+};
 use step_mesh::{
     PreparedStepMesh, mesh_cli_open_project, prepared_step_mesh_size, prepared_step_mesh_source,
     step_mesh_commit, step_mesh_export_vtu, step_mesh_list, step_mesh_prepare, step_mesh_quality,
     step_mesh_section_vtu,
+};
+use volume_mesh::{
+    VolumeMeshCancellation, VolumeMeshRequest, volume_mesh_begin, volume_mesh_bind,
+    volume_mesh_cancel, volume_mesh_cancellation, volume_mesh_catalog, volume_mesh_finish,
+    volume_mesh_preview, volume_mesh_source,
 };
 
 const MAX_REPEAT: u32 = 8;
@@ -336,6 +347,20 @@ pub mod bridge {
         pub revision: u64,
     }
 
+    pub struct VolumeMeshVersion {
+        pub part: String,
+        pub asset: String,
+        pub revision: u64,
+        pub analysis: bool,
+        pub available: bool,
+        pub tetrahedra: u64,
+    }
+
+    pub struct VolumeMeshPreview {
+        pub asset: String,
+        pub surface: SurfaceMeshSnapshot,
+    }
+
     /// native Netgen 转换结果的批量输入。坐标每三项一个节点；tet 每四项、
     /// boundary 每三项一个单元；区域 / 分组数组各与对应单元数一致。
     pub struct TetMeshData {
@@ -360,6 +385,46 @@ pub mod bridge {
         pub normal_y: f64,
         pub normal_z: f64,
         pub fraction: f64,
+    }
+
+    struct FillFrame {
+        path: String,
+        time_s: f64,
+    }
+
+    struct FillPoll {
+        stage: String,
+        detail: String,
+        log: String,
+        frames: Vec<FillFrame>,
+    }
+
+    struct FillOverrides {
+        enabled: bool,
+        mold_celsius: f64,
+        melt_celsius: f64,
+        flow_cm3_s: f64,
+        target_percent: f64,
+    }
+
+    struct FillMeshPlan {
+        asset: String,
+        mesh_available: bool,
+        has_gate: bool,
+        gate_ready: bool,
+        gate: FillGatePoint,
+    }
+
+    struct FillGatePoint {
+        x: f64,
+        y: f64,
+        z: f64,
+        nx: f64,
+        ny: f64,
+        nz: f64,
+        diameter: f64,
+        area: f64,
+        generated: bool,
     }
 
     /// 工程模型命令种类；新增值必须同步 Rust 映射与失败测试。
@@ -803,6 +868,28 @@ pub mod bridge {
         ) -> Vec<ActivationOutcome>;
         fn project_service_drain_workspace_activations(service: &mut ProjectService);
         fn mesh_validate_tet(data: TetMeshData) -> TetMeshValidation;
+        type VolumeMeshRequest;
+        type VolumeMeshCancellation;
+        fn volume_mesh_begin(
+            service: &mut ProjectService,
+            part: &str,
+            size_mm: f64,
+        ) -> Result<Box<VolumeMeshRequest>>;
+        fn volume_mesh_cancellation(request: &VolumeMeshRequest) -> Box<VolumeMeshCancellation>;
+        fn volume_mesh_cancel(handle: &VolumeMeshCancellation);
+        fn volume_mesh_source(request: &VolumeMeshRequest) -> Result<Vec<f64>>;
+        fn volume_mesh_finish(
+            request: Box<VolumeMeshRequest>,
+            data: TetMeshData,
+            error: &str,
+        ) -> Box<ProjectOperationCompletion>;
+        fn volume_mesh_preview(
+            project_path: &str,
+            part: &str,
+            selected_asset: &str,
+        ) -> Result<VolumeMeshPreview>;
+        fn volume_mesh_catalog(project_path: &str) -> Result<Vec<VolumeMeshVersion>>;
+        fn volume_mesh_bind(project_path: &str, part: &str, asset: &str) -> Result<()>;
         type PreparedStepMesh;
         fn mesh_cli_open_project(path: &str) -> Result<Box<ProjectService>>;
         fn step_mesh_prepare(
@@ -832,6 +919,34 @@ pub mod bridge {
             plane: MeshSectionPlane,
             output: &str,
         ) -> Result<()>;
+
+        type FillRun;
+        fn fill_load_mesh_plan(
+            project_path: &str,
+            part: &str,
+            directory: &str,
+        ) -> Result<FillMeshPlan>;
+        fn fill_generate_gate_candidates(
+            project: &str,
+            part: &str,
+            asset: &str,
+            diameter: f64,
+        ) -> Result<Vec<FillGatePoint>>;
+        fn fill_confirm_gate(
+            project: &str,
+            part: &str,
+            asset: &str,
+            point: FillGatePoint,
+        ) -> Result<()>;
+        fn fill_start(
+            profile: &str,
+            mesh_project: &str,
+            mesh_id: &str,
+            directory: &str,
+            process: FillOverrides,
+        ) -> Result<Box<FillRun>>;
+        fn fill_poll(run: &FillRun) -> FillPoll;
+        fn fill_cancel(run: &FillRun);
 
         /// QML 服务销毁、事件循环退出后等待已接受写入；禁止在写入 worker 调用。
         fn finish_background_writes();

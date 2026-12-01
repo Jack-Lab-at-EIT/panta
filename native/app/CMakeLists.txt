@@ -194,6 +194,8 @@ if(BUILD_TESTING)
   endif()
 endif()
 
+install(SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/install-local-solver.cmake" COMPONENT Runtime)
+
 install(
   TARGETS panta_native_app
   EXPORT pantaNativeTargets

@@ -687,6 +687,34 @@ preview:
   src: Preview
   tr: Preview
 
+enter-positive-edge-length:
+  src: Enter a positive global edge length.
+  tr: Enter a positive global edge length.
+
+generate-volume-first:
+  src: Generate a volume mesh first.
+  tr: Generate a volume mesh first.
+
+generating-volume:
+  src: Generating volume mesh…
+  tr: Generating volume mesh…
+
+loading-preview:
+  src: Loading mesh preview…
+  tr: Loading mesh preview…
+
+volume-preview:
+  src: Volume mesh preview
+  tr: Volume mesh preview
+
+cancel-volume:
+  src: Cancelling mesh generation…
+  tr: Cancelling mesh generation…
+
+assign-volume:
+  src: Assigning analysis mesh…
+  tr: Assigning analysis mesh…
+
 remesh:
   src: Remesh already meshed parts of the model
   tr: Remesh already meshed parts of the model
@@ -714,6 +742,27 @@ match-mesh:
 dual-domain-thickness:
   src: Calculate thickness for Dual Domain meshes
   tr: Calculate thickness for Dual Domain meshes
+
+[VolumeMeshRevision]
+mesh-with-count:
+  src: Mesh (%1) · %2 tetrahedra
+  tr: Mesh (%1) · %2 tetrahedra
+
+revision:
+  src: Solid 3D mesh · r%1
+  tr: Solid 3D mesh · r%1
+
+analysis:
+  src: · Analysis
+  tr: · Analysis
+
+history:
+  src: Mesh history (%1)
+  tr: Mesh history (%1)
+
+bind:
+  src: Use r%1 for analysis
+  tr: Use r%1 for analysis
 
 [LayerPanelTitle]
 label:
@@ -1455,6 +1504,10 @@ entry-7:
   src: Gate Location Check
   tr: Gate Location Check
 
+entry-8:
+  src: Files
+  tr: Files
+
 [AnalysisResult]
 entry-1:
   src: Flow
@@ -1523,6 +1576,26 @@ entry-16:
 entry-17:
   src: Frozen layer fraction at end of fill
   tr: Frozen layer fraction at end of fill
+
+entry-18:
+  src: Fill fraction
+  tr: Fill fraction
+
+entry-19:
+  src: Pressure
+  tr: Pressure
+
+entry-20:
+  src: Temperature
+  tr: Temperature
+
+gate-1:
+  src: Gate Location
+  tr: Gate Location
+
+gate-2:
+  src: Gate candidates
+  tr: Gate candidates
 
 [ViewRibbon]
 entry-1:
@@ -1897,3 +1970,136 @@ language-unavailable:
 language-apply-failed:
   src: The selected language could not be applied. Your current language is unchanged.
   tr: The selected language could not be applied. Your current language is unchanged.
+
+[FillWorkflow]
+entry-5:
+  src: Stop analysis
+  tr: Stop analysis
+
+entry-6:
+  src: This mesh type is not supported for Fill. Select Solid 3D.
+  tr: This mesh type is not supported for Fill. Select Solid 3D.
+
+entry-7:
+  src: Open a part to start an analysis.
+  tr: Open a part to start an analysis.
+
+entry-8:
+  src: This analysis sequence is not supported.
+  tr: This analysis sequence is not supported.
+
+entry-9:
+  src: Wait for the active operation to finish.
+  tr: Wait for the active operation to finish.
+
+entry-10:
+  src: A Solid 3D volume mesh must be assigned to this part.
+  tr: A Solid 3D volume mesh must be assigned to this part.
+
+entry-11:
+  src: A gate must be confirmed for the current mesh before analysis.
+  tr: A gate must be confirmed for the current mesh before analysis.
+
+entry-12:
+  src: The local Fill runtime is not configured.
+  tr: The local Fill runtime is not configured.
+
+entry-16:
+  src: Preparing
+  tr: Preparing
+
+entry-17:
+  src: Checking input
+  tr: Checking input
+
+entry-18:
+  src: Running
+  tr: Running
+
+validating-results:
+  src: Validating results
+  tr: Validating results
+
+entry-19:
+  src: Stopping
+  tr: Stopping
+
+entry-20:
+  src: Stopped
+  tr: Stopped
+
+entry-21:
+  src: Completed
+  tr: Completed
+
+entry-22:
+  src: Completed with warnings
+  tr: Completed with warnings
+
+entry-23:
+  src: Incomplete
+  tr: Incomplete
+
+entry-24:
+  src: Failed
+  tr: Failed
+
+entry-25:
+  src: %1 s
+  tr: %1 s
+
+entry-26:
+  src: %1 – %2 %3
+  tr: %1 – %2 %3
+
+gate-1:
+  src: Gate Location Results
+  tr: Gate Location Results
+
+gate-2:
+  src: Injection Locations
+  tr: Injection Locations
+
+gate-3:
+  src: Checking the gate against the current mesh…
+  tr: Checking the gate against the current mesh…
+
+gate-4:
+  src: Inlet area %1 mm²
+  tr: Inlet area %1 mm²
+
+gate-5:
+  src: Confirm to apply this gate.
+  tr: Confirm to apply this gate.
+
+gate-6:
+  src: Select a candidate on the model.
+  tr: Select a candidate on the model.
+
+gate-7:
+  src: Click the cavity surface to place the gate.
+  tr: Click the cavity surface to place the gate.
+
+gate-8:
+  src: Gate diameter
+  tr: Gate diameter
+
+gate-9:
+  src: Confirm
+  tr: Confirm
+
+gate-10:
+  src: Finish editing the gate before analysis.
+  tr: Finish editing the gate before analysis.
+
+gate-11:
+  src: Gate Location currently supports one gate.
+  tr: Gate Location currently supports one gate.
+
+gate-12:
+  src: Finding gate candidates
+  tr: Finding gate candidates
+
+gate-13:
+  src: %1 gate candidates ranked by flow path length.
+  tr: %1 gate candidates ranked by flow path length.

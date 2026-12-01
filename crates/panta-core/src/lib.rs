@@ -10,6 +10,7 @@ pub mod path;
 pub mod project;
 pub mod runtime;
 pub mod settings;
+pub mod solver;
 pub mod theme;
 
 /// 宿主事件循环退出、工程服务销毁后关闭写入准入并等待已接受的清单提交。

@@ -8,15 +8,17 @@ use std::fmt::{Display, Formatter};
 
 mod asset;
 mod cavity_boundary;
+mod gate;
 mod section;
 mod tet_quality;
 mod vtu;
 pub use asset::{
-    MESH_ASSET_FORMAT_VERSION, MeshAsset, MeshAssetError, MeshAssetRef, decode_mesh_asset,
-    decode_mesh_asset_with_digest, encode_mesh_asset, encode_mesh_asset_ref,
-    mesh_asset_encoded_len, surface_mesh_expanded_bytes,
+    MESH_ASSET_FORMAT_VERSION, MeshAsset, MeshAssetError, MeshAssetRef, VolumeAssetMetadata,
+    decode_mesh_asset, decode_mesh_asset_with_digest, encode_mesh_asset, encode_mesh_asset_ref,
+    mesh_asset_encoded_len, read_volume_asset_metadata, surface_mesh_expanded_bytes,
 };
 pub use cavity_boundary::orient_cavity_boundary;
+pub use gate::{GatePatch, gate_candidates, map_circular_gate, validate_cavity_connectivity};
 pub use section::{TetSection, TetSectionTriangle, section_tet_mesh};
 pub use tet_quality::{QualityDistribution, TetQuality, tet_quality};
 pub use vtu::{VtuProvenance, write_section_vtu, write_tet_vtu};

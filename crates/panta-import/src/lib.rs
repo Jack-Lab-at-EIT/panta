@@ -101,7 +101,7 @@ pub struct MeshTypeDefinition {
     pub source_text: &'static str,
 }
 
-pub const DEFAULT_MESH_TYPE: &str = "dual-domain";
+pub const DEFAULT_MESH_TYPE: &str = "solid-3d";
 pub const MESH_TYPES: &[MeshTypeDefinition] = &[
     MeshTypeDefinition {
         id: "midplane",

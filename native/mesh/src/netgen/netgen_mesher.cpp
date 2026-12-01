@@ -1,4 +1,4 @@
-/// Netgen OCC 路径的体网格适配器（任务 010）。src/netgen/ 是仓库中唯一
+/// Netgen OCC / STL 体网格适配器（任务 010、141）。src/netgen/ 是仓库中唯一
 /// 允许包含 Netgen 头的位置；nglib v1 的查询接口不暴露面/区域索引，边界
 /// 与区域映射经 libnglib 同源发布的 netgen C++ 头读取（Ng_Mesh* 即
 /// netgen::Mesh*）。netgen 内部索引 1 起，转换为 IR 时统一压成 0 起。
@@ -13,6 +13,7 @@
 #include <TopoDS_Shape.hxx>
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <exception>
 #include <memory>
@@ -22,10 +23,13 @@
 // Netgen 的 OCC C++ API 只在启用此宏后由 occgeom.hpp 声明。
 #define OCCGEOMETRY
 #include <occ/occgeom.hpp>
+#include <optional>
 #include <panta/geometry/step_import.hpp>
 #include <panta/mesh/mesh_ir.hpp>
 #include <panta/mesh/netgen_mesher.hpp>
 #include <shape_repository_internal.hpp>
+#include <span>
+#include <stlgeom/stlgeom.hpp>
 #include <string>
 #include <utility>
 #include <vector>
@@ -90,11 +94,15 @@ double six_times_tet_volume(const std::array<double, 3>& p0, const std::array<do
     return cross[0] * w[0] + cross[1] * w[1] + cross[2] * w[2];
 }
 
+using SourceFaceMap = std::optional<std::span<const panta::geometry::FaceId>>;
+
 /// 把 netgen::Mesh 的节点、四面体与边界面元转换为 IR；区域取自体单元
-/// 的域号，边界分组取自面描述子的 OCC 面序号（SurfNr）。
-bool convert_to_native_dto(const netgen::Mesh& source,
-                           const std::vector<panta::geometry::FaceId>& face_ids_by_netgen_index,
+/// 的域号，边界分组取自 OCC 面序号或 STL 的面描述子编号。
+bool convert_to_native_dto(const netgen::Mesh& source, SourceFaceMap source_faces,
                            TetMeshGenerationResult& result) {
+    const auto boundary_id = [&](const netgen::Element2d& element) {
+        return source_faces ? source.GetFaceDescriptor(element).SurfNr() : element.GetIndex();
+    };
     result.mesh.nodes.reserve(static_cast<std::size_t>(source.GetNP()));
     for (std::size_t i = 1; i <= source.GetNP(); ++i) {
         const auto& point = source.Point(static_cast<int>(i));
@@ -121,28 +129,29 @@ bool convert_to_native_dto(const netgen::Mesh& source,
                             " nodes is outside the smoke contract";
             return false;
         }
-        const netgen::FaceDescriptor& descriptor = source.GetFaceDescriptor(element);
-        if (descriptor.SurfNr() < 1 ||
-            static_cast<std::size_t>(descriptor.SurfNr()) > face_ids_by_netgen_index.size()) {
+        const int id = boundary_id(element);
+        if (source_faces && (id < 1 || static_cast<std::size_t>(id) > source_faces->size())) {
             result.status = TetMeshGenerationStatus::kFaceMappingFailed;
             result.detail = "Netgen surface element refers to an unknown OCC face";
             return false;
         }
-        face_ids.push_back(descriptor.SurfNr());
+        if (!source_faces && (id < 1 || id > source.GetNFD())) {
+            result.status = TetMeshGenerationStatus::kConversionFailed;
+            result.detail = "Netgen surface element refers to an unknown STL patch";
+            return false;
+        }
+        face_ids.push_back(id);
     }
 
     const std::vector<MeshIndex> domain_mapping = compact_ids(std::move(domain_ids));
     const std::vector<MeshIndex> face_mapping = compact_ids(std::move(face_ids));
     result.mesh.region_count = static_cast<MeshIndex>(domain_mapping.size());
     result.mesh.boundary_group_count = static_cast<MeshIndex>(face_mapping.size());
-    result.mesh.boundary_group_face_ids.reserve(face_mapping.size());
-    for (const MeshIndex netgen_face_index : face_mapping) {
-        if (netgen_face_index >= face_ids_by_netgen_index.size()) {
-            result.status = TetMeshGenerationStatus::kFaceMappingFailed;
-            result.detail = "Netgen face descriptor refers outside its OCC face map";
-            return false;
+    if (source_faces) {
+        result.mesh.boundary_group_face_ids.reserve(face_mapping.size());
+        for (const MeshIndex netgen_face_index : face_mapping) {
+            result.mesh.boundary_group_face_ids.push_back((*source_faces)[netgen_face_index]);
         }
-        result.mesh.boundary_group_face_ids.push_back(face_ids_by_netgen_index[netgen_face_index]);
     }
 
     result.mesh.tets.reserve(static_cast<std::size_t>(source.GetNE()));
@@ -151,6 +160,12 @@ bool convert_to_native_dto(const netgen::Mesh& source,
         std::array<MeshIndex, 4> nodes = {
             static_cast<MeshIndex>(element[0]) - 1U, static_cast<MeshIndex>(element[1]) - 1U,
             static_cast<MeshIndex>(element[2]) - 1U, static_cast<MeshIndex>(element[3]) - 1U};
+        if (std::any_of(nodes.begin(), nodes.end(),
+                        [&result](MeshIndex node) { return node >= result.mesh.nodes.size(); })) {
+            result.status = TetMeshGenerationStatus::kConversionFailed;
+            result.detail = "Netgen tetrahedron references an unknown node";
+            return false;
+        }
         // 方向归一化属于 Netgen →领域值转换：源库局部顺序可能为负；
         // Rust Mesh IR 统一要求正有向体积，所以此处只按契约调整节点顺序。
         if (six_times_tet_volume(result.mesh.nodes[nodes[0]], result.mesh.nodes[nodes[1]],
@@ -161,8 +176,7 @@ bool convert_to_native_dto(const netgen::Mesh& source,
     }
     result.mesh.boundary.reserve(static_cast<std::size_t>(source.GetNSE()));
     for (const auto& element : source.SurfaceElements()) {
-        const netgen::FaceDescriptor& descriptor = source.GetFaceDescriptor(element);
-        const MeshIndex group = compressed_index(face_mapping, descriptor.SurfNr());
+        const MeshIndex group = compressed_index(face_mapping, boundary_id(element));
         result.mesh.boundary.push_back(
             {{static_cast<MeshIndex>(element[0]) - 1U, static_cast<MeshIndex>(element[1]) - 1U,
               static_cast<MeshIndex>(element[2]) - 1U},
@@ -247,6 +261,30 @@ void delete_occ_geometry(netgen::OCCGeometry* geometry) {
         nglib::Ng_OCC_DeleteGeometry(reinterpret_cast<nglib::Ng_OCC_Geometry*>(geometry));
 }
 
+using NativeMeshOwner = std::unique_ptr<nglib::Ng_Mesh, decltype(&delete_native_mesh)>;
+
+void finish_mesh(const NativeMeshOwner& native_mesh, SourceFaceMap source_faces,
+                 TetMeshGenerationResult& result) {
+    const auto* mesh = reinterpret_cast<const netgen::Mesh*>(native_mesh.get());
+    if (mesh->GetNP() == 0 || mesh->GetNE() == 0 || mesh->GetNSE() == 0) {
+        result.status = TetMeshGenerationStatus::kEmptyMesh;
+        result.detail = "generation finished without a non-empty mesh";
+        return;
+    }
+    if (!convert_to_native_dto(*mesh, source_faces, result)) {
+        result.mesh = NativeTetMeshDto{};
+        return;
+    }
+    const RustMeshValidationResult report = validate_native_mesh_with_rust(result.mesh);
+    if (!report.ok) {
+        result.status = TetMeshGenerationStatus::kInvalidMesh;
+        result.detail = report.issues.front();
+        result.mesh = NativeTetMeshDto{};
+    } else {
+        result.volume_mm3 = report.volume_mm3;
+    }
+}
+
 TetMeshGenerationResult
 generate_for_shape(const TopoDS_Shape& shape,
                    const panta::geometry::detail::ShapeFaceMap& source_faces,
@@ -255,7 +293,6 @@ generate_for_shape(const TopoDS_Shape& shape,
     using OccGeometryOwner = std::unique_ptr<netgen::OCCGeometry, decltype(&delete_occ_geometry)>;
     OccGeometryOwner occ_geometry(new netgen::OCCGeometry(shape, 3, false), delete_occ_geometry);
     auto* const geometry = reinterpret_cast<nglib::Ng_OCC_Geometry*>(occ_geometry.get());
-    using NativeMeshOwner = std::unique_ptr<nglib::Ng_Mesh, decltype(&delete_native_mesh)>;
     NativeMeshOwner native_mesh(nullptr, delete_native_mesh);
 
     try {
@@ -297,24 +334,7 @@ generate_for_shape(const TopoDS_Shape& shape,
         }
 
         if (result.status == TetMeshGenerationStatus::kNone) {
-            const auto* mesh = reinterpret_cast<const netgen::Mesh*>(native_mesh.get());
-            if (mesh->GetNP() == 0 || mesh->GetNE() == 0) {
-                result.status = TetMeshGenerationStatus::kEmptyMesh;
-                result.detail = "generation finished without a non-empty mesh";
-            } else if (!convert_to_native_dto(*mesh, face_ids_by_netgen_index, result)) {
-                result.mesh = NativeTetMeshDto{};
-            }
-        }
-
-        if (result.status == TetMeshGenerationStatus::kNone) {
-            const RustMeshValidationResult report = validate_native_mesh_with_rust(result.mesh);
-            if (!report.ok) {
-                result.status = TetMeshGenerationStatus::kInvalidMesh;
-                result.detail = report.issues.front();
-                result.mesh = NativeTetMeshDto{};
-            } else {
-                result.volume_mm3 = report.volume_mm3;
-            }
+            finish_mesh(native_mesh, std::span{face_ids_by_netgen_index}, result);
         }
     } catch (const Standard_Failure& error) {
         result.status = TetMeshGenerationStatus::kInternalFailure;
@@ -347,6 +367,63 @@ void generate_shape_callback(const TopoDS_Shape& shape,
     generation.result = generate_for_shape(shape, source_faces, generation.parameters);
 }
 
+TetMeshGenerationResult failed(TetMeshGenerationStatus status, std::string detail) {
+    return {status, std::move(detail), {}, 0.0};
+}
+
+TetMeshGenerationResult generate_for_stl(std::span<const std::array<double, 3>> vertices,
+                                         const TetMeshGenerationParameters& parameters) {
+    // nglib 的 STL 三角形缓冲区为进程级，在 InitSTLGeometry 中清空。
+    auto stl = std::unique_ptr<netgen::STLGeometry>(
+        reinterpret_cast<netgen::STLGeometry*>(nglib::Ng_STL_NewGeometry()));
+    if (stl == nullptr) {
+        return failed(TetMeshGenerationStatus::kInternalFailure,
+                      "Ng_STL_NewGeometry returned no geometry");
+    }
+    auto* geometry = reinterpret_cast<nglib::Ng_STL_Geometry*>(stl.get());
+    for (std::size_t index = 0; index < vertices.size(); index += 3) {
+        auto a = vertices[index];
+        auto b = vertices[index + 1];
+        auto c = vertices[index + 2];
+        nglib::Ng_STL_AddTriangle(geometry, a.data(), b.data(), c.data());
+    }
+    const auto initialized = nglib::Ng_STL_InitSTLGeometry(geometry);
+    if (initialized != nglib::NG_OK || !stl->Topology_Ok() || !stl->Orientation_Ok()) {
+        return failed(TetMeshGenerationStatus::kMeshingFailed,
+                      "STL must form a closed, consistently oriented shell: " +
+                          stl->GetStatusText());
+    }
+
+    // Mesh 声明在几何之后，先释放借用几何的网格。
+    const NativeMeshOwner native_mesh(nglib::Ng_NewMesh(), delete_native_mesh);
+    if (native_mesh == nullptr) {
+        return failed(TetMeshGenerationStatus::kInternalFailure, "Ng_NewMesh returned no mesh");
+    }
+    nglib::Ng_Meshing_Parameters native_parameters;
+    if (parameters.max_length_mm > 0.0) {
+        native_parameters.maxh = parameters.max_length_mm;
+    }
+    if (const auto edges = nglib::Ng_STL_MakeEdges(geometry, native_mesh.get(), &native_parameters);
+        edges != nglib::NG_OK) {
+        return failed(TetMeshGenerationStatus::kMeshingFailed,
+                      meshing_failure_detail("Ng_STL_MakeEdges", edges));
+    }
+    if (const auto surface =
+            nglib::Ng_STL_GenerateSurfaceMesh(geometry, native_mesh.get(), &native_parameters);
+        surface != nglib::NG_OK) {
+        return failed(TetMeshGenerationStatus::kMeshingFailed,
+                      meshing_failure_detail("Ng_STL_GenerateSurfaceMesh", surface));
+    }
+    if (const auto volume = nglib::Ng_GenerateVolumeMesh(native_mesh.get(), &native_parameters);
+        volume != nglib::NG_OK) {
+        return failed(TetMeshGenerationStatus::kMeshingFailed,
+                      meshing_failure_detail("Ng_GenerateVolumeMesh", volume));
+    }
+    TetMeshGenerationResult result;
+    finish_mesh(native_mesh, std::nullopt, result);
+    return result;
+}
+
 } // namespace
 
 TetMeshGenerationResult generate_tet_mesh(panta::geometry::ShapeRef shape,
@@ -375,6 +452,30 @@ TetMeshGenerationResult generate_tet_mesh(panta::geometry::ShapeRef shape,
         context.result.detail = "unknown exception during shape lookup or meshing";
     }
     return context.result;
+}
+
+TetMeshGenerationResult generate_tet_mesh(std::span<const std::array<double, 3>> triangle_vertices,
+                                          const TetMeshGenerationParameters& parameters) {
+    if (triangle_vertices.size() < 12 || triangle_vertices.size() % 3 != 0 ||
+        !std::isfinite(parameters.max_length_mm) ||
+        !std::all_of(triangle_vertices.begin(), triangle_vertices.end(), [](const auto& point) {
+            return std::all_of(point.begin(), point.end(),
+                               [](double coordinate) { return std::isfinite(coordinate); });
+        })) {
+        return failed(TetMeshGenerationStatus::kMeshingFailed,
+                      "STL meshing requires complete, finite triangles and a finite mesh size");
+    }
+
+    const std::lock_guard<std::mutex> lock(netgen_mutex());
+    try {
+        init_netgen_once();
+        return generate_for_stl(triangle_vertices, parameters);
+    } catch (const std::exception& error) {
+        return failed(TetMeshGenerationStatus::kInternalFailure, error.what());
+    } catch (...) {
+        return failed(TetMeshGenerationStatus::kInternalFailure,
+                      "unknown exception during STL mesh generation");
+    }
 }
 
 } // namespace panta::mesh

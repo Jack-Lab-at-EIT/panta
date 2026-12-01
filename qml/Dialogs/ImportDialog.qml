@@ -18,6 +18,7 @@ DialogWindow {
     title: qsTranslate("UiCommon", "Import")
 
     readonly property var meshTypes: projectModel.meshTypes
+    readonly property bool meshTypeSupported: projectModel.importInteraction.meshType === projectModel.defaultMeshType
     readonly property var unitValues: ["millimeters", "centimeters", "inches"]
 
     onClosing: event => {
@@ -46,10 +47,14 @@ DialogWindow {
     }
 
     function submit() {
+        if (!meshTypeSupported)
+            return;
         projectModel.importInteraction.submit();
     }
 
     function errorMessage() {
+        if (!meshTypeSupported)
+            return qsTranslate("FillWorkflow", "This mesh type is not supported for Fill. Select Solid 3D.");
         if (projectModel.importInteraction.stateName === "projection-refresh-failed") {
             const message = qsTranslate("ImportDialogErrors", "The STL was imported, but the project view could not be refreshed. Reopen the project to reload its contents.");
             return projectModel.errorDetail.length > 0 ? message + "\n" + projectModel.errorDetail : message;
@@ -200,7 +205,7 @@ DialogWindow {
 
             ThemedLabel {
                 Layout.fillWidth: true
-                visible: dialog.projectModel.error.length > 0 || dialog.projectModel.importInteraction.stateName === "projection-refresh-failed"
+                visible: !dialog.meshTypeSupported || dialog.projectModel.error.length > 0 || dialog.projectModel.importInteraction.stateName === "projection-refresh-failed"
                 text: dialog.errorMessage()
                 textSize: Theme.fontSmall
                 textColor: Theme.colorError
@@ -233,7 +238,7 @@ DialogWindow {
                     text: dialog.projectModel.importPending ? qsTranslate("ImportDialogStatus", "Importing…") : qsTranslate("DialogAction", "OK")
                     objectName: "importAccept"
                     primaryAction: true
-                    enabled: dialog.projectModel.importInteraction.canSubmit
+                    enabled: dialog.projectModel.importInteraction.canSubmit && dialog.meshTypeSupported
                     contentColor: Theme.colorText
                     hoverColor: Theme.colorHover
                     onClicked: dialog.submit()

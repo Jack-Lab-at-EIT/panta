@@ -156,6 +156,8 @@ ProjectViewModel::ProjectViewModel(QObject* parent)
     connect(&m_importPreviewPoll, &QTimer::timeout, this, &ProjectViewModel::finish_import_preview);
     m_stlImportPoll.setInterval(10);
     connect(&m_stlImportPoll, &QTimer::timeout, this, &ProjectViewModel::finish_stl_import);
+    m_volumePoll.setInterval(20);
+    connect(&m_volumePoll, &QTimer::timeout, this, &ProjectViewModel::pollVolumeMesh);
     reset_documents();
 }
 
@@ -163,7 +165,7 @@ std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot>
 ProjectViewModel::mesh_snapshot() const {
     // 绘制刷新路径只读取这个本地共享快照，不能在这里跨 CXX 调 Rust。
     // Welcome / 空白 / 加载中返回空，由 placeholder_visible 区分欢迎字样与空白。
-    return m_activeMesh;
+    return m_volumePreview ? m_volumePreview : m_activeMesh;
 }
 
 bool ProjectViewModel::placeholder_visible() const {
@@ -1204,6 +1206,7 @@ quint64 ProjectViewModel::variableGeneration() const { return m_variableGenerati
 QStringList ProjectViewModel::importedPartIds() const { return m_importedPartIds; }
 
 void ProjectViewModel::reset_documents() {
+    m_pendingVolumePreview.reset();
     panta::ffi::project_service_workspace_reset(*m_service, tr("Welcome").toStdString());
     refresh_workspace(true);
 }
@@ -1238,6 +1241,7 @@ void ProjectViewModel::refresh_workspace(bool forceActiveNotification) {
     const bool activeChanged = forceActiveNotification || m_activeDocumentId != nextActiveId;
     m_openDocuments = std::move(nextDocuments);
     if (activeChanged) {
+        resetVolumeMeshTool();
         m_activeDocumentId = nextActiveId;
         ++m_meshSelection;
         m_activeMesh.reset();
@@ -1249,19 +1253,25 @@ void ProjectViewModel::refresh_workspace(bool forceActiveNotification) {
         emit documentsChanged();
     }
     sync_activation_poll();
+    resumeVolumeMeshPreview();
 }
 
 void ProjectViewModel::activateDocument(const QString& documentId) {
+    m_pendingVolumePreview.reset();
     panta::ffi::project_service_workspace_activate(*m_service, documentId.toStdString());
     refresh_workspace(!m_activeMesh);
 }
 
 void ProjectViewModel::closeDocument(const QString& documentId) {
+    if (m_pendingVolumePreview && m_pendingVolumePreview->part == documentId) {
+        m_pendingVolumePreview.reset();
+    }
     panta::ffi::project_service_workspace_close(*m_service, documentId.toStdString());
     refresh_workspace();
 }
 
 void ProjectViewModel::openImportRecord(const QString& recordId) {
+    m_pendingVolumePreview.reset();
     const qsizetype index = m_importedPartIds.indexOf(recordId);
     if (index < 0) {
         return;

@@ -14,5 +14,10 @@ panta-core.workspace = true
 name = "cli"
 path = "../../tests/rust/cli.rs"
 
+[[test]]
+name = "solver_cli"
+path = "../../tests/rust/solver_cli.rs"
+harness = false
+
 [lints]
 workspace = true

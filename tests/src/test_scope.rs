@@ -866,6 +866,7 @@ fn native_header_affects_qml_typeinfo(path: &str) -> bool {
             | "native/app/theme_view_model.hpp"
             | "native/app/window_chrome_metrics.hpp"
             | "native/bridge/src/project_view_model.hpp"
+            | "native/bridge/src/fill_controller.hpp"
             | "native/bridge/src/settings.hpp"
             | "native/bridge/src/import_interaction_controller.hpp"
             | "native/visualization/include/panta/visualization/cae_viewport.hpp"

@@ -1,4 +1,4 @@
-// 网格工具的纯界面；参数和动作尚未接入网格服务。
+// 网格工具保留现有布局，通过语义信号交付当前零件的网格操作。
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -8,6 +8,19 @@ import QtQuick.Layouts
 ScrollView {
     id: meshTool
     objectName: "meshToolPanel"
+    property bool meshActionsAvailable: false
+    property bool meshBusy: false
+    signal generateRequested(real sizeMm)
+    signal previewRequested
+    signal cancelRequested
+
+    function requestedSize() {
+        try {
+            return Number.fromLocaleString(Qt.locale(), globalEdgeLength.text.trim());
+        } catch (error) {
+            return NaN;
+        }
+    }
 
     clip: true
     contentWidth: availableWidth
@@ -78,6 +91,8 @@ ScrollView {
                 Layout.fillWidth: true
                 text: qsTranslate("MeshTool", "Mesh")
                 primaryAction: true
+                enabled: meshTool.meshActionsAvailable && !meshTool.meshBusy
+                onClicked: meshTool.generateRequested(meshTool.requestedSize())
             }
             ThemedButton {
                 contentPadding: Theme.spacingLarge
@@ -92,6 +107,8 @@ ScrollView {
                 objectName: "meshPreviewAction"
                 Layout.fillWidth: true
                 text: qsTranslate("MeshTool", "Preview")
+                enabled: meshTool.meshActionsAvailable && !meshTool.meshBusy
+                onClicked: meshTool.previewRequested()
             }
             ThemedButton {
                 contentPadding: Theme.spacingLarge
@@ -99,6 +116,7 @@ ScrollView {
                 objectName: "meshCancelAction"
                 Layout.fillWidth: true
                 text: qsTranslate("DialogAction", "Cancel")
+                onClicked: meshTool.cancelRequested()
             }
         }
 
@@ -172,10 +190,12 @@ ScrollView {
                             textSize: Theme.fontBody
                         }
                         ThemedTextField {
+                            id: globalEdgeLength
                             objectName: "globalEdgeLengthField"
                             Layout.preferredWidth: Theme.controlHeight * 3
                             Layout.preferredHeight: Theme.controlHeight
-                            text: "12.00"
+                            text: Number(12).toLocaleString(Qt.locale(), 'f', 2)
+                            enabled: !meshTool.meshBusy
                             horizontalAlignment: TextInput.AlignRight
                             Accessible.name: qsTranslate("MeshTool", "Global edge length:")
                         }

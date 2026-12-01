@@ -32,6 +32,8 @@ class VtkViewport final : public QQuickItem, public ViewportBackend {
     void sceneInitialized();
     /// 已向 VTK 提交该场景修订的帧；不表示 GPU 队列已完成。
     void frameSubmitted(quint64 sceneRevision);
+    void surfacePicked(double x, double y, double z);
+    void gateMarkerPicked(int index);
 
   protected:
     void geometryChange(const QRectF& new_geometry, const QRectF& old_geometry) override;
@@ -46,6 +48,9 @@ class VtkViewport final : public QQuickItem, public ViewportBackend {
     void schedule_refresh();
     void watch_ancestors();
     bool update_mesh_actor();
+    void update_gate_actors();
+    void update_gate_actor_sizes();
+    void pick_gate_at(int x, int y);
     void handle_interaction_event(unsigned long event_id, vtkRenderWindowInteractor* interactor);
     void advance_camera_transition();
     void stop_camera_transition();

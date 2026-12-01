@@ -40,12 +40,7 @@ Qt 入口为 `native/app`；`Panta.App` 包装可复用的 `Panta.Shell`，使�
 
 ## 安装与部署
 
-```sh
-cargo build --locked
-cargo panta-package /tmp/panta-install
-```
-
-macOS 应用为 `/tmp/panta-install/panta.app`，Windows / Linux 入口为安装前缀下 `bin/panta[.exe]`。macOS 可用 `open /tmp/panta-install/panta.app` 启动；无开发环境变量的启动和真实窗口检查按 AGENTS.md 执行。
+命令、输出布局、本地内部包和 GitHub Actions 交付见 [桌面打包与交付](../../package.md)。无开发环境变量的启动和真实窗口检查按 AGENTS.md 执行。
 
 Qt 部署脚本收集运行期 QML imports、平台插件和 Qt 动态库；CMake runtime dependency set 收集应用实际链接的 SDK 动态依赖。当前 app 链接 VTK，OCCT / Netgen 由几何和网格目标消费，不属于 app 运行时闭包。
 

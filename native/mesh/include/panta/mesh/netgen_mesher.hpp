@@ -1,15 +1,17 @@
-/// Netgen 体网格生成适配器（任务 010）的公共契约。
+/// Netgen 体网格生成适配器（任务 010、141）的公共契约。
 ///
-/// 输入 STEP 的坐标与生成参数一律毫米；输出为自有 native DTO
+/// 输入几何坐标与生成参数一律毫米；输出为自有 native DTO
 /// （panta/mesh/mesh_ir.hpp），再由桥接交给 Rust Mesh IR 校验。Netgen/OCCT
 /// 类型不出现在本头文件。
 /// 冒烟范围：单一闭合实体 → 线性四面体 + 三角形边界；二次单元、
 /// 混合单元与局部加密不在本任务内。
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <panta/geometry/step_import.hpp>
 #include <panta/mesh/mesh_ir.hpp>
+#include <span>
 #include <string>
 
 namespace panta::mesh {
@@ -60,6 +62,12 @@ struct TetMeshGenerationResult {
 /// group 索引，`mesh.boundary_group_face_ids[group]` 返回来源 shape revision
 /// 内对应的稳定 FaceId。调用期间 shape 仓库保持对象有效并串行化 OCCT 访问。
 TetMeshGenerationResult generate_tet_mesh(panta::geometry::ShapeRef shape,
+                                          const TetMeshGenerationParameters& parameters);
+
+/// 从已提交 STL 快照的毫米三角面生成体网格。每三个顶点构成一个三角形，输入在
+/// 调用期间保持有效。Netgen 检查封闭性和绕序，边界分组来自其 STL 面片编号，
+/// `boundary_group_face_ids` 为空。与 STEP 共用串行执行和失败语义。
+TetMeshGenerationResult generate_tet_mesh(std::span<const std::array<double, 3>> triangle_vertices,
                                           const TetMeshGenerationParameters& parameters);
 
 } // namespace panta::mesh

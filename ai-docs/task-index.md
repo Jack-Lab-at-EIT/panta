@@ -117,12 +117,15 @@
 | 133 | [Qt 6.12.1 托管工具链](task/133-qt-6-12-toolchain.md) | 验证基础 | 005, 013, 074 | done |
 | 134 | [注塑模型视口几何转换优化](task/134-molding-viewport-geometry-conversion.md) | CAE 领域模块迁移 | 007, 080, 127 | done |
 | 135 | [STEP 注塑型腔四面体网格](task/135-step-volume-mesh-for-molding.md) | CAE 领域模块迁移 | 067, 088, 121, 126 | done |
-| 136 | [3D 充填求解器网格交接](task/136-molding-solver-mesh-handoff.md) | CAE 领域模块迁移 | 135 | planned |
+| 145 | [本地求解器进程适配](task/145-local-solver-adapter.md) | CAE 领域模块迁移 | 121 | implemented |
+| 136 | [3D 充填网格交接与自动浇口](task/136-molding-solver-mesh-handoff.md) | CAE 领域模块迁移 | 135, 145 | implemented |
+| 146 | [桌面 Solid 3D 充填流程](task/146-solid-3d-gui-filling.md) | 应用平台扩展 | 097, 136, 145 | implemented |
 | 137 | [四面体网格质量统计](task/137-tetrahedral-mesh-quality.md) | CAE 领域模块迁移 | 135 | done |
 | 138 | [四面体网格 VTU 检查导出](task/138-vtu-mesh-inspection-export.md) | CAE 领域模块迁移 | 135 | done |
 | 139 | [四面体网格任意平面切片](task/139-tetrahedral-plane-section.md) | CAE 领域模块迁移 | 135, 138 | done |
 | 140 | [驻留网格的后台切片调度](task/140-resident-mesh-section-scheduling.md) | CAE 领域模块迁移 | 088, 109, 139 | deferred |
-| 141 | [STEP 网格命令的后台执行与进度](task/141-background-step-mesh-operations.md) | CAE 领域模块迁移 | 135, 137, 138, 140 | planned |
+| 141 | [桌面网格生成、预览与后台命令](task/141-background-step-mesh-operations.md) | CAE 领域模块迁移 | 135, 136 | implemented |
+| 147 | [工程树中的体网格修订](task/147-volume-mesh-revisions.md) | CAE 领域模块迁移 | 136, 141 | implemented |
 | 142 | [网格拾取与质量问题定位](task/142-mesh-picking-and-quality-location.md) | CAE 领域模块迁移 | 135, 137, 140 | planned |
 | 143 | [固定网格的标量结果显示与播放](task/143-fixed-mesh-scalar-result-playback.md) | CAE 领域模块迁移 | 136, 140 | planned |
 

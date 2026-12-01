@@ -1,0 +1,351 @@
+//! 从已校验的四面体网格准备单型腔输入。材料和数值配置由本地模板提供。
+
+use super::{at_path, invalid, read_metadata};
+use panta_mesh::{TetMesh, validate_cavity_connectivity, validate_tet_mesh};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::fs::{self, File};
+use std::io::{self, BufWriter, Write};
+use std::path::{Path, PathBuf};
+
+const MESH_FILE: &str = "mesh.json";
+const CASE_FILE: &str = "case.json";
+
+/// 本地输入版本和算例模板。可在同一提供者的多个作业间复用。
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FillInputProfile {
+    version: u32,
+    mesh_schema: String,
+    case_template: Value,
+}
+
+/// 已确认的充填控制。温度为 °C，流量为 cm³/s，截止量为百分比。
+#[derive(Clone, Copy, Debug)]
+pub struct FillProcessOverrides {
+    pub mold_celsius: f64,
+    pub melt_celsius: f64,
+    pub flow_cm3_s: f64,
+    pub target_percent: f64,
+}
+
+#[derive(Serialize)]
+struct MeshDocument<'a> {
+    schema: &'a str,
+    length_unit: &'static str,
+    nodes: Vec<[f64; 3]>,
+    tetrahedra: Vec<[u32; 4]>,
+    boundary_faces: Vec<BoundaryFace>,
+}
+
+#[derive(Serialize)]
+struct BoundaryFace {
+    nodes: [u32; 3],
+    kind: &'static str,
+}
+
+impl FillInputProfile {
+    /// 加载受信任的本地模板。材料、单位与数值选项由维护者配置。
+    pub fn load(path: &Path) -> io::Result<Self> {
+        let profile: Self = read_metadata(path, 4 * 1024 * 1024)?;
+        if profile.version != 1
+            || profile.mesh_schema.trim().is_empty()
+            || !profile.case_template.is_object()
+        {
+            return Err(invalid("本地充填模板的版本、网格 schema 或算例内容无效"));
+        }
+        Ok(profile)
+    }
+
+    /// 准备新目录下的算例文件。边界组从 0 开始，坐标从毫米转换为米。
+    /// 调用失败时保留任何原有目录，调用方可重新使用同一网格尝试。
+    pub fn prepare(
+        &self,
+        mesh: &TetMesh,
+        inlet_group: u32,
+        directory: &Path,
+    ) -> io::Result<PathBuf> {
+        self.prepare_with_process(mesh, inlet_group, directory, None)
+    }
+
+    /// 覆盖已确认的工程工艺参数，保留本地模板的材料和其它选项。
+    pub fn prepare_with_process(
+        &self,
+        mesh: &TetMesh,
+        inlet_group: u32,
+        directory: &Path,
+        overrides: Option<FillProcessOverrides>,
+    ) -> io::Result<PathBuf> {
+        self.prepare_with_boundaries(mesh, directory, overrides, |_, group| group == inlet_group)
+    }
+
+    pub(super) fn prepare_gate(
+        &self,
+        mesh: &TetMesh,
+        gate: &panta_mesh::GatePatch,
+        directory: &Path,
+        overrides: Option<FillProcessOverrides>,
+    ) -> io::Result<PathBuf> {
+        let indices: std::collections::HashSet<_> = gate.face_indices.iter().copied().collect();
+        self.prepare_with_boundaries(mesh, directory, overrides, |face, _| {
+            indices.contains(&face)
+        })
+    }
+
+    fn prepare_with_boundaries(
+        &self,
+        mesh: &TetMesh,
+        directory: &Path,
+        overrides: Option<FillProcessOverrides>,
+        is_inlet: impl Fn(usize, u32) -> bool,
+    ) -> io::Result<PathBuf> {
+        let validation = validate_tet_mesh(mesh);
+        if !validation.is_ok() {
+            return Err(invalid(validation.issues.join("; ")));
+        }
+        let geometry = MeshDocument {
+            schema: &self.mesh_schema,
+            length_unit: "m",
+            nodes: mesh
+                .nodes
+                .iter()
+                .map(|node| node.map(|coordinate| coordinate * 0.001))
+                .collect(),
+            tetrahedra: mesh.tets.iter().map(|tet| tet.nodes).collect(),
+            boundary_faces: mesh
+                .boundary
+                .iter()
+                .enumerate()
+                .map(|(index, face)| BoundaryFace {
+                    nodes: face.nodes,
+                    kind: if is_inlet(index, face.group) {
+                        "inlet"
+                    } else {
+                        "wall"
+                    },
+                })
+                .collect(),
+        };
+        if mesh.region_count != 1
+            || !geometry
+                .boundary_faces
+                .iter()
+                .any(|face| face.kind == "inlet")
+            || !geometry
+                .boundary_faces
+                .iter()
+                .any(|face| face.kind == "wall")
+        {
+            return Err(invalid("充填需要单一体区域、有效入口面及其余模壁"));
+        }
+        validate_cavity_connectivity(mesh).map_err(invalid)?;
+        let mut case = self.case_template.clone();
+        case["mesh"] = serde_json::json!({ "file": MESH_FILE });
+        if let Some(controls) = overrides {
+            let values = [
+                ("feed_temperature_K", controls.melt_celsius + 273.15),
+                ("wall_temperature_K", controls.mold_celsius + 273.15),
+                ("volume_flow_rate_m3_s", controls.flow_cm3_s * 1e-6),
+                ("target_fill", controls.target_percent / 100.0),
+            ];
+            if !values
+                .iter()
+                .all(|(_, value)| value.is_finite() && *value > 0.0)
+                || controls.target_percent > 100.0
+            {
+                return Err(invalid("充填工艺的温度、流量或截止填充率无效"));
+            }
+            let process = case
+                .get_mut("process")
+                .and_then(Value::as_object_mut)
+                .ok_or_else(|| invalid("本地充填模板缺少工艺设置"))?;
+            for (key, value) in values {
+                process.insert(key.to_owned(), Value::from(value));
+            }
+        }
+
+        let directory = std::path::absolute(directory)?;
+        fs::create_dir(&directory)
+            .map_err(|error| at_path("无法创建充填输入目录", &directory, error))?;
+        let mesh_path = directory.join(MESH_FILE);
+        let case_path = directory.join(CASE_FILE);
+        let written =
+            write_json(&mesh_path, &geometry).and_then(|()| write_json(&case_path, &case));
+        if let Err(error) = written {
+            let _ = fs::remove_file(mesh_path);
+            let _ = fs::remove_file(case_path);
+            let _ = fs::remove_dir(directory);
+            return Err(error);
+        }
+        Ok(case_path)
+    }
+}
+
+fn write_json(path: &Path, document: &impl Serialize) -> io::Result<()> {
+    let write = || {
+        let mut writer = BufWriter::new(File::create_new(path)?);
+        serde_json::to_writer(&mut writer, document)?;
+        writer.flush()
+    };
+    write().map_err(|error| at_path("无法写入充填输入文件", path, error))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FillInputProfile, FillProcessOverrides};
+    use crate::project::temp_directory;
+    use panta_mesh::{GatePatch, SurfaceTriangle, TetMesh, Tetrahedron};
+    use serde_json::{Value, json};
+    use std::fs;
+    use std::io;
+
+    #[test]
+    fn prepares_explicit_boundaries_and_converts_engineering_units()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = temp_directory::Fixture::new()?;
+        let mesh = TetMesh {
+            nodes: vec![
+                [0.0, 0.0, 0.0],
+                [10.0, 0.0, 0.0],
+                [0.0, 10.0, 0.0],
+                [0.0, 0.0, 10.0],
+            ],
+            tets: vec![Tetrahedron {
+                nodes: [0, 1, 2, 3],
+                region: 0,
+            }],
+            boundary: vec![
+                SurfaceTriangle {
+                    nodes: [0, 2, 1],
+                    group: 0,
+                },
+                SurfaceTriangle {
+                    nodes: [0, 1, 3],
+                    group: 1,
+                },
+                SurfaceTriangle {
+                    nodes: [0, 3, 2],
+                    group: 1,
+                },
+                SurfaceTriangle {
+                    nodes: [1, 2, 3],
+                    group: 1,
+                },
+            ],
+            region_count: 1,
+            boundary_group_count: 2,
+        };
+        let profile = FillInputProfile {
+            version: 1,
+            mesh_schema: "example.mesh.v1".to_owned(),
+            case_template: json!({ "material": { "name": "Synthetic example" }, "process": {} }),
+        };
+        let directory = fixture.root.join("input");
+        let case = profile.prepare_with_process(
+            &mesh,
+            0,
+            &directory,
+            Some(FillProcessOverrides {
+                mold_celsius: 50.0,
+                melt_celsius: 230.0,
+                flow_cm3_s: 2.0,
+                target_percent: 98.0,
+            }),
+        )?;
+        let input: Value = serde_json::from_slice(&fs::read(case)?)?;
+        let geometry: Value = serde_json::from_slice(&fs::read(directory.join("mesh.json"))?)?;
+        assert_eq!(input["mesh"]["file"], "mesh.json");
+        assert_eq!(input["material"]["name"], "Synthetic example");
+        assert_eq!(input["process"]["volume_flow_rate_m3_s"], 2e-6);
+        assert_eq!(input["process"]["target_fill"], 0.98);
+        assert_eq!(geometry["length_unit"], "m");
+        assert_eq!(geometry["nodes"][1], json!([0.01, 0.0, 0.0]));
+        assert_eq!(geometry["boundary_faces"][0]["kind"], "inlet");
+        assert_eq!(geometry["boundary_faces"][1]["kind"], "wall");
+        assert!(
+            profile
+                .prepare(&mesh, 2, &fixture.root.join("invalid"))
+                .is_err()
+        );
+        assert!(profile.prepare(&mesh, 0, &directory).is_err());
+        let gate = GatePatch {
+            center_mm: [2.0, 0.0, 2.0],
+            normal: [0.0, -1.0, 0.0],
+            face_indices: vec![1],
+            area_mm2: 50.0,
+        };
+        let local = fixture.root.join("local-gate");
+        profile.prepare_gate(&mesh, &gate, &local, None)?;
+        let output: Value = serde_json::from_slice(&fs::read(local.join("mesh.json"))?)?;
+        assert_eq!(output["boundary_faces"][1]["kind"], "inlet");
+        assert_eq!(output["boundary_faces"][2]["kind"], "wall");
+        assert_eq!(output["boundary_faces"][3]["kind"], "wall");
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_disconnected_cells_with_the_same_volume_region()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = temp_directory::Fixture::new()?;
+        let mesh = TetMesh {
+            nodes: vec![
+                [0.0, 0.0, 0.0],
+                [10.0, 0.0, 0.0],
+                [0.0, 10.0, 0.0],
+                [0.0, 0.0, 10.0],
+                [20.0, 0.0, 0.0],
+                [30.0, 0.0, 0.0],
+                [20.0, 10.0, 0.0],
+                [20.0, 0.0, 10.0],
+            ],
+            tets: vec![
+                Tetrahedron {
+                    nodes: [0, 1, 2, 3],
+                    region: 0,
+                },
+                Tetrahedron {
+                    nodes: [4, 5, 6, 7],
+                    region: 0,
+                },
+            ],
+            boundary: [0, 4]
+                .into_iter()
+                .flat_map(|offset| {
+                    [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]]
+                        .into_iter()
+                        .enumerate()
+                        .map(move |(index, face)| SurfaceTriangle {
+                            nodes: face.map(|node| node + offset),
+                            group: u32::from(index != 0 || offset != 0),
+                        })
+                })
+                .collect(),
+            region_count: 1,
+            boundary_group_count: 2,
+        };
+        let profile = FillInputProfile {
+            version: 1,
+            mesh_schema: "example.mesh.v1".to_owned(),
+            case_template: json!({}),
+        };
+        let gate = GatePatch {
+            center_mm: [2.0, 2.0, 0.0],
+            normal: [0.0, 0.0, -1.0],
+            face_indices: vec![0],
+            area_mm2: 50.0,
+        };
+        let directory = fixture.root.join("input");
+        for result in [
+            profile.prepare(&mesh, 0, &directory),
+            profile.prepare_gate(&mesh, &gate, &directory, None),
+        ] {
+            assert!(
+                matches!(&result, Err(error) if error.kind() == io::ErrorKind::InvalidData
+                    && error.to_string() == "Filling requires a single face-connected cavity."),
+                "{result:?}"
+            );
+        }
+        assert!(!directory.exists());
+        Ok(())
+    }
+}
