@@ -97,8 +97,12 @@ class ThemeAtomTest final : public QObject {
         ramp->setSize(size);
         ramp->setParentItem(window.contentItem());
         window.resize(size);
+        QSignalSpy painted(ramp, SIGNAL(painted()));
+        QVERIFY(painted.isValid());
         window.show();
         QVERIFY(QTest::qWaitForWindowExposed(&window));
+        // Canvas 完成绘制后再请求快照，避免取到尚未更新的透明纹理。
+        QTRY_VERIFY(!painted.isEmpty());
 
         const auto grab = ramp->grabToImage(size);
         QVERIFY(grab);

@@ -1004,3 +1004,6 @@ std::unique_ptr<ViewportBackend> create_vtk_viewport_backend() {
 }
 
 } // namespace panta::visualization
+
+// 将 AUTOMOC 生成的元对象与视口一起编译，保持 MeshSource 独立。
+#include "moc_vtk_viewport.cpp"

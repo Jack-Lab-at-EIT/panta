@@ -96,12 +96,25 @@ vtk_module_autoinit(
   VTK::FiltersSources)
 
 if(BUILD_TESTING)
+  # 纯原生测试复用静态归档，无需 QML 模块接口传播的资源初始化对象。
+  # 在库所属目录声明依赖，保留 PkgConfig::WAYLAND_CLIENT 等目录内目标。
+  add_library(panta_visualization_native_test_support INTERFACE)
+  add_dependencies(panta_visualization_native_test_support panta_visualization)
+  get_target_property(_visualization_link_libraries panta_visualization LINK_LIBRARIES)
+  target_include_directories(
+    panta_visualization_native_test_support
+    INTERFACE "$<TARGET_PROPERTY:panta_visualization,INTERFACE_INCLUDE_DIRECTORIES>")
+  target_link_libraries(
+    panta_visualization_native_test_support INTERFACE "$<TARGET_FILE:panta_visualization>"
+                                                      ${_visualization_link_libraries})
+
   foreach(_test IN ITEMS welcome_wordmark_test welcome_scene_test viewport_navigation_test
                          primitive_scene_test)
     add_executable(panta_${_test} ../../tests/cpp/visualization/${_test}.cpp)
     panta_native_defaults(panta_${_test})
     target_include_directories(panta_${_test} PRIVATE src/vtk)
-    target_link_libraries(panta_${_test} PRIVATE panta_visualization Qt6::Test VTK::CommonDataModel)
+    target_link_libraries(panta_${_test} PRIVATE panta_visualization_native_test_support Qt6::Test
+                                                 VTK::CommonDataModel)
   endforeach()
   target_link_libraries(panta_primitive_scene_test PRIVATE VTK::RenderingCore VTK::RenderingWebGPU)
   panta_add_qml_test(Visualization.PrimitiveScene panta_primitive_scene_test visualization)
@@ -113,8 +126,9 @@ if(BUILD_TESTING)
                    ../../tests/cpp/visualization/native_surface_lifecycle_test.mm)
     panta_native_defaults(panta_native_surface_lifecycle_test)
     target_include_directories(panta_native_surface_lifecycle_test PRIVATE src/vtk)
-    target_link_libraries(panta_native_surface_lifecycle_test PRIVATE panta_visualization Qt6::Test
-                                                                      VTK::RenderingUI)
+    target_link_libraries(
+      panta_native_surface_lifecycle_test PRIVATE panta_visualization_native_test_support Qt6::Test
+                                                  VTK::RenderingUI)
     panta_add_qml_test(Visualization.NativeSurfaceLifecycle panta_native_surface_lifecycle_test
                        visualization)
   endif()

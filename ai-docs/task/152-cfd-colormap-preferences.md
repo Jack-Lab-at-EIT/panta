@@ -5,7 +5,7 @@
 - 依赖：[115](115-platform-application-menu-and-settings-entry.md)、[125](125-settings-service-and-qt-adapter.md)、[146](146-solid-3d-gui-filling.md)
 - 优先级：P2
 - 负责人：Codex
-- 创建 / 更新：2026-12-02 / 2026-12-02
+- 创建 / 更新：2026-12-02 / 2026-12-03
 
 ## 范围
 
@@ -39,3 +39,7 @@
 按用户放大截图调整灰框后，Chromium 在 1440×900、920×741 两种尺寸，分别以 1× 和 2× 验证普通态与键盘聚焦态。八组截图中的上下端横线与旁边的刻度均连续、同厚。Qt 窗口截图回归逐行比较灰框与端点刻度，在 1×、1.25×、1.5×、2× 下均通过。2× 样图中，两者在顶部同时覆盖第 66–67 行，底部同时覆盖第 514–515 行（从 0 计）。macOS 原生工程窗口同时核对了压力场两端的 9.932823 和 0.07143576 MPa。
 
 在仓库根目录通过 `cargo build --locked` 和 `cargo verify-changed`。变更选择器覆盖完整 Rust 范围与 97 项 CTest，包含使用隔离 macOS 系统偏好域的原生存储测试。压力场回归验证重复保存、修改填充率和修改压力色图分别触发 0、0、1 次网格更新通知。窗口验收使用 macOS arm64，Windows 和 Wayland 尚待实机验证。
+
+2026-12-03，[Windows Nightly](https://github.com/Yuki-Nagori/panta/actions/runs/46983973256/job/143832501861) 中 `Qml.ThemeAtoms` 的竖向色带偶发读到透明像素。截图前等待 `Canvas.painted`，继续断言三个取样点的颜色。只调整测试同步，适用原型豁免。
+
+macOS arm64 定向重复 25 轮全部通过，3 路并行的 QML 标签 15 项通过，变更文件通过 clang-format 与 clang-tidy。独立评审核对了绘制信号的订阅时机和颜色断言。[7905cef 的 Windows workspace](https://github.com/Yuki-Nagori/panta/actions/runs/46985795840/job/143839425361) 中 `Qml.ThemeAtoms` 及全部 94 项 CTest 通过。

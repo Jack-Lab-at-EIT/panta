@@ -5,7 +5,7 @@
 - 依赖：[042](042-unified-llvm-toolchain.md)、[119](119-rust-cmake-layering-lint.md)、[141](141-background-step-mesh-operations.md)、[151](151-health-dashboard-fixes.md)、[157](157-mesh-quality-and-asset-performance.md)
 - 优先级：P1
 - 负责人：Yuki
-- 创建 / 更新：2026-12-02 / 2026-12-02
+- 创建 / 更新：2026-12-02 / 2026-12-03
 
 ## 范围
 
@@ -31,3 +31,18 @@
 - macOS arm64 使用 Rust/Cargo 1.99.0 完成 `cargo build --locked`。本地 Rust 覆盖率门禁函数 85.01%（1384 / 1628）、行 87.39%（14296 / 16359），均达到原有 85% 下限。
 - `cargo test-plan` 因公共构建边界选中完整范围。`cargo verify-changed` 通过格式、Rust/native lint、分层检查和完整 workspace，97 项 CTest 全部通过。重建后独立复跑取消和页签两项 CTest 通过。
 - Ubuntu Rust 覆盖率和 Linux TSan 在对应 PR 的 Nightly 复验，结果以 GitHub Actions 记录为准。
+
+## Windows Nightly 回归
+
+- [Windows ASan 首轮](https://github.com/Yuki-Nagori/panta/actions/runs/46906118454/job/143548651959)与[复跑](https://github.com/Yuki-Nagori/panta/actions/runs/46906118454/job/143567032898)均在枚举 ProjectViewModel 测试时于 `Qt6Qml.dll` / `Qt6Core.dll` 报告 `bad-free`，尚未执行用例。[普通 Windows workspace 复跑](https://github.com/Yuki-Nagori/panta/actions/runs/46906118454/job/143567031112)通过。
+- 修复范围为 Qt 自动生成元对象代码的链接边界，保留 Windows ASan 的 ProjectViewModel 用例。无可见界面改动。
+- 将 `Settings`、`CaeViewport` 与 `VtkViewport` 的 moc 与各自实现编译，避免测试通过聚合对象引入 QtQml 或 QtQuick。QML 类型注册与现有选测规则保持原样。
+- `.clang-tidy` 使用 LLVM 22 支持的 `bugprone-suspicious-include.IgnoredRegex` 登记三个生成文件名，保留对普通实现文件包含的诊断。
+- macOS arm64 重链实测 ProjectViewModel 和路径宿主测试均无 QtQml/QtQuick 未定义符号。用实际链接参数加未用库剔除重链 ProjectViewModel 后，Mach-O 加载清单不含这两个库，仍枚举 38 项。38 项工程桥接加 QML 语言切换共 39 项通过。
+- 使用托管 LLVM 22.1.7 的 clang-cl 与 lld-link 做隔离 PE/COFF 回归。按 Windows 日志的 `/debug /incremental:no` 配置，两组元对象聚合或仅拆除设置组时仍导入 QtQml；两组拆开后不再导入。独立只读评审复核了 AUTOMOC、QML 注册和保留用例。实际 Windows ASan 需以修复分支执行结果为准。
+- macOS arm64 的 `cargo verify-changed` 和 `cargo sanitize asan-ubsan` 分别通过 97 项 CTest。集中配置通过三处真实编译单元的 clang-tidy 复验。规则夹具确认三个登记生成文件通过，普通 `ordinary.cpp` 和未登记的 `moc_unlisted.cpp` 仍报错。
+- [58408d6 的 Windows workspace](https://github.com/Yuki-Nagori/panta/actions/runs/46916157748/job/143584609278)通过。[Windows ASan](https://github.com/Yuki-Nagori/panta/actions/runs/46916157748/job/143584609460)继续定位到测试可执行文件中的 `qInitResources_qmake_Panta_Bridge` 静态初始化。普通 ProjectViewModel 测试须连接原生归档及其链接依赖，避免 Qt QML target 额外传播的 Bridge 和 Visualization 资源对象。窗口、应用和使用 QML 的测试仍需完整资源。
+- macOS arm64 成品符号检查确认 ProjectViewModel 测试无两个 QML 模块资源初始化，应用和 Settings 测试均保留。桥接与语言切换 39 项通过，ASan/UBSan 桥接 38 项通过，`cargo verify-changed` 的 97 项 CTest 全部通过。独立评审检查了测试链接顺序、三平台依赖及 QML 消费者。
+- [9cc8281 的 Windows workspace](https://github.com/Yuki-Nagori/panta/actions/runs/46919703958/job/143606134958)通过。[Windows ASan](https://github.com/Yuki-Nagori/panta/actions/runs/46919703958/job/143606135180)执行 83 项，Windows 编译的 37 项 ProjectViewModel 均通过，只有 `Visualization.PrimitiveScene` 在 `qInitResources_qmake_Panta_Visualization` 注册时退出。[Ubuntu 质量门禁](https://github.com/Yuki-Nagori/panta/actions/runs/46919703958/job/143606134978)发现 Wayland 依赖在可视化目录内定义，跨目录重放链接列表时不可见。为纯 C++ 测试提供在库所属目录定义的链接接口，复用原归档并去除不使用的 QML 资源初始化。
+- macOS arm64 定向 ASan/UBSan 52 项通过，`cargo verify-changed` 的 97 项 CTest 和新增影响范围回归通过。检查成品确认 ProjectViewModel、路径宿主和可视化测试未链接 QML 资源初始化，应用与 QML 设置测试仍完整加载。独立评审用目录作用域夹具复现了旧方式的配置错误，新接口保留同一非全局导入库并成功链接执行。
+- [1ba8715 的 Windows ASan](https://github.com/Yuki-Nagori/panta/actions/runs/46983973256/job/143832501661) 83 项全通过，包含 `Visualization.PrimitiveScene` 和 37 项 ProjectViewModel。[同轮 Ubuntu](https://github.com/Yuki-Nagori/panta/actions/runs/46983973256) 的质量门禁、覆盖率、动态检查和 CPU 样本全部成功。Windows workspace 中桥接与可视化通过，色带测试同步修复由[任务 152](152-cfd-colormap-preferences.md)记录。

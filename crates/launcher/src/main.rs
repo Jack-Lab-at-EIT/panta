@@ -8,6 +8,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+#[cfg(target_os = "macos")]
+mod macos_package;
 #[cfg(all(test, not(miri)))]
 mod package_tests;
 #[cfg(all(test, not(miri)))]
@@ -82,14 +84,18 @@ fn install_package_from(
             .map_err(|error| format!("无法解析本地运行包路径：{error}"))?;
         install.env(SOLVER_BUNDLE_ENV, bundle);
     }
-    let status = install
+    install
         .arg("--install")
         .arg(build_dir)
         .arg("--config")
         .arg(build_type)
         .arg("--component")
         .arg("Runtime")
-        .arg("--prefix")
+        .arg("--prefix");
+    #[cfg(target_os = "macos")]
+    let status = macos_package::install(&mut install, prefix)?;
+    #[cfg(not(target_os = "macos"))]
+    let status = install
         .arg(prefix)
         .status()
         .map_err(|error| format!("无法启动 CMake install：{error}"))?;

@@ -132,6 +132,7 @@ function(panta_verify_layering)
     endif()
     if(_target MATCHES "(_test|_benchmark)(_other_files)?$"
        OR _target STREQUAL "panta_performance_fixture"
+       OR _target MATCHES "^panta_(bridge|visualization)_native_test_support$"
        OR _target MATCHES "^panta_(bridge|shell|visualization)(_resources_[0-9]+|_tooling)$"
        OR _target MATCHES "^panta_(bridge|shell|visualization)plugin_init$"
        OR _target MATCHES "^panta_(bridge|shell|visualization)_other_files$"

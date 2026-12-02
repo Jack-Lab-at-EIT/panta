@@ -34,6 +34,8 @@ Python docstring 是对象定义中的首个字符串语句；PEP 257 区分摘�
   `using namespace std`）必须登记进 `.clang-tidy` 的
   `misc-include-cleaner.IgnoreHeaders`，禁止用 NOLINT 或 clang-format off
   在单个文件里长期规避。
+- 为隔离链接依赖而显式包含的 Qt AUTOMOC 生成源文件，在 `.clang-tidy` 的
+  `bugprone-suspicious-include.IgnoredRegex` 按实际文件名登记。普通实现文件沿用该检查。
 - 例外：IgnoreHeaders 会同时剥夺被豁免头的 provider 语义。对符号无法
   granular 重提供的伞头（Windows SDK 的 `windows.h`，granular 拆分缺
   winnt 链直接编译失败），在包含行用 `// NOLINT(misc-include-cleaner)`

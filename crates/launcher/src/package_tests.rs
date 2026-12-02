@@ -31,7 +31,16 @@ fn local_solver_opt_in_and_retry_use_the_real_install_script() -> Result<(), Box
 
     let fixture = Fixture::new()?;
     let root = &fixture.root;
-    fs::write(root.join("cmake_install.cmake"), INSTALL_SCRIPT)?;
+    fs::write(root.join("install-local-solver.cmake"), INSTALL_SCRIPT)?;
+    fs::write(
+        root.join("cmake_install.cmake"),
+        r#"
+include("${CMAKE_CURRENT_LIST_DIR}/install-local-solver.cmake")
+if(CMAKE_HOST_APPLE)
+  file(MAKE_DIRECTORY "${CMAKE_INSTALL_PREFIX}/panta.app")
+endif()
+"#,
+    )?;
     let bundle = root.join("solver bundle");
     fs::create_dir_all(bundle.join("licenses"))?;
     fs::write(bundle.join(SOLVER_FILE), b"synthetic solver")?;
@@ -57,6 +66,53 @@ fn local_solver_opt_in_and_retry_use_the_real_install_script() -> Result<(), Box
         "{}\n{}",
         String::from_utf8_lossy(&child.stdout),
         String::from_utf8_lossy(&child.stderr),
+    );
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn failed_macos_deployment_preserves_the_published_bundle() -> Result<(), Box<dyn Error>> {
+    let cmake = Path::new(option_env!("PANTA_CMAKE_EXECUTABLE").ok_or("missing CMake path")?);
+    let fixture = Fixture::new()?;
+    let prefix = fixture.root.join("published package");
+    let app = prefix.join("panta.app/Contents");
+    fs::create_dir_all(&app)?;
+    fs::write(app.join("old"), "previous bundle")?;
+    fs::write(prefix.join("user file"), "outside the bundle")?;
+    let script = fixture.root.join("cmake_install.cmake");
+    let package = r#"
+file(WRITE "${CMAKE_INSTALL_PREFIX}/panta.app/Contents/new" "new bundle")
+"#;
+    fs::write(
+        &script,
+        format!("{package}\nmessage(FATAL_ERROR \"deployment failed\")"),
+    )?;
+
+    assert_ne!(
+        install_package_from(&[], cmake, &fixture.root, "Release", Some(&prefix))?,
+        ExitCode::SUCCESS,
+    );
+    assert_eq!(fs::read_to_string(app.join("old"))?, "previous bundle");
+    assert!(!app.join("new").exists());
+
+    let empty_prefix = fixture.root.join("new package");
+    assert_ne!(
+        install_package_from(&[], cmake, &fixture.root, "Release", Some(&empty_prefix))?,
+        ExitCode::SUCCESS,
+    );
+    assert!(!empty_prefix.exists());
+
+    fs::write(script, package)?;
+    assert_eq!(
+        install_package_from(&[], cmake, &fixture.root, "Release", Some(&prefix))?,
+        ExitCode::SUCCESS,
+    );
+    assert_eq!(fs::read_to_string(app.join("new"))?, "new bundle");
+    assert!(!app.join("old").exists());
+    assert_eq!(
+        fs::read_to_string(prefix.join("user file"))?,
+        "outside the bundle"
     );
     Ok(())
 }

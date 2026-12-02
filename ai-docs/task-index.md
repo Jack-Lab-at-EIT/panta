@@ -166,6 +166,7 @@
 | 156 | [桌面与 CAE 主链性能测试及优化](task/156-application-performance.md) | 性能验证 | 040, 048, 100, 135, 146 | done |
 | 157 | [网格质量分位数与资产读取性能复测](task/157-mesh-quality-and-asset-performance.md) | 性能验证 | 088, 137, 156 | done |
 | 158 | [整体健康检查整改与回归](task/158-health-remediation.md) | 应用平台与验证维护 | 042, 119, 141, 151, 157 | done |
+| 159 | [macOS 安装包暂存与发布](task/159-macos-package-staging.md) | 应用平台与交付维护 | 145, 158 | done |
 
 ## 仓库与文档维护
 
