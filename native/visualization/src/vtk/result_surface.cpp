@@ -4,7 +4,6 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
-#include <cstdint>
 #include <limits>
 #include <memory>
 #include <panta/visualization/mesh_source.hpp>
@@ -29,17 +28,16 @@ struct FieldDisplay {
     const char* name;
     double scale;
     double offset;
-    std::array<std::uint32_t, 3> colors;
 };
 
 FieldDisplay field_display(FillField field) {
     switch (field) {
     case FillField::Pressure:
-        return {"pressure_gauge_Pa", 1e-6, 0.0, {0x263a74, 0x3d89c2, 0xffe267}};
+        return {"pressure_gauge_Pa", 1e-6, 0.0};
     case FillField::Temperature:
-        return {"temperature_K", 1.0, -273.15, {0x2557ab, 0xf5c35a, 0xd94142}};
+        return {"temperature_K", 1.0, -273.15};
     case FillField::Fraction:
-        return {"fill_fraction", 100.0, 0.0, {0x315da8, 0x20aa9a, 0xeeaa43}};
+        return {"fill_fraction", 100.0, 0.0};
     }
     throw std::invalid_argument("Unknown Fill field.");
 }
@@ -146,7 +144,6 @@ std::shared_ptr<const SurfaceMeshSnapshot> read_result_surface(const QString& pa
     mesh->scalar_range = field == FillField::Fraction
                              ? std::array{0.0, 100.0}
                              : (wet_range[0] <= wet_range[1] ? wet_range : full_range);
-    mesh->scalar_colors = display.colors;
     return mesh;
 }
 

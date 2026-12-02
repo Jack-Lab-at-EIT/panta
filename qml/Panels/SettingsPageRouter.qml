@@ -16,7 +16,7 @@ Item {
             title: qsTranslate("SettingsDialog", "General"),
             iconName: "tools-options",
             preserveSourceColors: true,
-            pageComponent: null
+            pageComponent: generalPageComponent
         },
         {
             routeId: "appearance",
@@ -36,9 +36,10 @@ Item {
     property string activeRouteId: "general"
     required property Window ownerWindow
     property var settingsService: null
-    property string originalLanguage: ""
     property string candidateLanguage: ""
     property string languageError: ""
+    property var candidateColormaps: ({})
+    property string colormapError: ""
 
     signal accepted
     signal cancelled
@@ -72,30 +73,52 @@ Item {
     function openPage(routeId) {
         const requestedPage = pageForRoute(routeId);
         const initialPage = requestedPage || pageForRoute("general") || registeredPages[0] || null;
-        originalLanguage = settingsService ? settingsService.language : "";
-        candidateLanguage = originalLanguage;
-        languageError = "";
+        loadPreferences();
         activeRouteId = initialPage ? initialPage.routeId : "";
         settingsDialog.open();
         return Boolean(requestedPage);
     }
 
-    function discardPendingLanguage() {
-        candidateLanguage = originalLanguage;
+    function loadPreferences() {
+        candidateLanguage = settingsService ? settingsService.language : "";
+        candidateColormaps = settingsService ? settingsService.resultColormaps : ({});
         languageError = "";
+        colormapError = "";
     }
 
     function acceptPendingChanges() {
-        if (settingsService && candidateLanguage.length > 0 && candidateLanguage !== originalLanguage) {
-            if (!settingsService.setLanguage(candidateLanguage)) {
-                languageError = qsTranslate("SettingsLanguagePage", "The selected language could not be applied. Your current language is unchanged.");
-                candidateLanguage = originalLanguage;
-                activeRouteId = "language";
+        if (settingsService) {
+            const colorsChanged = Object.keys(candidateColormaps).some(field => candidateColormaps[field] !== settingsService.resultColormaps[field]);
+            const languageChanged = candidateLanguage !== settingsService.language;
+            if ((colorsChanged || languageChanged) && !settingsService.applyPreferences(candidateLanguage, candidateColormaps)) {
+                if (colorsChanged) {
+                    colormapError = qsTranslate("SettingsDialog", "Could not save your preferences.");
+                    activeRouteId = "general";
+                } else {
+                    languageError = qsTranslate("SettingsLanguagePage", "The selected language could not be applied. Your current language is unchanged.");
+                    candidateLanguage = settingsService.language;
+                    activeRouteId = "language";
+                }
                 return;
             }
-            originalLanguage = candidateLanguage;
         }
         settingsDialog.completeAccept();
+    }
+
+    Component {
+        id: generalPageComponent
+
+        GeneralSettingsPage {
+            settingsService: router.settingsService
+            selectedColormaps: router.candidateColormaps
+            errorText: router.colormapError
+            onColormapSelected: (field, colormap) => {
+                const draft = Object.assign({}, router.candidateColormaps);
+                draft[field] = colormap;
+                router.candidateColormaps = draft;
+                router.colormapError = "";
+            }
+        }
     }
 
     Component {
@@ -121,7 +144,7 @@ Item {
         onAcceptRequested: router.acceptPendingChanges()
         onAccepted: router.accepted()
         onCancelled: {
-            router.discardPendingLanguage();
+            router.loadPreferences();
             router.cancelled();
         }
     }

@@ -27,6 +27,7 @@ constexpr auto kWindowWidth = "windowWidth";
 constexpr auto kWindowHeight = "windowHeight";
 constexpr auto kWindowMaximized = "windowMaximized";
 constexpr auto kRecentProjectPaths = "recentProjectPaths";
+constexpr auto kResultColormaps = "resultColormaps";
 constexpr std::array<const char*, 7> kFields{kSchemaVersion,     kThemeId,      kLanguage,
                                              kWindowWidth,       kWindowHeight, kWindowMaximized,
                                              kRecentProjectPaths};
@@ -51,17 +52,25 @@ QJsonObject toJson(const UserSettingsRecord& record) {
     for (const QString& path : record.recentProjectPaths) {
         recentPaths.append(path);
     }
-    return {{QLatin1StringView(kSchemaVersion), static_cast<double>(record.schemaVersion)},
-            {QLatin1StringView(kThemeId), record.themeId},
-            {QLatin1StringView(kLanguage), record.language},
-            {QLatin1StringView(kWindowWidth), static_cast<double>(record.windowWidth)},
-            {QLatin1StringView(kWindowHeight), static_cast<double>(record.windowHeight)},
-            {QLatin1StringView(kWindowMaximized), record.windowMaximized},
-            {QLatin1StringView(kRecentProjectPaths), recentPaths}};
+    QJsonObject snapshot{
+        {QLatin1StringView(kSchemaVersion), static_cast<double>(record.schemaVersion)},
+        {QLatin1StringView(kThemeId), record.themeId},
+        {QLatin1StringView(kLanguage), record.language},
+        {QLatin1StringView(kWindowWidth), static_cast<double>(record.windowWidth)},
+        {QLatin1StringView(kWindowHeight), static_cast<double>(record.windowHeight)},
+        {QLatin1StringView(kWindowMaximized), record.windowMaximized},
+        {QLatin1StringView(kRecentProjectPaths), recentPaths}};
+    if (record.resultColormaps) {
+        snapshot.insert(QLatin1StringView(kResultColormaps),
+                        QJsonObject::fromVariantMap(*record.resultColormaps));
+    }
+    return snapshot;
 }
 
 bool hasExactFields(const QJsonObject& object) {
-    if (object.size() != static_cast<qsizetype>(kFields.size())) {
+    const auto expected = static_cast<qsizetype>(kFields.size()) +
+                          (object.contains(QLatin1StringView(kResultColormaps)) ? 1 : 0);
+    if (object.size() != expected) {
         return false;
     }
     for (const char* field : kFields) {
@@ -93,6 +102,7 @@ bool fromJson(const QJsonObject& object, UserSettingsRecord* record) {
     const QJsonValue language = object.value(QLatin1StringView(kLanguage));
     const QJsonValue maximized = object.value(QLatin1StringView(kWindowMaximized));
     const QJsonValue recent = object.value(QLatin1StringView(kRecentProjectPaths));
+    const QJsonValue colormaps = object.value(QLatin1StringView(kResultColormaps));
     quint32 schemaVersion = 0;
     quint32 windowWidth = 0;
     quint32 windowHeight = 0;
@@ -101,7 +111,8 @@ bool fromJson(const QJsonObject& object, UserSettingsRecord* record) {
         !themeId.isString() || !language.isString() ||
         !toUnsignedInteger(object.value(QLatin1StringView(kWindowWidth)), &windowWidth) ||
         !toUnsignedInteger(object.value(QLatin1StringView(kWindowHeight)), &windowHeight) ||
-        !maximized.isBool() || !recent.isArray()) {
+        !maximized.isBool() || !recent.isArray() ||
+        (!colormaps.isUndefined() && !colormaps.isObject())) {
         return false;
     }
     for (const auto& value : recent.toArray()) {
@@ -118,6 +129,9 @@ bool fromJson(const QJsonObject& object, UserSettingsRecord* record) {
     record->windowHeight = windowHeight;
     record->windowMaximized = maximized.toBool();
     record->recentProjectPaths = std::move(recentPaths);
+    if (colormaps.isObject()) {
+        record->resultColormaps = colormaps.toObject().toVariantMap();
+    }
     return true;
 }
 

@@ -138,40 +138,11 @@ DialogWindow {
     Component {
         id: unavailablePage
 
-        ColumnLayout {
-            spacing: Theme.spacingMedium
-
-            ThemedLabel {
-                Layout.fillWidth: true
-                text: qsTranslate("SettingsDialog", "Common application preferences are managed here.")
-                textColor: Theme.colorTextMuted
-                textSize: Theme.fontBody
-                wrapMode: Text.WordWrap
-            }
-
-            PanelSurface {
-                Layout.fillWidth: true
-                Layout.preferredHeight: Theme.applicationMenuHeight / 4
-
-                ColumnLayout {
-                    anchors.fill: parent
-                    anchors.margins: Theme.spacingMedium
-                    spacing: Theme.spacingSmall
-
-                    ThemedLabel {
-                        Layout.fillWidth: true
-                        text: qsTranslate("SettingsDialog", "Preferences")
-                        textSize: Theme.fontBody
-                    }
-                    ThemedLabel {
-                        Layout.fillWidth: true
-                        text: qsTranslate("SettingsDialog", "Settings pages can be registered in this shared dialog on Windows, Linux, and macOS.")
-                        textColor: Theme.colorTextMuted
-                        textSize: Theme.fontSmall
-                        wrapMode: Text.WordWrap
-                    }
-                }
-            }
+        ThemedLabel {
+            text: qsTranslate("SettingsDialog", "No preferences are available on this page.")
+            textColor: Theme.colorTextMuted
+            verticalAlignment: Text.AlignTop
+            wrapMode: Text.WordWrap
         }
     }
 }

@@ -137,6 +137,7 @@ ApplicationWindow {
     FillController {
         id: fillController
         objectName: "fillModel"
+        resultColormaps: Settings.resultColormaps
         meshGenerationBusy: projectViewModel.volumeWriting
     }
 

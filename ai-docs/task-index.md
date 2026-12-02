@@ -132,6 +132,7 @@
 | 149 | [复查圆形入口的兼容映射](task/149-review-round-gate-compatibility.md) | CAE 领域维护 | 146 | planned |
 | 150 | [按 QML 收敛桌面 HTML 原型](task/150-qml-shell-prototype-alignment.md) | 应用平台维护 | 050, 060, 146, 147 | done |
 | 151 | [工程会话、网格诊断与增量检查修复](task/151-health-dashboard-fixes.md) | 应用平台与验证维护 | 120, 146, 147 | done |
+| 152 | [General 中的 CFD 结果色图偏好](task/152-cfd-colormap-preferences.md) | 应用平台扩展 | 115, 125, 146 | implemented |
 
 ## 验证与质量扩展队列
 

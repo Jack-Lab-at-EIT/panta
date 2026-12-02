@@ -36,7 +36,7 @@ class PrimitiveSceneTest final : public QObject {
   private slots:
     void replaces_geometry_and_preserves_styles() {
         vtkNew<vtkActor> actor;
-        panta::visualization::replace_primitive_geometry(actor, nullptr, {}, true);
+        panta::visualization::replace_primitive_geometry(actor, nullptr, {}, true, {});
         vtkWeakPointer<vtkMapper> previous = actor->GetMapper();
         QVERIFY(previous != nullptr);
         QVERIFY(previous->GetScalarVisibility());
@@ -44,7 +44,7 @@ class PrimitiveSceneTest final : public QObject {
         QCOMPARE(actor->GetProperty()->GetAmbient(), 0.22);
         const auto mesh = std::make_shared<panta::visualization::SurfaceMeshSnapshot>();
         mesh->vertices = {{{0, 0, 0}}, {{10, 0, 0}}, {{0, 20, 0}}};
-        panta::visualization::replace_primitive_geometry(actor, nullptr, mesh, true);
+        panta::visualization::replace_primitive_geometry(actor, nullptr, mesh, true, {});
         QVERIFY(previous == nullptr);
         QVERIFY(!actor->GetMapper()->GetScalarVisibility());
         for (int axis = 0; axis < 3; ++axis) {
@@ -57,10 +57,10 @@ class PrimitiveSceneTest final : public QObject {
         QCOMPARE(bounds[1], 10.0);
         QCOMPARE(bounds[3], 20.0);
         previous = actor->GetMapper();
-        panta::visualization::replace_primitive_geometry(actor, nullptr, {}, false);
+        panta::visualization::replace_primitive_geometry(actor, nullptr, {}, false, {});
         QVERIFY(previous == nullptr);
         QVERIFY(actor->GetMapper() == nullptr);
-        panta::visualization::replace_primitive_geometry(actor, nullptr, {}, true);
+        panta::visualization::replace_primitive_geometry(actor, nullptr, {}, true, {});
         QVERIFY(actor->GetMapper() != nullptr);
         QCOMPARE(actor->GetOrientation()[1], -18.0);
     }
@@ -88,15 +88,16 @@ class PrimitiveSceneTest final : public QObject {
         using panta::visualization::FillField;
         struct Field {
             FillField name;
+            QString colormap;
             double upper;
             double lower;
             double shared;
             std::array<double, 2> range;
         };
         const Field fields[]{
-            {FillField::Fraction, 25.0, 75.0, 50.0, {0.0, 100.0}},
-            {FillField::Pressure, 1.0, 3.0, 2.0, {1.0, 3.0}},
-            {FillField::Temperature, 20.0, 60.0, 40.0, {20.0, 60.0}},
+            {FillField::Fraction, QStringLiteral("Blues"), 25.0, 75.0, 50.0, {0.0, 100.0}},
+            {FillField::Pressure, QStringLiteral("coolwarm"), 1.0, 3.0, 2.0, {1.0, 3.0}},
+            {FillField::Temperature, QStringLiteral("inferno"), 20.0, 60.0, 40.0, {20.0, 60.0}},
         };
         vtkNew<vtkActor> actor;
         for (const auto& field : fields) {
@@ -106,7 +107,8 @@ class PrimitiveSceneTest final : public QObject {
             QCOMPARE(mesh->point_scalars.size(), mesh->vertices.size());
             QCOMPARE(mesh->scalar_range[0], field.range[0]);
             QCOMPARE(mesh->scalar_range[1], field.range[1]);
-            panta::visualization::replace_primitive_geometry(actor, nullptr, mesh, false);
+            panta::visualization::replace_primitive_geometry(actor, nullptr, mesh, false,
+                                                             field.colormap);
             auto* mapper = vtkPolyDataMapper::SafeDownCast(actor->GetMapper());
             QVERIFY(mapper != nullptr);
             QVERIFY(mapper->GetScalarVisibility());
@@ -114,11 +116,15 @@ class PrimitiveSceneTest final : public QObject {
             QVERIFY(mapper->GetInterpolateScalarsBeforeMapping());
             auto* colors = vtkLookupTable::SafeDownCast(mapper->GetLookupTable());
             QVERIFY(colors != nullptr);
-            const auto low = QColor::fromRgb(mesh->scalar_colors.front());
-            const auto high = QColor::fromRgb(mesh->scalar_colors.back());
-            QCOMPARE(colors->GetTableValue(0)[0], static_cast<double>(low.red()) / 255.0);
-            QCOMPARE(colors->GetTableValue(colors->GetNumberOfTableValues() - 1)[2],
-                     static_cast<double>(high.blue()) / 255.0);
+            const auto stops = panta::visualization::result_colormap(field.colormap);
+            QCOMPARE(stops.size(), std::size_t{17});
+            for (std::size_t i = 0; i < stops.size(); ++i) {
+                const auto stop = QColor::fromRgb(stops[i]);
+                const auto* rgb = colors->GetTableValue(static_cast<vtkIdType>(i) * 16);
+                QCOMPARE(rgb[0], static_cast<double>(stop.red()) / 255.0);
+                QCOMPARE(rgb[1], static_cast<double>(stop.green()) / 255.0);
+                QCOMPARE(rgb[2], static_cast<double>(stop.blue()) / 255.0);
+            }
             QCOMPARE(colors->GetNanColor()[0], 0.75);
             auto* scalars = mapper->GetInput()->GetPointData()->GetScalars();
             QVERIFY(scalars != nullptr);
@@ -166,7 +172,7 @@ class PrimitiveSceneTest final : public QObject {
         vtkNew<vtkWebGPURenderer> renderer;
         const auto mesh = std::make_shared<panta::visualization::SurfaceMeshSnapshot>();
         mesh->vertices = {{{0, 0, 0}}, {{10, 0, 0}}, {{0, 20, 0}}};
-        panta::visualization::replace_primitive_geometry(actor, nullptr, mesh, true);
+        panta::visualization::replace_primitive_geometry(actor, nullptr, mesh, true, {});
         renderer->AddActor(actor);
         for (double aspect : {1.0, 0.25}) {
             panta::visualization::configure_default_camera(renderer, actor, aspect, 1.25);

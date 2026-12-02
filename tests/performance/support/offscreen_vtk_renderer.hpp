@@ -4,6 +4,7 @@
 #include <QElapsedTimer>
 #include <QQuickWindow>
 #include <QSize>
+#include <QString>
 #include <memory>
 #include <navigation/viewport_orientation.hpp>
 #include <panta/visualization/render_scene.hpp>
@@ -80,7 +81,12 @@ class OffscreenVtkRenderer final {
         clock.start();
         if (m_mesh != scene.mesh || (!scene.mesh && scene.primitive_visible != m_showWelcome)) {
             update_geometry(scene);
+        } else if (scene.mesh && !scene.mesh->point_scalars.empty() &&
+                   m_colormap != scene.result_colormap_id) {
+            panta::visualization::apply_result_colormap(*m_actor->GetMapper(),
+                                                        scene.result_colormap_id, m_window);
         }
+        m_colormap = scene.result_colormap_id;
         m_actor->SetVisibility(scene.primitive_visible);
         m_welcome.sync(m_window, scene.primitive_visible, scene.mesh != nullptr);
         m_renderer->SetBackground(scene.background.redF(), scene.background.greenF(),
@@ -95,8 +101,8 @@ class OffscreenVtkRenderer final {
 
   private:
     void update_geometry(const panta::visualization::RenderScene& scene) {
-        panta::visualization::replace_primitive_geometry(m_actor, m_window, scene.mesh,
-                                                         scene.primitive_visible);
+        panta::visualization::replace_primitive_geometry(
+            m_actor, m_window, scene.mesh, scene.primitive_visible, scene.result_colormap_id);
         const double aspect = static_cast<double>(m_pixels.width()) / m_pixels.height();
         panta::visualization::configure_default_camera(m_renderer, m_actor, aspect,
                                                        scene.mesh ? 1.25 : 2.25);
@@ -113,6 +119,7 @@ class OffscreenVtkRenderer final {
     panta::visualization::WelcomeScene m_welcome;
     std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> m_mesh;
     QSize m_pixels;
+    QString m_colormap;
     std::string m_backend;
     bool m_showWelcome = false;
 };

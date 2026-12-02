@@ -28,6 +28,7 @@ qt_add_qml_module(
   include/panta/visualization/mesh_source.hpp
   include/panta/visualization/viewport_backend.hpp
   src/cae_viewport.cpp
+  src/result_colormap.cpp
   src/vtk/vtk_viewport.hpp
   src/vtk/vtk_viewport.cpp
   src/vtk/navigation/viewport_camera.cpp

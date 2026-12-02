@@ -7,6 +7,7 @@
 #include "panta_ffi.h"
 #include "project_operation_helpers.hpp"
 #include "project_view_model.hpp"
+#include <QColor>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -681,7 +682,11 @@ TEST(ProjectViewModelTest, FillValidatesTerminalFrameAndExcludesResultsDuringGat
         input,
         R"({"version":1,"mesh_schema":"example.mesh.v1","case_template":{"mode":"invalid-frame"}})"));
 
+    const QVariantMap defaultColormaps{{QStringLiteral("pressure"), QStringLiteral("coolwarm")},
+                                       {QStringLiteral("temperature"), QStringLiteral("inferno")},
+                                       {QStringLiteral("fraction"), QStringLiteral("Blues")}};
     panta::bridge::FillController fill;
+    fill.setResultColormaps(defaultColormaps);
     fill.bindPlan(model.currentPath(), model.planSettings(), part);
     QTRY_VERIFY(fill.hasVolumeMesh());
     fill.openManualGate();
@@ -880,6 +885,7 @@ TEST(ProjectViewModelTest, FillValidatesTerminalFrameAndExcludesResultsDuringGat
                         fixture.filePath(QStringLiteral("missing-solver.json")).toUtf8()));
     ProjectViewModel reopened;
     panta::bridge::FillController restored;
+    restored.setResultColormaps(defaultColormaps);
     QObject::connect(&reopened, &ProjectViewModel::projectOpened, &restored,
                      &panta::bridge::FillController::beginProjectSession);
     const auto bind = [&] {
@@ -948,10 +954,40 @@ TEST(ProjectViewModelTest, FillValidatesTerminalFrameAndExcludesResultsDuringGat
     QTRY_COMPARE(restored.mesh_snapshot()->scalar_range[0], 2.0);
     EXPECT_EQ(restored.resultScale().value(QStringLiteral("unit")).toString(),
               QStringLiteral("MPa"));
+    const auto currentMesh = restored.mesh_snapshot();
+    auto selectedColormaps = defaultColormaps;
+    QSignalSpy meshChanged(&restored, &panta::visualization::MeshSource::meshChanged);
+    restored.setResultColormaps(selectedColormaps);
+    selectedColormaps[QStringLiteral("fraction")] = QStringLiteral("cividis");
+    restored.setResultColormaps(selectedColormaps);
+    EXPECT_EQ(meshChanged.count(), 0);
+    selectedColormaps[QStringLiteral("pressure")] = QStringLiteral("viridis");
+    restored.setResultColormaps(selectedColormaps);
+    EXPECT_EQ(meshChanged.count(), 1);
+    const auto firstColor = [&restored] {
+        return restored.resultScale()
+            .value(QStringLiteral("colors"))
+            .toList()
+            .value(0)
+            .value<QColor>()
+            .name();
+    };
+    EXPECT_EQ(firstColor(), QStringLiteral("#440154"));
+    EXPECT_EQ(restored.mesh_snapshot(), currentMesh);
+    EXPECT_EQ(restored.frameTime(), QStringLiteral("0.750 s"));
+    auto invalidColormaps = selectedColormaps;
+    invalidColormaps[QStringLiteral("pressure")] = QStringLiteral("unknown");
+    restored.setResultColormaps(invalidColormaps);
+    EXPECT_EQ(restored.resultColormaps(), selectedColormaps);
+    EXPECT_EQ(firstColor(), QStringLiteral("#440154"));
     ASSERT_TRUE(restored.selectResult(restoredId, QStringLiteral("temperature")));
+    selectedColormaps[QStringLiteral("temperature")] = QStringLiteral("hot");
+    restored.setResultColormaps(selectedColormaps);
+    EXPECT_EQ(firstColor(), QStringLiteral("#440154"));
     EXPECT_EQ(restored.resultScale().value(QStringLiteral("unit")).toString(),
               QStringLiteral("MPa"));
     QTRY_COMPARE(restored.mesh_snapshot()->scalar_range[0], 50.0);
+    EXPECT_EQ(firstColor(), QStringLiteral("#0a0000"));
     EXPECT_EQ(restored.resultScale().value(QStringLiteral("unit")).toString(),
               QStringLiteral("°C"));
     restored.showGeometry();

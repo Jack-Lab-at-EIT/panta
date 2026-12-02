@@ -8,6 +8,7 @@
 #pragma once
 
 #include <QColor>
+#include <QString>
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -38,6 +39,7 @@ struct RenderScene {
     bool primitive_visible = true;
     /// Rust 工程服务已校验的表面网格快照；为空时显示默认欢迎图形。
     std::shared_ptr<const SurfaceMeshSnapshot> mesh;
+    QString result_colormap_id;
     bool neutral_geometry = false;
     bool gate_picking = false;
     std::vector<GateMarker> gate_markers;

@@ -1966,13 +1966,25 @@ preferences:
   src: Preferences
   tr: Preferences
 
-preferences-description:
-  src: Common application preferences are managed here.
-  tr: Common application preferences are managed here.
+page-unavailable:
+  src: No preferences are available on this page.
+  tr: No preferences are available on this page.
 
-registered-pages-description:
-  src: Settings pages can be registered in this shared dialog on Windows, Linux, and macOS.
-  tr: Settings pages can be registered in this shared dialog on Windows, Linux, and macOS.
+result-colormaps:
+  src: Result colormaps
+  tr: Result colormaps
+
+default-colormap:
+  src: %1 (default)
+  tr: %1 (default)
+
+result-colormaps-unavailable:
+  src: Result colormap settings are unavailable in this build.
+  tr: Result colormap settings are unavailable in this build.
+
+preferences-save-failed:
+  src: Could not save your preferences.
+  tr: Could not save your preferences.
 
 [SettingsLanguagePage]
 choose-language:

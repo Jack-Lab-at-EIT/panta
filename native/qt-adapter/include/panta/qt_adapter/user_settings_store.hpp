@@ -3,7 +3,9 @@
 
 #include <QString>
 #include <QStringList>
+#include <QVariantMap>
 #include <QtCore/qsettings.h>
+#include <optional>
 
 namespace panta::qt_adapter {
 
@@ -15,6 +17,7 @@ struct UserSettingsRecord {
     quint32 windowHeight = 0;
     bool windowMaximized = false;
     QStringList recentProjectPaths;
+    std::optional<QVariantMap> resultColormaps;
     friend bool operator==(const UserSettingsRecord&, const UserSettingsRecord&) = default;
 };
 

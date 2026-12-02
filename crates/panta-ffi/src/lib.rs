@@ -37,8 +37,9 @@ use theme::{
 mod settings;
 pub use settings::UserSettingsService;
 use settings::{
-    settings_service_candidate_recent_project, settings_service_commit, settings_service_current,
-    settings_service_new, settings_service_supported_languages, settings_service_validate,
+    settings_service_candidate_recent_project, settings_service_colormap_options,
+    settings_service_commit, settings_service_current, settings_service_new,
+    settings_service_supported_languages, settings_service_validate,
 };
 mod path;
 pub use path::PathService;
@@ -177,10 +178,19 @@ pub mod bridge {
         pub schema_version: u32,
         pub theme_id: String,
         pub language: String,
+        pub pressure_colormap: String,
+        pub temperature_colormap: String,
+        pub fraction_colormap: String,
         pub window_width: u32,
         pub window_height: u32,
         pub window_maximized: bool,
         pub recent_project_paths: Vec<String>,
+    }
+
+    pub struct ResultColormapOptions {
+        pressure: Vec<String>,
+        temperature: Vec<String>,
+        fraction: Vec<String>,
     }
 
     /// 已导入网格的持久化元数据。尺寸拆成标量，避免 CXX shared struct
@@ -640,6 +650,7 @@ pub mod bridge {
         fn settings_service_new() -> Box<UserSettingsService>;
         fn settings_service_current(service: &UserSettingsService) -> UserSettingsSnapshot;
         fn settings_service_supported_languages() -> Vec<String>;
+        fn settings_service_colormap_options() -> ResultColormapOptions;
         fn settings_service_candidate_recent_project(
             service: &UserSettingsService,
             path: String,

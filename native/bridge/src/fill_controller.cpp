@@ -108,15 +108,17 @@ QString fill_log(const ffi::FillPoll& update) {
 
 struct ResultField {
     const char* id;
+    const char* preference;
     const char* title;
     const char* unit;
     visualization::FillField field;
 };
 
 constexpr std::array kResultFields{
-    ResultField{"fill", "Fill fraction", "%", visualization::FillField::Fraction},
-    ResultField{"pressure", "Pressure", "MPa", visualization::FillField::Pressure},
-    ResultField{"temperature", "Temperature", "°C", visualization::FillField::Temperature},
+    ResultField{"fill", "fraction", "Fill fraction", "%", visualization::FillField::Fraction},
+    ResultField{"pressure", "pressure", "Pressure", "MPa", visualization::FillField::Pressure},
+    ResultField{"temperature", "temperature", "Temperature", "°C",
+                visualization::FillField::Temperature},
 };
 
 const ResultField* result_field(const QString& id) {
@@ -703,13 +705,37 @@ QString FillController::frameTime() const {
                : fill_text("%1 s").arg(run->frames[m_frame].time, 0, 'f', 3);
 }
 
+void FillController::setResultColormaps(const QVariantMap& colors) {
+    if (m_resultColormaps == colors ||
+        !std::ranges::all_of(kResultFields, [&colors](const ResultField& field) {
+            return !visualization::result_colormap(
+                        colors.value(QString::fromLatin1(field.preference)).toString())
+                        .empty();
+        })) {
+        return;
+    }
+    const auto previous = result_colormap_id();
+    m_resultColormaps = colors;
+    emit resultColormapsChanged();
+    if (previous != result_colormap_id()) {
+        emit meshChanged();
+        emit changed();
+    }
+}
+
+QString FillController::result_colormap_id() const {
+    const auto* field = result_field(m_displayedField);
+    return field ? m_resultColormaps.value(QString::fromLatin1(field->preference)).toString()
+                 : QString{};
+}
+
 QVariantMap FillController::resultScale() const {
     if (!m_resultMesh) {
         return {};
     }
     const auto& field = *result_field(m_displayedField);
     QVariantList colors;
-    for (const auto color : m_resultMesh->scalar_colors) {
+    for (const auto color : visualization::result_colormap(result_colormap_id())) {
         colors.push_back(QColor::fromRgb(color));
     }
     return {{QStringLiteral("sourceText"), QString::fromLatin1(field.title)},

@@ -126,6 +126,8 @@ void CaeViewport::setMeshSource(QObject* source) {
 
 void CaeViewport::refresh_mesh() {
     impl_->scene.mesh = impl_->mesh_source ? impl_->mesh_source->mesh_snapshot() : nullptr;
+    impl_->scene.result_colormap_id =
+        impl_->mesh_source ? impl_->mesh_source->result_colormap_id() : QString{};
     // 占位开关只影响无网格场景；导入网格始终显示其 actor。
     impl_->scene.primitive_visible =
         impl_->scene.mesh != nullptr ||

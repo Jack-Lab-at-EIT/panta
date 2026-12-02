@@ -7,6 +7,10 @@ use std::path::Path;
 pub const SETTINGS_SCHEMA_VERSION: u32 = 1;
 pub const DEFAULT_THEME_ID: &str = "light";
 const SUPPORTED_THEME_IDS: [&str; 2] = ["light", "dark"];
+/// 各物理场允许的色图，首项也是无用户选择时的默认值。
+pub const PRESSURE_COLORMAPS: &[&str] = &["coolwarm", "RdBu_r", "viridis", "turbo", "jet"];
+pub const TEMPERATURE_COLORMAPS: &[&str] = &["inferno", "plasma", "hot", "turbo", "jet"];
+pub const FRACTION_COLORMAPS: &[&str] = &["Blues", "cividis", "turbo", "jet"];
 pub const DEFAULT_WINDOW_WIDTH: u32 = 1280;
 pub const DEFAULT_WINDOW_HEIGHT: u32 = 720;
 pub const MAX_WINDOW_DIMENSION: u32 = 16_384;
@@ -19,6 +23,9 @@ pub struct UserSettings {
     pub schema_version: u32,
     pub theme_id: String,
     pub language: String,
+    pub pressure_colormap: String,
+    pub temperature_colormap: String,
+    pub fraction_colormap: String,
     pub window_width: u32,
     pub window_height: u32,
     pub window_maximized: bool,
@@ -31,6 +38,9 @@ impl Default for UserSettings {
             schema_version: SETTINGS_SCHEMA_VERSION,
             theme_id: DEFAULT_THEME_ID.to_owned(),
             language: LanguageService::default().current().as_str().to_owned(),
+            pressure_colormap: PRESSURE_COLORMAPS[0].to_owned(),
+            temperature_colormap: TEMPERATURE_COLORMAPS[0].to_owned(),
+            fraction_colormap: FRACTION_COLORMAPS[0].to_owned(),
             window_width: DEFAULT_WINDOW_WIDTH,
             window_height: DEFAULT_WINDOW_HEIGHT,
             window_maximized: true,
@@ -45,6 +55,7 @@ pub enum SettingsError {
     UnsupportedVersion(u32),
     InvalidThemeId(String),
     InvalidLanguage(String),
+    InvalidColormap { field: &'static str, id: String },
     InvalidWindowWidth(u32),
     InvalidWindowHeight(u32),
     TooManyRecentProjects(usize),
@@ -60,6 +71,9 @@ impl fmt::Display for SettingsError {
             Self::InvalidThemeId(id) => write!(formatter, "settings.invalid_theme_id: {id}"),
             Self::InvalidLanguage(language) => {
                 write!(formatter, "settings.invalid_language: {language}")
+            }
+            Self::InvalidColormap { field, id } => {
+                write!(formatter, "settings.invalid_colormap: {field}={id}")
             }
             Self::InvalidWindowWidth(width) => {
                 write!(formatter, "settings.invalid_window_width: {width}")
@@ -131,6 +145,22 @@ fn validate_snapshot(
     if language.validate(&candidate.language).is_err() {
         return Err(SettingsError::InvalidLanguage(candidate.language));
     }
+    for (field, id, choices) in [
+        ("pressure", &candidate.pressure_colormap, PRESSURE_COLORMAPS),
+        (
+            "temperature",
+            &candidate.temperature_colormap,
+            TEMPERATURE_COLORMAPS,
+        ),
+        ("fraction", &candidate.fraction_colormap, FRACTION_COLORMAPS),
+    ] {
+        if !choices.contains(&id.as_str()) {
+            return Err(SettingsError::InvalidColormap {
+                field,
+                id: id.clone(),
+            });
+        }
+    }
     if !(DEFAULT_WINDOW_WIDTH..=MAX_WINDOW_DIMENSION).contains(&candidate.window_width) {
         return Err(SettingsError::InvalidWindowWidth(candidate.window_width));
     }
@@ -181,6 +211,9 @@ mod tests {
         assert_eq!(service.current().theme_id, DEFAULT_THEME_ID);
         assert_eq!(service.current().schema_version, SETTINGS_SCHEMA_VERSION);
         assert_eq!(service.current().language, "en");
+        assert_eq!(service.current().pressure_colormap, "coolwarm");
+        assert_eq!(service.current().temperature_colormap, "inferno");
+        assert_eq!(service.current().fraction_colormap, "Blues");
         assert!(service.current().window_maximized);
         assert!(service.current().recent_project_paths.is_empty());
         assert_eq!(
@@ -204,6 +237,18 @@ mod tests {
             },
             UserSettings {
                 language: "zh_CN".to_owned(),
+                ..original.clone()
+            },
+            UserSettings {
+                pressure_colormap: "Blues".to_owned(),
+                ..original.clone()
+            },
+            UserSettings {
+                temperature_colormap: "viridis".to_owned(),
+                ..original.clone()
+            },
+            UserSettings {
+                fraction_colormap: "hot".to_owned(),
                 ..original.clone()
             },
             UserSettings {
@@ -232,6 +277,9 @@ mod tests {
         let mut candidate = service.current().clone();
         candidate.language = "zh-CN".to_owned();
         candidate.theme_id = "dark".to_owned();
+        candidate.pressure_colormap = "RdBu_r".to_owned();
+        candidate.temperature_colormap = "hot".to_owned();
+        candidate.fraction_colormap = "cividis".to_owned();
         candidate.window_width = 1440;
         candidate.window_height = 900;
         candidate.window_maximized = false;

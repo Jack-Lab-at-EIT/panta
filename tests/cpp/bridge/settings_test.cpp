@@ -19,6 +19,7 @@
 #include <QtQml/qqml.h>
 #include <QtTest/qtest.h>
 #include <memory>
+#include <qcontainerfwd.h>
 #include <qtestcase.h>
 #include <qtmetamacros.h>
 
@@ -71,13 +72,13 @@ class SettingsTest final : public QObject {
         QVERIFY(changed.isValid());
         QVERIFY(errors.isValid());
 
-        QVERIFY(!settings->setLanguage(QStringLiteral("fr")));
+        QVERIFY(!settings->applyPreferences(QStringLiteral("fr"), settings->resultColormaps()));
         QVERIFY(settings->settingsError().startsWith(QStringLiteral("settings.invalid_language")));
         QCOMPARE(settings->language(), QStringLiteral("en"));
         QCOMPARE(changed.count(), 0);
         QCOMPARE(textObject->property("label").toString(), QStringLiteral("Ready"));
 
-        QVERIFY2(settings->setLanguage(QStringLiteral("zh-CN")),
+        QVERIFY2(settings->applyPreferences(QStringLiteral("zh-CN"), settings->resultColormaps()),
                  qPrintable(settings->settingsError()));
         QCOMPARE(settings->language(), QStringLiteral("zh-CN"));
         QCOMPARE(changed.count(), 1);
@@ -88,18 +89,18 @@ class SettingsTest final : public QObject {
         QCOMPARE(errorObject->property("errorText").toString(),
                  QStringLiteral("请输入有效的工程名称。"));
 
-        QVERIFY(!settings->setLanguage(QStringLiteral("zh_CN")));
+        QVERIFY(!settings->applyPreferences(QStringLiteral("zh_CN"), settings->resultColormaps()));
         QCOMPARE(settings->language(), QStringLiteral("zh-CN"));
         QCOMPARE(QCoreApplication::translate("App", "Ready"), QStringLiteral("就绪"));
         QCOMPARE(textObject->property("label").toString(), QStringLiteral("就绪"));
 
         const QString invalidEncoding(QChar(0xD800));
-        QVERIFY(!settings->setLanguage(invalidEncoding));
+        QVERIFY(!settings->applyPreferences(invalidEncoding, settings->resultColormaps()));
         QCOMPARE(settings->settingsError(), QStringLiteral("settings.invalid_utf8"));
         QCOMPARE(settings->language(), QStringLiteral("zh-CN"));
         QCOMPARE(textObject->property("label").toString(), QStringLiteral("就绪"));
 
-        QVERIFY(settings->setLanguage(QStringLiteral("en")));
+        QVERIFY(settings->applyPreferences(QStringLiteral("en"), settings->resultColormaps()));
         QCOMPARE(settings->language(), QStringLiteral("en"));
         QCOMPARE(changed.count(), 2);
         QCOMPARE(QCoreApplication::translate("App", "Ready"), QStringLiteral("Ready"));
@@ -131,7 +132,7 @@ class SettingsTest final : public QObject {
         QCOMPARE(QCoreApplication::translate("App", "Ready"), QStringLiteral("Ready"));
         {
             Settings writer(settingsPath);
-            QVERIFY(writer.setLanguage(QStringLiteral("zh-CN")));
+            QVERIFY(writer.applyPreferences(QStringLiteral("zh-CN"), writer.resultColormaps()));
             QCOMPARE(QCoreApplication::translate("App", "Ready"), QStringLiteral("就绪"));
         }
         QCOMPARE(QCoreApplication::translate("App", "Ready"), QStringLiteral("Ready"));
@@ -143,6 +144,97 @@ class SettingsTest final : public QObject {
             QCOMPARE(QCoreApplication::translate("App", "Ready"), QStringLiteral("就绪"));
         }
         QCOMPARE(QCoreApplication::translate("App", "Ready"), QStringLiteral("Ready"));
+    }
+
+    void previous_preferences_load_with_field_defaults_and_save_together() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString file = dir.filePath(QStringLiteral("settings.ini"));
+        const QString key = QStringLiteral("preferences/snapshot");
+        const QString original = QStringLiteral(
+            R"({"schemaVersion":1,"themeId":"dark","language":"en","windowWidth":1560,"windowHeight":840,"windowMaximized":false,"recentProjectPaths":[]})");
+        {
+            QSettings stored(file, QSettings::IniFormat);
+            stored.setValue(key, original);
+        }
+
+        const QVariantMap defaults{{QStringLiteral("pressure"), QStringLiteral("coolwarm")},
+                                   {QStringLiteral("temperature"), QStringLiteral("inferno")},
+                                   {QStringLiteral("fraction"), QStringLiteral("Blues")}};
+        auto selected = defaults;
+        selected[QStringLiteral("temperature")] = QStringLiteral("hot");
+        selected[QStringLiteral("fraction")] = QStringLiteral("turbo");
+        {
+            Settings settings(file);
+            QCOMPARE(settings.resultColormaps(), defaults);
+            QCOMPARE(settings.themeId(), QStringLiteral("dark"));
+            QCOMPARE(settings.windowWidth(), 1560);
+            QCOMPARE(QSettings(file, QSettings::IniFormat).value(key).toString(), original);
+            const auto choices = settings.colormapOptions();
+            QCOMPARE(choices.keys(), defaults.keys());
+            for (const auto& field : choices.keys()) {
+                const auto options = choices.value(field).toStringList();
+                QVERIFY(!options.isEmpty());
+                QCOMPARE(options.first(), defaults.value(field).toString());
+                for (const auto& option : options) {
+                    QVERIFY2(settings.colormapColors(option).size() >= 2, qPrintable(option));
+                }
+            }
+
+            QSignalSpy changed(&settings, &Settings::resultColormapsChanged);
+            auto invalid = selected;
+            invalid[QStringLiteral("pressure")] = QStringLiteral("inferno");
+            QVERIFY(!settings.applyPreferences(QStringLiteral("zh-CN"), invalid));
+            QCOMPARE(settings.language(), QStringLiteral("en"));
+            QCOMPARE(settings.resultColormaps(), defaults);
+            QCOMPARE(QSettings(file, QSettings::IniFormat).value(key).toString(), original);
+            QCOMPARE(changed.count(), 0);
+
+            QVERIFY(settings.applyPreferences(QStringLiteral("zh-CN"), selected));
+            QCOMPARE(settings.language(), QStringLiteral("zh-CN"));
+            QCOMPARE(settings.resultColormaps(), selected);
+            QCOMPARE(changed.count(), 1);
+            QVERIFY(settings.setThemeId(QStringLiteral("light")));
+            QCOMPARE(changed.count(), 1);
+        }
+        Settings restored(file);
+        QVERIFY(restored.settingsError().isEmpty());
+        QCOMPARE(restored.language(), QStringLiteral("zh-CN"));
+        QCOMPARE(restored.windowWidth(), 1560);
+        QCOMPARE(restored.resultColormaps(), selected);
+        selected[QStringLiteral("pressure")] = QStringLiteral("viridis");
+        QVERIFY(restored.applyPreferences(restored.language(), selected));
+        QCOMPARE(restored.resultColormaps(), selected);
+    }
+
+    void corrupt_colormaps_are_preserved_data() {
+        QTest::addColumn<QString>("colormaps");
+        QTest::newRow("wrong container") << QStringLiteral("null");
+        QTest::newRow("partial record") << QStringLiteral(R"({"pressure":"coolwarm"})");
+        QTest::newRow("wrong type")
+            << QStringLiteral(R"({"pressure":1,"temperature":"hot","fraction":"Blues"})");
+        QTest::newRow("wrong field palette")
+            << QStringLiteral(R"({"pressure":"inferno","temperature":"hot","fraction":"Blues"})");
+    }
+
+    void corrupt_colormaps_are_preserved() {
+        QFETCH(QString, colormaps);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString file = dir.filePath(QStringLiteral("settings.ini"));
+        const QString key = QStringLiteral("preferences/snapshot");
+        const QString original =
+            QStringLiteral(
+                R"({"schemaVersion":1,"themeId":"dark","language":"en","windowWidth":1560,"windowHeight":840,"windowMaximized":false,"recentProjectPaths":[],"resultColormaps":%1})")
+                .arg(colormaps);
+        {
+            QSettings stored(file, QSettings::IniFormat);
+            stored.setValue(key, original);
+        }
+        Settings settings(file);
+        QVERIFY(!settings.settingsError().isEmpty());
+        QVERIFY(!settings.applyPreferences(QStringLiteral("zh-CN"), settings.resultColormaps()));
+        QCOMPARE(QSettings(file, QSettings::IniFormat).value(key).toString(), original);
     }
 
     void invalid_stored_snapshot_is_preserved_and_disables_writes() {
@@ -182,7 +274,7 @@ class SettingsTest final : public QObject {
         const QString settingsPath = settingsDirectory.filePath(QStringLiteral("settings.ini"));
         Settings settings(settingsPath);
         QVERIFY(settings.settingsError().isEmpty());
-        QVERIFY(settings.setLanguage(QStringLiteral("zh-CN")));
+        QVERIFY(settings.applyPreferences(QStringLiteral("zh-CN"), settings.resultColormaps()));
         QCOMPARE(settings.language(), QStringLiteral("zh-CN"));
         QCOMPARE(QCoreApplication::translate("App", "Ready"), QStringLiteral("就绪"));
 
@@ -191,7 +283,11 @@ class SettingsTest final : public QObject {
         QVERIFY(QFile::rename(settingsPath, backupPath));
         QVERIFY(QDir().mkdir(settingsPath));
 
-        QVERIFY(!settings.setLanguage(QStringLiteral("en")));
+        const auto previousMaps = settings.resultColormaps();
+        auto nextMaps = previousMaps;
+        nextMaps[QStringLiteral("fraction")] = QStringLiteral("cividis");
+        QVERIFY(!settings.applyPreferences(QStringLiteral("en"), nextMaps));
+        QCOMPARE(settings.resultColormaps(), previousMaps);
         QCOMPARE(settings.language(), QStringLiteral("zh-CN"));
         QCOMPARE(QCoreApplication::translate("App", "Ready"), QStringLiteral("就绪"));
         const QString write_error = settings.settingsError();

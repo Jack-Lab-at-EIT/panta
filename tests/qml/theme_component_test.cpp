@@ -27,17 +27,21 @@ using panta::bridge::ProjectViewModel;
 #include <QRect>
 #include <QRegularExpression>
 #include <QSignalSpy>
+#include <QSize>
 #include <QString>
 #include <QStringList>
 #include <QTemporaryDir>
 #include <QTranslator>
 #include <QUrl>
+#include <QVariantList>
 #include <QVariantMap>
 #include <QVector>
 #include <QtCore/qbytearray.h>
 #include <QtCore/qcontainerfwd.h>
+#include <QtCore/qnamespace.h>
 #include <QtCore/qobjectdefs.h>
 #include <QtCore/qtmetamacros.h>
+#include <QtGui/qtestsupport_gui.h>
 #include <QtQml/qqmlextensionplugin.h>
 #include <QtTest/qtest.h>
 #include <QtTest/qtestcase.h>
@@ -70,6 +74,46 @@ class ThemeAtomTest final : public QObject {
     Q_OBJECT
 
   private slots:
+    void colormap_ramp_draws_stops_in_field_order_data() {
+        QTest::addColumn<bool>("vertical");
+        QTest::newRow("settings-preview") << false;
+        QTest::newRow("result-legend") << true;
+    }
+
+    void colormap_ramp_draws_stops_in_field_order() {
+        QFETCH(bool, vertical);
+        QQmlEngine engine;
+        QQuickWindow window;
+        const auto path =
+            QStringLiteral("qrc:/qt/qml/Panta/Shell/Components/Atoms/ColormapRamp.qml");
+        auto* ramp = qobject_cast<QQuickItem*>(create_component(engine, path, window));
+        QVERIFY(ramp);
+        // 重复色标节点形成纯色区，可在两个边缘与中间取样，不受像素中心插值误差影响。
+        const QColor low(Qt::blue), middle(Qt::green), high(Qt::red);
+        const QVariantList colors{low, low, middle, middle, high, high};
+        QVERIFY(ramp->setProperty("colors", colors));
+        QVERIFY(ramp->setProperty("vertical", vertical));
+        const QSize size = vertical ? QSize(12, 160) : QSize(160, 12);
+        ramp->setSize(size);
+        ramp->setParentItem(window.contentItem());
+        window.resize(size);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+        const auto grab = ramp->grabToImage(size);
+        QVERIFY(grab);
+        QSignalSpy ready(grab.get(), &QQuickItemGrabResult::ready);
+        QVERIFY(ready.wait());
+        const QImage image = grab->image();
+        QCOMPARE(image.size(), size);
+        const auto sample = [&](int fromLow) {
+            return vertical ? image.pixelColor(6, 159 - fromLow) : image.pixelColor(fromLow, 6);
+        };
+        QCOMPARE(sample(0), low);
+        QCOMPARE(sample(80), middle);
+        QCOMPARE(sample(159), high);
+    }
+
     void defaults_use_theme() {
         QQmlEngine engine;
         panta::install_icon_provider(engine);

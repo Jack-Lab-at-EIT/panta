@@ -18,6 +18,7 @@ set(PANTA_SHELL_QML_FILES
     Components/Atoms/ThemedRadioButton.qml
     Components/Atoms/ThemedComboBox.qml
     Components/Atoms/CheckIndicator.qml
+    Components/Atoms/ColormapRamp.qml
     Components/Atoms/ThemedLabel.qml
     Components/Atoms/ThemedToolButton.qml
     Components/Atoms/ThemedTextField.qml
@@ -66,6 +67,7 @@ set(PANTA_SHELL_QML_FILES
     Dialogs/AnalysisSequenceDialog.qml
     Dialogs/MaterialSelectionDialog.qml
     Dialogs/SettingsDialog.qml
+    Dialogs/GeneralSettingsPage.qml
     Dialogs/LanguageSettingsPage.qml
     Dialogs/FillProcessSettingsDialog.qml
     Dialogs/GateLocationSettingsDialog.qml

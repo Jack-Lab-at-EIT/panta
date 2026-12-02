@@ -6,7 +6,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>panta — Settings</title>
   <link rel="stylesheet" href="../shell.css">
+  <script src="../result-colormaps.js" defer></script>
   <script src="../shell.js" defer></script>
+  <script src="settings-dialog.js" defer></script>
 </head>
 <body class="settings-dialog-document" data-dialog-frame-page>
 <div class="modal-backdrop" data-dialog-panel="settings" data-dismiss-on-backdrop>
@@ -33,10 +35,19 @@
         </nav>
         <div class="settings-dialog-page" data-settings-page="general">
           <h3>General</h3>
-          <p class="settings-dialog-description">Common application preferences are managed here.</p>
-          <section class="settings-preview-card" aria-label="Settings page preview">
-            <span class="settings-preview-title">Preferences</span>
-            <span class="settings-preview-copy">Settings pages can be registered in this shared dialog on Windows, Linux, and macOS.</span>
+          <section class="settings-preferences" aria-labelledby="preferences-title">
+            <h4 id="preferences-title">Preferences</h4>
+            <fieldset class="settings-colormaps">
+              <legend>Result colormaps</legend>
+              <template id="colormap-row">
+                <div class="settings-form-row colormap-row">
+                  <label></label>
+                  <select></select>
+                  <span class="colormap-swatch" aria-hidden="true"></span>
+                </div>
+              </template>
+            </fieldset>
+            <p class="settings-error" data-colormap-error role="alert" tabindex="-1" hidden>Could not save your colormap preferences. Allow browser storage and try again.</p>
           </section>
         </div>
         <div class="settings-dialog-page" data-settings-page="appearance" hidden>

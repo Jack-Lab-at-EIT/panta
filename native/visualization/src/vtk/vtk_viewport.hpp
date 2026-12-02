@@ -4,6 +4,7 @@
 /// 原生 view/layer/surface 的创建和尺寸同步由 vtk_native_surface 平台桥接完成。
 #pragma once
 
+#include <QColor>
 #include <QQuickItem>
 #include <QSize>
 #include <array>
@@ -67,6 +68,7 @@ class VtkViewport final : public QQuickItem, public ViewportBackend {
     bool test_camera_transition_active() const;
     bool test_camera_transition_timer_active() const;
     std::array<double, 3> test_camera_position() const;
+    QColor test_pixel(double relativeX) const;
     QSize test_applied_pixel_size() const;
     /// 当前没有 render window、hardware window、interactor 或已接入的原生 view。
     bool test_render_resources_absent() const;

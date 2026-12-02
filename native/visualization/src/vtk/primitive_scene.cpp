@@ -5,10 +5,13 @@
 #include <QColor>
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <memory>
+#include <panta/visualization/result_surface.hpp>
 #include <vtkActor.h>
 #include <vtkCamera.h>
 #include <vtkLookupTable.h>
+#include <vtkMapper.h>
 #include <vtkNew.h>
 #include <vtkPointData.h>
 #include <vtkPolyData.h>
@@ -21,30 +24,38 @@
 #include <vtkWebGPURenderer.h>
 
 namespace panta::visualization {
-namespace {
-
-vtkSmartPointer<vtkLookupTable> make_result_colors(const SurfaceMeshSnapshot& mesh) {
-    auto colors = vtkSmartPointer<vtkLookupTable>::New();
+void apply_result_colormap(vtkMapper& mapper, const QString& id, vtkRenderWindow* window) {
+    if (window != nullptr) {
+        // VTK 9.7 的 WebGPU mapper 在 LUT 布局不变时可能沿用上一帧的纹理绑定。
+        // 让下一帧重建图形资源，保留 mapper 的 CPU 几何、标量和相机。
+        mapper.ReleaseGraphicsResources(window);
+    }
+    const auto stops = result_colormap(id);
+    if (stops.empty()) {
+        mapper.ScalarVisibilityOff();
+        return;
+    }
+    vtkNew<vtkLookupTable> colors;
     colors->SetNanColor(0.75, 0.76, 0.77, 1.0);
+    // 每两个样点间插入 16 个等长区间，查找表保留全部原始样点。
+    constexpr std::size_t intervals = 16;
+    const auto last = (stops.size() - 1) * intervals;
+    colors->SetNumberOfTableValues(static_cast<vtkIdType>(last) + 1);
     colors->Build();
-    const auto low = QColor::fromRgb(mesh.scalar_colors[0]);
-    const auto middle = QColor::fromRgb(mesh.scalar_colors[1]);
-    const auto high = QColor::fromRgb(mesh.scalar_colors[2]);
-    const auto count = colors->GetNumberOfTableValues();
-    for (vtkIdType index = 0; index < count; ++index) {
-        const double position = static_cast<double>(index) / static_cast<double>(count - 1);
-        const auto& from = position <= 0.5 ? low : middle;
-        const auto& to = position <= 0.5 ? middle : high;
-        const double ratio = position <= 0.5 ? position * 2.0 : (position - 0.5) * 2.0;
-        colors->SetTableValue(index, std::lerp(from.redF(), to.redF(), static_cast<float>(ratio)),
-                              std::lerp(from.greenF(), to.greenF(), static_cast<float>(ratio)),
-                              std::lerp(from.blueF(), to.blueF(), static_cast<float>(ratio)));
+    for (std::size_t index = 0; index <= last; ++index) {
+        const auto segment = index / intervals;
+        const auto from = QColor::fromRgb(stops[segment]);
+        const auto to = QColor::fromRgb(stops[std::min(segment + 1, stops.size() - 1)]);
+        const float ratio = static_cast<float>(index % intervals) / intervals;
+        colors->SetTableValue(static_cast<vtkIdType>(index),
+                              std::lerp(from.redF(), to.redF(), ratio),
+                              std::lerp(from.greenF(), to.greenF(), ratio),
+                              std::lerp(from.blueF(), to.blueF(), ratio));
     }
     colors->BuildSpecialColors();
-    return colors;
+    mapper.SetLookupTable(colors);
+    mapper.ScalarVisibilityOn();
 }
-
-} // namespace
 
 // 按视口宽高比和调用者边距适配透视相机，窄窗口也能容纳完整几何。
 void configure_default_camera(vtkWebGPURenderer* renderer, vtkActor* actor, double aspect,
@@ -73,7 +84,7 @@ void configure_default_camera(vtkWebGPURenderer* renderer, vtkActor* actor, doub
 
 void replace_primitive_geometry(vtkActor* actor, vtkRenderWindow* window,
                                 const std::shared_ptr<const SurfaceMeshSnapshot>& mesh,
-                                bool show_welcome) {
+                                bool show_welcome, const QString& result_colormap_id) {
     auto* previous_mapper = actor->GetMapper();
     if (previous_mapper != nullptr && window != nullptr) {
         // 页签切换会替换整条 mapper 管线；先显式释放旧窗口的图形资源，
@@ -93,7 +104,7 @@ void replace_primitive_geometry(vtkActor* actor, vtkRenderWindow* window,
         if (geometry->GetPointData()->GetScalars() == nullptr) {
             mapper->ScalarVisibilityOff();
         } else {
-            mapper->SetLookupTable(make_result_colors(*mesh));
+            apply_result_colormap(*mapper, result_colormap_id, nullptr);
             mapper->SetScalarModeToUsePointData();
             mapper->InterpolateScalarsBeforeMappingOn();
             mapper->SetScalarRange(mesh->scalar_range.data());
