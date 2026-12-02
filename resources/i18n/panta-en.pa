@@ -1798,6 +1798,10 @@ entry-45:
   src: Delete View
   tr: Delete View
 
+reset-view:
+  src: Reset View
+  tr: Reset View
+
 [ViewRibbonAccessibility]
 model-display:
   src: Model Display

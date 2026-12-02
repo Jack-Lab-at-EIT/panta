@@ -25,6 +25,9 @@ class CaeViewport : public QQuickItem {
     Q_PROPERTY(bool gatePicking READ gatePicking WRITE setGatePicking NOTIFY gatePickingChanged)
     Q_PROPERTY(
         QVariantList gateMarkers READ gateMarkers WRITE setGateMarkers NOTIFY gateMarkersChanged)
+    Q_PROPERTY(bool hasModel READ hasModel NOTIFY hasModelChanged)
+    Q_PROPERTY(bool perspectiveProjection READ perspectiveProjection WRITE setPerspectiveProjection
+                   NOTIFY perspectiveProjectionChanged)
 
   public:
     explicit CaeViewport(QQuickItem* parent = nullptr);
@@ -40,6 +43,14 @@ class CaeViewport : public QQuickItem {
     void setGatePicking(bool enabled);
     [[nodiscard]] QVariantList gateMarkers() const;
     void setGateMarkers(const QVariantList& markers);
+    [[nodiscard]] bool hasModel() const;
+    [[nodiscard]] bool perspectiveProjection() const;
+    /// 切换临时投影模式。所有相机操作都在 GUI 线程执行。
+    void setPerspectiveProjection(bool enabled);
+    /// 保留观察方向，将模型适配到当前窗口。
+    Q_INVOKABLE void zoomAll();
+    /// 恢复默认观察方向并适配模型，保留已选投影。
+    Q_INVOKABLE void resetView();
 
   signals:
     /// 后端完成场景构建后通知 GUI；渲染错误经 qWarning 上报，不静默。
@@ -48,6 +59,8 @@ class CaeViewport : public QQuickItem {
     void neutralGeometryChanged();
     void gatePickingChanged();
     void gateMarkersChanged();
+    void hasModelChanged();
+    void perspectiveProjectionChanged();
     void surfacePicked(double x, double y, double z);
     void gateMarkerPicked(int index);
 

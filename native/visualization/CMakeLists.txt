@@ -35,6 +35,8 @@ qt_add_qml_module(
   src/vtk/navigation/viewport_camera.hpp
   src/vtk/navigation/viewport_input.cpp
   src/vtk/navigation/viewport_input.hpp
+  src/vtk/navigation/viewport_navigation_overlay.cpp
+  src/vtk/navigation/viewport_navigation_overlay.hpp
   src/vtk/navigation/viewport_orientation.cpp
   src/vtk/navigation/viewport_orientation.hpp
   src/vtk/primitive_scene.cpp

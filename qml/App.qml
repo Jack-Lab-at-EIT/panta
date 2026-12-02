@@ -293,6 +293,11 @@ ApplicationWindow {
             Layout.fillWidth: true
             activeRibbonTab: shellWindow.activeRibbonTab
             fillModel: fillController
+            cameraNavigationAvailable: viewportPane.visible && viewportPane.camera.hasModel
+            perspectiveProjection: viewportPane.camera.perspectiveProjection
+            onPerspectiveRequested: enabled => viewportPane.camera.perspectiveProjection = enabled
+            onZoomAllRequested: viewportPane.camera.zoomAll()
+            onResetViewRequested: viewportPane.camera.resetView()
             onOpenProjectRequested: openProjectFileDialog.open()
             onNewProjectRequested: newProjectDialog.open()
             onImportRequested: importDialog.open()

@@ -104,8 +104,8 @@ class OffscreenVtkRenderer final {
         panta::visualization::replace_primitive_geometry(
             m_actor, m_window, scene.mesh, scene.primitive_visible, scene.result_colormap_id);
         const double aspect = static_cast<double>(m_pixels.width()) / m_pixels.height();
-        panta::visualization::configure_default_camera(m_renderer, m_actor, aspect,
-                                                       scene.mesh ? 1.25 : 2.25);
+        panta::visualization::fit_primitive_camera(m_renderer, m_actor, aspect,
+                                                   scene.mesh ? 1.25 : 2.25, true);
         m_mesh = scene.mesh;
         m_showWelcome = !scene.mesh && scene.primitive_visible;
     }

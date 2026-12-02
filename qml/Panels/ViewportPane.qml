@@ -14,6 +14,7 @@ PanelSurface {
     property bool logsOpen: false
     property string logContextId: ""
     property alias logRuns: analysisLogs.runs
+    property alias camera: viewport
     readonly property int logRunCount: analysisLogs.contextRuns.length
     readonly property var selectedLogRun: analysisLogs.currentRun
     readonly property bool gateEditing: fillModel?.gateEditing ?? false

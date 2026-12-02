@@ -5,7 +5,6 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
-#include <vtkActor.h>
 #include <vtkCamera.h>
 #include <vtkMath.h>
 #include <vtkQuaternion.h>
@@ -14,8 +13,9 @@ namespace panta::visualization {
 namespace {
 
 constexpr double kZoomFactor = 1.15;
-constexpr double kMinimumDistanceFactor = 0.02;
-constexpr double kMaximumDistanceFactor = 100.0;
+// 两种投影共用焦点平面上的倍率范围，切换时才能保留构图。
+constexpr double kMinimumViewAngle = 0.01;
+constexpr double kMaximumViewAngle = 170.0;
 
 using Vector3 = std::array<double, 3>;
 
@@ -77,18 +77,25 @@ CameraFrame camera_frame(const vtkQuaterniond& orientation) {
     return frame;
 }
 
-void camera_distance_limits(vtkActor* actor, double& minimum, double& maximum) {
-    double bounds[6];
-    actor->GetBounds(bounds);
-    const double x = bounds[1] - bounds[0];
-    const double y = bounds[3] - bounds[2];
-    const double z = bounds[5] - bounds[4];
-    double diagonal = std::sqrt(x * x + y * y + z * z);
-    if (!std::isfinite(diagonal) || diagonal < 1e-6) {
-        diagonal = 1.0;
+double half_angle_tangent(double angle) {
+    return std::tan(vtkMath::RadiansFromDegrees(angle * 0.5));
+}
+
+double projected_half_height(vtkCamera* camera) {
+    return camera->GetParallelProjection()
+               ? camera->GetParallelScale()
+               : camera->GetDistance() * half_angle_tangent(camera->GetViewAngle());
+}
+
+void set_projected_half_height(vtkCamera* camera, double half_height) {
+    const double distance = camera->GetDistance();
+    const double tangent = std::clamp(half_height / distance, half_angle_tangent(kMinimumViewAngle),
+                                      half_angle_tangent(kMaximumViewAngle));
+    if (camera->GetParallelProjection()) {
+        camera->SetParallelScale(distance * tangent);
+    } else {
+        camera->SetViewAngle(vtkMath::DegreesFromRadians(2.0 * std::atan(tangent)));
     }
-    minimum = std::max(diagonal * kMinimumDistanceFactor, 1e-4);
-    maximum = std::max(diagonal * kMaximumDistanceFactor, minimum * 10.0);
 }
 
 double smoothstep(double progress) {
@@ -98,28 +105,18 @@ double smoothstep(double progress) {
 
 } // namespace
 
-void ViewportCamera::zoom(vtkCamera* camera, vtkActor* actor, bool zoom_in) {
-    camera->Dolly(zoom_in ? kZoomFactor : 1.0 / kZoomFactor);
-    double minimum = 0.0;
-    double maximum = 0.0;
-    camera_distance_limits(actor, minimum, maximum);
-    const double distance = std::clamp(camera->GetDistance(), minimum, maximum);
-    if (std::abs(distance - camera->GetDistance()) < 1e-12) {
+void ViewportCamera::zoom(vtkCamera* camera, bool zoom_in) {
+    const double factor = zoom_in ? 1.0 / kZoomFactor : kZoomFactor;
+    set_projected_half_height(camera, projected_half_height(camera) * factor);
+}
+
+void ViewportCamera::set_parallel_projection(vtkCamera* camera, bool parallel) {
+    if (camera->GetParallelProjection() == static_cast<int>(parallel)) {
         return;
     }
-
-    double position[3];
-    double focal_point[3];
-    camera->GetPosition(position);
-    camera->GetFocalPoint(focal_point);
-    Vector3 direction = {position[0] - focal_point[0], position[1] - focal_point[1],
-                         position[2] - focal_point[2]};
-    if (vtkMath::Normalize(direction.data()) == 0.0) {
-        direction = {0.0, 0.0, 1.0};
-    }
-    camera->SetPosition(focal_point[0] + direction[0] * distance,
-                        focal_point[1] + direction[1] * distance,
-                        focal_point[2] + direction[2] * distance);
+    const double half_height = projected_half_height(camera);
+    camera->SetParallelProjection(parallel);
+    set_projected_half_height(camera, half_height);
 }
 
 CameraPose ViewportCamera::capture(vtkCamera* camera) {
@@ -162,18 +159,9 @@ void ViewportCamera::apply(vtkCamera* camera, const CameraPose& pose) {
     camera->OrthogonalizeViewUp();
 }
 
-void ViewportCamera::clamp_distance(CameraPose& pose, vtkActor* actor) {
-    double minimum = 0.0;
-    double maximum = 0.0;
-    camera_distance_limits(actor, minimum, maximum);
-    pose.distance = std::clamp(pose.distance, minimum, maximum);
-}
-
 bool ViewportCameraTransition::start(vtkCamera* camera, const CameraFrame& target_frame,
-                                     const std::array<double, 3>& target_focal_point,
-                                     vtkActor* actor) {
+                                     const std::array<double, 3>& target_focal_point) {
     start_ = ViewportCamera::capture(camera);
-    ViewportCamera::clamp_distance(start_, actor);
     target_ = ViewportCamera::make_target(target_frame, target_focal_point, start_.distance);
 
     double quaternion_dot = 0.0;

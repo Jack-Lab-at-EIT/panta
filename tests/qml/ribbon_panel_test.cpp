@@ -175,6 +175,44 @@ class RibbonPanelTest final : public QObject {
         QCOMPARE(newRequested.count(), 2);
         QCOMPARE(openRequested.count(), 2);
     }
+    void view_ribbon_routes_camera_commands_and_reflects_projection() {
+        QQmlEngine engine;
+        panta::install_icon_provider(engine);
+        QObject owner;
+        auto* ribbon = qobject_cast<QQuickItem*>(create_component(
+            engine, QStringLiteral("qrc:/qt/qml/Panta/Shell/Panels/RibbonPanel.qml"), owner));
+        QVERIFY(ribbon != nullptr);
+        ribbon->setProperty("activeRibbonTab", QStringLiteral("view"));
+        auto* perspective = visual_item(ribbon, QStringLiteral("ribbon-perspective"));
+        auto* fit = visual_item(ribbon, QStringLiteral("ribbon-zoom-all"));
+        auto* reset = visual_item(ribbon, QStringLiteral("ribbon-reset-view"));
+        QVERIFY(perspective && fit && reset);
+        QVERIFY(!perspective->isEnabled() && !fit->isEnabled() && !reset->isEnabled());
+
+        ribbon->setProperty("cameraNavigationAvailable", true);
+        QVERIFY(perspective->isEnabled() && fit->isEnabled() && reset->isEnabled());
+        QVERIFY(perspective->property("checked").toBool());
+        QSignalSpy projection_request(ribbon, SIGNAL(perspectiveRequested(bool)));
+        QSignalSpy fit_request(ribbon, SIGNAL(zoomAllRequested()));
+        QSignalSpy reset_request(ribbon, SIGNAL(resetViewRequested()));
+        QVERIFY(QMetaObject::invokeMethod(perspective, "click"));
+        QCOMPARE(projection_request.count(), 1);
+        QCOMPARE(projection_request.takeFirst().constFirst().toBool(), false);
+
+        ribbon->setProperty("perspectiveProjection", false);
+        QVERIFY(!perspective->property("checked").toBool());
+        ribbon->setProperty("perspectiveProjection", true);
+        QVERIFY(perspective->property("checked").toBool());
+        ribbon->setProperty("perspectiveProjection", false);
+        QVERIFY(!perspective->property("checked").toBool());
+        QVERIFY(QMetaObject::invokeMethod(perspective, "click"));
+        QCOMPARE(projection_request.count(), 1);
+        QCOMPARE(projection_request.takeFirst().constFirst().toBool(), true);
+        QVERIFY(QMetaObject::invokeMethod(fit, "clicked"));
+        QVERIFY(QMetaObject::invokeMethod(reset, "clicked"));
+        QCOMPARE(fit_request.count(), 1);
+        QCOMPARE(reset_request.count(), 1);
+    }
     void layers_tab_row_tracks_imported_parts() {
         QQmlEngine engine;
         panta::install_icon_provider(engine);

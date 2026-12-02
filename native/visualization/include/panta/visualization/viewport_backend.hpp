@@ -26,6 +26,12 @@ class ViewportBackend {
 
     /// GUI 线程：提交最新场景状态（含修订号），同一事件轮的更新可合并为一帧。
     virtual void apply_state(const RenderScene& state) = 0;
+
+    [[nodiscard]] virtual bool perspective_projection() const = 0;
+    /// GUI 线程：切换投影并保持当前构图。
+    virtual void set_perspective_projection(bool enabled) = 0;
+    /// GUI 线程：适配当前模型，可同时恢复默认观察方向。
+    virtual void fit_view(bool reset_orientation) = 0;
 };
 
 /// 后端工厂：更换或新增渲染后端只改此处与对应适配器实现。

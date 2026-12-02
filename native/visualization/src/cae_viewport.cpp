@@ -45,6 +45,8 @@ CaeViewport::CaeViewport(QQuickItem* parent) : QQuickItem(parent), impl_(std::ma
                              &CaeViewport::surfacePicked);
             QObject::connect(viewport, &VtkViewport::gateMarkerPicked, this,
                              &CaeViewport::gateMarkerPicked);
+            QObject::connect(viewport, &VtkViewport::perspectiveProjectionChanged, this,
+                             &CaeViewport::perspectiveProjectionChanged);
         }
     }
 }
@@ -52,6 +54,18 @@ CaeViewport::CaeViewport(QQuickItem* parent) : QQuickItem(parent), impl_(std::ma
 CaeViewport::~CaeViewport() = default;
 
 QColor CaeViewport::backgroundColor() const { return impl_->scene.background; }
+
+bool CaeViewport::hasModel() const { return impl_->scene.mesh != nullptr; }
+
+bool CaeViewport::perspectiveProjection() const { return impl_->backend->perspective_projection(); }
+
+void CaeViewport::setPerspectiveProjection(bool enabled) {
+    impl_->backend->set_perspective_projection(enabled);
+}
+
+void CaeViewport::zoomAll() { impl_->backend->fit_view(false); }
+
+void CaeViewport::resetView() { impl_->backend->fit_view(true); }
 
 QObject* CaeViewport::meshSource() const { return impl_->mesh_source; }
 
@@ -125,6 +139,7 @@ void CaeViewport::setMeshSource(QObject* source) {
 }
 
 void CaeViewport::refresh_mesh() {
+    const bool had_model = hasModel();
     impl_->scene.mesh = impl_->mesh_source ? impl_->mesh_source->mesh_snapshot() : nullptr;
     impl_->scene.result_colormap_id =
         impl_->mesh_source ? impl_->mesh_source->result_colormap_id() : QString{};
@@ -133,6 +148,9 @@ void CaeViewport::refresh_mesh() {
         impl_->scene.mesh != nullptr ||
         (impl_->mesh_source ? impl_->mesh_source->placeholder_visible() : true);
     submit_scene();
+    if (hasModel() != had_model) {
+        emit hasModelChanged();
+    }
 }
 
 void CaeViewport::submit_scene() {

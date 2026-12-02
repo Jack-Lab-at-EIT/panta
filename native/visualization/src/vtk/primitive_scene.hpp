@@ -22,7 +22,7 @@ void apply_result_colormap(vtkMapper& mapper, const QString& id, vtkRenderWindow
 void replace_primitive_geometry(vtkActor* actor, vtkRenderWindow* window,
                                 const std::shared_ptr<const SurfaceMeshSnapshot>& mesh,
                                 bool show_welcome, const QString& result_colormap_id);
-/// 使用 actor 的有效包围盒配置透视相机；aspect 和 fit_margin 必须为正。
-void configure_default_camera(vtkWebGPURenderer* renderer, vtkActor* actor, double aspect,
-                              double fit_margin);
+/// 按可见模型的包围盒适配当前投影。aspect 和 fit_margin 必须为正。
+void fit_primitive_camera(vtkWebGPURenderer* renderer, vtkActor* actor, double aspect,
+                          double fit_margin, bool reset_orientation);
 } // namespace panta::visualization

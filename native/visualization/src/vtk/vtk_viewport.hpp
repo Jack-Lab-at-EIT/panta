@@ -5,6 +5,7 @@
 #pragma once
 
 #include <QColor>
+#include <QPoint>
 #include <QQuickItem>
 #include <QSize>
 #include <array>
@@ -28,6 +29,9 @@ class VtkViewport final : public QQuickItem, public ViewportBackend {
 
     QQuickItem* item() override;
     void apply_state(const RenderScene& state) override;
+    [[nodiscard]] bool perspective_projection() const override;
+    void set_perspective_projection(bool enabled) override;
+    void fit_view(bool reset_orientation) override;
 
   signals:
     /// 原生 surface 与最小 VTK 场景已建立。
@@ -36,6 +40,7 @@ class VtkViewport final : public QQuickItem, public ViewportBackend {
     void frameSubmitted(quint64 sceneRevision);
     void surfacePicked(double x, double y, double z);
     void gateMarkerPicked(int index);
+    void perspectiveProjectionChanged();
 
   protected:
     void geometryChange(const QRectF& new_geometry, const QRectF& old_geometry) override;
@@ -68,7 +73,9 @@ class VtkViewport final : public QQuickItem, public ViewportBackend {
     bool test_camera_transition_active() const;
     bool test_camera_transition_timer_active() const;
     std::array<double, 3> test_camera_position() const;
-    QColor test_pixel(double relativeX) const;
+    QColor test_pixel(const QPoint& pixel) const;
+    void test_left_button(const QPoint& pixel, bool pressed);
+    void test_zoom_in();
     QSize test_applied_pixel_size() const;
     /// 当前没有 render window、hardware window、interactor 或已接入的原生 view。
     bool test_render_resources_absent() const;

@@ -1,17 +1,17 @@
 // 视口导航的无窗口行为测试；1e-8 容差覆盖双精度姿态转换的舍入误差。
 #include "navigation/viewport_camera.hpp"
 #include "navigation/viewport_input.hpp"
+#include "navigation/viewport_navigation_overlay.hpp"
 #include <QtCore/qtmetamacros.h>
 #include <QtTest/qtest.h>
 #include <QtTest/qtestcase.h>
 #include <array>
 #include <cmath>
-#include <vtkActor.h>
+#include <numbers>
 #include <vtkCamera.h>
 #include <vtkCommand.h>
-#include <vtkCubeSource.h>
 #include <vtkNew.h>
-#include <vtkPolyDataMapper.h>
+#include <vtkRenderWindow.h>
 
 class ViewportNavigationTest final : public QObject {
     Q_OBJECT
@@ -36,58 +36,73 @@ class ViewportNavigationTest final : public QObject {
                  Action::ZoomOut);
     }
 
-    void zoom_preserves_focus_direction_and_distance_bounds() {
-        vtkNew<vtkCubeSource> cube;
-        cube->SetXLength(2.0);
-        cube->SetYLength(4.0);
-        cube->SetZLength(6.0);
-        vtkNew<vtkPolyDataMapper> mapper;
-        mapper->SetInputConnection(cube->GetOutputPort());
-        vtkNew<vtkActor> actor;
-        actor->SetMapper(mapper);
+    void zoom_preserves_pose_and_clipping_in_both_projections() {
+        using panta::visualization::ViewportCamera;
+        for (bool parallel : {false, true}) {
+            vtkNew<vtkCamera> camera;
+            camera->SetPosition(4.0, 6.0, 15.0);
+            camera->SetFocalPoint(1.0, 2.0, 3.0);
+            camera->SetClippingRange(4.0, 20.0);
+            ViewportCamera::set_parallel_projection(camera, parallel);
+            const auto visible_half_height = [&] {
+                return parallel
+                           ? camera->GetParallelScale()
+                           : 13.0 * std::tan(camera->GetViewAngle() * std::numbers::pi / 360.0);
+            };
+            const double initial = visible_half_height();
+            ViewportCamera::zoom(camera, true);
+            QVERIFY(std::abs(visible_half_height() * 1.15 - initial) < 1e-8);
+            for (const bool zoom_in : {true, false}) {
+                for (int step = 0; step < 1000; ++step) {
+                    ViewportCamera::zoom(camera, zoom_in);
+                }
+                const double limit = visible_half_height();
+                QVERIFY(std::isfinite(limit) && limit > 0.0);
+                ViewportCamera::zoom(camera, zoom_in);
+                QVERIFY(std::abs(limit - visible_half_height()) < 1e-8);
+                const auto* position = camera->GetPosition();
+                const auto* focus = camera->GetFocalPoint();
+                QCOMPARE((std::array{position[0], position[1], position[2]}),
+                         (std::array{4.0, 6.0, 15.0}));
+                QCOMPARE((std::array{focus[0], focus[1], focus[2]}), (std::array{1.0, 2.0, 3.0}));
+                QCOMPARE(camera->GetClippingRange()[0], 4.0);
+                QCOMPARE(camera->GetClippingRange()[1], 20.0);
+            }
+        }
+    }
 
+    void projection_toggle_preserves_the_focal_plane_magnification() {
+        using panta::visualization::ViewportCamera;
         vtkNew<vtkCamera> camera;
-        camera->SetPosition(4.0, 6.0, 15.0);
-        camera->SetFocalPoint(1.0, 2.0, 3.0);
-        camera->SetViewUp(0.0, 1.0, 0.0);
-        const std::array<double, 3> direction = {3.0 / 13.0, 4.0 / 13.0, 12.0 / 13.0};
-        const double diagonal = std::sqrt(56.0);
-        const double minimum_distance = diagonal * 0.02;
-        const double maximum_distance = diagonal * 100.0;
-        const auto verify_camera = [&] {
-            double focal_point[3];
-            camera->GetFocalPoint(focal_point);
-            QCOMPARE(focal_point[0], 1.0);
-            QCOMPARE(focal_point[1], 2.0);
-            QCOMPARE(focal_point[2], 3.0);
-            double position[3];
-            camera->GetPosition(position);
-            const double distance = camera->GetDistance();
-            QVERIFY(distance >= minimum_distance - 1e-8);
-            QVERIFY(distance <= maximum_distance + 1e-8);
-            QVERIFY(std::abs((position[0] - focal_point[0]) / distance - direction[0]) < 1e-8);
-            QVERIFY(std::abs((position[1] - focal_point[1]) / distance - direction[1]) < 1e-8);
-            QVERIFY(std::abs((position[2] - focal_point[2]) / distance - direction[2]) < 1e-8);
-        };
+        camera->SetPosition(0.0, 0.0, 75.0);
+        camera->SetViewAngle(42.0);
+        ViewportCamera::set_parallel_projection(camera, true);
+        QVERIFY(camera->GetParallelProjection());
+        QVERIFY(std::abs(camera->GetParallelScale() -
+                         75.0 * std::tan(21.0 * std::numbers::pi / 180.0)) < 1e-8);
+        ViewportCamera::set_parallel_projection(camera, false);
+        QVERIFY(!camera->GetParallelProjection());
+        QVERIFY(std::abs(camera->GetViewAngle() - 42.0) < 1e-8);
+        QCOMPARE(camera->GetPosition()[2], 75.0);
+    }
 
-        for (int i = 0; i < 1000; ++i) {
-            panta::visualization::ViewportCamera::zoom(camera, actor, false);
-        }
-        verify_camera();
-        QVERIFY(std::abs(camera->GetDistance() - maximum_distance) < 1e-8);
-        for (int i = 0; i < 1000; ++i) {
-            panta::visualization::ViewportCamera::zoom(camera, actor, true);
-        }
-        verify_camera();
-        QVERIFY(std::abs(camera->GetDistance() - minimum_distance) < 1e-8);
+    void floating_controls_follow_framebuffer_coordinates() {
+        using panta::visualization::NavigationButton;
+        vtkNew<vtkRenderWindow> window;
+        panta::visualization::ViewportNavigationOverlay overlay;
+        overlay.attach(window);
+        overlay.update({1200, 800}, 2.0, true, true);
+        QVERIFY(overlay.button_at(1150, 472) == NavigationButton::ResetView);
+        QVERIFY(overlay.button_at(1150, 396) == NavigationButton::Perspective);
+        QVERIFY(overlay.button_at(1150, 328) == NavigationButton::Orthographic);
+        QVERIFY(!overlay.button_at(1150, 434));
+        QVERIFY(!overlay.button_at(1190, 396));
+        overlay.update({1200, 800}, 2.0, false, true);
+        QVERIFY(!overlay.button_at(1150, 396));
+        overlay.detach(window);
     }
 
     void interpolates_camera_pose_and_retargets_without_a_jump() {
-        vtkNew<vtkCubeSource> cube;
-        vtkNew<vtkPolyDataMapper> mapper;
-        mapper->SetInputConnection(cube->GetOutputPort());
-        vtkNew<vtkActor> actor;
-        actor->SetMapper(mapper);
         vtkNew<vtkCamera> camera;
         camera->SetPosition(0.0, 0.0, 10.0);
         camera->SetFocalPoint(0.0, 0.0, 0.0);
@@ -96,7 +111,7 @@ class ViewportNavigationTest final : public QObject {
         const panta::visualization::CameraFrame right_frame{{1.0, 0.0, 0.0}, {0.0, 0.0, 1.0}};
         const std::array<double, 3> target_focal = {2.0, 0.0, 0.0};
         panta::visualization::ViewportCameraTransition transition;
-        QVERIFY(transition.start(camera, right_frame, target_focal, actor));
+        QVERIFY(transition.start(camera, right_frame, target_focal));
         const auto original = panta::visualization::ViewportCamera::capture(camera);
 
         panta::visualization::ViewportCamera::apply(camera, transition.pose_at(0.0, 260.0));
@@ -133,7 +148,7 @@ class ViewportNavigationTest final : public QObject {
         // 新目标在旧过渡中途到来时，零时刻必须与屏幕上当前相机姿态重合。
         const panta::visualization::CameraFrame back_frame{{0.0, 0.0, -1.0}, {0.0, 0.0, 1.0}};
         const std::array<double, 3> new_focal = {0.0, 3.0, 0.0};
-        QVERIFY(transition.start(camera, back_frame, new_focal, actor));
+        QVERIFY(transition.start(camera, back_frame, new_focal));
         const auto retarget_start = panta::visualization::ViewportCamera::capture(camera);
         panta::visualization::ViewportCamera::apply(camera, transition.pose_at(0.0, 260.0));
         camera->GetPosition(position);
@@ -160,11 +175,6 @@ class ViewportNavigationTest final : public QObject {
             CameraFrame{{1, 0, 0}, {0, 0, 1}}, CameraFrame{{-1, 0, 0}, {0, 0, 1}},
             CameraFrame{{0, 1, 0}, {0, 0, 1}}, CameraFrame{{0, -1, 0}, {0, 0, 1}},
             CameraFrame{{0, 0, 1}, {0, 1, 0}}, CameraFrame{{0, 0, -1}, {0, 1, 0}}};
-        vtkNew<vtkCubeSource> cube;
-        vtkNew<vtkPolyDataMapper> mapper;
-        mapper->SetInputConnection(cube->GetOutputPort());
-        vtkNew<vtkActor> actor;
-        actor->SetMapper(mapper);
         for (const auto& frame : frames) {
             vtkNew<vtkCamera> camera;
             camera->SetPosition(0, 0, 10);
@@ -180,27 +190,8 @@ class ViewportNavigationTest final : public QObject {
                 QVERIFY(std::abs(camera->GetViewUp()[axis] - frame.view_up[axis]) < 1e-8);
             }
             panta::visualization::ViewportCameraTransition transition;
-            QVERIFY(!transition.start(camera, frame, {0, 0, 0}, actor));
+            QVERIFY(!transition.start(camera, frame, {0, 0, 0}));
             QVERIFY(!transition.active());
-        }
-    }
-
-    void keeps_zoom_finite_for_degenerate_geometry() {
-        vtkNew<vtkCubeSource> cube;
-        cube->SetXLength(0);
-        cube->SetYLength(0);
-        cube->SetZLength(0);
-        vtkNew<vtkPolyDataMapper> mapper;
-        mapper->SetInputConnection(cube->GetOutputPort());
-        vtkNew<vtkActor> actor;
-        actor->SetMapper(mapper);
-        vtkNew<vtkCamera> camera;
-        for (const bool zoom_in : {true, false}) {
-            for (int step = 0; step < 1000; ++step) {
-                panta::visualization::ViewportCamera::zoom(camera, actor, zoom_in);
-            }
-            QVERIFY(std::isfinite(camera->GetDistance()));
-            QVERIFY(camera->GetDistance() > 0);
         }
     }
 };

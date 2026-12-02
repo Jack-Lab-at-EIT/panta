@@ -11,6 +11,7 @@
 #include <QGuiApplication>
 #include <QLoggingCategory>
 #include <QObject>
+#include <QPoint>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -25,6 +26,7 @@
 #include <QtTest/qtest.h>
 #include <QtTest/qtestcase.h>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -81,8 +83,20 @@ class ViewportTestAccess final {
         return viewport.test_applied_pixel_size();
     }
     static QColor sample_pixel(const VtkViewport& viewport, double x) {
-        return viewport.test_pixel(x);
+        const QSize size = viewport.test_applied_pixel_size();
+        return viewport.test_pixel({qRound(size.width() * x), size.height() / 2});
     }
+    static QColor sample_pixel(const VtkViewport& viewport, const QPoint& pixel) {
+        return viewport.test_pixel(pixel);
+    }
+    static void left_button(VtkViewport& viewport, const QPoint& pixel, bool pressed) {
+        viewport.test_left_button(pixel, pressed);
+    }
+    static void click(VtkViewport& viewport, const QPoint& pixel) {
+        left_button(viewport, pixel, true);
+        left_button(viewport, pixel, false);
+    }
+    static void zoom_in(VtkViewport& viewport) { viewport.test_zoom_in(); }
     static void start_camera_transition(VtkViewport& viewport) {
         viewport.test_start_camera_transition();
     }
@@ -236,6 +250,174 @@ class ViewportModuleLoadTest final : public QObject {
         QVERIFY2(changed[1].red() > changed[1].green() + 20, qPrintable(changed[1].name()));
         QVERIFY2(changed[0].blue() > changed[0].red() + 20, qPrintable(changed[0].name()));
         QVERIFY(changed[0] != initial[0] && changed[1] != initial[1]);
+    }
+
+    void native_floating_navigation_draws_and_routes_clicks() {
+        if (!qEnvironmentVariableIsSet("PANTA_TEST_NATIVE_VIEWPORT")) {
+            QSKIP(
+                "Native overlay readback requires PANTA_TEST_NATIVE_VIEWPORT=1 and a real desktop");
+        }
+        using panta::visualization::ViewportTestAccess;
+        using panta::visualization::VtkViewport;
+        QQuickWindow window;
+        window.resize(400, 300);
+        panta::visualization::CaeViewport viewport(window.contentItem());
+        viewport.setSize(QSizeF(400, 300));
+        auto* backend = qobject_cast<VtkViewport*>(viewport.childItems().value(0));
+        QVERIFY(backend);
+        QSignalSpy submitted(backend, &VtkViewport::frameSubmitted);
+        QSignalSpy changed(&viewport,
+                           &panta::visualization::CaeViewport::perspectiveProjectionChanged);
+        auto mesh = std::make_shared<panta::visualization::SurfaceMeshSnapshot>();
+        mesh->vertices = {{{-1, -1, 1}},   {{1, -1, 1}},   {{0, 1, 1}},
+                          {{-1, -1, -10}}, {{1, -1, -10}}, {{0, 1, -10}}};
+        TestMeshSource source;
+        source.snapshot = std::move(mesh);
+        viewport.setMeshSource(&source);
+        window.show();
+        QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
+        QVERIFY(viewport.perspectiveProjection());
+
+        const QSize pixels = ViewportTestAccess::applied_pixel_size(*backend);
+        const double dpr = window.devicePixelRatio();
+        const int center_x = pixels.width() - qRound(27 * dpr);
+        const int center_y = pixels.height() / 2;
+        const QPoint middle_face(pixels.width() - qRound(36 * dpr), center_y);
+        const QPoint bottom_face(middle_face.x(), center_y - qRound(36 * dpr));
+        const QPoint scene_sample(pixels.width() - qRound(50 * dpr), center_y);
+        const auto selected_color = ViewportTestAccess::sample_pixel(*backend, middle_face);
+        const auto unselected_color = ViewportTestAccess::sample_pixel(*backend, bottom_face);
+        QVERIFY(selected_color.isValid() && unselected_color.isValid());
+        QVERIFY(selected_color != unselected_color);
+        const auto initial_position = ViewportTestAccess::camera_position(*backend);
+        const auto initial_adjacent = ViewportTestAccess::sample_pixel(*backend, scene_sample);
+        submitted.clear();
+        for (int i = 0; i < 16; ++i) {
+            ViewportTestAccess::zoom_in(*backend);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
+        // 放大后的近表面占满右侧。悬浮层须出现在它前方，且按钮之间仍能看到模型。
+        QVERIFY(ViewportTestAccess::sample_pixel(*backend, scene_sample) != initial_adjacent);
+        QCOMPARE(ViewportTestAccess::sample_pixel(*backend, middle_face), selected_color);
+        QCOMPARE(ViewportTestAccess::camera_position(*backend), initial_position);
+        submitted.clear();
+        ViewportTestAccess::click(*backend, {center_x, center_y - qRound(36 * dpr)});
+        QVERIFY(!viewport.perspectiveProjection());
+        QCOMPARE(changed.count(), 1);
+        QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
+        const auto deselected_perspective = ViewportTestAccess::sample_pixel(*backend, middle_face);
+        QVERIFY(deselected_perspective.isValid());
+        QVERIFY(deselected_perspective != selected_color);
+        QCOMPARE(ViewportTestAccess::sample_pixel(*backend, bottom_face), selected_color);
+        QCOMPARE(ViewportTestAccess::camera_position(*backend), initial_position);
+
+        ViewportTestAccess::start_camera_transition(*backend);
+        QTRY_VERIFY(!ViewportTestAccess::camera_transition_active(*backend));
+        submitted.clear();
+        viewport.zoomAll();
+        QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
+        const auto fitted_position = ViewportTestAccess::camera_position(*backend);
+        QVERIFY(fitted_position[0] > 0.0 && std::abs(fitted_position[2] + 4.5) < 1e-8);
+
+        submitted.clear();
+        ViewportTestAccess::click(*backend, {center_x, center_y + qRound(36 * dpr)});
+        QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
+        QCOMPARE(ViewportTestAccess::camera_position(*backend), initial_position);
+        QVERIFY(!viewport.perspectiveProjection());
+        QCOMPARE(ViewportTestAccess::sample_pixel(*backend, bottom_face), selected_color);
+        QCOMPARE(ViewportTestAccess::sample_pixel(*backend, middle_face), unselected_color);
+
+        submitted.clear();
+        ViewportTestAccess::click(*backend, {center_x, center_y});
+        QVERIFY(viewport.perspectiveProjection());
+        QCOMPARE(changed.count(), 2);
+        QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
+        QCOMPARE(ViewportTestAccess::sample_pixel(*backend, middle_face), selected_color);
+        QCOMPARE(ViewportTestAccess::sample_pixel(*backend, bottom_face), unselected_color);
+    }
+
+    void native_preserves_camera_commands_across_result_frames() {
+        if (!qEnvironmentVariableIsSet("PANTA_TEST_NATIVE_VIEWPORT")) {
+            QSKIP("Result frame navigation requires PANTA_TEST_NATIVE_VIEWPORT=1");
+        }
+        using panta::visualization::ViewportTestAccess;
+        using panta::visualization::VtkViewport;
+        QQuickWindow window;
+        window.resize(400, 300);
+        panta::visualization::CaeViewport viewport(window.contentItem());
+        viewport.setSize(QSizeF(400, 300));
+        auto* backend = qobject_cast<VtkViewport*>(viewport.childItems().value(0));
+        QVERIFY(backend);
+        QSignalSpy submitted(backend, &VtkViewport::frameSubmitted);
+        auto mesh = std::make_shared<panta::visualization::SurfaceMeshSnapshot>();
+        mesh->vertices = {{{-3, -1, 0}}, {{3, -1, 0}}, {{0, 1, 0}}};
+        mesh->point_scalars = {0.25, 0.5, 0.75};
+        mesh->scalar_range = {0.0, 1.0};
+        TestMeshSource source;
+        source.snapshot = std::move(mesh);
+        viewport.setMeshSource(&source);
+        window.show();
+        QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
+        const auto front = ViewportTestAccess::camera_position(*backend);
+
+        // 同一几何的下一帧仅用新标量替换显示快照。
+        const auto next_result_frame = [&source] {
+            auto next =
+                std::make_shared<panta::visualization::SurfaceMeshSnapshot>(*source.snapshot);
+            next->point_scalars.front() = 1.0 - next->point_scalars.front();
+            source.snapshot = std::move(next);
+            emit source.meshChanged();
+        };
+
+        ViewportTestAccess::start_camera_transition(*backend);
+        QTRY_VERIFY(!ViewportTestAccess::camera_transition_active(*backend));
+        const auto side = ViewportTestAccess::camera_position(*backend);
+        submitted.clear();
+        viewport.zoomAll();
+        QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
+        const auto fitted_side = ViewportTestAccess::camera_position(*backend);
+        QVERIFY(fitted_side != front && fitted_side != side);
+
+        submitted.clear();
+        viewport.resetView();
+        QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
+        QCOMPARE(ViewportTestAccess::camera_position(*backend), front);
+        ViewportTestAccess::start_camera_transition(*backend);
+        QTRY_VERIFY(!ViewportTestAccess::camera_transition_active(*backend));
+        QCOMPARE(ViewportTestAccess::camera_position(*backend), side);
+
+        // Ribbon 请求和结果帧在同一次原生刷新前到达。
+        submitted.clear();
+        viewport.zoomAll();
+        next_result_frame();
+        QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
+        QCOMPARE(ViewportTestAccess::camera_position(*backend), fitted_side);
+
+        const QSize pixels = ViewportTestAccess::applied_pixel_size(*backend);
+        const double dpr = window.devicePixelRatio();
+        const QPoint reset_button(pixels.width() - qRound(27 * dpr),
+                                  pixels.height() / 2 + qRound(36 * dpr));
+        submitted.clear();
+        ViewportTestAccess::left_button(*backend, reset_button, true);
+        next_result_frame();
+        QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
+        QCOMPARE(ViewportTestAccess::camera_position(*backend), fitted_side);
+        submitted.clear();
+        ViewportTestAccess::left_button(*backend, reset_button, false);
+        next_result_frame();
+        QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
+        QCOMPARE(ViewportTestAccess::camera_position(*backend), front);
+
+        // 即使包围盒未变，换了几何也要在刷新前取消按住的按钮。
+        const QPoint orthographic_button(reset_button.x(), pixels.height() / 2 - qRound(36 * dpr));
+        ViewportTestAccess::left_button(*backend, orthographic_button, true);
+        auto replacement =
+            std::make_shared<panta::visualization::SurfaceMeshSnapshot>(*source.snapshot);
+        replacement->vertices.back()[0] = 0.25;
+        source.snapshot = std::move(replacement);
+        emit source.meshChanged();
+        ViewportTestAccess::left_button(*backend, orthographic_button, false);
+        QVERIFY(viewport.perspectiveProjection());
     }
 
     void native_refresh_and_window_lifecycle() {

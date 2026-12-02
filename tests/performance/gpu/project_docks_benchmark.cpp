@@ -64,6 +64,7 @@ enum class Panels : std::uint8_t {
     DocTabs,
     Controls,
     MeshTool,
+    ViewRibbon,
     AnalysisSequence
 };
 enum class TabWorkload : std::uint8_t { Static, Switch, CloseReopen };
@@ -140,6 +141,8 @@ class ProjectDocksGpuBenchmark final : public QObject {
         QUrl(QStringLiteral("qrc:/qt/qml/Panta/Shell/Panels/AnalysisSequencePanel.qml"))};
     QQmlComponent m_meshToolComponent{
         &m_engine, QUrl(QStringLiteral("qrc:/qt/qml/Panta/Shell/Panels/MeshToolPanel.qml"))};
+    QQmlComponent m_viewRibbonComponent{
+        &m_engine, QUrl(QStringLiteral("qrc:/qt/qml/Panta/Shell/Panels/Ribbon/ViewRibbon.qml"))};
     QQmlComponent m_documentTabBarComponent{
         &m_engine,
         QUrl(QStringLiteral("qrc:/qt/qml/Panta/Shell/Components/Composites/DocumentTabBar.qml"))};
@@ -272,6 +275,15 @@ class ProjectDocksGpuBenchmark final : public QObject {
                    QPoint(0, 0), QSize(1000, 700));
         } else if (scenario.panels == Panels::MeshTool) {
             create(m_meshToolComponent, {}, owner, QPoint(0, 0), QSize(440, 700));
+        } else if (scenario.panels == Panels::ViewRibbon) {
+            const bool has_model = scenario.item_count > 0;
+            auto* ribbon = qobject_cast<QQuickItem*>(create(
+                m_viewRibbonComponent, {{QStringLiteral("cameraNavigationAvailable"), has_model}},
+                owner, QPoint(0, 0), QSize(1000, 95)));
+            QVERIFY(ribbon != nullptr);
+            auto* reset = visual_item(ribbon, QStringLiteral("ribbon-reset-view"));
+            QVERIFY(reset != nullptr);
+            QCOMPARE(reset->isEnabled(), has_model);
         } else if (scenario.panels == Panels::ApplicationBackstage) {
             QObject* root =
                 create(m_backstageComponent, QVariantMap{{QStringLiteral("recentProjects"), names}},
@@ -587,6 +599,13 @@ class ProjectDocksGpuBenchmark final : public QObject {
         for (const int count : {1, 8, 24}) {
             run_scenario({"controls", Panels::Controls, count}, api);
         }
+    }
+
+    void measures_view_ribbon_rendering() {
+        QVERIFY2(m_viewRibbonComponent.isReady(), qPrintable(m_viewRibbonComponent.errorString()));
+        const char* api = graphics_api_name(m_window.rendererInterface()->graphicsApi());
+        run_scenario({"view ribbon empty", Panels::ViewRibbon, 0}, api);
+        run_scenario({"view ribbon with model", Panels::ViewRibbon, 1}, api);
     }
 
     void measures_application_backstage_rendering() {
