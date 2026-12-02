@@ -39,7 +39,9 @@ Item {
     property string candidateLanguage: ""
     property string languageError: ""
     property var candidateColormaps: ({})
-    property string colormapError: ""
+    property bool candidateInvertRotationX: false
+    property bool candidateInvertRotationY: false
+    property string preferencesError: ""
 
     signal accepted
     signal cancelled
@@ -82,17 +84,21 @@ Item {
     function loadPreferences() {
         candidateLanguage = settingsService ? settingsService.language : "";
         candidateColormaps = settingsService ? settingsService.resultColormaps : ({});
+        candidateInvertRotationX = settingsService?.invertRotationX ?? false;
+        candidateInvertRotationY = settingsService?.invertRotationY ?? false;
         languageError = "";
-        colormapError = "";
+        preferencesError = "";
     }
 
     function acceptPendingChanges() {
         if (settingsService) {
             const colorsChanged = Object.keys(candidateColormaps).some(field => candidateColormaps[field] !== settingsService.resultColormaps[field]);
+            const rotationChanged = candidateInvertRotationX !== settingsService.invertRotationX || candidateInvertRotationY !== settingsService.invertRotationY;
             const languageChanged = candidateLanguage !== settingsService.language;
-            if ((colorsChanged || languageChanged) && !settingsService.applyPreferences(candidateLanguage, candidateColormaps)) {
-                if (colorsChanged) {
-                    colormapError = qsTranslate("SettingsDialog", "Could not save your preferences.");
+            const generalChanged = colorsChanged || rotationChanged;
+            if ((generalChanged || languageChanged) && !settingsService.applyPreferences(candidateLanguage, candidateColormaps, candidateInvertRotationX, candidateInvertRotationY)) {
+                if (generalChanged) {
+                    preferencesError = qsTranslate("SettingsDialog", "Could not save your preferences.");
                     activeRouteId = "general";
                 } else {
                     languageError = qsTranslate("SettingsLanguagePage", "The selected language could not be applied. Your current language is unchanged.");
@@ -111,12 +117,22 @@ Item {
         GeneralSettingsPage {
             settingsService: router.settingsService
             selectedColormaps: router.candidateColormaps
-            errorText: router.colormapError
+            invertRotationX: router.candidateInvertRotationX
+            invertRotationY: router.candidateInvertRotationY
+            errorText: router.preferencesError
             onColormapSelected: (field, colormap) => {
                 const draft = Object.assign({}, router.candidateColormaps);
                 draft[field] = colormap;
                 router.candidateColormaps = draft;
-                router.colormapError = "";
+                router.preferencesError = "";
+            }
+            onRotationXSelected: inverted => {
+                router.candidateInvertRotationX = inverted;
+                router.preferencesError = "";
+            }
+            onRotationYSelected: inverted => {
+                router.candidateInvertRotationY = inverted;
+                router.preferencesError = "";
             }
         }
     }

@@ -28,6 +28,10 @@ class CaeViewport : public QQuickItem {
     Q_PROPERTY(bool hasModel READ hasModel NOTIFY hasModelChanged)
     Q_PROPERTY(bool perspectiveProjection READ perspectiveProjection WRITE setPerspectiveProjection
                    NOTIFY perspectiveProjectionChanged)
+    Q_PROPERTY(bool invertRotationX READ invertRotationX WRITE setInvertRotationX NOTIFY
+                   invertRotationXChanged)
+    Q_PROPERTY(bool invertRotationY READ invertRotationY WRITE setInvertRotationY NOTIFY
+                   invertRotationYChanged)
 
   public:
     explicit CaeViewport(QQuickItem* parent = nullptr);
@@ -47,6 +51,10 @@ class CaeViewport : public QQuickItem {
     [[nodiscard]] bool perspectiveProjection() const;
     /// 切换临时投影模式。所有相机操作都在 GUI 线程执行。
     void setPerspectiveProjection(bool enabled);
+    [[nodiscard]] bool invertRotationX() const;
+    void setInvertRotationX(bool inverted);
+    [[nodiscard]] bool invertRotationY() const;
+    void setInvertRotationY(bool inverted);
     /// 保留观察方向，将模型适配到当前窗口。
     Q_INVOKABLE void zoomAll();
     /// 恢复默认观察方向并适配模型，保留已选投影。
@@ -61,6 +69,8 @@ class CaeViewport : public QQuickItem {
     void gateMarkersChanged();
     void hasModelChanged();
     void perspectiveProjectionChanged();
+    void invertRotationXChanged();
+    void invertRotationYChanged();
     void surfacePicked(double x, double y, double z);
     void gateMarkerPicked(int index);
 

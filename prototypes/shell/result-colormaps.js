@@ -17,25 +17,11 @@ const resultColormaps = (() => {
     Temperature: ["inferno", "plasma", "hot", "turbo", "jet"],
     "Fill fraction": ["Blues", "cividis", "turbo", "jet"],
   };
-  const storageKey = "panta.prototype.resultColormaps";
-
   function preferencesFor(value) {
     return Object.fromEntries(Object.entries(options).map(([field, choices]) => [
       field, choices.includes(value?.[field]) ? value[field] : choices[0],
     ]));
   }
 
-  function read() {
-    try {
-      return preferencesFor(JSON.parse(localStorage.getItem(storageKey)));
-    } catch {
-      return preferencesFor(null);
-    }
-  }
-
-  function save(preferences) {
-    localStorage.setItem(storageKey, JSON.stringify(preferencesFor(preferences)));
-  }
-
-  return { options, colors, storageKey, read, save };
+  return { options, colors, preferencesFor };
 })();

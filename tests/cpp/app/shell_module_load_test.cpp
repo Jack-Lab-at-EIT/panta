@@ -648,6 +648,8 @@ class ShellModuleLoadTest final : public QObject {
                 "    property var availableLanguages: ['en', 'zh-CN']\n"
                 "    property string settingsError: ''\n"
                 "    property bool failNext: false\n"
+                "    property bool invertRotationX: false\n"
+                "    property bool invertRotationY: false\n"
                 "    property var resultColormaps: ({ pressure: 'coolwarm', temperature: "
                 "'inferno', "
                 "fraction: 'Blues' })\n"
@@ -655,10 +657,11 @@ class ShellModuleLoadTest final : public QObject {
                 "temperature: ['inferno','hot'], fraction: ['Blues','cividis'] })\n"
                 "    function colormapColors(id) { return id === 'viridis' ? ['purple','yellow'] "
                 ": ['blue','red'] }\n"
-                "    function applyPreferences(locale, colormaps) {\n"
+                "    function applyPreferences(locale, colormaps, invertX, invertY) {\n"
                 "      if (failNext) { failNext = false; settingsError = 'mock.failure'; return "
                 "false }\n"
-                "      language = locale; resultColormaps = colormaps; settingsError = ''; return "
+                "      language = locale; resultColormaps = colormaps; invertRotationX = invertX; "
+                "invertRotationY = invertY; settingsError = ''; return "
                 "true\n"
                 "    }\n"
                 "  }\n"
@@ -697,6 +700,12 @@ class ShellModuleLoadTest final : public QObject {
         const auto pressure_picker = [&] {
             return visual_item(dialog->contentItem(), QStringLiteral("settingsColormap_pressure"));
         };
+        const auto rotation_x = [&] {
+            return visual_item(dialog->contentItem(), QStringLiteral("settingsInvertRotationX"));
+        };
+        const auto rotation_y = [&] {
+            return visual_item(dialog->contentItem(), QStringLiteral("settingsInvertRotationY"));
+        };
         const auto saved_pressure = [&] {
             return mock_settings->property("resultColormaps")
                 .value<QJSValue>()
@@ -704,7 +713,13 @@ class ShellModuleLoadTest final : public QObject {
                 .toString();
         };
         QVERIFY(open_general());
-        QTRY_VERIFY(dialog->isVisible() && pressure_picker());
+        QTRY_VERIFY(dialog->isVisible() && pressure_picker() && rotation_x() && rotation_y());
+        QVERIFY(!rotation_x()->property("checked").toBool());
+        QVERIFY(!rotation_y()->property("checked").toBool());
+        QVERIFY(QMetaObject::invokeMethod(rotation_x(), "click"));
+        QVERIFY(rotation_x()->property("checked").toBool());
+        QVERIFY(!rotation_y()->property("checked").toBool());
+        QVERIFY(!mock_settings->property("invertRotationX").toBool());
         QCOMPARE(pressure_picker()->property("displayText").toString(),
                  QStringLiteral("coolwarm (default)"));
         auto* preview =
@@ -721,20 +736,27 @@ class ShellModuleLoadTest final : public QObject {
                                           Q_ARG(QString, QStringLiteral("general"))));
         QTRY_VERIFY(pressure_picker());
         QCOMPARE(pressure_picker()->property("currentText").toString(), QStringLiteral("viridis"));
+        QVERIFY(rotation_x()->property("checked").toBool());
         dialog->close();
         QVERIFY(open_general());
         QTRY_VERIFY(pressure_picker());
         QCOMPARE(pressure_picker()->property("currentText").toString(), QStringLiteral("coolwarm"));
+        QVERIFY(!rotation_x()->property("checked").toBool());
+        QVERIFY(QMetaObject::invokeMethod(rotation_y(), "click"));
         QVERIFY(QMetaObject::invokeMethod(pressure_picker(), "activated", Q_ARG(int, 1)));
         QVERIFY(mock_settings->setProperty("failNext", true));
         QVERIFY(QMetaObject::invokeMethod(dialog, "acceptRequested"));
         QVERIFY(dialog->isVisible());
-        auto* error = visual_item(dialog->contentItem(), QStringLiteral("settingsColormapError"));
+        auto* error =
+            visual_item(dialog->contentItem(), QStringLiteral("settingsPreferencesError"));
         QVERIFY(error && error->isVisible());
         QCOMPARE(saved_pressure(), QStringLiteral("coolwarm"));
+        QVERIFY(!mock_settings->property("invertRotationY").toBool());
         QVERIFY(QMetaObject::invokeMethod(dialog, "acceptRequested"));
         QTRY_VERIFY(!dialog->isVisible());
         QCOMPARE(saved_pressure(), QStringLiteral("viridis"));
+        QVERIFY(!mock_settings->property("invertRotationX").toBool());
+        QVERIFY(mock_settings->property("invertRotationY").toBool());
 
         QVERIFY(QMetaObject::invokeMethod(root.get(), "replaceGeneralPage",
                                           Q_RETURN_ARG(QVariant, result)));

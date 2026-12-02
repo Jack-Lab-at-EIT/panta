@@ -36,7 +36,9 @@ UserSettingsRecord expectedRecord(qsizetype index) {
             recentProjectPathVariants().at(index),
             QVariantMap{{QStringLiteral("pressure"), QStringLiteral("RdBu_r")},
                         {QStringLiteral("temperature"), QStringLiteral("hot")},
-                        {QStringLiteral("fraction"), QStringLiteral("cividis")}}};
+                        {QStringLiteral("fraction"), QStringLiteral("cividis")}},
+            index == 1,
+            index == 2};
 }
 
 class NativeSettingsCleanup final {
@@ -129,7 +131,7 @@ class UserSettingsStoreTest final : public QObject {
         QString error;
         QVERIFY(store.save(
             UserSettingsRecord{
-                1, QStringLiteral("light"), QStringLiteral("en"), 1280, 720, true, {}, {}},
+                1, QStringLiteral("light"), QStringLiteral("en"), 1280, 720, true, {}, {}, {}, {}},
             &error));
 
         {
@@ -155,6 +157,18 @@ class UserSettingsStoreTest final : public QObject {
                                              "\"windowHeight\":720,\"windowMaximized\":true,"
                                              "\"recentProjectPaths\":[]}"));
             settings.endGroup();
+            settings.sync();
+        }
+        QVERIFY(!store.load(&record, &found, &error));
+        QCOMPARE(error, QStringLiteral("settings.invalid_stored_type"));
+
+        {
+            QSettings settings(fileName, QSettings::IniFormat);
+            settings.setValue(QStringLiteral("preferences/snapshot"),
+                              QStringLiteral("{\"schemaVersion\":1,\"themeId\":\"light\","
+                                             "\"language\":\"en\",\"windowWidth\":1280,"
+                                             "\"windowHeight\":720,\"windowMaximized\":true,"
+                                             "\"recentProjectPaths\":[],\"invertRotationY\":1}"));
             settings.sync();
         }
         QVERIFY(!store.load(&record, &found, &error));

@@ -18,6 +18,8 @@ struct UserSettingsRecord {
     bool windowMaximized = false;
     QStringList recentProjectPaths;
     std::optional<QVariantMap> resultColormaps;
+    std::optional<bool> invertRotationX;
+    std::optional<bool> invertRotationY;
     friend bool operator==(const UserSettingsRecord&, const UserSettingsRecord&) = default;
 };
 

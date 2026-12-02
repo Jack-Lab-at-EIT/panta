@@ -14,6 +14,8 @@ VTK 采用 WebGPU render window；macOS 使用 `vtkCocoaHardwareWindow`/`vtkCoco
 
 macOS 桥接按 Qt 窗口的设备像素比将内容区转换为 backing 像素，使用该尺寸配置 VTK，再转换为 Cocoa 点来定位子视图。渲染缓冲区和 Cocoa 鼠标事件由此对齐，Qt 的附加缩放因子也生效。[任务 154](../task/154-viewport-cursor-zoom.md)
 
+视口从应用设置接收 X 和 Y 两个反转偏好，用 C++ 分别调整右键拖动的方位角和仰角。偏好默认关闭，保存后应用到当前视口的后续拖动。[任务 155](../task/155-viewport-rotation-preferences.md)
+
 模型视口默认透视。滚轮在透视模式调整视场角，在正交模式调整显示比例，同时偏移投影中心，让鼠标指着的位置留在原屏幕坐标。相机姿态和深度裁剪范围保持稳定。VTK 画面右侧的悬浮按钮由视口原生覆盖层绘制和命中，与 QML View 工具栏共用 C++ 相机控制器。缩放全部保留观察方向，重置恢复默认方向，两者都居中适配模型并保留投影。投影选择属于视口临时状态。[任务 153](../task/153-viewport-projection-navigation.md) · [任务 154](../task/154-viewport-cursor-zoom.md)
 
 `native/visualization/src/vtk/navigation/` 集中相机姿态、输入映射和方向标记；`VtkViewport` 负责原生窗口、GUI 定时器和刷新编排。相机与命中计算在 CPU 执行，WebGPU 执行场景绘制。无窗口测试验证相机不变量和实际面投影命中；开发侧 CPU 消融基准见 [性能模块](../modules/performance.md)，不能据此推断 GPU 帧率。

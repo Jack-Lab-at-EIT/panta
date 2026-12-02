@@ -11,6 +11,7 @@
   let offsetY = 0;
   let angle = 0;
   let tilt = 0;
+  let rotation = userPreferences.read();
 
   const render = () => {
     scene.classList.toggle("is-perspective", perspective);
@@ -64,9 +65,12 @@
   scene.addEventListener("contextmenu", event => event.preventDefault());
   scene.addEventListener("pointermove", event => {
     if (event.buttons !== 2 || (model.hidden && result.hidden)) return;
-    angle += event.movementX;
-    tilt += event.movementY;
+    angle += rotation.invertRotationX ? -event.movementX : event.movementX;
+    tilt += rotation.invertRotationY ? -event.movementY : event.movementY;
     render();
+  });
+  window.addEventListener("storage", event => {
+    if (event.key === userPreferences.storageKey || event.key === null) rotation = userPreferences.read();
   });
   document.addEventListener("panta-document-activated", reset);
   render();

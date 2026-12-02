@@ -28,6 +28,8 @@ constexpr auto kWindowHeight = "windowHeight";
 constexpr auto kWindowMaximized = "windowMaximized";
 constexpr auto kRecentProjectPaths = "recentProjectPaths";
 constexpr auto kResultColormaps = "resultColormaps";
+constexpr auto kInvertRotationX = "invertRotationX";
+constexpr auto kInvertRotationY = "invertRotationY";
 constexpr std::array<const char*, 7> kFields{kSchemaVersion,     kThemeId,      kLanguage,
                                              kWindowWidth,       kWindowHeight, kWindowMaximized,
                                              kRecentProjectPaths};
@@ -64,12 +66,20 @@ QJsonObject toJson(const UserSettingsRecord& record) {
         snapshot.insert(QLatin1StringView(kResultColormaps),
                         QJsonObject::fromVariantMap(*record.resultColormaps));
     }
+    if (record.invertRotationX) {
+        snapshot.insert(QLatin1StringView(kInvertRotationX), *record.invertRotationX);
+    }
+    if (record.invertRotationY) {
+        snapshot.insert(QLatin1StringView(kInvertRotationY), *record.invertRotationY);
+    }
     return snapshot;
 }
 
 bool hasExactFields(const QJsonObject& object) {
     const auto expected = static_cast<qsizetype>(kFields.size()) +
-                          (object.contains(QLatin1StringView(kResultColormaps)) ? 1 : 0);
+                          (object.contains(QLatin1StringView(kResultColormaps)) ? 1 : 0) +
+                          (object.contains(QLatin1StringView(kInvertRotationX)) ? 1 : 0) +
+                          (object.contains(QLatin1StringView(kInvertRotationY)) ? 1 : 0);
     if (object.size() != expected) {
         return false;
     }
@@ -103,6 +113,8 @@ bool fromJson(const QJsonObject& object, UserSettingsRecord* record) {
     const QJsonValue maximized = object.value(QLatin1StringView(kWindowMaximized));
     const QJsonValue recent = object.value(QLatin1StringView(kRecentProjectPaths));
     const QJsonValue colormaps = object.value(QLatin1StringView(kResultColormaps));
+    const QJsonValue invertRotationX = object.value(QLatin1StringView(kInvertRotationX));
+    const QJsonValue invertRotationY = object.value(QLatin1StringView(kInvertRotationY));
     quint32 schemaVersion = 0;
     quint32 windowWidth = 0;
     quint32 windowHeight = 0;
@@ -112,7 +124,9 @@ bool fromJson(const QJsonObject& object, UserSettingsRecord* record) {
         !toUnsignedInteger(object.value(QLatin1StringView(kWindowWidth)), &windowWidth) ||
         !toUnsignedInteger(object.value(QLatin1StringView(kWindowHeight)), &windowHeight) ||
         !maximized.isBool() || !recent.isArray() ||
-        (!colormaps.isUndefined() && !colormaps.isObject())) {
+        (!colormaps.isUndefined() && !colormaps.isObject()) ||
+        (!invertRotationX.isUndefined() && !invertRotationX.isBool()) ||
+        (!invertRotationY.isUndefined() && !invertRotationY.isBool())) {
         return false;
     }
     for (const auto& value : recent.toArray()) {
@@ -131,6 +145,12 @@ bool fromJson(const QJsonObject& object, UserSettingsRecord* record) {
     record->recentProjectPaths = std::move(recentPaths);
     if (colormaps.isObject()) {
         record->resultColormaps = colormaps.toObject().toVariantMap();
+    }
+    if (invertRotationX.isBool()) {
+        record->invertRotationX = invertRotationX.toBool();
+    }
+    if (invertRotationY.isBool()) {
+        record->invertRotationY = invertRotationY.toBool();
     }
     return true;
 }

@@ -63,6 +63,26 @@ void CaeViewport::setPerspectiveProjection(bool enabled) {
     impl_->backend->set_perspective_projection(enabled);
 }
 
+bool CaeViewport::invertRotationX() const { return impl_->scene.invert_rotation_x; }
+
+void CaeViewport::setInvertRotationX(bool inverted) {
+    if (impl_->scene.invert_rotation_x != inverted) {
+        impl_->scene.invert_rotation_x = inverted;
+        submit_scene();
+        emit invertRotationXChanged();
+    }
+}
+
+bool CaeViewport::invertRotationY() const { return impl_->scene.invert_rotation_y; }
+
+void CaeViewport::setInvertRotationY(bool inverted) {
+    if (impl_->scene.invert_rotation_y != inverted) {
+        impl_->scene.invert_rotation_y = inverted;
+        submit_scene();
+        emit invertRotationYChanged();
+    }
+}
+
 void CaeViewport::zoomAll() { impl_->backend->fit_view(false); }
 
 void CaeViewport::resetView() { impl_->backend->fit_view(true); }

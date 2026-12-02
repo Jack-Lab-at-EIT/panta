@@ -123,6 +123,10 @@ QStringList Settings::availableLanguages() const {
 
 QVariantMap Settings::resultColormaps() const { return colormapsFromSnapshot(currentSnapshot()); }
 
+bool Settings::invertRotationX() const { return currentSnapshot().invert_rotation_x; }
+
+bool Settings::invertRotationY() const { return currentSnapshot().invert_rotation_y; }
+
 QVariantMap Settings::colormapOptions() const {
     const auto options = panta::ffi::settings_service_colormap_options();
     return {{QStringLiteral("pressure"), fromRustStrings(options.pressure)},
@@ -160,7 +164,8 @@ QStringList Settings::recentProjectPaths() const {
     return fromRustStrings(currentSnapshot().recent_project_paths);
 }
 
-bool Settings::applyPreferences(const QString& locale, const QVariantMap& resultColormaps) {
+bool Settings::applyPreferences(const QString& locale, const QVariantMap& resultColormaps,
+                                bool invertRotationX, bool invertRotationY) {
     auto candidate = currentSnapshot();
     QString error;
     if (!toRustString(locale, &candidate.language, &error) ||
@@ -169,6 +174,8 @@ bool Settings::applyPreferences(const QString& locale, const QVariantMap& result
         return false;
     }
 
+    candidate.invert_rotation_x = invertRotationX;
+    candidate.invert_rotation_y = invertRotationY;
     return commitCandidate(candidate);
 }
 
@@ -271,6 +278,10 @@ bool Settings::commitCandidate(const panta::ffi::UserSettingsSnapshot& candidate
         validated.fraction_colormap != current.fraction_colormap) {
         emit resultColormapsChanged();
     }
+    if (validated.invert_rotation_x != current.invert_rotation_x ||
+        validated.invert_rotation_y != current.invert_rotation_y) {
+        emit viewportRotationChanged();
+    }
     emit preferencesChanged();
     if (changingLanguage) {
         emit languageChanged();
@@ -341,6 +352,8 @@ Settings::toRecord(const panta::ffi::UserSettingsSnapshot& snapshot) {
     record.windowMaximized = snapshot.window_maximized;
     record.recentProjectPaths = fromRustStrings(snapshot.recent_project_paths);
     record.resultColormaps = colormapsFromSnapshot(snapshot);
+    record.invertRotationX = snapshot.invert_rotation_x;
+    record.invertRotationY = snapshot.invert_rotation_y;
     return record;
 }
 
@@ -358,6 +371,8 @@ bool Settings::fromRecord(const panta::qt_adapter::UserSettingsRecord& record,
     snapshot->window_width = record.windowWidth;
     snapshot->window_height = record.windowHeight;
     snapshot->window_maximized = record.windowMaximized;
+    snapshot->invert_rotation_x = record.invertRotationX.value_or(snapshot->invert_rotation_x);
+    snapshot->invert_rotation_y = record.invertRotationY.value_or(snapshot->invert_rotation_y);
     for (const auto& path : record.recentProjectPaths) {
         rust::String encoded;
         if (!toRustString(path, &encoded, error)) {

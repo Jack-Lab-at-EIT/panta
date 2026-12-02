@@ -181,6 +181,8 @@ pub mod bridge {
         pub pressure_colormap: String,
         pub temperature_colormap: String,
         pub fraction_colormap: String,
+        pub invert_rotation_x: bool,
+        pub invert_rotation_y: bool,
         pub window_width: u32,
         pub window_height: u32,
         pub window_maximized: bool,

@@ -72,13 +72,15 @@ class SettingsTest final : public QObject {
         QVERIFY(changed.isValid());
         QVERIFY(errors.isValid());
 
-        QVERIFY(!settings->applyPreferences(QStringLiteral("fr"), settings->resultColormaps()));
+        QVERIFY(!settings->applyPreferences(QStringLiteral("fr"), settings->resultColormaps(),
+                                            false, false));
         QVERIFY(settings->settingsError().startsWith(QStringLiteral("settings.invalid_language")));
         QCOMPARE(settings->language(), QStringLiteral("en"));
         QCOMPARE(changed.count(), 0);
         QCOMPARE(textObject->property("label").toString(), QStringLiteral("Ready"));
 
-        QVERIFY2(settings->applyPreferences(QStringLiteral("zh-CN"), settings->resultColormaps()),
+        QVERIFY2(settings->applyPreferences(QStringLiteral("zh-CN"), settings->resultColormaps(),
+                                            false, false),
                  qPrintable(settings->settingsError()));
         QCOMPARE(settings->language(), QStringLiteral("zh-CN"));
         QCOMPARE(changed.count(), 1);
@@ -89,18 +91,21 @@ class SettingsTest final : public QObject {
         QCOMPARE(errorObject->property("errorText").toString(),
                  QStringLiteral("请输入有效的工程名称。"));
 
-        QVERIFY(!settings->applyPreferences(QStringLiteral("zh_CN"), settings->resultColormaps()));
+        QVERIFY(!settings->applyPreferences(QStringLiteral("zh_CN"), settings->resultColormaps(),
+                                            false, false));
         QCOMPARE(settings->language(), QStringLiteral("zh-CN"));
         QCOMPARE(QCoreApplication::translate("App", "Ready"), QStringLiteral("就绪"));
         QCOMPARE(textObject->property("label").toString(), QStringLiteral("就绪"));
 
         const QString invalidEncoding(QChar(0xD800));
-        QVERIFY(!settings->applyPreferences(invalidEncoding, settings->resultColormaps()));
+        QVERIFY(!settings->applyPreferences(invalidEncoding, settings->resultColormaps(), false,
+                                            false));
         QCOMPARE(settings->settingsError(), QStringLiteral("settings.invalid_utf8"));
         QCOMPARE(settings->language(), QStringLiteral("zh-CN"));
         QCOMPARE(textObject->property("label").toString(), QStringLiteral("就绪"));
 
-        QVERIFY(settings->applyPreferences(QStringLiteral("en"), settings->resultColormaps()));
+        QVERIFY(settings->applyPreferences(QStringLiteral("en"), settings->resultColormaps(), false,
+                                           false));
         QCOMPARE(settings->language(), QStringLiteral("en"));
         QCOMPARE(changed.count(), 2);
         QCOMPARE(QCoreApplication::translate("App", "Ready"), QStringLiteral("Ready"));
@@ -132,7 +137,8 @@ class SettingsTest final : public QObject {
         QCOMPARE(QCoreApplication::translate("App", "Ready"), QStringLiteral("Ready"));
         {
             Settings writer(settingsPath);
-            QVERIFY(writer.applyPreferences(QStringLiteral("zh-CN"), writer.resultColormaps()));
+            QVERIFY(writer.applyPreferences(QStringLiteral("zh-CN"), writer.resultColormaps(),
+                                            false, false));
             QCOMPARE(QCoreApplication::translate("App", "Ready"), QStringLiteral("就绪"));
         }
         QCOMPARE(QCoreApplication::translate("App", "Ready"), QStringLiteral("Ready"));
@@ -167,6 +173,8 @@ class SettingsTest final : public QObject {
         {
             Settings settings(file);
             QCOMPARE(settings.resultColormaps(), defaults);
+            QVERIFY(!settings.invertRotationX());
+            QVERIFY(!settings.invertRotationY());
             QCOMPARE(settings.themeId(), QStringLiteral("dark"));
             QCOMPARE(settings.windowWidth(), 1560);
             QCOMPARE(QSettings(file, QSettings::IniFormat).value(key).toString(), original);
@@ -182,29 +190,40 @@ class SettingsTest final : public QObject {
             }
 
             QSignalSpy changed(&settings, &Settings::resultColormapsChanged);
+            QSignalSpy rotation_changed(&settings, &Settings::viewportRotationChanged);
             auto invalid = selected;
             invalid[QStringLiteral("pressure")] = QStringLiteral("inferno");
-            QVERIFY(!settings.applyPreferences(QStringLiteral("zh-CN"), invalid));
+            QVERIFY(!settings.applyPreferences(QStringLiteral("zh-CN"), invalid, true, true));
             QCOMPARE(settings.language(), QStringLiteral("en"));
             QCOMPARE(settings.resultColormaps(), defaults);
             QCOMPARE(QSettings(file, QSettings::IniFormat).value(key).toString(), original);
             QCOMPARE(changed.count(), 0);
+            QCOMPARE(rotation_changed.count(), 0);
+            QVERIFY(!settings.invertRotationX());
+            QVERIFY(!settings.invertRotationY());
 
-            QVERIFY(settings.applyPreferences(QStringLiteral("zh-CN"), selected));
+            QVERIFY(settings.applyPreferences(QStringLiteral("zh-CN"), selected, true, false));
             QCOMPARE(settings.language(), QStringLiteral("zh-CN"));
             QCOMPARE(settings.resultColormaps(), selected);
             QCOMPARE(changed.count(), 1);
+            QCOMPARE(rotation_changed.count(), 1);
+            QVERIFY(settings.invertRotationX());
+            QVERIFY(!settings.invertRotationY());
             QVERIFY(settings.setThemeId(QStringLiteral("light")));
             QCOMPARE(changed.count(), 1);
+            QCOMPARE(rotation_changed.count(), 1);
         }
         Settings restored(file);
         QVERIFY(restored.settingsError().isEmpty());
         QCOMPARE(restored.language(), QStringLiteral("zh-CN"));
         QCOMPARE(restored.windowWidth(), 1560);
         QCOMPARE(restored.resultColormaps(), selected);
+        QVERIFY(restored.invertRotationX());
+        QVERIFY(!restored.invertRotationY());
         selected[QStringLiteral("pressure")] = QStringLiteral("viridis");
-        QVERIFY(restored.applyPreferences(restored.language(), selected));
+        QVERIFY(restored.applyPreferences(restored.language(), selected, true, true));
         QCOMPARE(restored.resultColormaps(), selected);
+        QVERIFY(restored.invertRotationY());
     }
 
     void corrupt_colormaps_are_preserved_data() {
@@ -233,7 +252,8 @@ class SettingsTest final : public QObject {
         }
         Settings settings(file);
         QVERIFY(!settings.settingsError().isEmpty());
-        QVERIFY(!settings.applyPreferences(QStringLiteral("zh-CN"), settings.resultColormaps()));
+        QVERIFY(!settings.applyPreferences(QStringLiteral("zh-CN"), settings.resultColormaps(),
+                                           false, false));
         QCOMPARE(QSettings(file, QSettings::IniFormat).value(key).toString(), original);
     }
 
@@ -274,7 +294,8 @@ class SettingsTest final : public QObject {
         const QString settingsPath = settingsDirectory.filePath(QStringLiteral("settings.ini"));
         Settings settings(settingsPath);
         QVERIFY(settings.settingsError().isEmpty());
-        QVERIFY(settings.applyPreferences(QStringLiteral("zh-CN"), settings.resultColormaps()));
+        QVERIFY(settings.applyPreferences(QStringLiteral("zh-CN"), settings.resultColormaps(), true,
+                                          false));
         QCOMPARE(settings.language(), QStringLiteral("zh-CN"));
         QCOMPARE(QCoreApplication::translate("App", "Ready"), QStringLiteral("就绪"));
 
@@ -286,8 +307,10 @@ class SettingsTest final : public QObject {
         const auto previousMaps = settings.resultColormaps();
         auto nextMaps = previousMaps;
         nextMaps[QStringLiteral("fraction")] = QStringLiteral("cividis");
-        QVERIFY(!settings.applyPreferences(QStringLiteral("en"), nextMaps));
+        QVERIFY(!settings.applyPreferences(QStringLiteral("en"), nextMaps, false, true));
         QCOMPARE(settings.resultColormaps(), previousMaps);
+        QVERIFY(settings.invertRotationX());
+        QVERIFY(!settings.invertRotationY());
         QCOMPARE(settings.language(), QStringLiteral("zh-CN"));
         QCOMPARE(QCoreApplication::translate("App", "Ready"), QStringLiteral("就绪"));
         const QString write_error = settings.settingsError();

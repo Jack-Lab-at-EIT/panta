@@ -5,11 +5,12 @@
   const pages = [...dialog.querySelectorAll("[data-settings-page]")];
   const language = dialog.querySelector("[data-settings-language]");
   const languageError = dialog.querySelector("[data-settings-error]");
-  const colormapError = dialog.querySelector("[data-colormap-error]");
+  const preferencesError = dialog.querySelector("[data-preferences-error]");
+  const rotationChecks = [...dialog.querySelectorAll('.settings-viewport-rotation input[type="checkbox"]')];
   const template = document.getElementById("colormap-row");
   const pickers = new Map();
   let committedLanguage = language.value;
-  let committedColormaps;
+  let committedPreferences;
 
   function selectRoute(routeId) {
     for (const category of categories) {
@@ -25,6 +26,9 @@
     category.addEventListener("click", () => selectRoute(category.dataset.settingsRoute));
   }
   language.addEventListener("change", () => { languageError.hidden = true; });
+  for (const checkbox of rotationChecks) {
+    checkbox.addEventListener("change", () => { preferencesError.hidden = true; });
+  }
 
   for (const [field, options] of Object.entries(resultColormaps.options)) {
     const row = template.content.firstElementChild.cloneNode(true);
@@ -42,21 +46,22 @@
     };
     select.addEventListener("change", () => {
       preview();
-      colormapError.hidden = true;
+      preferencesError.hidden = true;
     });
     template.parentElement.append(row);
     pickers.set(field, { select, preview });
   }
 
   function loadPreferences() {
-    committedColormaps = resultColormaps.read();
+    committedPreferences = userPreferences.read();
     for (const [field, { select, preview }] of pickers) {
-      select.value = committedColormaps[field];
+      select.value = committedPreferences[field];
       preview();
     }
+    for (const checkbox of rotationChecks) checkbox.checked = committedPreferences[checkbox.name];
     language.value = committedLanguage;
     languageError.hidden = true;
-    colormapError.hidden = true;
+    preferencesError.hidden = true;
   }
 
   dialog.querySelector("[data-settings-accept]").addEventListener("click", () => {
@@ -67,16 +72,18 @@
       languageError.focus();
       return;
     }
-    const changes = [...pickers].filter(([field, { select }]) => select.value !== committedColormaps[field]);
+    const draft = [
+      ...[...pickers].map(([field, { select }]) => [field, select.value]),
+      ...rotationChecks.map(checkbox => [checkbox.name, checkbox.checked]),
+    ];
+    const changes = draft.filter(([field, value]) => value !== committedPreferences[field]);
     if (changes.length) {
-      const preferences = resultColormaps.read();
-      for (const [field, { select }] of changes) preferences[field] = select.value;
       try {
-        resultColormaps.save(preferences);
+        userPreferences.save({ ...userPreferences.read(), ...Object.fromEntries(changes) });
       } catch {
         selectRoute("general");
-        colormapError.hidden = false;
-        colormapError.focus();
+        preferencesError.hidden = false;
+        preferencesError.focus();
         return;
       }
     }

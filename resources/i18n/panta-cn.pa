@@ -2060,6 +2060,18 @@ result-colormaps:
   src: Result colormaps
   tr: 结果色图
 
+viewport-rotation:
+  src: Viewport rotation
+  tr: 视口旋转
+
+invert-rotation-x:
+  src: Invert X axis
+  tr: 翻转 X 轴
+
+invert-rotation-y:
+  src: Invert Y axis
+  tr: 翻转 Y 轴
+
 default-colormap:
   src: %1 (default)
   tr: %1（默认）
