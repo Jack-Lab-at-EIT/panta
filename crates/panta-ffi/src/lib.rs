@@ -86,7 +86,7 @@ mod display;
 pub use display::MeshDisplayInput;
 use display::{prepare_mesh_display, project_service_mesh_display_input};
 mod mesh;
-use mesh::{mesh_coordinates, mesh_validate_tet};
+use mesh::{mesh_allocate_tet_data, mesh_coordinates, mesh_validate_tet};
 mod fill;
 mod step_mesh;
 mod volume_mesh;
@@ -921,6 +921,12 @@ pub mod bridge {
             service: &mut ProjectService,
         ) -> Vec<ActivationOutcome>;
         fn project_service_drain_workspace_activations(service: &mut ProjectService);
+        /// 分配已初始化的定长缓冲，native 直接写入对应数组。
+        fn mesh_allocate_tet_data(
+            node_count: usize,
+            tet_count: usize,
+            boundary_count: usize,
+        ) -> Result<TetMeshData>;
         fn mesh_validate_tet(data: TetMeshData) -> TetMeshValidation;
         type VolumeMeshRequest;
         type VolumeMeshCancellation;

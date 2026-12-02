@@ -1,6 +1,34 @@
 //! 网格 DTO 布局转换及显示缓冲扁平化；领域校验转交 panta-mesh。
 use crate::bridge;
 
+fn mesh_buffer<T: Default>(count: usize, width: usize, label: &str) -> Result<Vec<T>, String> {
+    let len = count
+        .checked_mul(width)
+        .ok_or_else(|| format!("{label} buffer size overflow"))?;
+    let mut buffer = Vec::new();
+    buffer
+        .try_reserve_exact(len)
+        .map_err(|error| format!("cannot allocate {label} buffer: {error}"))?;
+    buffer.resize_with(len, T::default);
+    Ok(buffer)
+}
+
+pub(super) fn mesh_allocate_tet_data(
+    node_count: usize,
+    tet_count: usize,
+    boundary_count: usize,
+) -> Result<bridge::TetMeshData, String> {
+    Ok(bridge::TetMeshData {
+        nodes: mesh_buffer(node_count, 3, "node coordinate")?,
+        tets: mesh_buffer(tet_count, 4, "tetrahedron index")?,
+        tet_regions: mesh_buffer(tet_count, 1, "tetrahedron region")?,
+        boundary: mesh_buffer(boundary_count, 3, "boundary triangle index")?,
+        boundary_groups: mesh_buffer(boundary_count, 1, "boundary triangle group")?,
+        region_count: 0,
+        boundary_group_count: 0,
+    })
+}
+
 pub(super) fn mesh_validate_tet(data: bridge::TetMeshData) -> bridge::TetMeshValidation {
     match tet_mesh_from_data(data) {
         Ok(mesh) => {
@@ -97,6 +125,19 @@ pub(super) fn mesh_coordinates(mesh: &panta_mesh::SurfaceMesh) -> Result<Vec<f64
 #[cfg(test)]
 mod tests {
     use crate::bridge;
+
+    #[test]
+    fn tet_mesh_bridge_allocates_initialized_buffers_and_checks_overflow() -> Result<(), String> {
+        let data = super::mesh_allocate_tet_data(4, 2, 3)?;
+        assert_eq!(data.nodes, [0.0; 12]);
+        assert_eq!(data.tets, [0; 8]);
+        assert_eq!(data.tet_regions, [0; 2]);
+        assert_eq!(data.boundary, [0; 9]);
+        assert_eq!(data.boundary_groups, [0; 3]);
+        assert!(super::mesh_allocate_tet_data(usize::MAX, 0, 0).is_err());
+        Ok(())
+    }
+
     #[test]
     fn tet_mesh_bridge_checks_layout_and_domain_data() {
         let mesh_data = || bridge::TetMeshData {

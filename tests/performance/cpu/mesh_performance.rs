@@ -1,7 +1,7 @@
 //! 固定输入的 CPU 微基准；手动用 `cargo test -p panta-mesh --release --test mesh_performance -- --ignored --nocapture` 运行。
 use panta_mesh::{
     MeshAsset, SurfaceMesh, SurfaceTriangle, TetMesh, Tetrahedron, decode_mesh_asset,
-    encode_mesh_asset, parse_stl, validate_tet_mesh,
+    encode_mesh_asset, parse_stl, section_tet_mesh, tet_quality, validate_tet_mesh,
 };
 use std::hint::black_box;
 use std::io::Write;
@@ -209,7 +209,7 @@ impl Drop for TemporaryFile {
 
 #[test]
 #[ignore = "CPU microbenchmark; run explicitly in release mode"]
-fn tetrahedron_validation_cost() {
+fn tetrahedron_validation_cost() -> Result<(), Box<dyn std::error::Error>> {
     const COUNT: usize = 10_000;
     let mut mesh = TetMesh {
         nodes: Vec::with_capacity(COUNT * 4),
@@ -236,16 +236,49 @@ fn tetrahedron_validation_cost() {
             group: 0,
         });
     }
-    assert!(validate_tet_mesh(&mesh).is_ok());
+    print_tetrahedron_validation_cost(&mesh);
+    if let Some(path) = std::env::var_os("PANTA_BENCH_VOLUME") {
+        let bytes = std::fs::read(path)?;
+        let MeshAsset::Volume(mesh) = decode_mesh_asset(&bytes)? else {
+            return Err("PANTA_BENCH_VOLUME must point to a volume mesh sidecar".into());
+        };
+        print_tetrahedron_validation_cost(&mesh);
+        let mut quality = Vec::with_capacity(SAMPLES);
+        let mut sections = Vec::with_capacity(SAMPLES);
+        for _ in 0..SAMPLES {
+            let start = Instant::now();
+            let report = tet_quality(black_box(&mesh))?;
+            quality.push(start.elapsed());
+            black_box(report);
+
+            let start = Instant::now();
+            let section = section_tet_mesh(black_box(&mesh), [1.0; 3], 0.5, || false)?;
+            sections.push(start.elapsed());
+            black_box(section);
+        }
+        println!(
+            "tetrahedra={} sidecar_bytes={} quality_p50_ms={:.3} section_p50_ms={:.3}",
+            mesh.tets.len(),
+            bytes.len(),
+            median(quality).as_secs_f64() * 1000.0,
+            median(sections).as_secs_f64() * 1000.0,
+        );
+    }
+    Ok(())
+}
+
+fn print_tetrahedron_validation_cost(mesh: &TetMesh) {
+    assert!(validate_tet_mesh(mesh).is_ok());
     let mut samples = Vec::with_capacity(SAMPLES);
     for _ in 0..SAMPLES {
         let start = Instant::now();
-        let report = validate_tet_mesh(black_box(&mesh));
+        let report = validate_tet_mesh(black_box(mesh));
         samples.push(start.elapsed());
         assert!(report.is_ok());
     }
     println!(
-        "tetrahedra={COUNT} nodes={} boundary={} validation_median_ms={:.3}",
+        "tetrahedra={} nodes={} boundary={} validation_median_ms={:.3}",
+        mesh.tets.len(),
         mesh.nodes.len(),
         mesh.boundary.len(),
         median(samples).as_secs_f64() * 1000.0
