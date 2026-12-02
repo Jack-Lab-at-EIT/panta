@@ -2,13 +2,16 @@
 
 #include "panta_ffi.h"
 #include <QByteArray>
+#include <QColor>
 #include <QDebug>
 #include <QLatin1Char>
+#include <QMetaType>
 #include <QObject>
 #include <QQmlEngine>
 #include <QSettings>
 #include <QSize>
 #include <QString>
+#include <QVariant>
 #include <QtCore/qlogging.h>
 #include <cstddef>
 #include <cstdint>
@@ -16,11 +19,11 @@
 #include <panta/qt_adapter/system_motion_preference.hpp>
 #include <panta/qt_adapter/translation_catalog.hpp>
 #include <panta/qt_adapter/user_settings_store.hpp>
+#include <panta/visualization/result_surface.hpp>
 #include <qcontainerfwd.h>
 #include <qqml.h>
 #include <qtmetamacros.h>
 #include <rust/cxx.h>
-#include <string>
 #include <utility>
 
 namespace panta::bridge {
@@ -46,14 +49,48 @@ QString fromRustString(const rust::String& value) {
     return QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size()));
 }
 
-bool toRustString(const QString& value, std::string* result, QString* error) {
+bool toRustString(const QString& value, rust::String* result, QString* error) {
     const QByteArray encoded = value.toUtf8();
     if (QString::fromUtf8(encoded) != value) {
         *error = QStringLiteral("settings.invalid_utf8");
         return false;
     }
-    *result = std::string(encoded.constData(), static_cast<std::size_t>(encoded.size()));
+    *result = rust::String(encoded.constData(), static_cast<std::size_t>(encoded.size()));
     return true;
+}
+
+QStringList fromRustStrings(const rust::Vec<rust::String>& values) {
+    QStringList result;
+    result.reserve(static_cast<qsizetype>(values.size()));
+    for (const auto& value : values) {
+        result.push_back(fromRustString(value));
+    }
+    return result;
+}
+
+QVariantMap colormapsFromSnapshot(const panta::ffi::UserSettingsSnapshot& snapshot) {
+    return {{QStringLiteral("pressure"), fromRustString(snapshot.pressure_colormap)},
+            {QStringLiteral("temperature"), fromRustString(snapshot.temperature_colormap)},
+            {QStringLiteral("fraction"), fromRustString(snapshot.fraction_colormap)}};
+}
+
+bool readColormaps(const QVariantMap& values, panta::ffi::UserSettingsSnapshot* snapshot,
+                   QString* error) {
+    const auto read = [&](const QString& key, rust::String* id) {
+        const auto value = values.value(key);
+        if (value.metaType().id() != QMetaType::QString) {
+            *error = QStringLiteral("settings.invalid_colormap: %1").arg(key);
+            return false;
+        }
+        return toRustString(value.toString(), id, error);
+    };
+    if (values.size() != 3) {
+        *error = QStringLiteral("settings.invalid_colormap");
+        return false;
+    }
+    return read(QStringLiteral("pressure"), &snapshot->pressure_colormap) &&
+           read(QStringLiteral("temperature"), &snapshot->temperature_colormap) &&
+           read(QStringLiteral("fraction"), &snapshot->fraction_colormap);
 }
 
 } // namespace
@@ -81,13 +118,24 @@ QString Settings::language() const {
 }
 
 QStringList Settings::availableLanguages() const {
-    QStringList locales;
-    const auto supported = panta::ffi::settings_service_supported_languages();
-    locales.reserve(static_cast<qsizetype>(supported.size()));
-    for (const auto& locale : supported) {
-        locales.push_back(fromRustString(locale));
+    return fromRustStrings(panta::ffi::settings_service_supported_languages());
+}
+
+QVariantMap Settings::resultColormaps() const { return colormapsFromSnapshot(currentSnapshot()); }
+
+QVariantMap Settings::colormapOptions() const {
+    const auto options = panta::ffi::settings_service_colormap_options();
+    return {{QStringLiteral("pressure"), fromRustStrings(options.pressure)},
+            {QStringLiteral("temperature"), fromRustStrings(options.temperature)},
+            {QStringLiteral("fraction"), fromRustStrings(options.fraction)}};
+}
+
+QVariantList Settings::colormapColors(const QString& id) const {
+    QVariantList colors;
+    for (const auto rgb : panta::visualization::result_colormap(id)) {
+        colors.push_back(QColor::fromRgb(rgb));
     }
-    return locales;
+    return colors;
 }
 
 QString Settings::settingsError() const { return m_settingsError; }
@@ -109,64 +157,28 @@ bool Settings::windowMaximized() const {
 }
 
 QStringList Settings::recentProjectPaths() const {
-    QStringList paths;
-    const auto snapshot = panta::ffi::settings_service_current(*m_service);
-    paths.reserve(static_cast<qsizetype>(snapshot.recent_project_paths.size()));
-    for (const auto& path : snapshot.recent_project_paths) {
-        paths.push_back(fromRustString(path));
-    }
-    return paths;
+    return fromRustStrings(currentSnapshot().recent_project_paths);
 }
 
-bool Settings::setLanguage(const QString& locale) {
+bool Settings::applyPreferences(const QString& locale, const QVariantMap& resultColormaps) {
     auto candidate = currentSnapshot();
-    std::string encoded;
     QString error;
-    if (!toRustString(locale, &encoded, &error)) {
+    if (!toRustString(locale, &candidate.language, &error) ||
+        !readColormaps(resultColormaps, &candidate, &error)) {
         setSettingsError(error);
         return false;
     }
-    candidate.language = rust::String(encoded);
 
-    panta::ffi::UserSettingsSnapshot validated;
-    try {
-        validated = panta::ffi::settings_service_validate(*m_service, candidate);
-    } catch (const rust::Error& failure) {
-        setSettingsError(QString::fromUtf8(failure.what()));
-        return false;
-    }
-    const QString nextLocale = fromRustString(validated.language);
-    const QString previousLocale = language();
-    if (nextLocale == previousLocale) {
-        return m_settingsError.isEmpty();
-    }
-    if (!activateTranslation(*m_translation, nextLocale, &error)) {
-        setSettingsError(error);
-        return false;
-    }
-    if (!commitCandidate(validated)) {
-        QString rollbackError;
-        if (!activateTranslation(*m_translation, previousLocale, &rollbackError)) {
-            setSettingsError(
-                QStringLiteral("settings.translation_rollback_failed: %1").arg(rollbackError));
-        }
-        retranslate();
-        return false;
-    }
-    emit languageChanged();
-    retranslate();
-    return true;
+    return commitCandidate(candidate);
 }
 
 bool Settings::setThemeId(const QString& id) {
     auto candidate = currentSnapshot();
-    std::string encoded;
     QString error;
-    if (!toRustString(id, &encoded, &error)) {
+    if (!toRustString(id, &candidate.theme_id, &error)) {
         setSettingsError(error);
         return false;
     }
-    candidate.theme_id = rust::String(encoded);
     return commitCandidate(candidate);
 }
 
@@ -179,15 +191,15 @@ bool Settings::saveWindowState(const QSize& size, bool maximized) {
 }
 
 bool Settings::recordRecentProject(const QString& path) {
-    std::string encoded;
+    rust::String encoded;
     QString error;
     if (!toRustString(path, &encoded, &error)) {
         setSettingsError(error);
         return false;
     }
     try {
-        const auto candidate = panta::ffi::settings_service_candidate_recent_project(
-            *m_service, rust::String(encoded));
+        const auto candidate =
+            panta::ffi::settings_service_candidate_recent_project(*m_service, std::move(encoded));
         return commitCandidate(candidate);
     } catch (const rust::Error& failure) {
         setSettingsError(QString::fromUtf8(failure.what()));
@@ -230,24 +242,55 @@ bool Settings::commitCandidate(const panta::ffi::UserSettingsSnapshot& candidate
         }
         return false;
     }
-    if (validated == currentSnapshot()) {
+    const auto current = currentSnapshot();
+    if (validated == current) {
         return m_settingsError.isEmpty();
     }
 
+    const bool changingLanguage = validated.language != current.language;
     QString error;
-    if (!m_store->save(toRecord(validated), &error)) {
+    if (changingLanguage &&
+        !activateTranslation(*m_translation, fromRustString(validated.language), &error)) {
         setSettingsError(error);
         return false;
     }
-    try {
-        panta::ffi::settings_service_commit(*m_service, validated);
-    } catch (const rust::Error& failure) {
-        setSettingsError(QString::fromUtf8(failure.what()));
+    if (!persistValidated(validated)) {
+        if (changingLanguage) {
+            if (!activateTranslation(*m_translation, fromRustString(current.language), &error)) {
+                setSettingsError(
+                    QStringLiteral("settings.translation_rollback_failed: %1").arg(error));
+            }
+            retranslate();
+        }
         return false;
     }
 
     setSettingsError({});
+    if (validated.pressure_colormap != current.pressure_colormap ||
+        validated.temperature_colormap != current.temperature_colormap ||
+        validated.fraction_colormap != current.fraction_colormap) {
+        emit resultColormapsChanged();
+    }
     emit preferencesChanged();
+    if (changingLanguage) {
+        emit languageChanged();
+        retranslate();
+    }
+    return true;
+}
+
+bool Settings::persistValidated(const panta::ffi::UserSettingsSnapshot& snapshot) {
+    QString error;
+    if (!m_store->save(toRecord(snapshot), &error)) {
+        setSettingsError(error);
+        return false;
+    }
+    try {
+        panta::ffi::settings_service_commit(*m_service, snapshot);
+    } catch (const rust::Error& failure) {
+        setSettingsError(QString::fromUtf8(failure.what()));
+        return false;
+    }
     return true;
 }
 
@@ -265,7 +308,7 @@ bool Settings::loadStoredSettings() {
     }
 
     try {
-        panta::ffi::UserSettingsSnapshot stored;
+        auto stored = currentSnapshot();
         if (!fromRecord(record, &stored, &error)) {
             m_persistenceAvailable = false;
             setSettingsError(error);
@@ -296,9 +339,8 @@ Settings::toRecord(const panta::ffi::UserSettingsSnapshot& snapshot) {
     record.windowWidth = snapshot.window_width;
     record.windowHeight = snapshot.window_height;
     record.windowMaximized = snapshot.window_maximized;
-    for (const auto& path : snapshot.recent_project_paths) {
-        record.recentProjectPaths.push_back(fromRustString(path));
-    }
+    record.recentProjectPaths = fromRustStrings(snapshot.recent_project_paths);
+    record.resultColormaps = colormapsFromSnapshot(snapshot);
     return record;
 }
 
@@ -307,24 +349,21 @@ bool Settings::fromRecord(const panta::qt_adapter::UserSettingsRecord& record,
     if (snapshot == nullptr || error == nullptr) {
         return false;
     }
-    std::string themeId;
-    std::string language;
-    if (!toRustString(record.themeId, &themeId, error) ||
-        !toRustString(record.language, &language, error)) {
+    if (!toRustString(record.themeId, &snapshot->theme_id, error) ||
+        !toRustString(record.language, &snapshot->language, error) ||
+        (record.resultColormaps && !readColormaps(*record.resultColormaps, snapshot, error))) {
         return false;
     }
     snapshot->schema_version = record.schemaVersion;
-    snapshot->theme_id = rust::String(themeId);
-    snapshot->language = rust::String(language);
     snapshot->window_width = record.windowWidth;
     snapshot->window_height = record.windowHeight;
     snapshot->window_maximized = record.windowMaximized;
     for (const auto& path : record.recentProjectPaths) {
-        std::string encoded;
+        rust::String encoded;
         if (!toRustString(path, &encoded, error)) {
             return false;
         }
-        snapshot->recent_project_paths.push_back(rust::String(encoded));
+        snapshot->recent_project_paths.push_back(std::move(encoded));
     }
     return true;
 }

@@ -47,6 +47,8 @@ class FillController : public visualization::MeshSource {
     Q_PROPERTY(int frame READ frame NOTIFY changed)
     Q_PROPERTY(QString frameTime READ frameTime NOTIFY changed)
     Q_PROPERTY(QVariantMap resultScale READ resultScale NOTIFY changed)
+    Q_PROPERTY(QVariantMap resultColormaps READ resultColormaps WRITE setResultColormaps NOTIFY
+                   resultColormapsChanged REQUIRED)
     Q_PROPERTY(QString resultError READ resultError NOTIFY changed)
 
   public:
@@ -103,6 +105,9 @@ class FillController : public visualization::MeshSource {
     [[nodiscard]] QString frameTime() const;
     /// 返回实际显示场量的名称、单位、范围和低到高的颜色。结果帧加载前为空。
     [[nodiscard]] QVariantMap resultScale() const;
+    [[nodiscard]] QVariantMap resultColormaps() const { return m_resultColormaps; }
+    void setResultColormaps(const QVariantMap& colors);
+    [[nodiscard]] QString result_colormap_id() const override;
     [[nodiscard]] QString resultError() const { return m_resultError; }
     [[nodiscard]] std::shared_ptr<const visualization::SurfaceMeshSnapshot>
     mesh_snapshot() const override;
@@ -111,6 +116,7 @@ class FillController : public visualization::MeshSource {
   signals:
     void changed();
     void logsChanged();
+    void resultColormapsChanged();
 
   protected:
     /// 在独立线程执行只读查询。回调只持有输入快照，控制器销毁不会等待文件读取。
@@ -215,6 +221,7 @@ class FillController : public visualization::MeshSource {
     bool m_meshGenerationBusy = false;
     QString m_resultId;
     QString m_displayedField;
+    QVariantMap m_resultColormaps;
     QString m_field;
     QString m_resultError;
     int m_frame = 0;

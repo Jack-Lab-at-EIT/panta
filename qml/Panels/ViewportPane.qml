@@ -58,7 +58,7 @@ PanelSurface {
                     anchors.right: parent.right
                     anchors.margins: Theme.spacingMedium
                     anchors.verticalCenter: parent.verticalCenter
-                    height: Math.max(0, Math.min(280, parent.height - 2 * Theme.spacingMedium, parent.height * 0.72))
+                    height: Math.max(0, Math.round(Math.min(280, parent.height - 2 * Theme.spacingMedium, parent.height * 0.72)))
                     activeFocusOnTab: true
                     Accessible.role: Accessible.Chart
                     Accessible.name: scaleTitle.text
@@ -85,53 +85,51 @@ PanelSurface {
                         text: colorbar.values.sourceText ? `${qsTranslate("AnalysisResult", colorbar.values.sourceText)} (${colorbar.values.unit})` : ""
                         font.weight: Font.DemiBold
                         textSize: Theme.fontSmall
-                        textColor: colorbar.foregroundColor
+                        textColor: colorbar.activeFocus ? Theme.colorFocus : colorbar.foregroundColor
                     }
 
                     Rectangle {
                         id: ramp
+                        objectName: "fillColorbarFrame"
                         anchors.top: scaleTitle.bottom
-                        anchors.topMargin: Theme.spacingSmall
+                        anchors.topMargin: Theme.spacingSmall + Math.ceil(scaleTitle.implicitHeight / 2)
                         anchors.bottom: parent.bottom
                         anchors.bottomMargin: Theme.spacingSmall
                         width: Theme.iconSizeSmall
-                        border.width: colorbar.activeFocus ? Theme.focusBorderWidth : Theme.borderWidth
-                        border.color: colorbar.activeFocus ? Theme.colorFocus : Qt.darker(viewport.backgroundColor, 1.25)
-                        gradient: Gradient {
-                            GradientStop {
-                                position: 0
-                                color: colorbar.values.colors?.[colorbar.constant ? 0 : 2] ?? "transparent"
-                            }
-                            GradientStop {
-                                position: 0.5
-                                color: colorbar.values.colors?.[colorbar.constant ? 0 : 1] ?? "transparent"
-                            }
-                            GradientStop {
-                                position: 1
-                                color: colorbar.values.colors?.[0] ?? "transparent"
-                            }
+                        color: Qt.darker(viewport.backgroundColor, 1.5)
+
+                        ColormapRamp {
+                            objectName: "fillColorbarGradient"
+                            anchors.fill: parent
+                            anchors.leftMargin: Theme.borderWidth
+                            anchors.rightMargin: Theme.borderWidth
+                            vertical: true
+                            colors: colorbar.constant ? (colorbar.values.colors ?? []).slice(0, 1) : colorbar.values.colors ?? []
                         }
 
                         Repeater {
                             model: 5
-                            delegate: Row {
-                                id: tick
+                            delegate: Rectangle {
+                                id: mark
                                 required property int index
-                                objectName: "fillColorbarTick" + index
-                                visible: index === 4 || (!colorbar.constant && (index === 0 || colorbar.detailed))
-                                x: ramp.width
-                                y: ramp.height * index / 4 - height / 2
-                                spacing: Theme.spacingTiny
+                                readonly property bool endpoint: index === 0 || index === 4
+                                readonly property bool labeled: index === 4 || (!colorbar.constant && (index === 0 || colorbar.detailed))
+                                objectName: "fillColorbarMark" + index
+                                visible: endpoint || labeled
+                                // 首末两条横线各用一个矩形贯穿灰框及刻度，使两段覆盖相同的物理像素行。
+                                x: endpoint ? 0 : ramp.width
+                                y: (ramp.height - height) * index / 4
+                                width: (endpoint ? ramp.width : 0) + (labeled ? Theme.spacingTiny : 0)
+                                height: Theme.borderWidth
+                                color: ramp.color
 
-                                Rectangle {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: Theme.spacingTiny
-                                    height: Theme.borderWidth
-                                    color: colorbar.foregroundColor
-                                }
                                 ThemedLabel {
-                                    objectName: "fillColorbarValue" + tick.index
-                                    text: colorbar.labelAt(1 - tick.index / 4)
+                                    objectName: "fillColorbarValue" + mark.index
+                                    visible: mark.labeled
+                                    anchors.left: parent.right
+                                    anchors.leftMargin: Theme.spacingTiny
+                                    y: (mark.height - height) / 2
+                                    text: colorbar.labelAt(1 - mark.index / 4)
                                     textSize: Theme.fontSmall
                                     textColor: colorbar.foregroundColor
                                 }

@@ -1,6 +1,8 @@
 //! 用户设置服务的 CXX 转发；Rust 校验完整快照，Qt adapter 执行持久化。
 
-use panta_core::settings::{SettingsService, UserSettings};
+use panta_core::settings::{
+    FRACTION_COLORMAPS, PRESSURE_COLORMAPS, SettingsService, TEMPERATURE_COLORMAPS, UserSettings,
+};
 
 pub struct UserSettingsService {
     service: SettingsService,
@@ -19,10 +21,19 @@ pub(super) fn settings_service_current(
 }
 
 pub(super) fn settings_service_supported_languages() -> Vec<String> {
-    panta_core::language::LanguageService::supported_locales()
-        .iter()
-        .map(|locale| (*locale).to_owned())
-        .collect()
+    owned_strings(panta_core::language::LanguageService::supported_locales())
+}
+
+fn owned_strings(values: &[&str]) -> Vec<String> {
+    values.iter().map(|value| (*value).to_owned()).collect()
+}
+
+pub(super) fn settings_service_colormap_options() -> crate::bridge::ResultColormapOptions {
+    crate::bridge::ResultColormapOptions {
+        pressure: owned_strings(PRESSURE_COLORMAPS),
+        temperature: owned_strings(TEMPERATURE_COLORMAPS),
+        fraction: owned_strings(FRACTION_COLORMAPS),
+    }
 }
 
 pub(super) fn settings_service_candidate_recent_project(
@@ -63,6 +74,9 @@ fn from_snapshot(snapshot: &crate::bridge::UserSettingsSnapshot) -> UserSettings
         schema_version: snapshot.schema_version,
         theme_id: snapshot.theme_id.clone(),
         language: snapshot.language.clone(),
+        pressure_colormap: snapshot.pressure_colormap.clone(),
+        temperature_colormap: snapshot.temperature_colormap.clone(),
+        fraction_colormap: snapshot.fraction_colormap.clone(),
         window_width: snapshot.window_width,
         window_height: snapshot.window_height,
         window_maximized: snapshot.window_maximized,
@@ -75,6 +89,9 @@ fn to_snapshot(settings: &UserSettings) -> crate::bridge::UserSettingsSnapshot {
         schema_version: settings.schema_version,
         theme_id: settings.theme_id.clone(),
         language: settings.language.clone(),
+        pressure_colormap: settings.pressure_colormap.clone(),
+        temperature_colormap: settings.temperature_colormap.clone(),
+        fraction_colormap: settings.fraction_colormap.clone(),
         window_width: settings.window_width,
         window_height: settings.window_height,
         window_maximized: settings.window_maximized,
@@ -97,6 +114,9 @@ mod tests {
         let mut candidate = original.clone();
         candidate.theme_id = "dark".to_owned();
         candidate.language = "zh-CN".to_owned();
+        candidate.pressure_colormap = "turbo".to_owned();
+        candidate.temperature_colormap = "plasma".to_owned();
+        candidate.fraction_colormap = "cividis".to_owned();
         candidate.window_width = 1440;
         candidate.window_height = 900;
         candidate.window_maximized = false;

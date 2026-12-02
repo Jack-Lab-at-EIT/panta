@@ -2048,13 +2048,25 @@ preferences:
   src: Preferences
   tr: 偏好设置
 
-preferences-description:
-  src: Common application preferences are managed here.
-  tr: 在此管理应用程序的通用偏好设置。
+page-unavailable:
+  src: No preferences are available on this page.
+  tr: 此页面暂无可设置的偏好。
 
-registered-pages-description:
-  src: Settings pages can be registered in this shared dialog on Windows, Linux, and macOS.
-  tr: Windows、Linux 和 macOS 共用此弹窗，设置页面可注册到这里。
+result-colormaps:
+  src: Result colormaps
+  tr: 结果色图
+
+default-colormap:
+  src: %1 (default)
+  tr: %1（默认）
+
+result-colormaps-unavailable:
+  src: Result colormap settings are unavailable in this build.
+  tr: 此版本无法设置结果色图。
+
+preferences-save-failed:
+  src: Could not save your preferences.
+  tr: 无法保存偏好设置。
 
 [SettingsLanguagePage]
 choose-language:

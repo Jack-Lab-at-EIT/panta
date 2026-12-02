@@ -11,6 +11,7 @@
 #include "primitive_scene.hpp"
 #include "vtk_native_surface.hpp"
 #include "welcome/welcome_scene.hpp"
+#include <QColor>
 #include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QList>
@@ -180,6 +181,7 @@ struct VtkViewport::Impl {
     bool creation_warning_emitted = false;
     bool fail_webgpu_device = false;
     std::shared_ptr<const SurfaceMeshSnapshot> applied_mesh;
+    QString applied_colormap;
     std::vector<GateMarker> applied_gate_markers;
     std::vector<vtkSmartPointer<vtkActor>> gate_actors;
     std::optional<QPoint> gate_press;
@@ -277,6 +279,14 @@ std::array<double, 3> VtkViewport::test_camera_position() const {
 
 QSize VtkViewport::test_applied_pixel_size() const { return impl_->applied_pixel_size; }
 
+QColor VtkViewport::test_pixel(double relativeX) const {
+    const int x = qRound(impl_->applied_pixel_size.width() * relativeX);
+    const int y = impl_->applied_pixel_size.height() / 2;
+    std::unique_ptr<unsigned char[]> pixels(
+        impl_->render_window->GetRGBACharPixelData(x, y, x, y, 0));
+    return pixels ? QColor(pixels[0], pixels[1], pixels[2]) : QColor{};
+}
+
 bool VtkViewport::test_render_resources_absent() const {
     return impl_->render_window == nullptr && impl_->hardware_window == nullptr &&
            impl_->interactor == nullptr && impl_->renderer == nullptr &&
@@ -307,6 +317,7 @@ void VtkViewport::apply_state(const RenderScene& state) {
     impl_->scene_dirty |= state.background != impl_->pending.background ||
                           state.primitive_visible != impl_->pending.primitive_visible ||
                           state.neutral_geometry != impl_->pending.neutral_geometry ||
+                          state.result_colormap_id != impl_->pending.result_colormap_id ||
                           geometry_changed || markers_changed;
     if (!state.gate_picking || geometry_changed || markers_changed) {
         impl_->gate_press.reset();
@@ -496,12 +507,18 @@ bool VtkViewport::update_mesh_actor() {
     const auto& scene = impl_->pending;
     if (scene.mesh == impl_->applied_mesh &&
         (scene.mesh || scene.primitive_visible == (previous_mapper != nullptr))) {
+        if (scene.mesh && !scene.mesh->point_scalars.empty() &&
+            scene.result_colormap_id != impl_->applied_colormap) {
+            apply_result_colormap(*previous_mapper, scene.result_colormap_id, impl_->render_window);
+            impl_->applied_colormap = scene.result_colormap_id;
+        }
         return false;
     }
     impl_->previous_mapper = previous_mapper;
     replace_primitive_geometry(impl_->primitive_actor, impl_->render_window, scene.mesh,
-                               scene.primitive_visible);
+                               scene.primitive_visible, scene.result_colormap_id);
     impl_->applied_mesh = scene.mesh;
+    impl_->applied_colormap = scene.result_colormap_id;
     return true;
 }
 

@@ -10,6 +10,7 @@
   <script src="../shell.js" defer></script>
   <script src="project-settings.js" defer></script>
   <script src="mesh-tool.js" defer></script>
+  <script src="../result-colormaps.js" defer></script>
   <script src="analysis.js" defer></script>
   <script src="cutting-plane.js" defer></script>
   <script src="mesh-revisions.js" defer></script>
@@ -402,11 +403,11 @@
     <section class="fill-colorbar" data-fill-colorbar aria-labelledby="fill-colorbar-field" tabindex="0" hidden>
       <header><strong id="fill-colorbar-field"></strong> <span data-fill-unit></span></header>
       <ol class="fill-colorbar-scale" aria-label="Scale from maximum to minimum">
-        <li style="--tick-position: 0%"></li>
-        <li style="--tick-position: 25%" class="fill-colorbar-detail"></li>
-        <li style="--tick-position: 50%" class="fill-colorbar-detail"></li>
-        <li style="--tick-position: 75%" class="fill-colorbar-detail"></li>
-        <li style="--tick-position: 100%"></li>
+        <li style="--tick-fraction: 0"></li>
+        <li style="--tick-fraction: .25" class="fill-colorbar-detail"></li>
+        <li style="--tick-fraction: .5" class="fill-colorbar-detail"></li>
+        <li style="--tick-fraction: .75" class="fill-colorbar-detail"></li>
+        <li style="--tick-fraction: 1"></li>
       </ol>
     </section>
     <span class="viewport-caption" data-viewport-caption></span>

@@ -5,6 +5,8 @@
 #include <QObject>
 #include <QSize>
 #include <QStringList>
+#include <QVariantList>
+#include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 #include <memory>
 #include <panta/qt_adapter/user_settings_store.hpp>
@@ -25,6 +27,8 @@ class Settings : public QObject {
     Q_PROPERTY(bool reducedMotion READ reducedMotion NOTIFY reducedMotionChanged)
     Q_PROPERTY(QString language READ language NOTIFY languageChanged)
     Q_PROPERTY(QStringList availableLanguages READ availableLanguages CONSTANT)
+    Q_PROPERTY(QVariantMap resultColormaps READ resultColormaps NOTIFY resultColormapsChanged)
+    Q_PROPERTY(QVariantMap colormapOptions READ colormapOptions CONSTANT)
     Q_PROPERTY(QString settingsError READ settingsError NOTIFY settingsErrorChanged)
     Q_PROPERTY(QString themeId READ themeId NOTIFY preferencesChanged)
     Q_PROPERTY(int windowWidth READ windowWidth NOTIFY preferencesChanged)
@@ -40,6 +44,10 @@ class Settings : public QObject {
     [[nodiscard]] bool reducedMotion() const;
     [[nodiscard]] QString language() const;
     [[nodiscard]] QStringList availableLanguages() const;
+    [[nodiscard]] QVariantMap resultColormaps() const;
+    [[nodiscard]] QVariantMap colormapOptions() const;
+    /// 按低值到高值返回 VTK 使用的有序色点。未知色图返回空列表。
+    Q_INVOKABLE QVariantList colormapColors(const QString& id) const;
     [[nodiscard]] QString settingsError() const;
     [[nodiscard]] QString themeId() const;
     [[nodiscard]] int windowWidth() const;
@@ -47,8 +55,8 @@ class Settings : public QObject {
     [[nodiscard]] bool windowMaximized() const;
     [[nodiscard]] QStringList recentProjectPaths() const;
 
-    /// 加载失败时保留上一份 translator 与 Rust locale。
-    Q_INVOKABLE bool setLanguage(const QString& locale);
+    /// 同时验证并保存语言及三个场量的色图，写入失败时恢复当前语言。
+    Q_INVOKABLE bool applyPreferences(const QString& locale, const QVariantMap& resultColormaps);
     Q_INVOKABLE bool setThemeId(const QString& id);
     Q_INVOKABLE bool saveWindowState(const QSize& size, bool maximized);
     Q_INVOKABLE bool recordRecentProject(const QString& path);
@@ -56,6 +64,7 @@ class Settings : public QObject {
   signals:
     void reducedMotionChanged();
     void languageChanged();
+    void resultColormapsChanged();
     void settingsErrorChanged();
     void preferencesChanged();
 
@@ -64,6 +73,7 @@ class Settings : public QObject {
     void retranslate();
     [[nodiscard]] panta::ffi::UserSettingsSnapshot currentSnapshot() const;
     [[nodiscard]] bool commitCandidate(const panta::ffi::UserSettingsSnapshot& candidate);
+    [[nodiscard]] bool persistValidated(const panta::ffi::UserSettingsSnapshot& snapshot);
     [[nodiscard]] bool loadStoredSettings();
     [[nodiscard]] static panta::qt_adapter::UserSettingsRecord
     toRecord(const panta::ffi::UserSettingsSnapshot& snapshot);

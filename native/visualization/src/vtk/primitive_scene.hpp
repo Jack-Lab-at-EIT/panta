@@ -4,6 +4,8 @@
 #include <memory>
 
 class vtkActor;
+class QString;
+class vtkMapper;
 class vtkRenderWindow;
 class vtkWebGPURenderer;
 
@@ -12,11 +14,14 @@ struct SurfaceMeshSnapshot;
 
 void style_surface_material(vtkActor& actor, bool neutral);
 
+/// 更换色图并保留 CPU 数据。已显示的 mapper 传入所属窗口，首次设置传空。
+void apply_result_colormap(vtkMapper& mapper, const QString& id, vtkRenderWindow* window);
+
 /// GUI 线程调用，actor 非空，window 可空。有窗口时先释放旧 mapper 的图形资源。
 /// 空 mesh 仅在 show_welcome 为真时创建欢迎几何。
 void replace_primitive_geometry(vtkActor* actor, vtkRenderWindow* window,
                                 const std::shared_ptr<const SurfaceMeshSnapshot>& mesh,
-                                bool show_welcome);
+                                bool show_welcome, const QString& result_colormap_id);
 /// 使用 actor 的有效包围盒配置透视相机；aspect 和 fit_margin 必须为正。
 void configure_default_camera(vtkWebGPURenderer* renderer, vtkActor* actor, double aspect,
                               double fit_margin);

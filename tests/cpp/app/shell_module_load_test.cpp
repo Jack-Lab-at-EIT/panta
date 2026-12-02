@@ -1,9 +1,11 @@
 // Panta.Shell 运行时加载测试：验证资源模块及其可选 Bridge 依赖的链接契约。
 
+#include "../../support/qml/quick_item_helpers.hpp"
 #include <QByteArray>
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QGuiApplication>
+#include <QJSValue>
 #include <QMimeData>
 #include <QObject>
 #include <QQmlApplicationEngine>
@@ -30,7 +32,7 @@
 #include <qtenvironmentvariables.h>
 #include <qtestsupport_core.h>
 #ifdef PANTA_ENABLE_BRIDGE_MODULE
-#include "../../support/qml/quick_item_helpers.hpp"
+#include <QColor>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -46,15 +48,62 @@
 #include <QTemporaryDir>
 #include <QUrl>
 #include <QVariant>
+#include <QtCore/qmath.h>
 #include <QtCore/qnamespace.h>
 #include <QtTest/qtestkeyboard.h>
 #include <project_view_model.hpp>
+#include <settings.hpp>
 // App.qml 引入 Panta.Visualization（CaeViewport）：静态模块的消费方二进制
 // 必须同时导入并链接其 plugin，否则运行时报 "module not installed"。
 Q_IMPORT_QML_PLUGIN(Panta_BridgePlugin)
 Q_IMPORT_QML_PLUGIN(Panta_VisualizationPlugin)
 
 namespace {
+
+// 从窗口实际渲染的图像验证两端横线与灰框相接时没有错行、断点或粗细变化。
+void verify_colorbar_pixels(QQuickWindow& window, const QQuickItem& bar, const QQuickItem& frame) {
+    const QImage image = window.grabWindow();
+    QVERIFY(!image.isNull());
+    const qreal scale = static_cast<qreal>(image.width()) / window.width();
+    const QString captureDir = qEnvironmentVariable("PANTA_PROJECT_CAPTURE_DIR");
+    if (!captureDir.isEmpty()) {
+        const QRect crop =
+            bar.mapRectToScene(bar.boundingRect()).adjusted(-4, -4, 4, 8).toAlignedRect();
+        const QRect pixels(crop.topLeft() * scale, crop.size() * scale);
+        QVERIFY(QDir().mkpath(captureDir));
+        QVERIFY(image.copy(pixels).save(
+            QDir(captureDir)
+                .filePath(QStringLiteral("pressure-scale-%1-%2.png")
+                              .arg(qRound(frame.height()))
+                              .arg(bar.hasActiveFocus() ? QStringLiteral("focused")
+                                                        : QStringLiteral("hovered")))));
+    }
+    const auto at = [&](qreal x, qreal y) {
+        const auto point = frame.mapToScene(QPointF(x, y)) * scale;
+        return QPoint(qFloor(point.x()), qFloor(point.y()));
+    };
+    const QPoint side = at(0.5, frame.height() / 2);
+    const QColor stroke = image.pixelColor(side);
+    QVERIFY(stroke != image.pixelColor(at(-2, frame.height() / 2)));
+    const int inside = at(frame.width() / 2, 0).x();
+    const int outside = at(frame.width() + 1, 0).x();
+    for (const qreal end : {0.0, frame.height()}) {
+        QList<int> borderRows;
+        QList<int> tickRows;
+        for (int y = at(0, end - 4).y(); y <= at(0, end + 4).y(); ++y) {
+            if (image.pixelColor(inside, y) == stroke)
+                borderRows.append(y);
+            if (image.pixelColor(outside, y) == stroke)
+                tickRows.append(y);
+        }
+        QVERIFY(!borderRows.isEmpty());
+        QCOMPARE(tickRows, borderRows);
+        for (int y : borderRows) {
+            for (int x = inside; x <= outside; ++x)
+                QCOMPARE(image.pixelColor(x, y), stroke);
+        }
+    }
+}
 
 // 按需打印可视树几何，辅助定位嵌套布局与内容裁剪问题。
 void dump_item_tree(const QQuickItem* item, int depth) {
@@ -599,10 +648,18 @@ class ShellModuleLoadTest final : public QObject {
                 "    property var availableLanguages: ['en', 'zh-CN']\n"
                 "    property string settingsError: ''\n"
                 "    property bool failNext: false\n"
-                "    function setLanguage(locale) {\n"
+                "    property var resultColormaps: ({ pressure: 'coolwarm', temperature: "
+                "'inferno', "
+                "fraction: 'Blues' })\n"
+                "    property var colormapOptions: ({ pressure: ['coolwarm','viridis'], "
+                "temperature: ['inferno','hot'], fraction: ['Blues','cividis'] })\n"
+                "    function colormapColors(id) { return id === 'viridis' ? ['purple','yellow'] "
+                ": ['blue','red'] }\n"
+                "    function applyPreferences(locale, colormaps) {\n"
                 "      if (failNext) { failNext = false; settingsError = 'mock.failure'; return "
                 "false }\n"
-                "      language = locale; settingsError = ''; return true\n"
+                "      language = locale; resultColormaps = colormaps; settingsError = ''; return "
+                "true\n"
                 "    }\n"
                 "  }\n"
                 "  SettingsPageRouter { id: router; objectName: 'settingsPageRouter'; ownerWindow: "
@@ -631,6 +688,54 @@ class ShellModuleLoadTest final : public QObject {
         QVERIFY(router != nullptr);
         QVERIFY(dialog != nullptr);
 
+        auto* mock_settings = root->findChild<QObject*>(QStringLiteral("mockSettingsService"));
+        QVERIFY(mock_settings != nullptr);
+        const auto open_general = [&] {
+            return QMetaObject::invokeMethod(router, "openPage",
+                                             Q_ARG(QVariant, QVariant(QStringLiteral("general"))));
+        };
+        const auto pressure_picker = [&] {
+            return visual_item(dialog->contentItem(), QStringLiteral("settingsColormap_pressure"));
+        };
+        const auto saved_pressure = [&] {
+            return mock_settings->property("resultColormaps")
+                .value<QJSValue>()
+                .property(QStringLiteral("pressure"))
+                .toString();
+        };
+        QVERIFY(open_general());
+        QTRY_VERIFY(dialog->isVisible() && pressure_picker());
+        QCOMPARE(pressure_picker()->property("displayText").toString(),
+                 QStringLiteral("coolwarm (default)"));
+        auto* preview =
+            visual_item(dialog->contentItem(), QStringLiteral("settingsColormapPreview_pressure"));
+        QVERIFY(preview != nullptr);
+        const auto initial_colors = preview->property("colors").value<QJSValue>().toVariant();
+        QVERIFY(QMetaObject::invokeMethod(pressure_picker(), "activated", Q_ARG(int, 1)));
+        QCOMPARE(pressure_picker()->property("currentText").toString(), QStringLiteral("viridis"));
+        QVERIFY(preview->property("colors").value<QJSValue>().toVariant() != initial_colors);
+        QCOMPARE(saved_pressure(), QStringLiteral("coolwarm"));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "routeSelected",
+                                          Q_ARG(QString, QStringLiteral("language"))));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "routeSelected",
+                                          Q_ARG(QString, QStringLiteral("general"))));
+        QTRY_VERIFY(pressure_picker());
+        QCOMPARE(pressure_picker()->property("currentText").toString(), QStringLiteral("viridis"));
+        dialog->close();
+        QVERIFY(open_general());
+        QTRY_VERIFY(pressure_picker());
+        QCOMPARE(pressure_picker()->property("currentText").toString(), QStringLiteral("coolwarm"));
+        QVERIFY(QMetaObject::invokeMethod(pressure_picker(), "activated", Q_ARG(int, 1)));
+        QVERIFY(mock_settings->setProperty("failNext", true));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "acceptRequested"));
+        QVERIFY(dialog->isVisible());
+        auto* error = visual_item(dialog->contentItem(), QStringLiteral("settingsColormapError"));
+        QVERIFY(error && error->isVisible());
+        QCOMPARE(saved_pressure(), QStringLiteral("coolwarm"));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "acceptRequested"));
+        QTRY_VERIFY(!dialog->isVisible());
+        QCOMPARE(saved_pressure(), QStringLiteral("viridis"));
+
         QVERIFY(QMetaObject::invokeMethod(root.get(), "replaceGeneralPage",
                                           Q_RETURN_ARG(QVariant, result)));
         QVERIFY(result.toBool());
@@ -654,9 +759,6 @@ class ShellModuleLoadTest final : public QObject {
 
         QSignalSpy accepted_spy(router, SIGNAL(accepted()));
         QSignalSpy cancelled_spy(router, SIGNAL(cancelled()));
-        auto* mock_settings = root->findChild<QObject*>(QStringLiteral("mockSettingsService"));
-        QVERIFY(mock_settings != nullptr);
-
         QVERIFY(QMetaObject::invokeMethod(root.get(), "openCustomPage",
                                           Q_RETURN_ARG(QVariant, result)));
         QVERIFY(result.toBool());
@@ -1299,23 +1401,27 @@ class ShellModuleLoadTest final : public QObject {
 
         auto* bar = visual_item(pane, QStringLiteral("fillColorbar"));
         auto* title = visual_item(pane, QStringLiteral("fillColorbarTitle"));
-        auto* top = visual_item(pane, QStringLiteral("fillColorbarTick0"));
-        auto* middle = visual_item(pane, QStringLiteral("fillColorbarTick2"));
-        auto* bottom = visual_item(pane, QStringLiteral("fillColorbarTick4"));
         auto* topValue = visual_item(pane, QStringLiteral("fillColorbarValue0"));
         auto* middleValue = visual_item(pane, QStringLiteral("fillColorbarValue2"));
         auto* bottomValue = visual_item(pane, QStringLiteral("fillColorbarValue4"));
+        auto* frame = visual_item(pane, QStringLiteral("fillColorbarFrame"));
+        auto* gradient = visual_item(pane, QStringLiteral("fillColorbarGradient"));
         auto* background = visual_item(pane, QStringLiteral("fillColorbarBackground"));
         auto* viewport = visual_item(pane, QStringLiteral("caeViewport"));
-        QVERIFY(bar && title && top && middle && bottom && topValue && middleValue && bottomValue &&
+        QVERIFY(bar && title && frame && topValue && middleValue && bottomValue && gradient &&
                 background && viewport);
         QVERIFY(!bar->isVisible());
         QCOMPARE(background->property("color"), viewport->property("backgroundColor"));
 
+        auto* settings =
+            engine.singletonInstance<panta::bridge::Settings*>("Panta.Bridge", "Settings");
+        QVERIFY(settings);
         QVariantMap scale{{QStringLiteral("sourceText"), QStringLiteral("Pressure")},
                           {QStringLiteral("unit"), QStringLiteral("MPa")},
                           {QStringLiteral("minimum"), 0.0},
-                          {QStringLiteral("maximum"), 12.0}};
+                          {QStringLiteral("maximum"), 12.0},
+                          { QStringLiteral("colors"),
+                            settings->colormapColors(QStringLiteral("viridis")) }};
         QQmlComponent modelComponent(&engine);
         modelComponent.setData("import QtQuick\nQtObject { property bool showingResult: true; "
                                "property string gateError; property var resultScale }",
@@ -1328,26 +1434,58 @@ class ShellModuleLoadTest final : public QObject {
         QCOMPARE(title->property("text").toString(), QStringLiteral("Pressure (MPa)"));
         QCOMPARE(topValue->property("text").toString(), QStringLiteral("12"));
         QCOMPARE(bottomValue->property("text").toString(), QStringLiteral("0"));
-        QVERIFY(top->isVisible());
-        QVERIFY(bottom->isVisible());
-        QVERIFY(!middle->isVisible());
+        QVERIFY(topValue->isVisible());
+        QVERIFY(bottomValue->isVisible());
+        QVERIFY(!middleValue->isVisible());
 
         window.requestActivate();
         QTRY_COMPARE(QGuiApplication::focusWindow(), &window);
         QTRY_VERIFY(bar->width() > 0 && bar->height() > 100);
         QTest::mouseMove(&window, bar->mapToScene(QPointF(8, bar->height() / 2)).toPoint());
-        QTRY_VERIFY(middle->isVisible());
+        QTRY_VERIFY(middleValue->isVisible());
         QCOMPARE(middleValue->property("text").toString(), QStringLiteral("6"));
+        const auto verifyAlignment = [&] {
+            for (int index = 0; index < 5; ++index) {
+                auto* mark = visual_item(bar, QStringLiteral("fillColorbarMark%1").arg(index));
+                auto* value = visual_item(bar, QStringLiteral("fillColorbarValue%1").arg(index));
+                QVERIFY(mark && value && mark->isVisible() && value->isVisible());
+                const auto center = mark->mapToItem(frame, QPointF(0, mark->height() / 2)).y();
+                const auto numberCenter =
+                    value->mapToItem(frame, QPointF(0, value->height() / 2)).y();
+                const auto topCenter = mark->height() / 2;
+                const auto bottomCenter = frame->height() - topCenter;
+                QCOMPARE(center, topCenter + (bottomCenter - topCenter) * index / 4);
+                QCOMPARE(numberCenter, center);
+                QCOMPARE(mark->height(), gradient->x());
+                QCOMPARE(mark->property("color"), frame->property("color"));
+                if (index == 0 || index == 4) {
+                    QCOMPARE(mark->x(), 0.0);
+                    QVERIFY(mark->width() > frame->width());
+                } else {
+                    QCOMPARE(mark->x(), frame->width());
+                }
+            }
+            QVERIFY(topValue->mapToItem(title, QPointF()).y() >= title->height());
+            verify_colorbar_pixels(window, *bar, *frame);
+        };
+        verifyAlignment();
+        const auto normalInset = gradient->x();
         QTest::mouseMove(&window, QPoint(540, 30));
-        QTRY_VERIFY(!middle->isVisible());
+        QTRY_VERIFY(!middleValue->isVisible());
         bar->forceActiveFocus(Qt::TabFocusReason);
-        QTRY_VERIFY(middle->isVisible());
+        QTRY_VERIFY(middleValue->isVisible());
+        QCOMPARE(gradient->x(), normalInset);
+        verifyAlignment();
+        const auto previousHeight = gradient->height();
+        pane->setHeight(353);
+        QTRY_VERIFY(gradient->height() < previousHeight);
+        verifyAlignment();
 
         scale[QStringLiteral("minimum")] = 12.0;
         QVERIFY(model->setProperty("resultScale", scale));
-        QVERIFY(!top->isVisible());
-        QVERIFY(!middle->isVisible());
-        QVERIFY(bottom->isVisible());
+        QVERIFY(!topValue->isVisible());
+        QVERIFY(!middleValue->isVisible());
+        QVERIFY(bottomValue->isVisible());
     }
 
     void import_preview_waits_for_background_result_and_close_cancels() {

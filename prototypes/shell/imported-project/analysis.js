@@ -29,9 +29,9 @@
     .map(field => [field.name, field.defaultValue]));
 
   const fields = {
-    "Fill fraction": { unit: "%", min: 0, max: 100, colors: "#315da8, #20aa9a, #eeaa43" },
-    "Pressure": { unit: "MPa", min: 0, max: 12, colors: "#263a74, #3d89c2, #ffe267" },
-    "Temperature": { unit: "°C", min: 40, max: 220, colors: "#2557ab, #f5c35a, #d94142" },
+    "Fill fraction": { unit: "%", min: 0, max: 100 },
+    "Pressure": { unit: "MPa", min: 0, max: 12 },
+    "Temperature": { unit: "°C", min: 40, max: 220 },
   };
   const finalFrame = 12;
   timeline.max = finalFrame;
@@ -206,6 +206,7 @@
         } else {
           pause();
           displayed = { field: name, frame: finalFrame };
+          refreshResultColors();
           $("[data-ribbon-tab='results']").click();
           renderPlayback();
           renderGateMarkers();
@@ -223,6 +224,12 @@
     playback = null;
   }
 
+  function refreshResultColors() {
+    if (!displayed) return;
+    const selected = resultColormaps.read()[displayed.field];
+    scene.style.setProperty("--fill-colors", resultColormaps.colors[selected]);
+  }
+
   function renderPlayback() {
     const field = displayed && fields[displayed.field];
     const hasFill = active?.runs.some(run => run.kind === "fill" && run.state === "Completed");
@@ -238,7 +245,6 @@
     model.style.setProperty("--fill-position", field ? `${displayed.frame / finalFrame * 100}%` : "0%");
     if (!field) return;
     timeline.value = displayed.frame;
-    scene.style.setProperty("--fill-colors", field.colors);
     bar.querySelector("strong").textContent = displayed.field;
     bar.querySelector("[data-fill-unit]").textContent = `(${field.unit})`;
     bar.querySelectorAll("li").forEach((tick, index) => {
@@ -484,6 +490,10 @@
     });
   }
   analyzeButtons.forEach(button => button.addEventListener("click", analyze));
+  window.addEventListener("storage", event => {
+    if (event.key === resultColormaps.storageKey || event.key === null) refreshResultColors();
+  });
+  window.addEventListener("focus", refreshResultColors);
   document.addEventListener("panta-plan-settings-changed", () => {
     if (sequence !== sequenceLabel.textContent) {
       sequence = sequenceLabel.textContent;

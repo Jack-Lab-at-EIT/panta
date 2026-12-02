@@ -7,6 +7,7 @@
 /// 以及 WebGPU adapter 不可用时的失败清理。生命周期用例不能使用 offscreen 平台。
 
 #include "panta/visualization/mesh_source.hpp"
+#include <QColor>
 #include <QGuiApplication>
 #include <QLoggingCategory>
 #include <QObject>
@@ -23,6 +24,7 @@
 #include <QtQml/qqmlextensionplugin.h>
 #include <QtTest/qtest.h>
 #include <QtTest/qtestcase.h>
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -41,6 +43,8 @@ class TestMeshSource final : public panta::visualization::MeshSource {
     using MeshSource::MeshSource;
 
     std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> snapshot;
+    QString colormap;
+    [[nodiscard]] QString result_colormap_id() const override { return colormap; }
 
     [[nodiscard]] auto mesh_snapshot() const
         -> std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> override {
@@ -75,6 +79,9 @@ class ViewportTestAccess final {
     }
     static QSize applied_pixel_size(const VtkViewport& viewport) {
         return viewport.test_applied_pixel_size();
+    }
+    static QColor sample_pixel(const VtkViewport& viewport, double x) {
+        return viewport.test_pixel(x);
     }
     static void start_camera_transition(VtkViewport& viewport) {
         viewport.test_start_camera_transition();
@@ -183,6 +190,54 @@ class ViewportModuleLoadTest final : public QObject {
         QCOMPARE(source_changed.count(), notification_count + 1);
     }
 
+    void native_recolors_visible_result_pixels() {
+        if (!qEnvironmentVariableIsSet("PANTA_TEST_NATIVE_VIEWPORT")) {
+            QSKIP("Native pixel readback requires PANTA_TEST_NATIVE_VIEWPORT=1 and a real desktop");
+        }
+        QQuickWindow window;
+        window.resize(320, 240);
+        panta::visualization::CaeViewport viewport(window.contentItem());
+        viewport.setSize(QSizeF(320, 240));
+        auto* backend =
+            qobject_cast<panta::visualization::VtkViewport*>(viewport.childItems().value(0));
+        QVERIFY(backend);
+        QSignalSpy submitted(backend, &panta::visualization::VtkViewport::frameSubmitted);
+        auto mesh = std::make_shared<panta::visualization::SurfaceMeshSnapshot>();
+        mesh->vertices = {{{-1, -1, 0}}, {{1, -1, 0}}, {{1, 1, 0}},
+                          {{-1, -1, 0}}, {{1, 1, 0}},  {{-1, 1, 0}}};
+        mesh->point_scalars = {0, 1, 1, 0, 1, 0};
+        mesh->scalar_range = {0, 1};
+        TestMeshSource source;
+        source.snapshot = std::move(mesh);
+        source.colormap = QStringLiteral("viridis");
+        window.show();
+        QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
+        submitted.clear();
+        viewport.setMeshSource(&source);
+        QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
+        const auto samples = [&] {
+            return std::array{
+                panta::visualization::ViewportTestAccess::sample_pixel(*backend, 0.37),
+                panta::visualization::ViewportTestAccess::sample_pixel(*backend, 0.63)};
+        };
+        // 先提交一次同几何的绘制，在已缓存纹理绑定的场景上验证首个换色帧。
+        submitted.clear();
+        viewport.setNeutralGeometry(true);
+        QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
+        const auto initial = samples();
+        QVERIFY2(initial[1].green() > initial[1].red() + 20, qPrintable(initial[1].name()));
+        submitted.clear();
+        source.colormap = QStringLiteral("coolwarm");
+        emit source.meshChanged();
+        QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
+        const auto changed = samples();
+        qInfo() << "WebGPU spatial result pixels:" << initial[0].name() << initial[1].name() << "->"
+                << changed[0].name() << changed[1].name();
+        QVERIFY2(changed[1].red() > changed[1].green() + 20, qPrintable(changed[1].name()));
+        QVERIFY2(changed[0].blue() > changed[0].red() + 20, qPrintable(changed[0].name()));
+        QVERIFY(changed[0] != initial[0] && changed[1] != initial[1]);
+    }
+
     void native_refresh_and_window_lifecycle() {
         if (!qEnvironmentVariableIsSet("PANTA_TEST_NATIVE_VIEWPORT")) {
             QSKIP("Native GPU lifecycle requires PANTA_TEST_NATIVE_VIEWPORT=1 and a real desktop");
@@ -278,6 +333,7 @@ class ViewportModuleLoadTest final : public QObject {
         result->point_scalars = {0.0, 10.0, 20.0};
         result->scalar_range = {0.0, 100.0};
         scene.mesh = std::move(result);
+        scene.result_colormap_id = QStringLiteral("Blues");
         ++scene.revision;
         capture.reset();
         viewport.apply_state(scene);
@@ -287,6 +343,13 @@ class ViewportModuleLoadTest final : public QObject {
         QTRY_VERIFY(!panta::visualization::ViewportTestAccess::camera_transition_active(viewport));
         const auto rotated = panta::visualization::ViewportTestAccess::camera_position(viewport);
         QVERIFY(rotated != front);
+
+        scene.result_colormap_id = QStringLiteral("cividis");
+        ++scene.revision;
+        capture.reset();
+        viewport.apply_state(scene);
+        QTRY_VERIFY_WITH_TIMEOUT(capture.count() > 0, 10000);
+        QCOMPARE(panta::visualization::ViewportTestAccess::camera_position(viewport), rotated);
 
         // 播放更新有自己的网格快照，但同一模型的旋转、缩放和位置应保留。
         auto next_frame = std::make_shared<panta::visualization::SurfaceMeshSnapshot>(*scene.mesh);

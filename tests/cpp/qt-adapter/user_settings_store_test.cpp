@@ -8,6 +8,8 @@
 #include <QUuid>
 #include <QtTest/qtest.h>
 #include <QtTest/qtestcase.h>
+#include <cstdio>
+#include <exception>
 #include <panta/qt_adapter/user_settings_store.hpp>
 #include <qcontainerfwd.h>
 #include <qtmetamacros.h>
@@ -31,7 +33,10 @@ UserSettingsRecord expectedRecord(qsizetype index) {
             1440,
             900,
             false,
-            recentProjectPathVariants().at(index)};
+            recentProjectPathVariants().at(index),
+            QVariantMap{{QStringLiteral("pressure"), QStringLiteral("RdBu_r")},
+                        {QStringLiteral("temperature"), QStringLiteral("hot")},
+                        {QStringLiteral("fraction"), QStringLiteral("cividis")}}};
 }
 
 class NativeSettingsCleanup final {
@@ -124,7 +129,7 @@ class UserSettingsStoreTest final : public QObject {
         QString error;
         QVERIFY(store.save(
             UserSettingsRecord{
-                1, QStringLiteral("light"), QStringLiteral("en"), 1280, 720, true, {}},
+                1, QStringLiteral("light"), QStringLiteral("en"), 1280, 720, true, {}, {}},
             &error));
 
         {
@@ -171,7 +176,7 @@ class UserSettingsStoreTest final : public QObject {
     }
 };
 
-int main(int argc, char* argv[]) {
+int main(int argc, char* argv[]) try {
     QCoreApplication application(argc, argv);
     const QStringList arguments = application.arguments();
     if (arguments.size() == 5 && arguments[1] == QStringLiteral("--verify-native-settings")) {
@@ -203,6 +208,9 @@ int main(int argc, char* argv[]) {
 
     UserSettingsStoreTest test;
     return QTest::qExec(&test, argc, argv);
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "Settings store test failed: %s\n", error.what());
+    return 1;
 }
 
 #include "user_settings_store_test.moc"
