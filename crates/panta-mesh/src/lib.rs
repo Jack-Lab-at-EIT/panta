@@ -3,7 +3,7 @@
 //! `SurfaceMesh` 坐标保留解析来源单位，工程提交前由导入事务换算到毫米；
 //! `TetMesh` 坐标固定为毫米，四面体局部节点顺序要求正有向体积。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::{Display, Formatter};
 
 mod asset;
@@ -215,12 +215,33 @@ impl MeshValidationReport {
     }
 }
 
+#[derive(Default)]
+struct BoundaryFaceStatus {
+    matched: bool,
+    seen: bool,
+}
+
 /// 领域校验：输入源自后端转换后、自有 Mesh IR 提交前。
 pub fn validate_tet_mesh(mesh: &TetMesh) -> MeshValidationReport {
     let mut issues = Vec::new();
     let mut unique_tets = HashSet::with_capacity(mesh.tets.len());
-    let mut tet_faces = HashSet::with_capacity(mesh.tets.len().saturating_mul(4));
-    let mut unique_boundary = HashSet::with_capacity(mesh.boundary.len());
+    // 仅标记清单中的边界面，避免为每个体单元保留四个面的索引（任务 156）。
+    let mut boundary_faces = HashMap::<_, BoundaryFaceStatus>::with_capacity(mesh.boundary.len());
+    let mut boundary_nodes = if mesh.boundary.is_empty() {
+        Vec::new()
+    } else {
+        vec![false; mesh.nodes.len()]
+    };
+    for face in &mesh.boundary {
+        let mut key = face.nodes;
+        key.sort_unstable();
+        boundary_faces.entry(key).or_default();
+        if (key[2] as usize) < boundary_nodes.len() {
+            for node in key {
+                boundary_nodes[node as usize] = true;
+            }
+        }
+    }
     let mut volume_mm3 = 0.0;
     let mut volume_overflow = false;
     if mesh.nodes.is_empty() {
@@ -268,18 +289,19 @@ pub fn validate_tet_mesh(mesh: &TetMesh) -> MeshValidationReport {
                     "tetrahedron {index} duplicates another tetrahedron"
                 ));
             }
-            if in_range {
-                for omitted in 0..4 {
-                    let mut face = [0; 3];
-                    let mut next = 0;
-                    for (corner, &node) in tet.nodes.iter().enumerate() {
-                        if corner != omitted {
-                            face[next] = node;
-                            next += 1;
-                        }
+            if in_range
+                && !boundary_faces.is_empty()
+                && key
+                    .iter()
+                    .filter(|&&node| boundary_nodes[node as usize])
+                    .count()
+                    >= 3
+            {
+                let [a, b, c, d] = key;
+                for face in [[a, b, c], [a, b, d], [a, c, d], [b, c, d]] {
+                    if let Some(status) = boundary_faces.get_mut(&face) {
+                        status.matched = true;
                     }
-                    face.sort_unstable();
-                    tet_faces.insert(face);
                 }
             }
         }
@@ -350,12 +372,13 @@ pub fn validate_tet_mesh(mesh: &TetMesh) -> MeshValidationReport {
         if in_range && unique {
             let mut key = face.nodes;
             key.sort_unstable();
-            if !unique_boundary.insert(key) {
+            let status = boundary_faces.entry(key).or_default();
+            if std::mem::replace(&mut status.seen, true) {
                 issues.push(format!(
                     "boundary triangle {index} duplicates another triangle"
                 ));
             }
-            if !tet_faces.contains(&key) {
+            if !status.matched {
                 issues.push(format!(
                     "boundary triangle {index} is not a tetrahedron face"
                 ));
@@ -580,7 +603,7 @@ mod tests {
     }
 
     #[test]
-    fn tet_validation_rejects_duplicate_cells_and_unmatched_boundary() {
+    fn tet_validation_matches_each_face_ignoring_node_order_and_rejects_duplicates() {
         let mut mesh = TetMesh {
             nodes: vec![
                 [0.0, 0.0, 0.0],
@@ -590,19 +613,21 @@ mod tests {
                 [2.0, 0.0, 0.0],
             ],
             tets: vec![Tetrahedron {
-                nodes: [0, 1, 2, 3],
+                nodes: [1, 2, 0, 3],
                 region: 0,
             }],
-            boundary: vec![SurfaceTriangle {
-                nodes: [0, 1, 2],
-                group: 0,
-            }],
+            boundary: [[2, 1, 0], [3, 0, 1], [2, 3, 0], [3, 2, 1]]
+                .map(|nodes| SurfaceTriangle { nodes, group: 0 })
+                .to_vec(),
             region_count: 1,
             boundary_group_count: 1,
         };
         assert!(validate_tet_mesh(&mesh).is_ok());
         mesh.tets.push(mesh.tets[0]);
-        mesh.boundary.push(mesh.boundary[0]);
+        mesh.boundary.push(SurfaceTriangle {
+            nodes: [0, 1, 2],
+            group: 0,
+        });
         mesh.boundary.push(SurfaceTriangle {
             nodes: [0, 1, 4],
             group: 0,

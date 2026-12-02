@@ -18,6 +18,11 @@ members = [
 # 默认成员同时收窄裸 build/test 的范围，全量检查必须显式 `--workspace`（CI 即如此）。
 default-members = ["crates/launcher"]
 
+# CMake 可能链接 launcher 构建依赖产出的 Rust 静态库。发行版的这条路径也需要优化。
+[profile.release.build-override]
+opt-level = 3
+codegen-units = 16
+
 [workspace.package]
 version = "0.1.0"
 edition = "2024"

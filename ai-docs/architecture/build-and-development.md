@@ -2,7 +2,7 @@
 
 [架构总览](README.md) · [常用命令](../../README.md#常用命令) · [依赖获取](../standards/dependency-acquisition.md)
 
-更新日期：2026-12-01。本页说明构建职责与产物；产品能力和实施状态以 README、任务索引为准。
+更新日期：2026-12-02。本页说明构建职责与产物；产品能力和实施状态以 README、任务索引为准。
 
 ## 构建职责与产物
 
@@ -15,6 +15,8 @@
 | 构建目录 | `target/native/<profile>`，Cargo 与 presets 共用有效配置，Debug / Release 分开。 |
 | 固定工具与 SDK | 工具位于 `.toolchain/tools/`，Qt 与 native SDK 位于 `.toolchain/deps/`；版本与摘要见[依赖规范](../standards/dependency-acquisition.md)。 |
 | 增量重建 | 跟踪 native 源码/配置、QML、正式资源及测试使用的原型输入；`prototypes/shell/shell.js` 是图标 symbol 来源，不能因位于原型目录而跳过。 |
+
+Release 的 `build-override` 使用 `opt-level = 3` 和 `codegen-units = 16`。launcher 构建脚本把最新的 `panta-ffi` 静态库交给 CMake，其中可能是构建依赖生成的实例，因此该实例及其依赖也按发行版优化。首次 Release 构建会承担构建依赖的优化编译成本。实测见[任务 156](../task/156-application-performance.md)与 [Cargo profiles](https://doc.rust-lang.org/cargo/reference/profiles.html#build-dependencies)。
 
 Qt 入口为 `native/app`；`Panta.App` 包装可复用的 `Panta.Shell`，使部署扫描能解析传递的 QML imports。应用和测试显式链接静态插件，保留类型注册。i18n 的 `.pa → TS → QM` 产物均在构建树生成，QM 随资源打包；运行期切换见任务 022。
 
