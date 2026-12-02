@@ -1,6 +1,29 @@
 use super::*;
 use crate::Tetrahedron;
 
+#[test]
+fn distribution_matches_sorted_ranks_for_small_samples_and_ties() {
+    for len in 1..=64 {
+        let mut values: Vec<_> = (0..len)
+            .map(|index| f64::from(index * 17 % 23 + 1))
+            .collect();
+        let mut sorted = values.clone();
+        sorted.sort_unstable_by(f64::total_cmp);
+        let last = sorted.len() - 1;
+        assert_eq!(
+            distribution(&mut values),
+            QualityDistribution {
+                min: sorted[0],
+                p05: sorted[last * 5 / 100],
+                p50: sorted[last / 2],
+                p95: sorted[last * 95 / 100],
+                max: sorted[last],
+            },
+            "sample size {len}",
+        );
+    }
+}
+
 fn regular_points() -> [[f64; 3]; 4] {
     let root_three = 3.0_f64.sqrt();
     [

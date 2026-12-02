@@ -164,6 +164,7 @@
 | 089 | [CI 修复：STL benchmark RSS 头文件识别](task/089-ci-stl-benchmark-rusage-include.md) | 验证基础 | 048, 080 | done |
 | 144 | [CI 与 Nightly 耗时优化](task/144-ci-nightly-optimization.md) | 验证基础 | 012, 042, 120 | done |
 | 156 | [桌面与 CAE 主链性能测试及优化](task/156-application-performance.md) | 性能验证 | 040, 048, 100, 135, 146 | done |
+| 157 | [网格质量分位数与资产读取性能复测](task/157-mesh-quality-and-asset-performance.md) | 性能验证 | 088, 137, 156 | done |
 
 ## 仓库与文档维护
 
