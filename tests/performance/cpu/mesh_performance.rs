@@ -243,9 +243,15 @@ fn tetrahedron_validation_cost() -> Result<(), Box<dyn std::error::Error>> {
             return Err("PANTA_BENCH_VOLUME must point to a volume mesh sidecar".into());
         };
         print_tetrahedron_validation_cost(&mesh);
+        let mut decodes = Vec::with_capacity(SAMPLES);
         let mut quality = Vec::with_capacity(SAMPLES);
         let mut sections = Vec::with_capacity(SAMPLES);
         for _ in 0..SAMPLES {
+            let start = Instant::now();
+            let decoded = decode_mesh_asset(black_box(&bytes))?;
+            decodes.push(start.elapsed());
+            black_box(decoded);
+
             let start = Instant::now();
             let report = tet_quality(black_box(&mesh))?;
             quality.push(start.elapsed());
@@ -257,9 +263,10 @@ fn tetrahedron_validation_cost() -> Result<(), Box<dyn std::error::Error>> {
             black_box(section);
         }
         println!(
-            "tetrahedra={} sidecar_bytes={} quality_p50_ms={:.3} section_p50_ms={:.3}",
+            "tetrahedra={} sidecar_bytes={} decode_p50_ms={:.3} quality_p50_ms={:.3} section_p50_ms={:.3}",
             mesh.tets.len(),
             bytes.len(),
+            median(decodes).as_secs_f64() * 1000.0,
             median(quality).as_secs_f64() * 1000.0,
             median(sections).as_secs_f64() * 1000.0,
         );

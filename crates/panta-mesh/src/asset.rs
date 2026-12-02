@@ -3,7 +3,7 @@
 use crate::{SurfaceMesh, TetMesh, validate_tet_mesh};
 use sha2::{Digest, Sha256};
 use std::fmt::{Display, Formatter};
-use std::io::{self, Read, Write};
+use std::io::{self, BufReader, Read, Write};
 use zstd::stream::{Decoder, Encoder};
 
 const MAGIC: &[u8; 8] = b"PNTMESH\0";
@@ -154,8 +154,8 @@ pub fn decode_mesh_asset_with_digest(bytes: &[u8]) -> Result<(MeshAsset, String)
         return Err(MeshAssetError::ChecksumMismatch);
     }
     let mesh = match bytes[12] {
-        SURFACE_KIND => decode_surface_compressed(payload).map(MeshAsset::Surface),
-        TET_KIND => decode_volume_compressed(payload).map(MeshAsset::Volume),
+        SURFACE_KIND => decode_payload(payload, decode_surface).map(MeshAsset::Surface),
+        TET_KIND => decode_payload(payload, decode_volume).map(MeshAsset::Volume),
         other => Err(MeshAssetError::UnsupportedKind(other)),
     }?;
     Ok((mesh, format!("sha256:{digest:x}")))
@@ -289,10 +289,44 @@ fn encode_surface_asset(mesh: &SurfaceMesh) -> Result<(Vec<u8>, String), MeshAss
     })
 }
 
-fn decode_surface_compressed(payload: &[u8]) -> Result<SurfaceMesh, MeshAssetError> {
-    let mut decoder = Decoder::new(payload).map_err(|_| MeshAssetError::CodecFailed)?;
-    let count =
-        usize::try_from(read_u64(&mut decoder)?).map_err(|_| MeshAssetError::InvalidLength)?;
+struct DecodeStream<R> {
+    reader: R,
+    failed: bool,
+}
+
+impl<R: Read> Read for DecodeStream<R> {
+    fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
+        let result = self.reader.read(output);
+        self.failed |= result.is_err();
+        result
+    }
+}
+
+fn decode_payload<T>(
+    payload: &[u8],
+    decode: impl Fn(&mut dyn Read) -> Result<T, MeshAssetError>,
+) -> Result<T, MeshAssetError> {
+    // 压缩输入已在内存中，缓冲解压输出以合并逐记录的 Zstd 调用。
+    let (result, stream_failed) = {
+        let reader = Decoder::with_buffer(payload).map_err(|_| MeshAssetError::CodecFailed)?;
+        let mut stream = BufReader::new(DecodeStream {
+            reader,
+            failed: false,
+        });
+        let result = decode(&mut stream);
+        (result, stream.get_ref().failed)
+    };
+    if stream_failed {
+        // 预读可能先碰到坏尾帧，按记录重新定位首个错误（任务 157）。
+        let mut stream = Decoder::new(payload).map_err(|_| MeshAssetError::CodecFailed)?;
+        decode(&mut stream)
+    } else {
+        result
+    }
+}
+
+fn decode_surface(reader: &mut dyn Read) -> Result<SurfaceMesh, MeshAssetError> {
+    let count = usize::try_from(read_u64(reader)?).map_err(|_| MeshAssetError::InvalidLength)?;
     if count == 0
         || count
             .checked_mul(SURFACE_TRIANGLE_BYTES)
@@ -307,7 +341,7 @@ fn decode_surface_compressed(payload: &[u8]) -> Result<SurfaceMesh, MeshAssetErr
         .map_err(|_| MeshAssetError::AllocationFailed)?;
     for _ in 0..count {
         let mut encoded_triangle = [0; SURFACE_TRIANGLE_BYTES];
-        read_exact(&mut decoder, &mut encoded_triangle)?;
+        read_exact(reader, &mut encoded_triangle)?;
         let mut triangle = [[0.0; 3]; 3];
         for (index, coordinate) in triangle.iter_mut().flatten().enumerate() {
             let offset = index * 8;
@@ -322,7 +356,7 @@ fn decode_surface_compressed(payload: &[u8]) -> Result<SurfaceMesh, MeshAssetErr
         }
         triangles.push(triangle);
     }
-    ensure_decompressed_eof(&mut decoder)?;
+    ensure_decompressed_eof(reader)?;
     Ok(SurfaceMesh { triangles })
 }
 
@@ -391,7 +425,7 @@ struct VolumePayloadCounts {
 }
 
 impl VolumePayloadCounts {
-    fn read(reader: &mut impl Read) -> Result<Self, MeshAssetError> {
+    fn read(reader: &mut (impl Read + ?Sized)) -> Result<Self, MeshAssetError> {
         let count = |value| usize::try_from(value).map_err(|_| MeshAssetError::InvalidLength);
         Ok(Self {
             node_count: count(read_u64(reader)?)?,
@@ -415,9 +449,8 @@ impl VolumePayloadCounts {
     }
 }
 
-fn decode_volume_compressed(payload: &[u8]) -> Result<TetMesh, MeshAssetError> {
-    let mut decoder = Decoder::new(payload).map_err(|_| MeshAssetError::CodecFailed)?;
-    let counts = VolumePayloadCounts::read(&mut decoder)?;
+fn decode_volume(reader: &mut dyn Read) -> Result<TetMesh, MeshAssetError> {
+    let counts = VolumePayloadCounts::read(reader)?;
     counts.decoded_size()?;
     let VolumePayloadCounts {
         node_count,
@@ -432,7 +465,7 @@ fn decode_volume_compressed(payload: &[u8]) -> Result<TetMesh, MeshAssetError> {
         .map_err(|_| MeshAssetError::AllocationFailed)?;
     for _ in 0..node_count {
         let mut encoded_node = [0; 24];
-        read_exact(&mut decoder, &mut encoded_node)?;
+        read_exact(reader, &mut encoded_node)?;
         let mut node = [0.0; 3];
         for (index, coordinate) in node.iter_mut().enumerate() {
             let offset = index * 8;
@@ -452,7 +485,7 @@ fn decode_volume_compressed(payload: &[u8]) -> Result<TetMesh, MeshAssetError> {
         .map_err(|_| MeshAssetError::AllocationFailed)?;
     for _ in 0..tet_count {
         let mut encoded_tet = [0; 20];
-        read_exact(&mut decoder, &mut encoded_tet)?;
+        read_exact(reader, &mut encoded_tet)?;
         tets.push(crate::Tetrahedron {
             nodes: [
                 u32::from_le_bytes(
@@ -489,7 +522,7 @@ fn decode_volume_compressed(payload: &[u8]) -> Result<TetMesh, MeshAssetError> {
         .map_err(|_| MeshAssetError::AllocationFailed)?;
     for _ in 0..boundary_count {
         let mut encoded_triangle = [0; 16];
-        read_exact(&mut decoder, &mut encoded_triangle)?;
+        read_exact(reader, &mut encoded_triangle)?;
         boundary.push(crate::SurfaceTriangle {
             nodes: [
                 u32::from_le_bytes(
@@ -515,7 +548,7 @@ fn decode_volume_compressed(payload: &[u8]) -> Result<TetMesh, MeshAssetError> {
             ),
         });
     }
-    ensure_decompressed_eof(&mut decoder)?;
+    ensure_decompressed_eof(reader)?;
     let mesh = TetMesh {
         nodes,
         tets,
@@ -529,25 +562,25 @@ fn decode_volume_compressed(payload: &[u8]) -> Result<TetMesh, MeshAssetError> {
     Ok(mesh)
 }
 
-fn read_exact<R: Read>(reader: &mut R, bytes: &mut [u8]) -> Result<(), MeshAssetError> {
+fn read_exact(reader: &mut (impl Read + ?Sized), bytes: &mut [u8]) -> Result<(), MeshAssetError> {
     reader
         .read_exact(bytes)
         .map_err(|_| MeshAssetError::InvalidLength)
 }
 
-fn read_u64<R: Read>(reader: &mut R) -> Result<u64, MeshAssetError> {
+fn read_u64(reader: &mut (impl Read + ?Sized)) -> Result<u64, MeshAssetError> {
     let mut bytes = [0; 8];
     read_exact(reader, &mut bytes)?;
     Ok(u64::from_le_bytes(bytes))
 }
 
-fn read_u32<R: Read>(reader: &mut R) -> Result<u32, MeshAssetError> {
+fn read_u32(reader: &mut (impl Read + ?Sized)) -> Result<u32, MeshAssetError> {
     let mut bytes = [0; 4];
     read_exact(reader, &mut bytes)?;
     Ok(u32::from_le_bytes(bytes))
 }
 
-fn ensure_decompressed_eof<R: Read>(reader: &mut R) -> Result<(), MeshAssetError> {
+fn ensure_decompressed_eof(reader: &mut (impl Read + ?Sized)) -> Result<(), MeshAssetError> {
     let mut extra = [0; 1];
     if reader
         .read(&mut extra)
@@ -569,7 +602,7 @@ mod tests {
     };
     use crate::{SurfaceMesh, SurfaceTriangle, TetMesh, Tetrahedron};
     use sha2::{Digest, Sha256};
-    use std::io::Read;
+    use std::io::{Read, Write};
 
     #[test]
     fn expanded_surface_size_matches_the_encoded_layout() -> Result<(), Box<dyn std::error::Error>>
@@ -756,6 +789,29 @@ mod tests {
         let bytes = sidecar_with_compressed_payload(&original, &truncated_payload)?;
 
         assert!(decode_mesh_asset(&bytes).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn zstd_output_read_ahead_preserves_error_priority() -> Result<(), Box<dyn std::error::Error>> {
+        let (original, _) = encode_mesh_asset(&MeshAsset::Surface(SurfaceMesh {
+            triangles: vec![[[0.0; 3]; 3]; 3],
+        }))?;
+        let mut raw = zstd::stream::decode_all(&original[HEADER_SIZE..])?;
+        for (coordinate, expected) in [
+            (0.0, MeshAssetError::CodecFailed),
+            (f64::NAN, MeshAssetError::InvalidMesh),
+        ] {
+            raw[8..16].copy_from_slice(&coordinate.to_le_bytes());
+            let mut encoder = zstd::stream::Encoder::new(Vec::new(), 3)?;
+            encoder.include_checksum(true)?;
+            encoder.write_all(&raw)?;
+            let mut payload = encoder.finish()?;
+            *payload.last_mut().ok_or(MeshAssetError::InvalidLength)? ^= 1;
+            let sidecar = sidecar_with_compressed_payload(&original, &payload)?;
+
+            assert_eq!(decode_mesh_asset(&sidecar), Err(expected));
+        }
         Ok(())
     }
 

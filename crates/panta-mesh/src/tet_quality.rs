@@ -103,15 +103,30 @@ fn metrics(origin: [f64; 3], a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> Option<(f
 }
 
 fn distribution(values: &mut [f64]) -> QualityDistribution {
-    values.sort_unstable_by(f64::total_cmp);
     let last = values.len() - 1;
-    let at = |p| values[last / 100 * p + last % 100 * p / 100];
+    let rank = |p| last / 100 * p + last % 100 * p / 100;
+    // 中位秩把另外两个分位数限制在各自的分区。小样本的秩可以重合。
+    let median_rank = rank(50);
+    let (lower, median, upper) = values.select_nth_unstable_by(median_rank, f64::total_cmp);
+    let median = *median;
+    let p05 = if rank(5) < median_rank {
+        *lower.select_nth_unstable_by(rank(5), f64::total_cmp).1
+    } else {
+        median
+    };
+    let p95 = if rank(95) > median_rank {
+        *upper
+            .select_nth_unstable_by(rank(95) - median_rank - 1, f64::total_cmp)
+            .1
+    } else {
+        median
+    };
     QualityDistribution {
-        min: values[0],
-        p05: at(5),
-        p50: at(50),
-        p95: at(95),
-        max: values[last],
+        min: lower.iter().copied().fold(median, f64::min),
+        p05,
+        p50: median,
+        p95,
+        max: upper.iter().copied().fold(median, f64::max),
     }
 }
 

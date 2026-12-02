@@ -44,7 +44,7 @@ PANTA_BENCH_STL=/path/to/model.stl \
 
 该微基准不测完整工程首次激活或缓存命中；这些项目由 `panta_bridge_project_stl_activation_cpu_benchmark <project.panta> [reload_iterations]` 测量。工程级结果包括 manifest 打开 / 原子保存耗时、manifest 与 sidecar 字节、首次激活与关闭重载耗时、缓存切换、各阶段进程 CPU 时间、进程 RSS / 高水位，以及 Mesh DTO 常驻容量估算。进程 CPU 时间由平台进程 CPU 时钟测量（macOS 使用 `getrusage`，Linux 使用 `std::clock`，Windows 使用 `GetProcessTimes`）。打开计时覆盖新建 `ProjectViewModel`、读取并校验 manifest，不加载 sidecar；激活到 ready 覆盖 Rust sidecar 读盘、摘要校验、解压 / 解码、领域校验及 FFI 快照投影，不包含 VTK、GPU 上传或真实窗口呈现。RSS 是进程级采样；关闭后 Mesh 快照弱引用必须失效，RSS 不保证立即下降，因为分配器可能保留已释放内存。所有磁盘读取均使用暖 OS 页缓存，除非另有标记。Mesh sidecar v2 保留 f64 三角顶点语义并用 Zstandard 压缩 payload；压缩后大小和编解码耗时依赖具体数据。
 
-体网格微基准默认校验 10,000 个合成四面体。设置 `PANTA_BENCH_VOLUME` 后额外使用已提交的体网格 `.pmesh`，记录节点数、四面体数、边界面数、sidecar 字节和 21 次样本的校验、质量统计及法向 `[1,1,1]` 的 50% 位置截面耗时中位数。计时使用已解码网格。固定 STEP 输入和网格生成参数的对比见[任务 156](../task/156-application-performance.md)。
+体网格微基准默认校验 10,000 个合成四面体。设置 `PANTA_BENCH_VOLUME` 后额外使用已提交的体网格 `.pmesh`，记录节点数、四面体数、边界面数和 sidecar 字节。报告 21 次样本的解码、校验、质量统计及法向 `[1,1,1]` 的 50% 位置截面耗时中位数。解码从内存字节开始，含摘要验证和网格校验。其他场景使用已解码网格。固定 STEP 参数与对比结果见[任务 156](../task/156-application-performance.md)和[任务 157](../task/157-mesh-quality-and-asset-performance.md)。
 
 ```sh
 PANTA_BENCH_VOLUME=/path/to/volume.pmesh \
