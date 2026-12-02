@@ -5,7 +5,7 @@
 - 依赖：[012](012-ci-reproducibility.md), [042](042-unified-llvm-toolchain.md), [120](120-pr-affected-test-selection.md)
 - 优先级：P1
 - 负责人：待分配
-- 创建 / 更新：2026-11-30 / 2026-11-30
+- 创建 / 更新：2026-11-30 / 2026-12-03
 
 ## 目标与背景
 
@@ -66,3 +66,19 @@
 - [首次 main push](https://github.com/Yuki-Nagori/panta/actions/runs/46434661183) 回退到完整门禁并通过，用时 6 分 29 秒。真实 API 在同时传入 `head_sha` 和 `status=success` 时返回空列表，只按 SHA 和事件查询可找到对应成功运行。
 - [PR #107](https://github.com/Yuki-Nagori/panta/pull/107) 将成功状态核对放到脚本内。首次 main 事件用真实 API 重放后复用 `46433121182`，强推继续回退。[#107 CI](https://github.com/Yuki-Nagori/panta/actions/runs/46435470035) 全部通过，用时 3 分 16 秒，构建与测试作业观察到 473 次 sccache 命中，命中率 91.84%。
 - [最终 main CI](https://github.com/Yuki-Nagori/panta/actions/runs/46436310938) 核对基线及树指纹后复用 `46435470035`，11 秒通过。九项下游作业跳过。
+
+## Windows Nightly 复验入口
+
+- 手动触发可选 `windows`，仅运行 Windows 的 workspace 和 ASan。定时调度和默认手动触发保留原矩阵及 Miri 范围。Windows 复验独立于全量运行排队，复用共享依赖缓存。
+- Windows 普通 workspace 的 CTest 同时运行最多三项。现有 sanitizer 并行度保持为三，macOS workspace 沿用原有执行方式。
+- 用现有全量手动 Nightly 作为端到端基线，记录专用模式实际作业和结束时间。用同一 Windows runner、同一普通构建对照 CTest 一路与三路，核对测试数量和失败情况。
+
+### 计时与入口核对
+
+- [优化前全量 Nightly](https://github.com/Yuki-Nagori/panta/actions/runs/46985795840) 的 12 项全部通过。以 GitHub 接收触发为起点，到最后一个作业完成为止共 20 分 15 秒，两项 Windows 检查在 6 分 35 秒完成。普通 Windows CTest 串行 94/94，自报耗时 60.97 秒。
+- `actionlint`、工作流矩阵展开、两种 workspace shell 分支和独立评审通过。默认手动与定时选中原有 12 项，Windows 专用选中原有的两项。Windows 普通 workspace 将 `CTEST_PARALLEL_LEVEL=3` 传入 Cargo，macOS 命令及原 sanitizer 环境保持一致。
+- 本地 macOS `cargo test-plan` 按未知工作流路径回退到完整范围，`cargo verify-changed` 通过，CTest 97/97。
+- macOS arm64 使用同一 Debug 构建和托管 CTest 4.4.3，分别以 `CTEST_PARALLEL_LEVEL=1` 和 `3` 各执行一次，运行前恢复同一调度成本文件。两轮均通过 97 项，自报耗时分别为 105.05 秒和 37.85 秒。本地结果用于核对并行配置，Windows 耗时以远端对照为准。
+- [正式 Windows 专用 Nightly](https://github.com/Yuki-Nagori/panta/actions/runs/46991384202) 实际仅启动 workspace 与 ASan，分别通过 94 项和 83 项。普通 CTest 用时 24.45 秒。从 GitHub 接收触发到两项完成为 6 分 29 秒，较优化前全量手动运行完成早 13 分 46 秒，较其两项 Windows 检查完成早 6 秒。本轮两项的结束时间由 ASan 决定。
+- [同一 Windows runner 对照](https://github.com/Yuki-Nagori/panta/actions/runs/46991543196/job/143859580650) 使用同一 Debug 构建、测试程序和调度成本文件，按 1 / 3 / 3 / 1 路分别用时 57.54 / 20.10 / 19.94 / 56.48 秒。四轮测试集相同，均为 94/94，Ninja 无需重建。CTest 自报时间的中位数从 57.01 秒降至 20.02 秒，缩短 64.9%。
+- [PR #126 实现提交的 CI](https://github.com/Yuki-Nagori/panta/actions/runs/46991393326) 9 项通过，2 项按既有条件跳过。一次性计时步骤在隔离分支运行。

@@ -69,7 +69,9 @@ cargo sanitize   # 当前平台全部 sanitizer 组合，可指定 asan、asan-u
 cargo ub-check   # 完整 Miri 范围，可指定 focused 运行基础库和并发/I/O 子集
 ```
 
-Nightly 在上海时间 02:17 调度。周日和手动运行使用完整 Miri，其余日期使用聚焦范围。macOS 和 Windows 运行完整 workspace 测试，macOS 同一 job 检查 Objective-C++。Ubuntu 将 workspace 测试分配到 Rust coverage、native coverage 与补充的构建工具、runner 和 doctest 步骤。Rust coverage 门槛为函数 / 行各 85%，native coverage 归档报告。每个 sanitizer 组合独立构建和测试，CTest 并发度为 3。性能基准不设 CI 失败阈值。
+Nightly 在上海时间 02:17 调度。周日和默认手动运行使用完整 Miri，其余日期使用聚焦范围。macOS 和 Windows 运行完整 workspace 测试，Windows 普通 CTest 并发度为 3，macOS 同一 job 检查 Objective-C++。Ubuntu 将 workspace 测试分配到 Rust coverage、native coverage 与补充的构建工具、runner 和 doctest 步骤。Rust coverage 门槛为函数 / 行各 85%，native coverage 归档报告。每个 sanitizer 组合独立构建和测试，CTest 并发度为 3。性能基准不设 CI 失败阈值。
+
+每天的定时 Nightly 都包含 Windows workspace 和 ASan。需要随时复验这两项时，可在 Actions 手动选 `windows`，或执行 `gh workflow run nightly.yml -f mode=windows`。专用运行可以与全量 Nightly 并行，复用全量运行保存的工具和 SDK 缓存。
 
 依赖未插桩 Rust 或 Qt 同步的桥接用例注册在 `ProjectViewModelExternalSyncTest`，Linux TSan 按测试套件排除。常规 CTest、ASan/UBSan 和 macOS TSan 仍执行该套件。
 
