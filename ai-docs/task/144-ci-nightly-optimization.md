@@ -1,6 +1,6 @@
 # 144 — CI 与 Nightly 耗时优化
 
-- 状态：in-progress
+- 状态：done
 - 阶段：验证基础
 - 依赖：[012](012-ci-reproducibility.md), [042](042-unified-llvm-toolchain.md), [120](120-pr-affected-test-selection.md)
 - 优先级：P1
@@ -79,3 +79,6 @@
 - `actionlint`、工作流矩阵展开、两种 workspace shell 分支和独立评审通过。默认手动与定时选中原有 12 项，Windows 专用选中原有的两项。Windows 普通 workspace 将 `CTEST_PARALLEL_LEVEL=3` 传入 Cargo，macOS 命令及原 sanitizer 环境保持一致。
 - 本地 macOS `cargo test-plan` 按未知工作流路径回退到完整范围，`cargo verify-changed` 通过，CTest 97/97。
 - macOS arm64 使用同一 Debug 构建和托管 CTest 4.4.3，分别以 `CTEST_PARALLEL_LEVEL=1` 和 `3` 各执行一次，运行前恢复同一调度成本文件。两轮均通过 97 项，自报耗时分别为 105.05 秒和 37.85 秒。本地结果用于核对并行配置，Windows 耗时以远端对照为准。
+- [正式 Windows 专用 Nightly](https://github.com/Yuki-Nagori/panta/actions/runs/46991384202) 实际仅启动 workspace 与 ASan，分别通过 94 项和 83 项。普通 CTest 用时 24.45 秒。从 GitHub 接收触发到两项完成为 6 分 29 秒，较优化前全量手动运行完成早 13 分 46 秒，较其两项 Windows 检查完成早 6 秒。本轮两项的结束时间由 ASan 决定。
+- [同一 Windows runner 对照](https://github.com/Yuki-Nagori/panta/actions/runs/46991543196/job/143859580650) 使用同一 Debug 构建、测试程序和调度成本文件，按 1 / 3 / 3 / 1 路分别用时 57.54 / 20.10 / 19.94 / 56.48 秒。四轮测试集相同，均为 94/94，Ninja 无需重建。CTest 自报时间的中位数从 57.01 秒降至 20.02 秒，缩短 64.9%。
+- [PR #126 实现提交的 CI](https://github.com/Yuki-Nagori/panta/actions/runs/46991393326) 9 项通过，2 项按既有条件跳过。一次性计时步骤在隔离分支运行。
