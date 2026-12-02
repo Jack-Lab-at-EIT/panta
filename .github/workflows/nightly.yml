@@ -1,17 +1,25 @@
 # 完整测试、质量检查、覆盖率与长时动态检查（任务 032/048/120）。
 name: Nightly diagnostics
+run-name: Nightly diagnostics (${{ inputs.mode || 'full' }})
 
 on:
   schedule:
     - cron: "17 18 * * 0-5" # UTC 18:17 / 上海 02:17，周一至周六
     - cron: "17 18 * * 6"   # 上海周日，全量 Miri
   workflow_dispatch:
+    inputs:
+      mode:
+        description: Diagnostic jobs to run
+        type: choice
+        required: true
+        default: full
+        options: [full, windows]
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ inputs.mode || 'full' }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -20,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-2022]
+        os: ${{ fromJSON(inputs.mode == 'windows' && '["windows-2022"]' || '["macos-latest", "windows-2022"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     env:
@@ -45,6 +53,7 @@ jobs:
         run: |
           if [[ "$RUNNER_OS" == Windows ]]; then
             # Windows 锁定正在运行的 EXE，外层与内层使用不同的 profile。
+            export CTEST_PARALLEL_LEVEL=3
             cargo run --quiet --locked --release -p panta-tests -- with-cargo test --locked --workspace
           else
             cargo test --locked --workspace
@@ -59,12 +68,15 @@ jobs:
         shell: bash
         run: cargo lint clang-tidy --objcxx-only --check
 
-      - uses: ./.github/actions/panta-cache-save
+      # Windows 复验可与全量运行并行，共享依赖缓存由全量运行保存。
+      - if: inputs.mode != 'windows'
+        uses: ./.github/actions/panta-cache-save
         with:
           cargo_home_hit: ${{ steps.caches.outputs.cargo_home_hit }}
           tools_deps_hit: ${{ steps.caches.outputs.tools_deps_hit }}
 
   full-lint:
+    if: inputs.mode != 'windows'
     name: full quality checks (ubuntu)
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -110,6 +122,7 @@ jobs:
           mode: save
 
   rust-coverage:
+    if: inputs.mode != 'windows'
     name: full Rust coverage gate (ubuntu)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -146,6 +159,7 @@ jobs:
           retention-days: 30
 
   native-coverage:
+    if: inputs.mode != 'windows'
     name: full native coverage report (ubuntu)
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -199,6 +213,7 @@ jobs:
           retention-days: 30
 
   miri:
+    if: inputs.mode != 'windows'
     name: rust miri UB checks (ubuntu)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -218,12 +233,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: macos-latest, profile: asan-ubsan }
-          - { os: macos-latest, profile: tsan }
-          - { os: ubuntu-24.04, profile: asan-ubsan }
-          - { os: ubuntu-24.04, profile: tsan }
-          - { os: windows-2022, profile: asan }
+        os: ${{ fromJSON(inputs.mode == 'windows' && '["windows-2022"]' || '["macos-latest", "ubuntu-24.04", "windows-2022"]') }}
+        profile: [asan-ubsan, tsan, asan]
+        exclude:
+          - { os: macos-latest, profile: asan }
+          - { os: ubuntu-24.04, profile: asan }
+          - { os: windows-2022, profile: asan-ubsan }
+          - { os: windows-2022, profile: tsan }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:
@@ -246,6 +262,7 @@ jobs:
         run: cargo run --quiet --locked -p panta-tests -- with-cargo sanitize "$SANITIZER_PROFILE"
 
   cpu-performance:
+    if: inputs.mode != 'windows'
     name: CPU performance sample (ubuntu)
     runs-on: ubuntu-24.04
     timeout-minutes: 90
