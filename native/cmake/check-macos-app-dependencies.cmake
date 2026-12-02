@@ -40,3 +40,6 @@ foreach(_panta_library IN LISTS _panta_runtime_libraries)
     message(FATAL_ERROR "macOS 安装包引用包外动态库：${_panta_library}")
   endif()
 endforeach()
+
+execute_process(COMMAND /usr/bin/codesign --verify --deep --strict "${_panta_bundle}"
+                        COMMAND_ERROR_IS_FATAL ANY)
