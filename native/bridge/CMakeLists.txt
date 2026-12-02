@@ -54,32 +54,34 @@ endif()
 
 if(BUILD_TESTING)
   include(GoogleTest)
+  # 路径宿主和 ViewModel 只使用原生归档；QML 资源会在 Windows ASan 枚举用例前
+  # 静态注册。两个模块保留各自目录内的链接依赖。
+  add_library(panta_bridge_native_test_support INTERFACE)
+  add_dependencies(panta_bridge_native_test_support panta_bridge)
+  get_target_property(_bridge_link_libraries panta_bridge LINK_LIBRARIES)
+  list(TRANSFORM _bridge_link_libraries REPLACE "^panta::visualization$"
+                                                panta_visualization_native_test_support)
+  target_include_directories(
+    panta_bridge_native_test_support
+    INTERFACE "$<TARGET_PROPERTY:panta_bridge,INTERFACE_INCLUDE_DIRECTORIES>")
+  target_link_libraries(panta_bridge_native_test_support INTERFACE "$<TARGET_FILE:panta_bridge>"
+                                                                   ${_bridge_link_libraries})
+
   # 路径宿主（023）覆盖标准目录注入、cwd 无关、拒绝矩阵、file URL 与
   # 非 Unicode 策略；symlink 用例仅在 Unix 编译（Windows junction 记录待测）。
   add_executable(panta_bridge_path_host_test ../../tests/cpp/bridge/path_host_test.cpp)
   panta_native_defaults(panta_bridge_path_host_test)
-  target_link_libraries(panta_bridge_path_host_test PRIVATE panta::bridge GTest::gtest Qt6::Test)
+  target_link_libraries(panta_bridge_path_host_test PRIVATE panta_bridge_native_test_support
+                                                            GTest::gtest Qt6::Test)
   gtest_discover_tests(panta_bridge_path_host_test DISCOVERY_MODE POST_BUILD DISCOVERY_TIMEOUT 120
                        PROPERTIES LABELS bridge)
 
   add_executable(panta_bridge_project_view_model_test
                  ../../tests/cpp/bridge/project_view_model_test.cpp)
   panta_native_defaults(panta_bridge_project_view_model_test)
-  # 此测试使用 C++ ViewModel，无需两个 QML 模块的资源。Qt 将资源初始化对象
-  # 随模块接口强制传给可执行文件，Windows ASan 枚举用例前也会执行它们。
-  # 从原归档取实现并复用其直接链接依赖，保留真实 QML 消费者的模块接口。
-  get_target_property(_bridge_link_libraries panta_bridge LINK_LIBRARIES)
-  list(REMOVE_ITEM _bridge_link_libraries panta::visualization)
-  get_target_property(_visualization_link_libraries panta_visualization LINK_LIBRARIES)
-  add_dependencies(panta_bridge_project_view_model_test panta_bridge panta_visualization)
-  target_include_directories(
-    panta_bridge_project_view_model_test
-    PRIVATE ../../tests/support/qt "$<TARGET_PROPERTY:panta_bridge,INTERFACE_INCLUDE_DIRECTORIES>"
-            "$<TARGET_PROPERTY:panta_visualization,INTERFACE_INCLUDE_DIRECTORIES>")
-  target_link_libraries(
-    panta_bridge_project_view_model_test
-    PRIVATE "$<TARGET_FILE:panta_bridge>" "$<TARGET_FILE:panta_visualization>"
-            ${_bridge_link_libraries} ${_visualization_link_libraries} GTest::gtest Qt6::Test)
+  target_include_directories(panta_bridge_project_view_model_test PRIVATE ../../tests/support/qt)
+  target_link_libraries(panta_bridge_project_view_model_test
+                        PRIVATE panta_bridge_native_test_support GTest::gtest Qt6::Test)
   gtest_discover_tests(panta_bridge_project_view_model_test DISCOVERY_MODE POST_BUILD
                        DISCOVERY_TIMEOUT 120 PROPERTIES LABELS bridge)
 

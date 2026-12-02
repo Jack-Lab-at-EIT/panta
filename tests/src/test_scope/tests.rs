@@ -360,6 +360,28 @@ fn step_mesh_changes_select_cli_round_trip() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
+fn native_test_support_build_changes_select_cpp_and_qml_consumers() -> Result<(), Box<dyn Error>> {
+    let root = repository_root()?;
+    for (path, labels) in [
+        (
+            "native/visualization/CMakeLists.txt",
+            &["app", "bridge", "qml", "visualization"][..],
+        ),
+        ("native/bridge/CMakeLists.txt", &["app", "bridge", "qml"]),
+    ] {
+        let plan = make_plan(&[path.into()], &root)?;
+        assert!(plan.cmake && plan.layering && plan.cpp_lint_all, "{path}");
+        assert!(scope_runs_native("l2", &plan), "{path}");
+        assert_eq!(
+            plan.native_labels,
+            labels.iter().map(|label| (*label).to_owned()).collect(),
+            "{path}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn tool_configs_expand_only_their_own_quality_scope() -> Result<(), Box<dyn Error>> {
     let root = repository_root()?;
     let clang_format = make_plan(&[".clang-format".into()], &root)?;
