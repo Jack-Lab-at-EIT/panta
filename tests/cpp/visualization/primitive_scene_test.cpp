@@ -188,7 +188,10 @@ class PrimitiveSceneTest final : public QObject {
         auto* camera = renderer->GetActiveCamera();
         camera->SetParallelProjection(true);
         camera->Azimuth(90.0);
+        camera->SetWindowCenter(0.4, -0.3);
         panta::visualization::fit_primitive_camera(renderer, actor, 0.25, 1.25, false);
+        QCOMPARE(camera->GetWindowCenter()[0], 0.0);
+        QCOMPARE(camera->GetWindowCenter()[1], 0.0);
         QVERIFY(std::abs(camera->GetDirectionOfProjection()[0] + 1.0) < 1e-9);
         QVERIFY(std::abs(camera->GetParallelScale() - 12.5) < 1e-9);
         QVERIFY(camera->GetParallelProjection());

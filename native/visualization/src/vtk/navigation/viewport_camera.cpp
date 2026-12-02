@@ -105,9 +105,15 @@ double smoothstep(double progress) {
 
 } // namespace
 
-void ViewportCamera::zoom(vtkCamera* camera, bool zoom_in) {
+void ViewportCamera::zoom(vtkCamera* camera, bool zoom_in, double cursor_x, double cursor_y) {
     const double factor = zoom_in ? 1.0 / kZoomFactor : kZoomFactor;
-    set_projected_half_height(camera, projected_half_height(camera) * factor);
+    const double previous_half_height = projected_half_height(camera);
+    set_projected_half_height(camera, previous_half_height * factor);
+    const double scale_delta = previous_half_height / projected_half_height(camera) - 1.0;
+    const double* center = camera->GetWindowCenter();
+    // 投影屏幕坐标减去 WindowCenter；按实际倍率抵消光标处的投影位移。
+    camera->SetWindowCenter(center[0] + (cursor_x + center[0]) * scale_delta,
+                            center[1] + (cursor_y + center[1]) * scale_delta);
 }
 
 void ViewportCamera::set_parallel_projection(vtkCamera* camera, bool parallel) {

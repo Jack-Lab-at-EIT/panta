@@ -304,8 +304,18 @@ void VtkViewport::test_left_button(const QPoint& pixel, bool pressed) {
                                            : vtkCommand::LeftButtonReleaseEvent);
 }
 
-void VtkViewport::test_zoom_in() {
-    impl_->interactor->InvokeEvent(vtkCommand::MouseWheelForwardEvent);
+void VtkViewport::test_zoom(const QPoint& pixel, bool zoom_in) {
+    impl_->interactor->SetEventPosition(pixel.x(), pixel.y());
+    impl_->interactor->InvokeEvent(zoom_in ? vtkCommand::MouseWheelForwardEvent
+                                           : vtkCommand::MouseWheelBackwardEvent);
+}
+
+QPointF VtkViewport::test_model_center_on_screen() const {
+    const auto* center = impl_->primitive_actor->GetCenter();
+    impl_->renderer->SetWorldPoint(center[0], center[1], center[2], 1.0);
+    impl_->renderer->WorldToDisplay();
+    const auto* display = impl_->renderer->GetDisplayPoint();
+    return {display[0], display[1]};
 }
 
 bool VtkViewport::test_render_resources_absent() const {
@@ -686,7 +696,8 @@ void VtkViewport::handle_interaction_event(unsigned long event_id,
     if (action == ViewportInputAction::ZoomIn || action == ViewportInputAction::ZoomOut) {
         stop_camera_transition();
         auto* camera = impl_->renderer->GetActiveCamera();
-        ViewportCamera::zoom(camera, action == ViewportInputAction::ZoomIn);
+        ViewportCamera::zoom(camera, action == ViewportInputAction::ZoomIn, 2.0 * x / width - 1.0,
+                             2.0 * y / height - 1.0);
         impl_->scene_dirty = true;
         schedule_refresh();
         return;

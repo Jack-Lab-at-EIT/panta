@@ -7,12 +7,16 @@
   const actions = [...document.querySelectorAll("[data-camera-action]")];
   let perspective = true;
   let zoom = 1;
+  let offsetX = 0;
+  let offsetY = 0;
   let angle = 0;
   let tilt = 0;
 
   const render = () => {
     scene.classList.toggle("is-perspective", perspective);
     scene.style.setProperty("--preview-zoom", zoom);
+    scene.style.setProperty("--preview-offset-x", `${offsetX}px`);
+    scene.style.setProperty("--preview-offset-y", `${offsetY}px`);
     scene.style.setProperty("--preview-angle", `${angle}deg`);
     scene.style.setProperty("--preview-tilt", `${tilt}deg`);
     for (const button of projections) {
@@ -22,11 +26,16 @@
     }
     for (const button of actions) button.disabled = scene.hidden;
   };
-  const reset = () => {
+  const fit = () => {
     zoom = 1;
+    offsetX = 0;
+    offsetY = 0;
+    render();
+  };
+  const reset = () => {
     angle = 0;
     tilt = 0;
-    render();
+    fit();
   };
 
   for (const button of projections) {
@@ -37,14 +46,19 @@
     });
   }
   for (const button of actions) {
-    button.addEventListener("click", button.dataset.cameraAction === "reset" ? reset : () => {
-      zoom = 1;
-      render();
-    });
+    button.addEventListener("click", button.dataset.cameraAction === "reset" ? reset : fit);
   }
   scene.addEventListener("wheel", event => {
+    if (event.deltaY === 0) return;
     event.preventDefault();
-    zoom = Math.max(0.25, Math.min(8, zoom * (event.deltaY < 0 ? 1.15 : 1 / 1.15)));
+    const nextZoom = Math.max(0.25, Math.min(8, zoom * (event.deltaY < 0 ? 1.15 : 1 / 1.15)));
+    const bounds = (result.hidden ? scene : result).getBoundingClientRect();
+    const cursorX = event.clientX - bounds.left - bounds.width / 2;
+    const cursorY = event.clientY - bounds.top - bounds.height / 2;
+    const ratio = nextZoom / zoom;
+    offsetX = cursorX + (offsetX - cursorX) * ratio;
+    offsetY = cursorY + (offsetY - cursorY) * ratio;
+    zoom = nextZoom;
     render();
   }, { passive: false });
   scene.addEventListener("contextmenu", event => event.preventDefault());

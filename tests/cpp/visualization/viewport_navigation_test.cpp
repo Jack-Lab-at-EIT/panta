@@ -12,6 +12,7 @@
 #include <vtkCommand.h>
 #include <vtkNew.h>
 #include <vtkRenderWindow.h>
+#include <vtkRenderer.h>
 
 class ViewportNavigationTest final : public QObject {
     Q_OBJECT
@@ -36,30 +37,62 @@ class ViewportNavigationTest final : public QObject {
                  Action::ZoomOut);
     }
 
-    void zoom_preserves_pose_and_clipping_in_both_projections() {
+    void zoom_keeps_the_cursor_ray_and_camera_pose_in_both_projections() {
         using panta::visualization::ViewportCamera;
         for (bool parallel : {false, true}) {
             vtkNew<vtkCamera> camera;
+            vtkNew<vtkRenderWindow> window;
+            vtkNew<vtkRenderer> renderer;
+            window->AddRenderer(renderer);
+            window->SetSize(800, 600);
+            renderer->SetActiveCamera(camera);
             camera->SetPosition(4.0, 6.0, 15.0);
             camera->SetFocalPoint(1.0, 2.0, 3.0);
             camera->SetClippingRange(4.0, 20.0);
             ViewportCamera::set_parallel_projection(camera, parallel);
+            constexpr double x = 600.0;
+            constexpr double y = 225.0;
+            const auto world_at_depth = [&](double depth) {
+                renderer->SetDisplayPoint(x, y, depth);
+                renderer->DisplayToWorld();
+                const auto* world = renderer->GetWorldPoint();
+                return std::array{world[0], world[1], world[2], world[3]};
+            };
+            const auto near_point = world_at_depth(0.2);
+            const auto far_point = world_at_depth(0.8);
+            const auto zoom = [&](bool zoom_in) {
+                ViewportCamera::zoom(camera, zoom_in, 0.5, -0.25);
+            };
+            const auto stays_under_cursor = [&](const auto& world) {
+                renderer->SetWorldPoint(world.data());
+                renderer->WorldToDisplay();
+                const auto* display = renderer->GetDisplayPoint();
+                return std::abs(display[0] - x) < 1e-8 && std::abs(display[1] - y) < 1e-8;
+            };
             const auto visible_half_height = [&] {
                 return parallel
                            ? camera->GetParallelScale()
                            : 13.0 * std::tan(camera->GetViewAngle() * std::numbers::pi / 360.0);
             };
             const double initial = visible_half_height();
-            ViewportCamera::zoom(camera, true);
+            zoom(true);
             QVERIFY(std::abs(visible_half_height() * 1.15 - initial) < 1e-8);
+            QVERIFY(stays_under_cursor(near_point));
+            QVERIFY(stays_under_cursor(far_point));
+            zoom(false);
+            QVERIFY(std::abs(visible_half_height() - initial) < 1e-8);
+            QVERIFY(stays_under_cursor(near_point));
+            QVERIFY(stays_under_cursor(far_point));
             for (const bool zoom_in : {true, false}) {
                 for (int step = 0; step < 1000; ++step) {
-                    ViewportCamera::zoom(camera, zoom_in);
+                    zoom(zoom_in);
                 }
                 const double limit = visible_half_height();
                 QVERIFY(std::isfinite(limit) && limit > 0.0);
-                ViewportCamera::zoom(camera, zoom_in);
+                zoom(zoom_in);
                 QVERIFY(std::abs(limit - visible_half_height()) < 1e-8);
+                QVERIFY(stays_under_cursor(near_point));
+                QVERIFY(stays_under_cursor(far_point));
                 const auto* position = camera->GetPosition();
                 const auto* focus = camera->GetFocalPoint();
                 QCOMPARE((std::array{position[0], position[1], position[2]}),
