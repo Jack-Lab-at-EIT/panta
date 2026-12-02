@@ -263,9 +263,7 @@ impl ProjectService {
 
 fn check_cancelled(cancelled: &AtomicBool) -> Result<(), ProjectError> {
     if cancelled.load(Ordering::Acquire) {
-        return Err(ProjectError::CommandInvalid(
-            "volume mesh generation cancelled".to_owned(),
-        ));
+        return Err(ProjectError::VolumeMeshCancelled);
     }
     Ok(())
 }

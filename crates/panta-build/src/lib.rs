@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 mod archive;
 mod assets;
 mod atomic_directory;
+mod cargo_artifacts;
 mod compiler;
 mod environment;
 mod install;
@@ -16,6 +17,7 @@ pub mod python;
 
 pub use assets::{HYPERFINE_VERSION, LLVM_VERSION};
 pub use atomic_directory::replace_directory_with_files;
+pub use cargo_artifacts::panta_ffi_staticlib;
 pub use compiler::{
     LlvmCompilers, compiler_rt_dll_dir, resolve_cmake, resolve_llvm_compilers, resolve_ninja,
 };

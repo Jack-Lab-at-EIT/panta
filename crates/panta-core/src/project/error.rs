@@ -16,6 +16,7 @@ pub enum ProjectError {
     UnsupportedSchema(u32),
     NoProject,
     CommandInvalid(String),
+    VolumeMeshCancelled,
     ImportFileMissing(String),
     ImportInvalidFile(String),
     ImportUnsupportedMeshType(String),
@@ -43,6 +44,7 @@ impl ProjectError {
             Self::UnsupportedSchema(_) => "project.unsupported_schema",
             Self::NoProject => "project.no_project",
             Self::CommandInvalid(_) => "project.command_invalid",
+            Self::VolumeMeshCancelled => "project.volume_mesh_cancelled",
             Self::ImportFileMissing(_) => "project.import_file_missing",
             Self::ImportInvalidFile(_) => "project.import_invalid_file",
             Self::ImportUnsupportedMeshType(_) => "project.import_unsupported_mesh_type",
@@ -67,7 +69,7 @@ impl ProjectError {
                 "missing"
             }
             Self::AlreadyExists(_) | Self::ImportSourceChanged(_) => "conflict",
-            Self::NoProject => "state",
+            Self::NoProject | Self::VolumeMeshCancelled => "state",
             Self::InvalidFile(_)
             | Self::ManifestInvalid(_)
             | Self::UnsupportedSchema(_)
@@ -82,7 +84,9 @@ impl ProjectError {
     /// 原始上下文，可包含路径、参数或系统错误；不得用它推断错误类型。
     pub fn detail(&self) -> String {
         match self {
-            Self::EmptyName | Self::LocationEmpty | Self::NoProject => String::new(),
+            Self::EmptyName | Self::LocationEmpty | Self::NoProject | Self::VolumeMeshCancelled => {
+                String::new()
+            }
             Self::InvalidName(name)
             | Self::LocationNotAbsolute(name)
             | Self::LocationCreateFailed(name)

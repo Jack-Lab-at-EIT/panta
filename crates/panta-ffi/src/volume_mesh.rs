@@ -113,3 +113,145 @@ pub(super) fn volume_mesh_bind(project_path: &str, part: &str, asset: &str) -> i
     let (asset, _) = resolve_volume_mesh(project, part, asset)?;
     FillMeshPlan::bind(project, part, &asset).map(|_| ())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        project_service_create, project_service_finish_operation, project_service_import_stl,
+        project_service_new, temp_directory::Fixture,
+    };
+    use std::error::Error;
+    use std::fs;
+    use std::path::Path;
+
+    #[test]
+    fn volume_mesh_bridge_preserves_published_mesh_after_cancellation_and_failure()
+    -> Result<(), Box<dyn Error>> {
+        let fixture = Fixture::new()?;
+        let source = fixture.root.join("part.stl");
+        fs::write(&source, "vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n")?;
+        let mut service = project_service_new();
+        let project = project_service_create(
+            &mut service,
+            fixture.root.display().to_string(),
+            "Volume".into(),
+        )?;
+        let part = project_service_import_stl(
+            &mut service,
+            source.display().to_string(),
+            "solid-3d".into(),
+            "millimeters".into(),
+            false,
+        )?;
+        let absent = volume_mesh_preview(&project.path, &part.id, "")
+            .err()
+            .ok_or("preview accepted a part without a volume mesh")?;
+        assert_eq!(absent.kind(), io::ErrorKind::NotFound);
+        assert!(matches!(
+            volume_mesh_begin(&mut service, "unknown part", 2.0),
+            Err(ProjectError::ImportRecordMissing(id)) if id == "unknown part"
+        ));
+
+        let request = volume_mesh_begin(&mut service, &part.id, 2.0)?;
+        assert_eq!(
+            volume_mesh_source(&request)?,
+            [0., 0., 0., 1., 0., 0., 0., 1., 0.]
+        );
+        let mesh = || bridge::TetMeshData {
+            nodes: vec![0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 1.],
+            tets: vec![0, 1, 2, 3],
+            tet_regions: vec![0],
+            boundary: vec![1, 2, 3, 0, 3, 2, 0, 1, 3, 0, 2, 1],
+            boundary_groups: vec![0; 4],
+            region_count: 1,
+            boundary_group_count: 1,
+        };
+        let success =
+            project_service_finish_operation(&mut service, volume_mesh_finish(request, mesh(), ""));
+        assert!(success.error.code.is_empty(), "{}", success.error.detail);
+        let catalog = volume_mesh_catalog(&project.path)?;
+        assert_eq!(catalog.len(), 1);
+        assert_eq!(catalog[0].part, part.id);
+        assert!(catalog[0].diagnostic.is_empty());
+        assert_eq!(catalog[0].versions.len(), 1);
+        let version = &catalog[0].versions[0];
+        assert!(version.analysis && version.available && version.has_tetrahedra);
+        assert_eq!(version.tetrahedra, 1);
+        let preview = volume_mesh_preview(&project.path, &part.id, "")?;
+        assert_eq!(preview.asset, version.asset);
+        assert_eq!(preview.surface.coordinates.len(), 4 * 9);
+
+        let request = volume_mesh_begin(&mut service, &part.id, 1.5)?;
+        let success =
+            project_service_finish_operation(&mut service, volume_mesh_finish(request, mesh(), ""));
+        assert!(success.error.code.is_empty(), "{}", success.error.detail);
+        let latest = volume_mesh_preview(&project.path, &part.id, "")?;
+        assert_ne!(latest.asset, version.asset);
+        volume_mesh_bind(&project.path, &part.id, &version.asset)?;
+        assert_eq!(
+            volume_mesh_preview(&project.path, &part.id, "")?.asset,
+            version.asset
+        );
+        assert_eq!(
+            volume_mesh_preview(&project.path, &part.id, &latest.asset)?
+                .surface
+                .revision,
+            latest.surface.revision
+        );
+        let manifest = fs::read(&project.path)?;
+
+        let request = volume_mesh_begin(&mut service, &part.id, 1.0)?;
+        volume_mesh_cancel(&volume_mesh_cancellation(&request));
+        assert!(matches!(
+            volume_mesh_source(&request),
+            Err(ProjectError::VolumeMeshCancelled)
+        ));
+        let empty = || mesh::mesh_allocate_tet_data(0, 0, 0);
+        let cancelled = project_service_finish_operation(
+            &mut service,
+            volume_mesh_finish(request, empty()?, "host stopped producing mesh"),
+        );
+        assert_eq!(cancelled.error.code, "project.volume_mesh_cancelled");
+        assert!(cancelled.error.detail.is_empty());
+
+        let host_error = "volume mesh generation cancelled";
+        let request = volume_mesh_begin(&mut service, &part.id, 1.0)?;
+        let failed = project_service_finish_operation(
+            &mut service,
+            volume_mesh_finish(request, empty()?, host_error),
+        );
+        assert_eq!(failed.error.code, "project.command_invalid");
+        assert_eq!(failed.error.detail, host_error);
+        assert_eq!(
+            volume_mesh_preview(&project.path, &part.id, "")?.asset,
+            version.asset
+        );
+        assert_eq!(fs::read(&project.path)?, manifest);
+
+        let mesh_directory = Path::new(&project.path)
+            .parent()
+            .ok_or("missing project directory")?
+            .join("assets/meshes");
+        fs::write(
+            mesh_directory.join(format!("{}.pmesh", version.asset)),
+            b"corrupt mesh sidecar",
+        )?;
+        let catalog = volume_mesh_catalog(&project.path)?;
+        assert!(catalog[0].diagnostic.contains(&version.asset));
+        assert_eq!(catalog[0].versions.len(), 2);
+        let bound = catalog[0]
+            .versions
+            .iter()
+            .find(|entry| entry.analysis)
+            .ok_or("the damaged mesh must still be selected for analysis")?;
+        assert_eq!(bound.asset, version.asset);
+        assert!(!bound.has_tetrahedra);
+        assert!(volume_mesh_preview(&project.path, &part.id, "").is_err());
+        assert_eq!(
+            volume_mesh_preview(&project.path, &part.id, &latest.asset)?.asset,
+            latest.asset
+        );
+        Ok(())
+    }
+}

@@ -93,7 +93,6 @@ fn main() -> Result<(), io::Error> {
         .collect::<Vec<_>>();
     let database = out_dir.join("compile_commands.json");
     provision::database::write(&database, &commands).map_err(io::Error::other)?;
-    println!("cargo:compile_database={}", database.display());
 
     let generated_header = find_generated_header(&out_dir).ok_or_else(|| {
         io::Error::new(
@@ -117,8 +116,6 @@ fn main() -> Result<(), io::Error> {
         )
     })?;
 
-    // launcher/build.rs 将该头文件目录与 staticlib 一起传给 native CMake。
-    println!("cargo:include={}", cxx_include.display());
     Ok(())
 }
 

@@ -54,3 +54,58 @@ pub(super) fn prepare_mesh_display(
     });
     result.into()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn display_bridge_captured_input_survives_service_release_and_transfers_diagnostics()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = crate::temp_directory::Fixture::new()?;
+        let mut service = crate::project_service_new();
+        let missing = prepare_mesh_display(project_service_mesh_display_input(&service, "part"));
+        assert_eq!(missing.error.code, "project.no_project");
+        assert_eq!(missing.error.category, "state");
+        assert!(missing.value.coordinates.is_empty());
+        crate::project_service_create(
+            &mut service,
+            fixture.root.display().to_string(),
+            "Display".into(),
+        )?;
+        let source = fixture.root.join("part.stl");
+        fs::write(&source, "vertex 0 0 0\nvertex 1 0 0\nvertex 0 2 0\n")?;
+        let imported = crate::project_service_import_stl(
+            &mut service,
+            source.display().to_string(),
+            "solid-3d".into(),
+            "millimeters".into(),
+            false,
+        )?;
+        let revision = crate::project_service_current(&service)?.revision;
+        let captured = project_service_mesh_display_input(&service, &imported.id);
+        crate::project_service_release_mesh_document(&mut service, &imported.id);
+        let unloaded =
+            prepare_mesh_display(project_service_mesh_display_input(&service, &imported.id));
+        assert_eq!(unloaded.error.code, "project.mesh_not_resident");
+        assert_eq!(unloaded.error.category, "state");
+        assert_eq!(unloaded.error.detail, imported.id);
+        assert!(unloaded.value.coordinates.is_empty());
+        drop(service);
+        let displayed = std::thread::spawn(move || prepare_mesh_display(captured))
+            .join()
+            .map_err(|_| "display worker panicked")?;
+        assert!(
+            displayed.error.code.is_empty(),
+            "{}",
+            displayed.error.detail
+        );
+        assert_eq!(displayed.value.revision, revision);
+        assert_eq!(
+            displayed.value.coordinates,
+            [0., 0., 0., 1., 0., 0., 0., 2., 0.]
+        );
+        Ok(())
+    }
+}

@@ -116,57 +116,21 @@ fn sanitize_profile(profile: SanitizerProfile) -> Result<(), Box<dyn Error>> {
         &format!("sanitizer {} ctest", profile.name()),
         None,
         None,
-        exclude.as_deref(),
+        exclude,
     )
 }
 
-const TSAN_LINUX_PROJECT_VIEW_MODEL_EXCLUDES: &[&str] = &[
-    "ConfirmedImportCompletesThroughBackgroundViewModelRequest",
-    "DuplicateImportOrdinalsFollowImportOrderAcrossActivationAndClose",
-    "ReopenLoadsWelcomeOnlyAndActivatesSavedRecordOnDemand",
-    "FailedLoadRetainsTabAndCloseReleasesActivationState",
-    "FillSettingsConfirmAsynchronouslyAndReopenFromRust",
-    "StructuredImportFailuresPreserveTheCommittedProjectAndViewport",
-    "PreviewsImportsAndPersistsLatestRecord",
-    "PreviewCancellationReplacementAndProjectSwitchIgnoreOldResults",
-    "PreviewNotificationsCanReplaceOrCancelTheCompletedRequest",
-    "ImportInteractionStateMachineGatesAndSerializesCommands",
-    "CreatesOpensRenamesAndSavesThroughRustService",
-    "ProjectCommandsReturnAdmissionAndPublishWithoutBlockingGuiEvents",
-    "ProjectWaiterStartupFailureNeverAdmitsFilesystemWork",
-    "CompletionDoesNotEraseAnErrorFromTheNextReentrantCommand",
-    "DestroyingProjectRequestOwnerDoesNotAccessDeletedQtObjects",
-    "DisplayPreparationCoalescesSelectionAndRejectsTheOldDisplayResult",
-    "GpuSamplingRejectsEmptyFramesAndWaitsForTheTargetScene",
-    "DestroyingDisplayPreparationOwnerDoesNotAccessDeletedQtObjects",
-    "CreatesAndOpensProjectThroughUnicodeFilesystemPaths",
-    "VariableDocumentsPreserveDiagnosticsAndRejectStaleUpdates",
-    "OldVariableRequestCannotWriteIntoAnotherProject",
-    "VariableWaiterStartupFailureDoesNotSubmitOrFreezeProject",
-    "VariableSaveRejectsConflictingSwitchUntilQueuedCompletion",
-    "VariableReadCompletionFromOldProjectDoesNotReplaceNewProjection",
-    "VariableReadKeepsGuiResponsiveWhileFilesystemIsBlocked",
-    "DestroyingVariableRequestOwnerDoesNotWaitForQtCompletion",
-    "MapsRustErrorsWithoutCreatingInvalidTargets",
-    "ImportProjectionRefreshFailureDoesNotRepeatCommittedImport",
-    "DocumentTabsFollowWelcomeImportAndClose",
-    "ReorderingAndClosingDocumentsPreservesActiveMeshSelection",
-    "ClosedDocumentsReleaseTheirMeshSnapshotsAfterRepeatedSwitching",
-    "ClosingLastTabFlipsPlaceholderVisibility",
-];
-
 /// 按平台排除有已知第三方运行时或同步边界的用例。普通 CTest 仍运行这些用例。
-fn sanitizer_test_exclude(
+const fn sanitizer_test_exclude(
     profile: SanitizerProfile,
     platform: SanitizerPlatform,
-) -> Option<String> {
+) -> Option<&'static str> {
     match (profile, platform) {
-        (SanitizerProfile::Thread, SanitizerPlatform::Linux) => Some(format!(
-            "^(Ffi|Qml)\\.|^ProjectViewModelTest\\.({})$",
-            TSAN_LINUX_PROJECT_VIEW_MODEL_EXCLUDES.join("|")
-        )),
+        (SanitizerProfile::Thread, SanitizerPlatform::Linux) => {
+            Some(r"^(Ffi|Qml|ProjectViewModelExternalSyncTest)\.")
+        }
         (SanitizerProfile::Address, SanitizerPlatform::Windows) => {
-            Some(r"^Qml\.|^App\.MeshCommands$".to_owned())
+            Some(r"^Qml\.|^App\.MeshCommands$")
         }
         _ => None,
     }
@@ -243,21 +207,11 @@ mod tests {
     }
 
     #[test]
-    fn tsan_excludes_only_tests_with_uninstrumented_sync_boundaries() {
-        fn project_view_model_names(exclude: &str) -> Vec<&str> {
-            exclude
-                .split_once("ProjectViewModelTest\\.(")
-                .map(|(_, names)| names.trim_end_matches(")$").split('|').collect())
-                .unwrap_or_default()
-        }
-
-        let linux = sanitizer_test_exclude(SanitizerProfile::Thread, SanitizerPlatform::Linux)
-            .unwrap_or_default();
-        let linux_names = project_view_model_names(&linux);
-        assert!(linux.starts_with("^(Ffi|Qml)\\.|^ProjectViewModelTest\\.("));
-        assert!(linux.ends_with(")$"));
-        assert!(linux_names.contains(&"ConfirmedImportCompletesThroughBackgroundViewModelRequest"));
-        assert!(linux_names.contains(&"DestroyingVariableRequestOwnerDoesNotWaitForQtCompletion"));
+    fn applies_exclusions_only_to_affected_platforms() {
+        assert_eq!(
+            sanitizer_test_exclude(SanitizerProfile::Thread, SanitizerPlatform::Linux),
+            Some(r"^(Ffi|Qml|ProjectViewModelExternalSyncTest)\.")
+        );
         assert_eq!(
             sanitizer_test_exclude(SanitizerProfile::Thread, SanitizerPlatform::MacOs),
             None
@@ -268,8 +222,7 @@ mod tests {
             None
         );
         assert_eq!(
-            sanitizer_test_exclude(SanitizerProfile::Address, SanitizerPlatform::Windows)
-                .as_deref(),
+            sanitizer_test_exclude(SanitizerProfile::Address, SanitizerPlatform::Windows),
             Some(r"^Qml\.|^App\.MeshCommands$")
         );
         assert_eq!(

@@ -1,0 +1,33 @@
+# 158 — 整体健康检查整改与回归
+
+- 状态：done
+- 阶段：应用平台与验证维护
+- 依赖：[042](042-unified-llvm-toolchain.md)、[119](119-rust-cmake-layering-lint.md)、[141](141-background-step-mesh-operations.md)、[151](151-health-dashboard-fixes.md)、[157](157-mesh-quality-and-asset-performance.md)
+- 优先级：P1
+- 负责人：Yuki
+- 创建 / 更新：2026-12-02 / 2026-12-02
+
+## 范围
+
+修复 `c5020e4` 整体健康检查确认的四项问题。Rust 经 CXX 向 Qt 传递稳定的网格取消终态；按测试注册归属处理 Linux TSan 的同步边界；让 CXX 桥接头与静态库使用同一构建身份；页签拖动测试从鼠标事件验证公开行为。核对最新 Nightly 的 TSan、覆盖率和相关平台证据。保持领域职责、公开的工程文件和界面布局，适用原型豁免。
+
+## 验收
+
+- 取消说明可变而终态仍为取消，普通失败保持可区分。
+- Linux TSan 选择规则覆盖已核实的插桩边界，普通测试仍运行相关桥接用例。
+- 干净及增量构建使用匹配制品，较新的不匹配归档不得被链接。
+- 页签拖动回归由实际鼠标输入驱动，断言顺序与公开信号。
+- 验证、独立评审和 PR 状态有实据，本地 `main` 与合并结果一致。
+
+## 实施与验证记录
+
+- 网格取消使用 `project.volume_mesh_cancelled`，不携带附加详情。Qt 按稳定码选择既有本地化消息，普通宿主错误继续携带原始详情。Rust 桥接回归覆盖生成两版、手动绑定旧版、显式预览新版、取消与失败后工程清单保持原样。
+- launcher 使用同一 `panta-ffi` 构建依赖的 CXX 头与编译数据库，并按该编译单元的 Cargo 指纹定位静态归档。移除普通依赖、对应 metadata 环境变量及修改时间排序。该路径依赖仓库锁定的 Cargo 1.99 指纹布局。
+- Linux TSan 通过 `ProjectViewModelExternalSyncTest` 注册归类替代逐项排除，同步边界适用三项新增用例。触发日志见 [Nightly 46608343093](https://github.com/Yuki-Nagori/panta/actions/runs/46608343093)；CMake 仅插桩 native，Rust 标准库与 Qt 同步未插桩。普通 CTest 和 ASan/UBSan 继续执行，升级插桩工具链或变更桥接同步边界后复查。
+- QML 页签用真实鼠标输入验证垂直、原槽回弹和跨槽重排，保留公开信号与视觉断言。独立 Rust 回归补充 STEP 资产发布与读取、VTU 导出失败保护、显示输入跨线程所有权与诊断。未接入或优化外部求解器。
+- macOS arm64 的隔离 Cargo 1.99 工作区直接使用仓库归档选择器，冷 Debug、显式主机 `--target`、Release 双编译单元及时间戳倒置后的暖构建通过，C 消费端链接并运行成功。选择器两项 Rust 回归通过。
+- 当前 CTest 清单有 97 项，工程 ViewModel 38 项。模拟 Linux TSan 选择保留其中 3 项，原排除范围外只增加日志对应的 3 项。普通桥接定向测试通过 5 项，`Qml.DocumentTabs` 连续通过 5 轮，`cargo test --locked -p panta-ffi bridge_` 通过 12 项。
+- 独立评审检查构建链路、桥接诊断、TSan 注册、鼠标事件与新增 Rust 测试。根据评审反馈，取消诊断只携带稳定码，常规 Qt 取消场景可检出按文案判定的旧实现。
+- macOS arm64 使用 Rust/Cargo 1.99.0 完成 `cargo build --locked`。本地 Rust 覆盖率门禁函数 85.01%（1384 / 1628）、行 87.39%（14296 / 16359），均达到原有 85% 下限。
+- `cargo test-plan` 因公共构建边界选中完整范围。`cargo verify-changed` 通过格式、Rust/native lint、分层检查和完整 workspace，97 项 CTest 全部通过。重建后独立复跑取消和页签两项 CTest 通过。
+- Ubuntu Rust 覆盖率和 Linux TSan 在对应 PR 的 Nightly 复验，结果以 GitHub Actions 记录为准。
