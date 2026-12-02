@@ -42,6 +42,8 @@ struct RenderScene {
     QString result_colormap_id;
     bool neutral_geometry = false;
     bool gate_picking = false;
+    bool invert_rotation_x = false;
+    bool invert_rotation_y = false;
     std::vector<GateMarker> gate_markers;
 };
 

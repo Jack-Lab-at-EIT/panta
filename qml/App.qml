@@ -442,6 +442,8 @@ ApplicationWindow {
                 fillModel: fillController
                 logRuns: fillController.logRuns
                 reducedMotion: Settings.reducedMotion
+                invertRotationX: Settings.invertRotationX
+                invertRotationY: Settings.invertRotationY
                 logContextId: projectViewModel.currentPath + ":" + (projectViewModel.planSettings.importId ?? "")
                 anchors.left: workspaceSplit.right
                 anchors.right: parent.right

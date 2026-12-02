@@ -785,8 +785,10 @@ body.settings-dialog-document .statusbar { display: none !important; }
 .settings-error[hidden] { display: none; }
 .settings-preferences { padding: 14px 16px 16px; border: 1px solid var(--color-panel-line); border-radius: var(--radius); }
 .settings-preferences h4 { margin: 0 0 16px; font-size: var(--font-body); }
-.settings-colormaps { margin: 0; padding: 0; border: 0; min-width: 0; }
-.settings-colormaps legend { padding: 0; color: var(--color-muted); }
+.settings-preferences fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.settings-preferences legend { padding: 0; color: var(--color-muted); }
+.settings-preferences .settings-viewport-rotation { margin-top: 16px; }
+.settings-rotation-options { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 8px; }
 .colormap-row { grid-template-columns: 82px minmax(110px, 1.1fr) minmax(64px, 1fr); gap: 10px; margin-top: 12px; }
 .colormap-swatch { height: 14px; border-radius: 2px; background-repeat: no-repeat; box-shadow: 0 0 0 1px var(--color-panel-line); }
 @media (max-width: 660px) {

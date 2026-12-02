@@ -135,6 +135,7 @@
 | 152 | [General 中的 CFD 结果色图偏好](task/152-cfd-colormap-preferences.md) | 应用平台扩展 | 115, 125, 146 | implemented |
 | 153 | [视口投影切换、缩放与重置](task/153-viewport-projection-navigation.md) | 应用平台扩展 | 064, 065, 114 | implemented |
 | 154 | [视口滚轮以鼠标位置缩放](task/154-viewport-cursor-zoom.md) | 应用平台扩展 | 153 | implemented |
+| 155 | [视口旋转方向偏好](task/155-viewport-rotation-preferences.md) | 应用平台扩展 | 125, 152, 154 | implemented |
 
 ## 验证与质量扩展队列
 

@@ -304,6 +304,14 @@ void VtkViewport::test_left_button(const QPoint& pixel, bool pressed) {
                                            : vtkCommand::LeftButtonReleaseEvent);
 }
 
+void VtkViewport::test_rotate(const QPoint& from, const QPoint& to) {
+    impl_->interactor->SetEventPosition(from.x(), from.y());
+    impl_->interactor->InvokeEvent(vtkCommand::RightButtonPressEvent);
+    impl_->interactor->SetEventPosition(to.x(), to.y());
+    impl_->interactor->InvokeEvent(vtkCommand::MouseMoveEvent);
+    impl_->interactor->InvokeEvent(vtkCommand::RightButtonReleaseEvent);
+}
+
 void VtkViewport::test_zoom(const QPoint& pixel, bool zoom_in) {
     impl_->interactor->SetEventPosition(pixel.x(), pixel.y());
     impl_->interactor->InvokeEvent(zoom_in ? vtkCommand::MouseWheelForwardEvent
@@ -736,8 +744,10 @@ void VtkViewport::handle_interaction_event(unsigned long event_id,
         const int delta_y = y - impl_->last_pointer_y;
         if (delta_x != 0 || delta_y != 0) {
             auto* camera = impl_->renderer->GetActiveCamera();
-            camera->Azimuth(-static_cast<double>(delta_x) * 0.5);
-            camera->Elevation(static_cast<double>(delta_y) * 0.5);
+            const double azimuth = static_cast<double>(delta_x) * 0.5;
+            const double elevation = static_cast<double>(delta_y) * 0.5;
+            camera->Azimuth(impl_->pending.invert_rotation_x ? azimuth : -azimuth);
+            camera->Elevation(impl_->pending.invert_rotation_y ? -elevation : elevation);
             camera->OrthogonalizeViewUp();
             impl_->renderer->ResetCameraClippingRange();
             impl_->orientation.update(camera);

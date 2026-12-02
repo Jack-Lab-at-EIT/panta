@@ -226,7 +226,7 @@
 
   function refreshResultColors() {
     if (!displayed) return;
-    const selected = resultColormaps.read()[displayed.field];
+    const selected = userPreferences.read()[displayed.field];
     scene.style.setProperty("--fill-colors", resultColormaps.colors[selected]);
   }
 
@@ -491,7 +491,7 @@
   }
   analyzeButtons.forEach(button => button.addEventListener("click", analyze));
   window.addEventListener("storage", event => {
-    if (event.key === resultColormaps.storageKey || event.key === null) refreshResultColors();
+    if (event.key === userPreferences.storageKey || event.key === null) refreshResultColors();
   });
   window.addEventListener("focus", refreshResultColors);
   document.addEventListener("panta-plan-settings-changed", () => {

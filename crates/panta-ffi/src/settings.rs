@@ -77,6 +77,8 @@ fn from_snapshot(snapshot: &crate::bridge::UserSettingsSnapshot) -> UserSettings
         pressure_colormap: snapshot.pressure_colormap.clone(),
         temperature_colormap: snapshot.temperature_colormap.clone(),
         fraction_colormap: snapshot.fraction_colormap.clone(),
+        invert_rotation_x: snapshot.invert_rotation_x,
+        invert_rotation_y: snapshot.invert_rotation_y,
         window_width: snapshot.window_width,
         window_height: snapshot.window_height,
         window_maximized: snapshot.window_maximized,
@@ -92,6 +94,8 @@ fn to_snapshot(settings: &UserSettings) -> crate::bridge::UserSettingsSnapshot {
         pressure_colormap: settings.pressure_colormap.clone(),
         temperature_colormap: settings.temperature_colormap.clone(),
         fraction_colormap: settings.fraction_colormap.clone(),
+        invert_rotation_x: settings.invert_rotation_x,
+        invert_rotation_y: settings.invert_rotation_y,
         window_width: settings.window_width,
         window_height: settings.window_height,
         window_maximized: settings.window_maximized,
@@ -109,6 +113,7 @@ mod tests {
         let original = crate::settings_service_current(&service);
         assert_eq!(original.theme_id, "light");
         assert_eq!(original.language, "en");
+        assert!(!original.invert_rotation_x && !original.invert_rotation_y);
         assert!(crate::settings_service_supported_languages().contains(&"zh-CN".to_owned()));
 
         let mut candidate = original.clone();
@@ -117,6 +122,7 @@ mod tests {
         candidate.pressure_colormap = "turbo".to_owned();
         candidate.temperature_colormap = "plasma".to_owned();
         candidate.fraction_colormap = "cividis".to_owned();
+        candidate.invert_rotation_y = true;
         candidate.window_width = 1440;
         candidate.window_height = 900;
         candidate.window_maximized = false;

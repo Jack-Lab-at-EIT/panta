@@ -1,4 +1,4 @@
-// 通用偏好展示各字段的可选色图与草稿预览，保存由共享设置窗口统一处理。
+// 通用偏好展示色图与旋转方向草稿，保存由共享设置窗口统一处理。
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -11,8 +11,12 @@ Item {
     objectName: "generalSettingsPage"
     required property var settingsService
     required property var selectedColormaps
+    required property bool invertRotationX
+    required property bool invertRotationY
     required property string errorText
     signal colormapSelected(string field, string colormap)
+    signal rotationXSelected(bool inverted)
+    signal rotationYSelected(bool inverted)
 
     Pane {
         anchors.left: parent.left
@@ -110,7 +114,29 @@ Item {
                 wrapMode: Text.WordWrap
             }
             ThemedLabel {
-                objectName: "settingsColormapError"
+                visible: !!page.settingsService
+                text: qsTranslate("SettingsDialog", "Viewport rotation")
+                textColor: Theme.colorTextMuted
+            }
+            RowLayout {
+                visible: !!page.settingsService
+                spacing: Theme.spacingLarge
+
+                ThemedCheckBox {
+                    objectName: "settingsInvertRotationX"
+                    text: qsTranslate("SettingsDialog", "Invert X axis")
+                    checked: page.invertRotationX
+                    onToggled: page.rotationXSelected(checked)
+                }
+                ThemedCheckBox {
+                    objectName: "settingsInvertRotationY"
+                    text: qsTranslate("SettingsDialog", "Invert Y axis")
+                    checked: page.invertRotationY
+                    onToggled: page.rotationYSelected(checked)
+                }
+            }
+            ThemedLabel {
+                objectName: "settingsPreferencesError"
                 Layout.fillWidth: true
                 visible: page.errorText.length > 0
                 text: page.errorText

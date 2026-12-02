@@ -1978,6 +1978,18 @@ result-colormaps:
   src: Result colormaps
   tr: Result colormaps
 
+viewport-rotation:
+  src: Viewport rotation
+  tr: Viewport rotation
+
+invert-rotation-x:
+  src: Invert X axis
+  tr: Invert X axis
+
+invert-rotation-y:
+  src: Invert Y axis
+  tr: Invert Y axis
+
 default-colormap:
   src: %1 (default)
   tr: %1 (default)

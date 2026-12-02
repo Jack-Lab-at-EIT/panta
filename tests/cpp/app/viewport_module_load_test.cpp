@@ -99,6 +99,9 @@ class ViewportTestAccess final {
     static void zoom(VtkViewport& viewport, const QPoint& pixel, bool zoom_in) {
         viewport.test_zoom(pixel, zoom_in);
     }
+    static void rotate(VtkViewport& viewport, const QPoint& from, const QPoint& to) {
+        viewport.test_rotate(from, to);
+    }
     static QPointF model_center_on_screen(const VtkViewport& viewport) {
         return viewport.test_model_center_on_screen();
     }
@@ -412,6 +415,53 @@ class ViewportModuleLoadTest final : public QObject {
             QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
             QVERIFY(near_pixel(model_center(), center));
             QCOMPARE(viewport.perspectiveProjection(), perspective);
+        }
+    }
+
+    void native_right_drag_respects_each_rotation_inversion() {
+        if (!qEnvironmentVariableIsSet("PANTA_TEST_NATIVE_VIEWPORT")) {
+            QSKIP("Native rotation preferences require PANTA_TEST_NATIVE_VIEWPORT=1");
+        }
+        using panta::visualization::ViewportTestAccess;
+        using panta::visualization::VtkViewport;
+        QQuickWindow window;
+        window.resize(400, 300);
+        panta::visualization::CaeViewport viewport(window.contentItem());
+        viewport.setSize(QSizeF(400, 300));
+        auto* backend = qobject_cast<VtkViewport*>(viewport.childItems().value(0));
+        QVERIFY(backend);
+        QSignalSpy submitted(backend, &VtkViewport::frameSubmitted);
+        auto mesh = std::make_shared<panta::visualization::SurfaceMeshSnapshot>();
+        mesh->vertices = {{{-1, -1, 0}}, {{1, -1, 0}}, {{0, 1, 0}}};
+        TestMeshSource source;
+        source.snapshot = std::move(mesh);
+        viewport.setMeshSource(&source);
+        window.show();
+        QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
+
+        const QSize pixels = ViewportTestAccess::applied_pixel_size(*backend);
+        const QPoint start(pixels.width() / 2, pixels.height() / 2);
+        const QPoint end = start + QPoint(24, 16);
+        const auto position = [&] { return ViewportTestAccess::camera_position(*backend); };
+        ViewportTestAccess::rotate(*backend, start, end);
+        const auto default_drag = position();
+        QVERIFY(std::abs(default_drag[0]) > 0.1);
+        QVERIFY(std::abs(default_drag[1]) > 0.1);
+        for (const auto [invert_x, invert_y] :
+             {std::array{true, false}, std::array{false, true}, std::array{true, true}}) {
+            submitted.clear();
+            viewport.resetView();
+            QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
+            viewport.setInvertRotationX(invert_x);
+            viewport.setInvertRotationY(invert_y);
+            // 同一拖动在默认焦点平面上按所选轴镜像，保留另外两轴的双精度位置。
+            ViewportTestAccess::rotate(*backend, start, end);
+            const auto inverted_drag = position();
+            QVERIFY(std::abs(inverted_drag[0] - (invert_x ? -default_drag[0] : default_drag[0])) <
+                    1e-8);
+            QVERIFY(std::abs(inverted_drag[1] - (invert_y ? -default_drag[1] : default_drag[1])) <
+                    1e-8);
+            QVERIFY(std::abs(inverted_drag[2] - default_drag[2]) < 1e-8);
         }
     }
 

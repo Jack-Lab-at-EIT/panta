@@ -28,6 +28,8 @@ class Settings : public QObject {
     Q_PROPERTY(QString language READ language NOTIFY languageChanged)
     Q_PROPERTY(QStringList availableLanguages READ availableLanguages CONSTANT)
     Q_PROPERTY(QVariantMap resultColormaps READ resultColormaps NOTIFY resultColormapsChanged)
+    Q_PROPERTY(bool invertRotationX READ invertRotationX NOTIFY viewportRotationChanged)
+    Q_PROPERTY(bool invertRotationY READ invertRotationY NOTIFY viewportRotationChanged)
     Q_PROPERTY(QVariantMap colormapOptions READ colormapOptions CONSTANT)
     Q_PROPERTY(QString settingsError READ settingsError NOTIFY settingsErrorChanged)
     Q_PROPERTY(QString themeId READ themeId NOTIFY preferencesChanged)
@@ -45,6 +47,8 @@ class Settings : public QObject {
     [[nodiscard]] QString language() const;
     [[nodiscard]] QStringList availableLanguages() const;
     [[nodiscard]] QVariantMap resultColormaps() const;
+    [[nodiscard]] bool invertRotationX() const;
+    [[nodiscard]] bool invertRotationY() const;
     [[nodiscard]] QVariantMap colormapOptions() const;
     /// 按低值到高值返回 VTK 使用的有序色点。未知色图返回空列表。
     Q_INVOKABLE QVariantList colormapColors(const QString& id) const;
@@ -55,8 +59,9 @@ class Settings : public QObject {
     [[nodiscard]] bool windowMaximized() const;
     [[nodiscard]] QStringList recentProjectPaths() const;
 
-    /// 同时验证并保存语言及三个场量的色图，写入失败时恢复当前语言。
-    Q_INVOKABLE bool applyPreferences(const QString& locale, const QVariantMap& resultColormaps);
+    /// 同时保存语言、色图和视口旋转偏好，写入失败时恢复当前语言。
+    Q_INVOKABLE bool applyPreferences(const QString& locale, const QVariantMap& resultColormaps,
+                                      bool invertRotationX, bool invertRotationY);
     Q_INVOKABLE bool setThemeId(const QString& id);
     Q_INVOKABLE bool saveWindowState(const QSize& size, bool maximized);
     Q_INVOKABLE bool recordRecentProject(const QString& path);
@@ -65,6 +70,7 @@ class Settings : public QObject {
     void reducedMotionChanged();
     void languageChanged();
     void resultColormapsChanged();
+    void viewportRotationChanged();
     void settingsErrorChanged();
     void preferencesChanged();
 
