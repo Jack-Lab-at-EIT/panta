@@ -42,4 +42,4 @@
 
 2026-12-03，[Windows Nightly](https://github.com/Yuki-Nagori/panta/actions/runs/46983973256/job/143832501861) 中 `Qml.ThemeAtoms` 的竖向色带偶发读到透明像素。截图前等待 `Canvas.painted`，继续断言三个取样点的颜色。只调整测试同步，适用原型豁免。
 
-macOS arm64 定向重复 25 轮全部通过，3 路并行的 QML 标签 15 项通过，变更文件通过 clang-format 与 clang-tidy。独立评审核对了绘制信号的订阅时机和颜色断言，Windows 待复验。
+macOS arm64 定向重复 25 轮全部通过，3 路并行的 QML 标签 15 项通过，变更文件通过 clang-format 与 clang-tidy。独立评审核对了绘制信号的订阅时机和颜色断言。[7905cef 的 Windows workspace](https://github.com/Yuki-Nagori/panta/actions/runs/46985795840/job/143839425361) 中 `Qml.ThemeAtoms` 及全部 94 项 CTest 通过。
