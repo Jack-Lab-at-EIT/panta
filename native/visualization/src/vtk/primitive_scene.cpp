@@ -4,6 +4,7 @@
 #include "welcome/welcome_scene.hpp"
 #include <QColor>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <memory>
@@ -12,6 +13,7 @@
 #include <vtkCamera.h>
 #include <vtkLookupTable.h>
 #include <vtkMapper.h>
+#include <vtkMath.h>
 #include <vtkNew.h>
 #include <vtkPointData.h>
 #include <vtkPolyData.h>
@@ -57,28 +59,52 @@ void apply_result_colormap(vtkMapper& mapper, const QString& id, vtkRenderWindow
     mapper.ScalarVisibilityOn();
 }
 
-// 按视口宽高比和调用者边距适配透视相机，窄窗口也能容纳完整几何。
-void configure_default_camera(vtkWebGPURenderer* renderer, vtkActor* actor, double aspect,
-                              double fit_margin) {
+void fit_primitive_camera(vtkWebGPURenderer* renderer, vtkActor* actor, double aspect,
+                          double fit_margin, bool reset_orientation) {
     if (actor->GetMapper() == nullptr) {
         return;
     }
     double bounds[6];
     actor->GetBounds(bounds);
-    constexpr double view_angle = 30.0;
-    constexpr double half_angle_radians = 0.2617993877991494;
-    const double half_width = (bounds[1] - bounds[0]) / 2;
-    const double half_height = (bounds[3] - bounds[2]) / 2;
-    const double half_depth = (bounds[5] - bounds[4]) / 2;
-    const double distance =
-        fit_margin * std::max(half_height, half_width / aspect) / std::tan(half_angle_radians) +
-        half_depth;
+    const std::array extents = {(bounds[1] - bounds[0]) / 2.0, (bounds[3] - bounds[2]) / 2.0,
+                                (bounds[5] - bounds[4]) / 2.0};
+    if (std::ranges::any_of(extents,
+                            [](double extent) { return !std::isfinite(extent) || extent < 0.0; })) {
+        return;
+    }
+
     vtkCamera* camera = renderer->GetActiveCamera();
+    std::array<double, 3> backward{0.0, 0.0, 1.0};
+    std::array<double, 3> up{0.0, 1.0, 0.0};
+    if (!reset_orientation) {
+        camera->GetViewPlaneNormal(backward.data());
+        camera->GetViewUp(up.data());
+    }
+    std::array<double, 3> right{};
+    vtkMath::Cross(up.data(), backward.data(), right.data());
+    vtkMath::Normalize(right.data());
+    vtkMath::Cross(backward.data(), right.data(), up.data());
+    const auto half_extent_along = [&extents](const std::array<double, 3>& axis) {
+        return extents[0] * std::abs(axis[0]) + extents[1] * std::abs(axis[1]) +
+               extents[2] * std::abs(axis[2]);
+    };
+    constexpr double view_angle = 30.0;
+    const double box_radius = std::hypot(extents[0], extents[1], extents[2]);
+    const double radius = box_radius > 0.0 ? box_radius : 1.0;
+    const double half_height =
+        std::max(fit_margin * std::max(half_extent_along(up), half_extent_along(right) / aspect),
+                 radius * 0.01);
+    // 近面也需完整入画，且相机绕焦点旋转时始终留在包围球外。
+    const double distance =
+        std::max(2.0 * radius, half_extent_along(backward) +
+                                   half_height / std::tan(vtkMath::RadiansFromDegrees(15.0)));
     const double* center = actor->GetCenter();
-    camera->SetPosition(center[0], center[1], center[2] + distance);
+    camera->SetPosition(center[0] + backward[0] * distance, center[1] + backward[1] * distance,
+                        center[2] + backward[2] * distance);
     camera->SetFocalPoint(center);
-    camera->SetViewUp(0, 1, 0);
+    camera->SetViewUp(up.data());
     camera->SetViewAngle(view_angle);
+    camera->SetParallelScale(half_height);
     renderer->ResetCameraClippingRange();
 }
 

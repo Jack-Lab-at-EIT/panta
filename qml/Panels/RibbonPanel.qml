@@ -8,6 +8,11 @@ Rectangle {
     objectName: "ribbonPanel"
 
     property string activeRibbonTab: "start-learn"
+    property bool cameraNavigationAvailable: false
+    property bool perspectiveProjection: true
+    signal perspectiveRequested(bool enabled)
+    signal zoomAllRequested
+    signal resetViewRequested
     signal newProjectRequested
     signal openProjectRequested
     signal importRequested
@@ -78,7 +83,13 @@ Rectangle {
 
     Component {
         id: viewComponent
-        ViewRibbon {}
+        ViewRibbon {
+            cameraNavigationAvailable: panel.cameraNavigationAvailable
+            perspectiveProjection: panel.perspectiveProjection
+            onPerspectiveRequested: enabled => panel.perspectiveRequested(enabled)
+            onZoomAllRequested: panel.zoomAllRequested()
+            onResetViewRequested: panel.resetViewRequested()
+        }
     }
 
     Component {

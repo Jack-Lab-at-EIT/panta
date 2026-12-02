@@ -14,6 +14,7 @@
   <script src="analysis.js" defer></script>
   <script src="cutting-plane.js" defer></script>
   <script src="mesh-revisions.js" defer></script>
+  <script src="viewport-navigation.js" defer></script>
 </head>
 <body class="project-workspace imported-project-workspace">
 <template id="page-menu">
@@ -154,7 +155,8 @@
           <button type="button" disabled class="view-large-button is-selected" aria-label="Model Display" aria-pressed="true"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-view-model-display"/></svg><span>Model<br>Display</span></button>
         </div>
         <div class="view-appearance-side">
-          <button type="button" disabled class="view-compact-button" aria-label="Perspective"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-view-perspective"/></svg><span>Perspective</span></button>
+          <button type="button" disabled class="view-compact-button" data-projection="toggle" aria-pressed="true"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-view-perspective"/></svg><span>Perspective</span></button>
+          <button type="button" disabled class="view-compact-button" data-camera-action="reset"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-view-reset"/></svg><span>Reset View</span></button>
           <button type="button" disabled class="view-dropdown" aria-label="Units: Metric"><span>Metric Units</span><svg class="icon caret" aria-hidden="true" focusable="false"><use href="#i-caret"/></svg></button>
         </div>
       </div>
@@ -198,7 +200,7 @@
           <button type="button" disabled class="view-compact-button" aria-label="Pan"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-view-pan"/></svg><span>Pan</span></button>
           <button type="button" disabled class="view-compact-button" aria-label="Center"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-view-center"/></svg><span>Center</span></button>
           <button type="button" disabled class="view-compact-button" aria-label="Front View"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-view-front"/></svg><span>Front View</span></button>
-          <button type="button" disabled class="view-compact-button" aria-label="Zoom All"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-view-zoom"/></svg><span>Zoom All</span></button>
+          <button type="button" disabled class="view-compact-button" data-camera-action="fit"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-view-zoom"/></svg><span>Zoom All</span></button>
           <button type="button" disabled class="view-compact-button" aria-label="Measure"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-view-measure"/></svg><span>Measure</span></button>
           <button type="button" disabled class="view-compact-button" aria-label="View Cube"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-view-cube"/></svg><span>View Cube</span></button>
         </div>
@@ -411,6 +413,11 @@
       </ol>
     </section>
     <span class="viewport-caption" data-viewport-caption></span>
+    <div class="viewport-navigation" role="group" aria-label="Viewport navigation">
+      <button type="button" class="tool-button" data-camera-action="reset" aria-label="Reset View" title="Reset View"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-view-reset"/></svg></button>
+      <button type="button" class="tool-button" data-projection="perspective" aria-pressed="true" aria-label="Perspective" title="Perspective"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-view-perspective"/></svg></button>
+      <button type="button" class="tool-button" data-projection="orthographic" aria-pressed="false" aria-label="Orthographic" title="Orthographic"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-view-orthographic"/></svg></button>
+    </div>
   </div>
 </template>
 

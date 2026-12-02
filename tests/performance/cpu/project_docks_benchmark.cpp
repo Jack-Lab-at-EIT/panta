@@ -130,6 +130,8 @@ class QmlPerformanceBenchmark final : public QObject {
         QUrl(QStringLiteral("qrc:/qt/qml/Panta/Shell/Panels/AnalysisSequencePanel.qml"))};
     QQmlComponent m_meshToolComponent{
         &m_engine, QUrl(QStringLiteral("qrc:/qt/qml/Panta/Shell/Panels/MeshToolPanel.qml"))};
+    QQmlComponent m_viewRibbonComponent{
+        &m_engine, QUrl(QStringLiteral("qrc:/qt/qml/Panta/Shell/Panels/Ribbon/ViewRibbon.qml"))};
     QQmlComponent m_documentTabBarComponent{
         &m_engine,
         QUrl(QStringLiteral("qrc:/qt/qml/Panta/Shell/Components/Composites/DocumentTabBar.qml"))};
@@ -774,6 +776,35 @@ class QmlPerformanceBenchmark final : public QObject {
                 {QStringLiteral("mesh tool"), QString::fromLatin1(name), 1,
                  [this, panels] { return measure_once(panels, {}); },
                  [this, panels](const Sample& sample) { verify_sample(panels, 0, sample); }});
+        }
+    }
+
+    void measures_view_ribbon_construct() {
+        QVERIFY2(m_viewRibbonComponent.isReady(), qPrintable(m_viewRibbonComponent.errorString()));
+        for (const bool has_model : {false, true}) {
+            run_scenario(
+                {QStringLiteral("view ribbon"),
+                 has_model ? QStringLiteral("model loaded") : QStringLiteral("empty"),
+                 has_model ? 1 : 0,
+                 [this, has_model] {
+                     QObject owner;
+                     QElapsedTimer timer;
+                     timer.start();
+                     auto* ribbon = qobject_cast<QQuickItem*>(
+                         create(m_viewRibbonComponent,
+                                {{QStringLiteral("cameraNavigationAvailable"), has_model}}, owner));
+                     QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+                     const qint64 elapsed = timer.nsecsElapsed();
+                     auto* reset = ribbon == nullptr
+                                       ? nullptr
+                                       : visual_item(ribbon, QStringLiteral("ribbon-reset-view"));
+                     return Sample{elapsed, 0, reset == nullptr ? 0 : 1,
+                                   reset != nullptr && reset->isEnabled()};
+                 },
+                 [has_model](const Sample& sample) {
+                     QCOMPARE(sample.task_delegate_rows, 1);
+                     QCOMPARE(sample.layers_tab_visible, has_model);
+                 }});
         }
     }
 

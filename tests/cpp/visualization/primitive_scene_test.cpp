@@ -175,7 +175,7 @@ class PrimitiveSceneTest final : public QObject {
         panta::visualization::replace_primitive_geometry(actor, nullptr, mesh, true, {});
         renderer->AddActor(actor);
         for (double aspect : {1.0, 0.25}) {
-            panta::visualization::configure_default_camera(renderer, actor, aspect, 1.25);
+            panta::visualization::fit_primitive_camera(renderer, actor, aspect, 1.25, true);
             auto* camera = renderer->GetActiveCamera();
             QCOMPARE(camera->GetFocalPoint()[0], 5.0);
             QCOMPARE(camera->GetFocalPoint()[1], 10.0);
@@ -183,7 +183,19 @@ class PrimitiveSceneTest final : public QObject {
                 1.25 * (aspect == 1.0 ? 10.0 : 20.0) / std::tan(0.2617993877991494);
             QVERIFY(std::abs(camera->GetPosition()[2] - expected) < 1e-9);
             QCOMPARE(camera->GetViewAngle(), 30.0);
+            QCOMPARE(camera->GetParallelScale(), 1.25 * (aspect == 1.0 ? 10.0 : 20.0));
         }
+        auto* camera = renderer->GetActiveCamera();
+        camera->SetParallelProjection(true);
+        camera->Azimuth(90.0);
+        panta::visualization::fit_primitive_camera(renderer, actor, 0.25, 1.25, false);
+        QVERIFY(std::abs(camera->GetDirectionOfProjection()[0] + 1.0) < 1e-9);
+        QVERIFY(std::abs(camera->GetParallelScale() - 12.5) < 1e-9);
+        QVERIFY(camera->GetParallelProjection());
+        panta::visualization::fit_primitive_camera(renderer, actor, 0.25, 1.25, true);
+        QCOMPARE(camera->GetDirectionOfProjection()[2], -1.0);
+        QCOMPARE(camera->GetParallelScale(), 25.0);
+        QVERIFY(camera->GetParallelProjection());
     }
 };
 QTEST_GUILESS_MAIN(PrimitiveSceneTest)

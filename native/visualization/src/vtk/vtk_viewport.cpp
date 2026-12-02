@@ -7,6 +7,7 @@
 #include "mesh_source.hpp"
 #include "navigation/viewport_camera.hpp"
 #include "navigation/viewport_input.hpp"
+#include "navigation/viewport_navigation_overlay.hpp"
 #include "navigation/viewport_orientation.hpp"
 #include "primitive_scene.hpp"
 #include "vtk_native_surface.hpp"
@@ -38,6 +39,7 @@
 #include <optional>
 #include <panta/visualization/render_scene.hpp>
 #include <panta/visualization/viewport_backend.hpp>
+#include <utility>
 #include <vector>
 #include <vtkActor.h>
 #include <vtkCamera.h>
@@ -85,6 +87,11 @@ constexpr wgpu::BackendType kDefaultAdapterProbeBackend = wgpu::BackendType::D3D
 #else
 constexpr wgpu::BackendType kDefaultAdapterProbeBackend = wgpu::BackendType::Undefined;
 #endif
+
+bool updates_result_frame(const SurfaceMeshSnapshot* previous, const SurfaceMeshSnapshot* next) {
+    return previous != next && previous != nullptr && next != nullptr &&
+           !previous->point_scalars.empty() && !next->point_scalars.empty();
+}
 
 // VTK 9.7.0 的 vtkWebGPUConfiguration::Initialize 在 RequestAdapter 失败后
 // 仍对空 adapter 调用 PopulateRequiredLimits，Dawn 会空指针崩溃。预检使用
@@ -168,6 +175,7 @@ struct VtkViewport::Impl {
     vtkWeakPointer<vtkObject> retired_webgpu_configuration;
     WelcomeScene welcome_scene;
     ViewportOrientation orientation;
+    ViewportNavigationOverlay navigation;
     QMetaObject::Connection window_visibility_connection;
     QMetaObject::Connection scene_graph_initialized_connection;
     QList<QMetaObject::Connection> ancestor_connections;
@@ -180,6 +188,9 @@ struct VtkViewport::Impl {
     bool scene_dirty = true;
     bool creation_warning_emitted = false;
     bool fail_webgpu_device = false;
+    bool perspective_projection = true;
+    std::optional<bool> fit_reset_orientation;
+    std::optional<NavigationButton> navigation_press;
     std::shared_ptr<const SurfaceMeshSnapshot> applied_mesh;
     QString applied_colormap;
     std::vector<GateMarker> applied_gate_markers;
@@ -279,12 +290,22 @@ std::array<double, 3> VtkViewport::test_camera_position() const {
 
 QSize VtkViewport::test_applied_pixel_size() const { return impl_->applied_pixel_size; }
 
-QColor VtkViewport::test_pixel(double relativeX) const {
-    const int x = qRound(impl_->applied_pixel_size.width() * relativeX);
-    const int y = impl_->applied_pixel_size.height() / 2;
+QColor VtkViewport::test_pixel(const QPoint& pixel) const {
+    const int x = pixel.x();
+    const int y = pixel.y();
     std::unique_ptr<unsigned char[]> pixels(
         impl_->render_window->GetRGBACharPixelData(x, y, x, y, 0));
     return pixels ? QColor(pixels[0], pixels[1], pixels[2]) : QColor{};
+}
+
+void VtkViewport::test_left_button(const QPoint& pixel, bool pressed) {
+    impl_->interactor->SetEventPosition(pixel.x(), pixel.y());
+    impl_->interactor->InvokeEvent(pressed ? vtkCommand::LeftButtonPressEvent
+                                           : vtkCommand::LeftButtonReleaseEvent);
+}
+
+void VtkViewport::test_zoom_in() {
+    impl_->interactor->InvokeEvent(vtkCommand::MouseWheelForwardEvent);
 }
 
 bool VtkViewport::test_render_resources_absent() const {
@@ -302,7 +323,7 @@ void VtkViewport::test_start_camera_transition() {
     const double* center = impl_->primitive_actor->GetCenter();
     if (impl_->camera_transition.start(impl_->renderer->GetActiveCamera(),
                                        CameraFrame{{1.0, 0.0, 0.0}, {0.0, 0.0, 1.0}},
-                                       {center[0], center[1], center[2]}, impl_->primitive_actor)) {
+                                       {center[0], center[1], center[2]})) {
         impl_->camera_transition_clock.restart();
         impl_->camera_transition_timer.start();
     }
@@ -312,7 +333,15 @@ void VtkViewport::apply_state(const RenderScene& state) {
     if (state.revision < impl_->pending.revision) {
         return;
     }
-    const bool geometry_changed = state.mesh != impl_->pending.mesh;
+    const auto& previous_mesh = impl_->pending.mesh;
+    const bool geometry_changed = state.mesh != previous_mesh;
+    // 仅在有待处理交互时核对顶点，防止用相同包围盒判成同一模型。
+    if (geometry_changed && (impl_->navigation_press || impl_->fit_reset_orientation) &&
+        (!updates_result_frame(previous_mesh.get(), state.mesh.get()) ||
+         previous_mesh->vertices != state.mesh->vertices)) {
+        impl_->navigation_press.reset();
+        impl_->fit_reset_orientation.reset();
+    }
     const bool markers_changed = state.gate_markers != impl_->pending.gate_markers;
     impl_->scene_dirty |= state.background != impl_->pending.background ||
                           state.primitive_visible != impl_->pending.primitive_visible ||
@@ -323,6 +352,29 @@ void VtkViewport::apply_state(const RenderScene& state) {
         impl_->gate_press.reset();
     }
     impl_->pending = state;
+    schedule_refresh();
+}
+
+bool VtkViewport::perspective_projection() const { return impl_->perspective_projection; }
+
+void VtkViewport::set_perspective_projection(bool enabled) {
+    if (impl_->perspective_projection == enabled) {
+        return;
+    }
+    stop_camera_transition();
+    impl_->perspective_projection = enabled;
+    impl_->scene_dirty = true;
+    schedule_refresh();
+    emit perspectiveProjectionChanged();
+}
+
+void VtkViewport::fit_view(bool reset_orientation) {
+    if (!impl_->pending.mesh) {
+        return;
+    }
+    stop_camera_transition();
+    impl_->fit_reset_orientation = reset_orientation;
+    impl_->scene_dirty = true;
     schedule_refresh();
 }
 
@@ -469,6 +521,7 @@ void VtkViewport::ensure_render_window() {
     impl_->interactor->AddObserver(vtkCommand::MouseWheelBackwardEvent, interaction_command);
     impl_->render_window->Initialize();
     impl_->orientation.attach(impl_->render_window);
+    impl_->navigation.attach(impl_->render_window);
     impl_->interactor->Initialize();
     impl_->webgpu_configuration = impl_->render_window->GetWGPUConfiguration();
 
@@ -633,9 +686,7 @@ void VtkViewport::handle_interaction_event(unsigned long event_id,
     if (action == ViewportInputAction::ZoomIn || action == ViewportInputAction::ZoomOut) {
         stop_camera_transition();
         auto* camera = impl_->renderer->GetActiveCamera();
-        ViewportCamera::zoom(camera, impl_->primitive_actor, action == ViewportInputAction::ZoomIn);
-        impl_->renderer->ResetCameraClippingRange();
-        impl_->orientation.update(camera);
+        ViewportCamera::zoom(camera, action == ViewportInputAction::ZoomIn);
         impl_->scene_dirty = true;
         schedule_refresh();
         return;
@@ -643,6 +694,12 @@ void VtkViewport::handle_interaction_event(unsigned long event_id,
 
     if (action == ViewportInputAction::PressCube) {
         impl_->gate_press.reset();
+        impl_->navigation_press = impl_->navigation.button_at(x, y);
+        if (impl_->navigation_press) {
+            impl_->cube_pressed = false;
+            impl_->pointer_dragging = false;
+            return;
+        }
         impl_->cube_pressed = impl_->orientation.contains_cube(x, y, width, height);
         if (impl_->pending.gate_picking && !impl_->cube_pressed && !impl_->pointer_dragging &&
             impl_->applied_mesh && single_point) {
@@ -657,6 +714,7 @@ void VtkViewport::handle_interaction_event(unsigned long event_id,
         impl_->last_pointer_x = x;
         impl_->last_pointer_y = y;
         impl_->cube_pressed = false;
+        impl_->navigation_press.reset();
         impl_->pointer_dragging = true;
         stop_camera_transition();
         return;
@@ -686,6 +744,23 @@ void VtkViewport::handle_interaction_event(unsigned long event_id,
         return;
     }
     if (action != ViewportInputAction::ReleaseCube) {
+        return;
+    }
+
+    if (const auto pressed = std::exchange(impl_->navigation_press, std::nullopt)) {
+        if (pressed == impl_->navigation.button_at(x, y)) {
+            switch (*pressed) {
+            case NavigationButton::ResetView:
+                fit_view(true);
+                break;
+            case NavigationButton::Perspective:
+                set_perspective_projection(true);
+                break;
+            case NavigationButton::Orthographic:
+                set_perspective_projection(false);
+                break;
+            }
+        }
         return;
     }
 
@@ -732,8 +807,7 @@ void VtkViewport::handle_interaction_event(unsigned long event_id,
             const CameraFrame target_frame{
                 {direction_vector[0], direction_vector[1], direction_vector[2]},
                 {view_up[0], view_up[1], view_up[2]}};
-            if (impl_->camera_transition.start(camera, target_frame, focal_point,
-                                               impl_->primitive_actor)) {
+            if (impl_->camera_transition.start(camera, target_frame, focal_point)) {
                 // 从相机当前实姿态开始采样，连续点击会平滑重定向而不跳帧。
                 impl_->camera_transition_clock.restart();
                 impl_->camera_transition_timer.start();
@@ -782,6 +856,7 @@ void VtkViewport::sync_native_surface() {
     set_native_surface_visible(impl_->native_surface, visible);
     if (!visible || impl_->render_window == nullptr) {
         stop_camera_transition();
+        impl_->navigation_press.reset();
         // 文档可能在视口隐藏期间关闭，立即释放上一场景的 CPU 与 VTK 数据。
         if (impl_->render_window != nullptr && update_mesh_actor()) {
             impl_->welcome_scene.detach();
@@ -797,9 +872,7 @@ void VtkViewport::sync_native_surface() {
     const QSize pixel_size(qMax(1, qRound(width() * scale)), qMax(1, qRound(height() * scale)));
     const auto& next_mesh = impl_->pending.mesh;
     const auto& previous_mesh = impl_->applied_mesh;
-    const bool result_frame_changed = previous_mesh != next_mesh && previous_mesh && next_mesh &&
-                                      !previous_mesh->point_scalars.empty() &&
-                                      !next_mesh->point_scalars.empty();
+    const bool result_frame_changed = updates_result_frame(previous_mesh.get(), next_mesh.get());
     std::array<double, 6> previous_bounds{};
     if (result_frame_changed) {
         impl_->primitive_actor->GetBounds(previous_bounds.data());
@@ -811,6 +884,11 @@ void VtkViewport::sync_native_surface() {
         impl_->primitive_actor->GetBounds(next_bounds.data());
         // 连续结果帧的范围一致时保留交互后的相机，避免播放中重新构图。
         refit_camera = previous_bounds != next_bounds;
+    }
+    // 按构图所用的几何判定清除旧交互，让它们跨越同范围的标量结果帧。
+    if (refit_camera) {
+        impl_->navigation_press.reset();
+        impl_->fit_reset_orientation.reset();
     }
     update_gate_actors();
     const bool resized = pixel_size != impl_->applied_pixel_size;
@@ -831,15 +909,21 @@ void VtkViewport::sync_native_surface() {
             impl_->interactor->UpdateSize(pixel_size.width(), pixel_size.height());
         }
     }
-    if (resized || refit_camera) {
+    auto* camera = impl_->renderer->GetActiveCamera();
+    ViewportCamera::set_parallel_projection(camera, !impl_->perspective_projection);
+    const auto requested_fit = std::exchange(impl_->fit_reset_orientation, std::nullopt);
+    if (resized || refit_camera || requested_fit) {
         stop_camera_transition();
-        configure_default_camera(impl_->renderer, impl_->primitive_actor,
-                                 static_cast<double>(pixel_size.width()) / pixel_size.height(),
-                                 impl_->pending.mesh == nullptr ? kWelcomeCameraFitMargin
-                                                                : kModelCameraFitMargin);
+        fit_primitive_camera(
+            impl_->renderer, impl_->primitive_actor,
+            static_cast<double>(pixel_size.width()) / pixel_size.height(),
+            impl_->pending.mesh == nullptr ? kWelcomeCameraFitMargin : kModelCameraFitMargin,
+            requested_fit.value_or(refit_camera || impl_->applied_pixel_size.isEmpty()));
     }
     update_gate_actor_sizes();
-    impl_->orientation.update(impl_->renderer->GetActiveCamera());
+    impl_->orientation.update(camera);
+    impl_->navigation.update(pixel_size, scale, impl_->applied_mesh != nullptr,
+                             impl_->perspective_projection);
     impl_->renderer->SetBackground(impl_->pending.background.redF(),
                                    impl_->pending.background.greenF(),
                                    impl_->pending.background.blueF());
@@ -857,6 +941,7 @@ void VtkViewport::destroy_render_window() {
     impl_->scene_dirty = true;
     impl_->pointer_dragging = false;
     impl_->cube_pressed = false;
+    impl_->navigation_press.reset();
     impl_->gate_press.reset();
     impl_->retired_actor = impl_->primitive_actor;
     impl_->retired_interactor = impl_->interactor;
@@ -873,6 +958,7 @@ void VtkViewport::destroy_render_window() {
     }
     impl_->welcome_scene.detach();
     impl_->orientation.detach();
+    impl_->navigation.detach(impl_->render_window);
     if (impl_->render_window != nullptr) {
         impl_->render_window->Finalize();
         impl_->render_window = nullptr;

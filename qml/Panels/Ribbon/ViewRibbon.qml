@@ -6,6 +6,12 @@ import QtQuick
 Row {
     id: viewRibbon
 
+    property bool cameraNavigationAvailable: false
+    property bool perspectiveProjection: true
+    signal perspectiveRequested(bool enabled)
+    signal zoomAllRequested
+    signal resetViewRequested
+
     component CompactAction: ThemedToolButton {
         controlHeight: Theme.ribbonCompactHeight
         contentPadding: Theme.spacingTiny
@@ -72,10 +78,26 @@ Row {
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: Theme.borderWidth
                 CompactAction {
+                    objectName: "ribbon-perspective"
                     width: Theme.viewAppearanceControlWidth
                     iconName: "view-perspective"
                     text: qsTranslate("ViewRibbon", "Perspective")
                     accessibleName: text
+                    enabled: viewRibbon.cameraNavigationAvailable
+                    checkable: true
+                    checked: viewRibbon.perspectiveProjection
+                    highlighted: enabled && checked
+                    borderColor: highlighted ? Theme.colorFocus : Theme.colorTransparent
+                    onClicked: viewRibbon.perspectiveRequested(!viewRibbon.perspectiveProjection)
+                }
+                CompactAction {
+                    objectName: "ribbon-reset-view"
+                    width: Theme.viewAppearanceControlWidth
+                    iconName: "view-reset"
+                    text: qsTranslate("ViewRibbon", "Reset View")
+                    accessibleName: text
+                    enabled: viewRibbon.cameraNavigationAvailable
+                    onClicked: viewRibbon.resetViewRequested()
                 }
                 RibbonComboBox {
                     objectName: "ribbon-units-combo"
@@ -244,7 +266,8 @@ Row {
                         },
                         {
                             icon: "view-zoom",
-                            label: qsTranslate("ViewRibbon", "Zoom All")
+                            label: qsTranslate("ViewRibbon", "Zoom All"),
+                            fit: true
                         },
                         {
                             icon: "view-measure",
@@ -257,9 +280,12 @@ Row {
                     ]
                     delegate: BrowseAction {
                         required property var modelData
+                        objectName: modelData.fit === true ? "ribbon-zoom-all" : ""
                         iconName: modelData.icon
                         text: modelData.label
                         accessibleName: modelData.label
+                        enabled: viewRibbon.cameraNavigationAvailable && modelData.fit === true
+                        onClicked: viewRibbon.zoomAllRequested()
                     }
                 }
             }

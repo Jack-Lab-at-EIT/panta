@@ -4,7 +4,6 @@
 #include <array>
 #include <vtkQuaternion.h>
 
-class vtkActor;
 class vtkCamera;
 
 namespace panta::visualization {
@@ -26,7 +25,10 @@ struct CameraPose {
 /// 将滚轮缩放和方向切换的纯相机计算隔离出来，供视口和无窗口测试共同使用。
 class ViewportCamera final {
   public:
-    static void zoom(vtkCamera* camera, vtkActor* actor, bool zoom_in);
+    /// 缩放投影，保持观察方向、相机位置与裁剪范围。
+    static void zoom(vtkCamera* camera, bool zoom_in);
+    /// 切换投影，保持焦点平面上的显示比例。
+    static void set_parallel_projection(vtkCamera* camera, bool parallel);
     [[nodiscard]] static CameraPose capture(vtkCamera* camera);
     [[nodiscard]] static CameraPose make_target(const CameraFrame& frame,
                                                 const std::array<double, 3>& focal_point,
@@ -34,10 +36,6 @@ class ViewportCamera final {
     [[nodiscard]] static CameraPose interpolate(const CameraPose& start, const CameraPose& target,
                                                 double progress);
     static void apply(vtkCamera* camera, const CameraPose& pose);
-
-  private:
-    friend class ViewportCameraTransition;
-    static void clamp_distance(CameraPose& pose, vtkActor* actor);
 };
 
 /// 记录一次可被新点击重定向的相机过渡；姿态采样由视口的 GUI 定时器驱动。
@@ -45,7 +43,7 @@ class ViewportCameraTransition final {
   public:
     /// 从相机当前姿态开始过渡；目标已相同时返回 false。
     [[nodiscard]] bool start(vtkCamera* camera, const CameraFrame& target_frame,
-                             const std::array<double, 3>& target_focal_point, vtkActor* actor);
+                             const std::array<double, 3>& target_focal_point);
     /// 按毫秒采样缓动姿态；进度超出时长时返回目标姿态。
     [[nodiscard]] CameraPose pose_at(double elapsed_ms, double duration_ms) const;
     [[nodiscard]] bool active() const;
