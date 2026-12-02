@@ -31,3 +31,13 @@
 - macOS arm64 使用 Rust/Cargo 1.99.0 完成 `cargo build --locked`。本地 Rust 覆盖率门禁函数 85.01%（1384 / 1628）、行 87.39%（14296 / 16359），均达到原有 85% 下限。
 - `cargo test-plan` 因公共构建边界选中完整范围。`cargo verify-changed` 通过格式、Rust/native lint、分层检查和完整 workspace，97 项 CTest 全部通过。重建后独立复跑取消和页签两项 CTest 通过。
 - Ubuntu Rust 覆盖率和 Linux TSan 在对应 PR 的 Nightly 复验，结果以 GitHub Actions 记录为准。
+
+## Windows Nightly 回归
+
+- [Windows ASan 首轮](https://github.com/Yuki-Nagori/panta/actions/runs/46906118454/job/143548651959)与[复跑](https://github.com/Yuki-Nagori/panta/actions/runs/46906118454/job/143567032898)均在枚举 ProjectViewModel 测试时于 `Qt6Qml.dll` / `Qt6Core.dll` 报告 `bad-free`，尚未执行用例。[普通 Windows workspace 复跑](https://github.com/Yuki-Nagori/panta/actions/runs/46906118454/job/143567031112)通过。
+- 修复范围为 Qt 自动生成元对象代码的链接边界，保留 Windows ASan 的 ProjectViewModel 用例。无可见界面改动。
+- 将 `Settings`、`CaeViewport` 与 `VtkViewport` 的 moc 与各自实现编译，避免测试通过聚合对象引入 QtQml 或 QtQuick。QML 类型注册与现有选测规则保持原样。
+- `.clang-tidy` 使用 LLVM 22 支持的 `bugprone-suspicious-include.IgnoredRegex` 登记三个生成文件名，保留对普通实现文件包含的诊断。
+- macOS arm64 重链实测 ProjectViewModel 和路径宿主测试均无 QtQml/QtQuick 未定义符号。用实际链接参数加未用库剔除重链 ProjectViewModel 后，Mach-O 加载清单不含这两个库，仍枚举 38 项。38 项工程桥接加 QML 语言切换共 39 项通过。
+- 使用托管 LLVM 22.1.7 的 clang-cl 与 lld-link 做隔离 PE/COFF 回归。按 Windows 日志的 `/debug /incremental:no` 配置，两组元对象聚合或仅拆除设置组时仍导入 QtQml；两组拆开后不再导入。独立只读评审复核了 AUTOMOC、QML 注册和保留用例。实际 Windows ASan 需以修复分支执行结果为准。
+- macOS arm64 的 `cargo verify-changed` 和 `cargo sanitize asan-ubsan` 分别通过 97 项 CTest。集中配置通过三处真实编译单元的 clang-tidy 复验。规则夹具确认三个登记生成文件通过，普通 `ordinary.cpp` 和未登记的 `moc_unlisted.cpp` 仍报错。

@@ -384,3 +384,6 @@ bool Settings::fromRecord(const panta::qt_adapter::UserSettingsRecord& record,
 }
 
 } // namespace panta::bridge
+
+// 将 AUTOMOC 生成的元对象与 Settings 一起编译，避免无关测试链接 QML 引擎。
+#include "moc_settings.cpp"

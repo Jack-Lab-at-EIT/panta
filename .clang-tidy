@@ -11,6 +11,9 @@ ExcludeHeaderFilterRegex: '(^|/)target/'
 FormatStyle: file
 
 CheckOptions:
+  # 由 Qt AUTOMOC 生成并显式包含，以隔离设置与视口的链接依赖。
+  bugprone-suspicious-include.IgnoredRegex: '^moc_(settings|cae_viewport|vtk_viewport)\.cpp$'
+
   # IgnoreHeaders 为后缀匹配语义（每条正则匹配头文件路径的后缀，`;` 分隔），
   # 直接列文件名即可。include-cleaner 不追踪宏内部依赖，也不理解"聚合头/
   # 契约头"的框架与上游约定，下列头按来源分类豁免删除与缺失插入：

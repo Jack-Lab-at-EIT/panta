@@ -196,3 +196,6 @@ void CaeViewport::geometryChange(const QRectF& new_geometry, const QRectF& old_g
 }
 
 } // namespace panta::visualization
+
+// 将 AUTOMOC 生成的 QQuickItem 元对象留在视口中，避免无关消费者链接 Qt Quick。
+#include "moc_cae_viewport.cpp"
