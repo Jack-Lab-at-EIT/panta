@@ -96,7 +96,12 @@ class ViewportTestAccess final {
         left_button(viewport, pixel, true);
         left_button(viewport, pixel, false);
     }
-    static void zoom_in(VtkViewport& viewport) { viewport.test_zoom_in(); }
+    static void zoom(VtkViewport& viewport, const QPoint& pixel, bool zoom_in) {
+        viewport.test_zoom(pixel, zoom_in);
+    }
+    static QPointF model_center_on_screen(const VtkViewport& viewport) {
+        return viewport.test_model_center_on_screen();
+    }
     static void start_camera_transition(VtkViewport& viewport) {
         viewport.test_start_camera_transition();
     }
@@ -293,7 +298,7 @@ class ViewportModuleLoadTest final : public QObject {
         const auto initial_adjacent = ViewportTestAccess::sample_pixel(*backend, scene_sample);
         submitted.clear();
         for (int i = 0; i < 16; ++i) {
-            ViewportTestAccess::zoom_in(*backend);
+            ViewportTestAccess::zoom(*backend, {pixels.width() / 2, center_y}, true);
         }
         QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
         // 放大后的近表面占满右侧。悬浮层须出现在它前方，且按钮之间仍能看到模型。
@@ -334,6 +339,80 @@ class ViewportModuleLoadTest final : public QObject {
         QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
         QCOMPARE(ViewportTestAccess::sample_pixel(*backend, middle_face), selected_color);
         QCOMPARE(ViewportTestAccess::sample_pixel(*backend, bottom_face), unselected_color);
+    }
+
+    void native_zoom_uses_current_cursor_and_fit_recenters() {
+        if (!qEnvironmentVariableIsSet("PANTA_TEST_NATIVE_VIEWPORT")) {
+            QSKIP("Native cursor zoom requires PANTA_TEST_NATIVE_VIEWPORT=1");
+        }
+        using panta::visualization::ViewportTestAccess;
+        using panta::visualization::VtkViewport;
+        QQuickWindow window;
+        window.resize(400, 300);
+        panta::visualization::CaeViewport viewport(window.contentItem());
+        viewport.setSize(QSizeF(400, 300));
+        auto* backend = qobject_cast<VtkViewport*>(viewport.childItems().value(0));
+        QVERIFY(backend);
+        QSignalSpy submitted(backend, &VtkViewport::frameSubmitted);
+        auto mesh = std::make_shared<panta::visualization::SurfaceMeshSnapshot>();
+        mesh->vertices = {{{-1, -1, 0}}, {{1, -1, 0}}, {{0, 1, 0}}};
+        TestMeshSource source;
+        source.snapshot = std::move(mesh);
+        viewport.setMeshSource(&source);
+        window.show();
+        QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
+
+        const QSize pixels = ViewportTestAccess::applied_pixel_size(*backend);
+        const QPointF center(pixels.width() * 0.5, pixels.height() * 0.5);
+        const QPoint zoom_in_at(pixels.width() * 3 / 4, pixels.height() / 4);
+        const QPoint zoom_out_at(pixels.width() / 4, pixels.height() * 3 / 4);
+        const auto model_center = [&] {
+            return ViewportTestAccess::model_center_on_screen(*backend);
+        };
+        // CPU 投影到 framebuffer 的误差允许千分之一像素。
+        const auto near_pixel = [](const QPointF& actual, const QPointF& expected) {
+            return (actual - expected).manhattanLength() < 0.001;
+        };
+        for (bool perspective : {true, false}) {
+            if (viewport.perspectiveProjection() != perspective) {
+                submitted.clear();
+                viewport.setPerspectiveProjection(perspective);
+                QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
+            }
+            QVERIFY(near_pixel(model_center(), center));
+            const QPointF zoomed_in = zoom_in_at + (center - zoom_in_at) * 1.15;
+            // 该像素在原三角形上方，缩放后由移到鼠标对侧的三角形尖端覆盖。
+            const QPoint sample(qRound(zoomed_in.x()), qRound(pixels.height() * 0.96));
+            const auto background = ViewportTestAccess::sample_pixel(*backend, sample);
+            QVERIFY(background.isValid());
+            submitted.clear();
+            ViewportTestAccess::zoom(*backend, zoom_in_at, true);
+            QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
+            QVERIFY(near_pixel(model_center(), zoomed_in));
+            const auto zoomed_pixel = ViewportTestAccess::sample_pixel(*backend, sample);
+            QVERIFY2(zoomed_pixel.isValid(), "Could not read the zoomed frame pixel");
+            QVERIFY(zoomed_pixel != background);
+
+            submitted.clear();
+            ViewportTestAccess::zoom(*backend, zoom_out_at, false);
+            QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
+            QVERIFY(near_pixel(model_center(), zoom_out_at + (zoomed_in - zoom_out_at) / 1.15));
+
+            submitted.clear();
+            viewport.zoomAll();
+            QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
+            QVERIFY(near_pixel(model_center(), center));
+            QCOMPARE(ViewportTestAccess::sample_pixel(*backend, sample), background);
+
+            submitted.clear();
+            ViewportTestAccess::zoom(*backend, zoom_in_at, true);
+            QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
+            submitted.clear();
+            viewport.resetView();
+            QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
+            QVERIFY(near_pixel(model_center(), center));
+            QCOMPARE(viewport.perspectiveProjection(), perspective);
+        }
     }
 
     void native_preserves_camera_commands_across_result_frames() {

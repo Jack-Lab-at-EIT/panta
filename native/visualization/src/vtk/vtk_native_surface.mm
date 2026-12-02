@@ -48,32 +48,33 @@ bool attach_native_surface(QQuickWindow* window, QQuickItem*, vtkHardwareWindow*
     return true;
 }
 
-void sync_native_surface(QQuickWindow*, QQuickItem* item, vtkHardwareWindow* hardware,
+void sync_native_surface(QQuickWindow* window, QQuickItem* item, vtkHardwareWindow* hardware,
                          NativeSurface& surface) {
     auto* host = static_cast<NSView*>(surface.host);
     auto* view = static_cast<NSView*>(surface.view);
     auto* cocoa = vtkCocoaHardwareWindow::SafeDownCast(hardware);
-    if (host == nullptr || view == nullptr || cocoa == nullptr || item == nullptr) {
+    if (host == nullptr || view == nullptr || cocoa == nullptr || window == nullptr ||
+        item == nullptr) {
         return;
     }
 
-    const QPointF scene_position = item->mapToScene(QPointF(0, 0));
-    const CGFloat width = static_cast<CGFloat>(item->width());
-    const CGFloat height = static_cast<CGFloat>(item->height());
-    const int logical_width = qMax(1, qRound(item->width()));
-    const int logical_height = qMax(1, qRound(item->height()));
+    // Qt 的逻辑坐标包含自己的缩放因子。经共同的 backing 像素换算到 Cocoa 点，
+    // 使原生子视图、framebuffer 和鼠标事件使用同一块区域。
+    const qreal scale = window->devicePixelRatio();
+    const QPointF pixel_position = item->mapToScene(QPointF(0, 0)) * scale;
+    const int pixel_width = qMax(1, qRound(item->width() * scale));
+    const int pixel_height = qMax(1, qRound(item->height() * scale));
+    const NSSize offset =
+        [host convertSizeFromBacking:NSMakeSize(pixel_position.x(), pixel_position.y())];
+    const NSSize size = [host convertSizeFromBacking:NSMakeSize(pixel_width, pixel_height)];
+    const NSRect bounds = [host bounds];
+    const CGFloat x = NSMinX(bounds) + offset.width;
+    const CGFloat y = [host isFlipped] ? NSMinY(bounds) + offset.height
+                                       : NSMaxY(bounds) - offset.height - size.height;
 
-    // vtkCocoaHardwareWindow::SetSize() 使用逻辑点而非 backing 像素，且会
-    // 更新 VTK 持有的 NSView frame——先调用它，再恢复 QQuickItem 在宿主
-    // 视图中的位置。
-    cocoa->SetSize(logical_width, logical_height);
-    // Qt 的 content view 是 flipped 坐标系（原点左上），子视图 frame 直接
-    // 使用 QML scene 坐标；仅非 flipped 宿主需要换算底部原点。
-    const NSRect host_bounds = [host bounds];
-    const CGFloat y = [host isFlipped] ? static_cast<CGFloat>(scene_position.y())
-                                       : host_bounds.size.height -
-                                             static_cast<CGFloat>(scene_position.y()) - height;
-    [view setFrame:NSMakeRect(static_cast<CGFloat>(scene_position.x()), y, width, height)];
+    // VTK 的 SetSize 接收 backing 像素，也可能改变 NSView frame。最后设置宿主坐标。
+    cocoa->SetSize(pixel_width, pixel_height);
+    [view setFrame:NSMakeRect(x, y, size.width, size.height)];
 }
 
 void set_native_surface_visible(NativeSurface& surface, bool visible) {

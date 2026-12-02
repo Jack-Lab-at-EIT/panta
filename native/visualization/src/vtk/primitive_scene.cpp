@@ -103,6 +103,7 @@ void fit_primitive_camera(vtkWebGPURenderer* renderer, vtkActor* actor, double a
                         center[2] + backward[2] * distance);
     camera->SetFocalPoint(center);
     camera->SetViewUp(up.data());
+    camera->SetWindowCenter(0.0, 0.0);
     camera->SetViewAngle(view_angle);
     camera->SetParallelScale(half_height);
     renderer->ResetCameraClippingRange();

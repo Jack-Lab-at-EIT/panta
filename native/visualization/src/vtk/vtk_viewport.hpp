@@ -75,7 +75,8 @@ class VtkViewport final : public QQuickItem, public ViewportBackend {
     std::array<double, 3> test_camera_position() const;
     QColor test_pixel(const QPoint& pixel) const;
     void test_left_button(const QPoint& pixel, bool pressed);
-    void test_zoom_in();
+    void test_zoom(const QPoint& pixel, bool zoom_in);
+    [[nodiscard]] QPointF test_model_center_on_screen() const;
     QSize test_applied_pixel_size() const;
     /// 当前没有 render window、hardware window、interactor 或已接入的原生 view。
     bool test_render_resources_absent() const;

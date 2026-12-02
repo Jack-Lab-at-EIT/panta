@@ -671,10 +671,11 @@ button.inspector-row:hover { background: linear-gradient(to right, transparent c
   transform-origin: center bottom;
 }
 :is(.stl-model, .fill-playback-shape) {
-  transform: var(--preview-projection, translateZ(0px))
+  transform: translate(var(--preview-offset-x, 0px), var(--preview-offset-y, 0px))
+    scale(var(--preview-zoom, 1))
+    var(--preview-projection, translateZ(0px))
     rotateX(calc(var(--model-tilt) + var(--preview-tilt, 0deg)))
-    rotateZ(calc(var(--model-angle) + var(--preview-angle, 0deg)))
-    scale(var(--preview-zoom, 1));
+    rotateZ(calc(var(--model-angle) + var(--preview-angle, 0deg)));
 }
 .viewport-scene.is-perspective :is(.stl-model, .fill-playback-shape) {
   --preview-projection: perspective(var(--model-camera-distance, 500px));

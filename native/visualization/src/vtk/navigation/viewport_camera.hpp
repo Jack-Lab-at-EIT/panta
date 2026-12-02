@@ -25,8 +25,8 @@ struct CameraPose {
 /// 将滚轮缩放和方向切换的纯相机计算隔离出来，供视口和无窗口测试共同使用。
 class ViewportCamera final {
   public:
-    /// 缩放投影，保持观察方向、相机位置与裁剪范围。
-    static void zoom(vtkCamera* camera, bool zoom_in);
+    /// 围绕归一化屏幕坐标（左下角为 -1, -1）缩放，保持相机姿态与裁剪范围。
+    static void zoom(vtkCamera* camera, bool zoom_in, double cursor_x, double cursor_y);
     /// 切换投影，保持焦点平面上的显示比例。
     static void set_parallel_projection(vtkCamera* camera, bool parallel);
     [[nodiscard]] static CameraPose capture(vtkCamera* camera);
