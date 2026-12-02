@@ -10,13 +10,15 @@
 
 | 内容 | 责任与路径 |
 |---|---|
-| Rust 与 CXX | Cargo 构建 Rust；`panta-ffi` 生成桥接头和 staticlib，launcher 将路径交给 CMake。普通依赖与 build-dependency 保证库先于 launcher 构建脚本就绪。 |
+| Rust 与 CXX | Cargo 先构建 `panta-ffi`，launcher 从该构建依赖取得生成的桥接头，并把同一 Rust 编译单元的静态库路径交给 CMake。 |
 | Qt / QML / C++ | CMake 管理 native 编译、moc、rcc、qmlcachegen、静态 QML 插件和桌面可执行文件；Ninja 执行构建图。 |
 | 构建目录 | `target/native/<profile>`，Cargo 与 presets 共用有效配置，Debug / Release 分开。 |
 | 固定工具与 SDK | 工具位于 `.toolchain/tools/`，Qt 与 native SDK 位于 `.toolchain/deps/`；版本与摘要见[依赖规范](../standards/dependency-acquisition.md)。 |
 | 增量重建 | 跟踪 native 源码/配置、QML、正式资源及测试使用的原型输入；`prototypes/shell/shell.js` 是图标 symbol 来源，不能因位于原型目录而跳过。 |
 
-Release 的 `build-override` 使用 `opt-level = 3` 和 `codegen-units = 16`。launcher 构建脚本把最新的 `panta-ffi` 静态库交给 CMake，其中可能是构建依赖生成的实例，因此该实例及其依赖也按发行版优化。首次 Release 构建会承担构建依赖的优化编译成本。实测见[任务 156](../task/156-application-performance.md)与 [Cargo profiles](https://doc.rust-lang.org/cargo/reference/profiles.html#build-dependencies)。
+launcher 根据 Cargo 1.99 的构建脚本指纹记录定位所用的 `panta-ffi` 归档。Release workspace 构建中，多个 Rust 编译单元可以共用生成桥接头的 `OUT_DIR`。归档按实际构建依赖指纹选择，缺少该归档或匹配有歧义时，构建会报出具体路径。升级 Cargo 时复查 Debug、Release 和显式主机 `--target` 构建，确认指纹格式与归档路径仍匹配。
+
+Release 的 `build-override` 使用 `opt-level = 3` 和 `codegen-units = 16`，因此 CMake 链接的 `panta-ffi` 及其依赖按发行版优化。首次 Release 构建会承担构建依赖的优化编译成本。实测见[任务 156](../task/156-application-performance.md)与 [Cargo profiles](https://doc.rust-lang.org/cargo/reference/profiles.html#build-dependencies)。
 
 Qt 入口为 `native/app`；`Panta.App` 包装可复用的 `Panta.Shell`，使部署扫描能解析传递的 QML imports。应用和测试显式链接静态插件，保留类型注册。i18n 的 `.pa → TS → QM` 产物均在构建树生成，QM 随资源打包；运行期切换见任务 022。
 

@@ -227,7 +227,8 @@ void expect_same_plan_settings(QVariantMap actual, QVariantMap expected) {
 
 } // namespace
 
-TEST(ProjectViewModelTest, CreatesOpensRenamesAndSavesThroughRustService) {
+// 依赖未插桩 Rust/Qt 同步的用例注册到 ExternalSync suite，由 Linux TSan 按 suite 筛选。
+TEST(ProjectViewModelExternalSyncTest, CreatesOpensRenamesAndSavesThroughRustService) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
 
@@ -258,7 +259,8 @@ TEST(ProjectViewModelTest, CreatesOpensRenamesAndSavesThroughRustService) {
     EXPECT_FALSE(reopened.dirty());
 }
 
-TEST(ProjectViewModelTest, ProjectCommandsReturnAdmissionAndPublishWithoutBlockingGuiEvents) {
+TEST(ProjectViewModelExternalSyncTest,
+     ProjectCommandsReturnAdmissionAndPublishWithoutBlockingGuiEvents) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
     HeldBackgroundViewModel model;
@@ -288,7 +290,7 @@ TEST(ProjectViewModelTest, ProjectCommandsReturnAdmissionAndPublishWithoutBlocki
     EXPECT_TRUE(model.errorCode().isEmpty());
 }
 
-TEST(ProjectViewModelTest, ProjectWaiterStartupFailureNeverAdmitsFilesystemWork) {
+TEST(ProjectViewModelExternalSyncTest, ProjectWaiterStartupFailureNeverAdmitsFilesystemWork) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
     VariableWaiterFailureViewModel model;
@@ -317,7 +319,7 @@ TEST(ProjectViewModelTest, ProjectWaiterStartupFailureNeverAdmitsFilesystemWork)
     ASSERT_TRUE(finish_project_operation(model, model.saveProject()));
 }
 
-TEST(ProjectViewModelTest, CompletionDoesNotEraseAnErrorFromTheNextReentrantCommand) {
+TEST(ProjectViewModelExternalSyncTest, CompletionDoesNotEraseAnErrorFromTheNextReentrantCommand) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
     VariableWaiterFailureViewModel model;
@@ -349,7 +351,7 @@ TEST(ProjectViewModelTest, CompletionDoesNotEraseAnErrorFromTheNextReentrantComm
     EXPECT_TRUE(QFile::exists(fixture.filePath(QStringLiteral("Completed/Completed.panta"))));
 }
 
-TEST(ProjectViewModelTest, DestroyingProjectRequestOwnerDoesNotAccessDeletedQtObjects) {
+TEST(ProjectViewModelExternalSyncTest, DestroyingProjectRequestOwnerDoesNotAccessDeletedQtObjects) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
     auto model = std::make_unique<HeldBackgroundViewModel>();
@@ -363,7 +365,8 @@ TEST(ProjectViewModelTest, DestroyingProjectRequestOwnerDoesNotAccessDeletedQtOb
     EXPECT_TRUE(QFile::exists(fixture.filePath(QStringLiteral("Accepted/Accepted.panta"))));
 }
 
-TEST(ProjectViewModelTest, DisplayPreparationCoalescesSelectionAndRejectsTheOldDisplayResult) {
+TEST(ProjectViewModelExternalSyncTest,
+     DisplayPreparationCoalescesSelectionAndRejectsTheOldDisplayResult) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
     const auto sourcePath = fixture.filePath(QStringLiteral("part.stl"));
@@ -394,7 +397,7 @@ TEST(ProjectViewModelTest, DisplayPreparationCoalescesSelectionAndRejectsTheOldD
     EXPECT_EQ(model.mesh_snapshot()->vertices[1], (std::array<double, 3>{2.0, 0.0, 0.0}));
 }
 
-TEST(ProjectViewModelTest, VolumeMeshPublishesAndRefreshesTheActivePartRevision) {
+TEST(ProjectViewModelExternalSyncTest, VolumeMeshPublishesAndRefreshesTheActivePartRevision) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
     const auto sourcePath = fixture.filePath(QStringLiteral("tetrahedron.stl"));
@@ -568,7 +571,7 @@ TEST(ProjectViewModelTest, VolumeMeshPublishesAndRefreshesTheActivePartRevision)
                     .startsWith(QStringLiteral("Volume mesh generation failed.")));
 }
 
-TEST(ProjectViewModelTest, FillPlanReadKeepsGuiResponsiveAndDropsThePreviousPart) {
+TEST(ProjectViewModelExternalSyncTest, FillPlanReadKeepsGuiResponsiveAndDropsThePreviousPart) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
     const auto source = fixture.filePath(QStringLiteral("part.stl"));
@@ -642,7 +645,8 @@ TEST(ProjectViewModelTest, FillPlanReadKeepsGuiResponsiveAndDropsThePreviousPart
     QTRY_VERIFY(closingRead->finished.load());
 }
 
-TEST(ProjectViewModelTest, FillValidatesTerminalFrameAndExcludesResultsDuringGateEditing) {
+TEST(ProjectViewModelExternalSyncTest,
+     FillValidatesTerminalFrameAndExcludesResultsDuringGateEditing) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
     const auto source = fixture.filePath(QStringLiteral("cavity.stl"));
@@ -1028,7 +1032,7 @@ TEST(ProjectViewModelTest, FillValidatesTerminalFrameAndExcludesResultsDuringGat
     EXPECT_TRUE(fill.selectResult(localWarningId, QStringLiteral("fill")));
 }
 
-TEST(ProjectViewModelTest, GpuSamplingRejectsEmptyFramesAndWaitsForTheTargetScene) {
+TEST(ProjectViewModelExternalSyncTest, GpuSamplingRejectsEmptyFramesAndWaitsForTheTargetScene) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
     const auto path = fixture.filePath(QStringLiteral("part.stl"));
@@ -1083,7 +1087,8 @@ TEST(ProjectViewModelTest, GpuSamplingRejectsEmptyFramesAndWaitsForTheTargetScen
     EXPECT_TRUE(frames.scene_complete());
 }
 
-TEST(ProjectViewModelTest, DestroyingDisplayPreparationOwnerDoesNotAccessDeletedQtObjects) {
+TEST(ProjectViewModelExternalSyncTest,
+     DestroyingDisplayPreparationOwnerDoesNotAccessDeletedQtObjects) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
     const auto sourcePath = fixture.filePath(QStringLiteral("part.stl"));
@@ -1104,7 +1109,7 @@ TEST(ProjectViewModelTest, DestroyingDisplayPreparationOwnerDoesNotAccessDeleted
     QCoreApplication::processEvents();
 }
 
-TEST(ProjectViewModelTest, CreatesAndOpensProjectThroughUnicodeFilesystemPaths) {
+TEST(ProjectViewModelExternalSyncTest, CreatesAndOpensProjectThroughUnicodeFilesystemPaths) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
 
@@ -1129,7 +1134,7 @@ TEST(ProjectViewModelTest, CreatesAndOpensProjectThroughUnicodeFilesystemPaths) 
               QFileInfo(projectPath).canonicalFilePath());
 }
 
-TEST(ProjectViewModelTest, VariableDocumentsPreserveDiagnosticsAndRejectStaleUpdates) {
+TEST(ProjectViewModelExternalSyncTest, VariableDocumentsPreserveDiagnosticsAndRejectStaleUpdates) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
 
@@ -1210,7 +1215,7 @@ TEST(ProjectViewModelTest, VariableDocumentsPreserveDiagnosticsAndRejectStaleUpd
     EXPECT_EQ(reopened.variableSource(), source);
 }
 
-TEST(ProjectViewModelTest, OldVariableRequestCannotWriteIntoAnotherProject) {
+TEST(ProjectViewModelExternalSyncTest, OldVariableRequestCannotWriteIntoAnotherProject) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
 
@@ -1233,7 +1238,7 @@ TEST(ProjectViewModelTest, OldVariableRequestCannotWriteIntoAnotherProject) {
                      .exists());
 }
 
-TEST(ProjectViewModelTest, VariableWaiterStartupFailureDoesNotSubmitOrFreezeProject) {
+TEST(ProjectViewModelExternalSyncTest, VariableWaiterStartupFailureDoesNotSubmitOrFreezeProject) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
     VariableWaiterFailureViewModel model;
@@ -1278,7 +1283,7 @@ TEST(ProjectViewModelTest, VariableWaiterStartupFailureDoesNotSubmitOrFreezeProj
     EXPECT_EQ(variableFile.readAll(), original);
 }
 
-TEST(ProjectViewModelTest, VariableSaveRejectsConflictingSwitchUntilQueuedCompletion) {
+TEST(ProjectViewModelExternalSyncTest, VariableSaveRejectsConflictingSwitchUntilQueuedCompletion) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
     ProjectViewModel model;
@@ -1300,7 +1305,8 @@ TEST(ProjectViewModelTest, VariableSaveRejectsConflictingSwitchUntilQueuedComple
         model, model.createProject(QStringLiteral("Second"), fixture.path())));
 }
 
-TEST(ProjectViewModelTest, VariableReadCompletionFromOldProjectDoesNotReplaceNewProjection) {
+TEST(ProjectViewModelExternalSyncTest,
+     VariableReadCompletionFromOldProjectDoesNotReplaceNewProjection) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
     ProjectViewModel model;
@@ -1329,7 +1335,7 @@ TEST(ProjectViewModelTest, VariableReadCompletionFromOldProjectDoesNotReplaceNew
 }
 
 #ifdef Q_OS_UNIX
-TEST(ProjectViewModelTest, VariableReadKeepsGuiResponsiveWhileFilesystemIsBlocked) {
+TEST(ProjectViewModelExternalSyncTest, VariableReadKeepsGuiResponsiveWhileFilesystemIsBlocked) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
     ProjectViewModel model;
@@ -1361,7 +1367,7 @@ TEST(ProjectViewModelTest, VariableReadKeepsGuiResponsiveWhileFilesystemIsBlocke
 }
 #endif
 
-TEST(ProjectViewModelTest, DestroyingVariableRequestOwnerDoesNotWaitForQtCompletion) {
+TEST(ProjectViewModelExternalSyncTest, DestroyingVariableRequestOwnerDoesNotWaitForQtCompletion) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
     auto model = std::make_unique<ProjectViewModel>();
@@ -1374,7 +1380,7 @@ TEST(ProjectViewModelTest, DestroyingVariableRequestOwnerDoesNotWaitForQtComplet
     QCoreApplication::processEvents();
 }
 
-TEST(ProjectViewModelTest, MapsRustErrorsWithoutCreatingInvalidTargets) {
+TEST(ProjectViewModelExternalSyncTest, MapsRustErrorsWithoutCreatingInvalidTargets) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
     ProjectViewModel view_model;
@@ -1442,7 +1448,8 @@ TEST(ProjectViewModelTest, ExposesRustProcessConstraintsAndPerFieldDraftErrors) 
                     .contains(QStringLiteral("holdingProfile.0.pressure")));
 }
 
-TEST(ProjectViewModelTest, StructuredImportFailuresPreserveTheCommittedProjectAndViewport) {
+TEST(ProjectViewModelExternalSyncTest,
+     StructuredImportFailuresPreserveTheCommittedProjectAndViewport) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
     const QString sourcePath = fixture.filePath(QStringLiteral("零件 sample.stl"));
@@ -1569,7 +1576,7 @@ TEST(ProjectViewModelTest, StructuredImportFailuresPreserveTheCommittedProjectAn
     EXPECT_TRUE(model.importPreviewReady());
 }
 
-TEST(ProjectViewModelTest, PreviewsImportsAndPersistsLatestRecord) {
+TEST(ProjectViewModelExternalSyncTest, PreviewsImportsAndPersistsLatestRecord) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
 
@@ -1679,7 +1686,8 @@ TEST(ProjectViewModelTest, PreviewsImportsAndPersistsLatestRecord) {
     EXPECT_EQ(view_model.importedPartNames().size(), 3);
 }
 
-TEST(ProjectViewModelTest, PreviewCancellationReplacementAndProjectSwitchIgnoreOldResults) {
+TEST(ProjectViewModelExternalSyncTest,
+     PreviewCancellationReplacementAndProjectSwitchIgnoreOldResults) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
     const auto a = fixture.filePath(QStringLiteral("a.stl"));
@@ -1722,7 +1730,7 @@ TEST(ProjectViewModelTest, PreviewCancellationReplacementAndProjectSwitchIgnoreO
     EXPECT_EQ(model.currentName(), QStringLiteral("Other"));
 }
 
-TEST(ProjectViewModelTest, ConfirmedImportCompletesThroughBackgroundViewModelRequest) {
+TEST(ProjectViewModelExternalSyncTest, ConfirmedImportCompletesThroughBackgroundViewModelRequest) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
     const auto path = fixture.filePath(QStringLiteral("part.stl"));
@@ -1762,7 +1770,7 @@ TEST(ProjectViewModelTest, ConfirmedImportCompletesThroughBackgroundViewModelReq
                           .filePath(QStringLiteral("assets/meshes/mesh-import-1-r1.pmesh"))));
 }
 
-TEST(ProjectViewModelTest, ImportInteractionStateMachineGatesAndSerializesCommands) {
+TEST(ProjectViewModelExternalSyncTest, ImportInteractionStateMachineGatesAndSerializesCommands) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
     const auto path = fixture.filePath(QStringLiteral("state-machine.stl"));
@@ -1824,7 +1832,7 @@ TEST(ProjectViewModelTest, ImportInteractionStateMachineGatesAndSerializesComman
     EXPECT_FALSE(model.importPending());
 }
 
-TEST(ProjectViewModelTest, ImportProjectionRefreshFailureDoesNotRepeatCommittedImport) {
+TEST(ProjectViewModelExternalSyncTest, ImportProjectionRefreshFailureDoesNotRepeatCommittedImport) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
     const auto path = fixture.filePath(QStringLiteral("projection-failure.stl"));
@@ -1894,7 +1902,7 @@ TEST(ProjectViewModelTest, ImportInteractionQueuesCloseDuringPendingOpen) {
     EXPECT_EQ(interaction->state(), panta::bridge::ImportInteractionController::State::Closed);
 }
 
-TEST(ProjectViewModelTest, PreviewNotificationsCanReplaceOrCancelTheCompletedRequest) {
+TEST(ProjectViewModelExternalSyncTest, PreviewNotificationsCanReplaceOrCancelTheCompletedRequest) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
     const auto path = fixture.filePath(QStringLiteral("preview.stl"));
@@ -1942,7 +1950,7 @@ int main(int argc, char** argv) {
     return RUN_ALL_TESTS();
 }
 
-TEST(ProjectViewModelTest, DocumentTabsFollowWelcomeImportAndClose) {
+TEST(ProjectViewModelExternalSyncTest, DocumentTabsFollowWelcomeImportAndClose) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
 
@@ -2004,7 +2012,7 @@ TEST(ProjectViewModelTest, DocumentTabsFollowWelcomeImportAndClose) {
     EXPECT_EQ(view_model.mesh_snapshot(), nullptr);
 }
 
-TEST(ProjectViewModelTest, ReorderingAndClosingDocumentsPreservesActiveMeshSelection) {
+TEST(ProjectViewModelExternalSyncTest, ReorderingAndClosingDocumentsPreservesActiveMeshSelection) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
 
@@ -2069,7 +2077,7 @@ TEST(ProjectViewModelTest, ReorderingAndClosingDocumentsPreservesActiveMeshSelec
     EXPECT_EQ(view_model.mesh_snapshot(), nullptr);
 }
 
-TEST(ProjectViewModelTest, ReopenLoadsWelcomeOnlyAndActivatesSavedRecordOnDemand) {
+TEST(ProjectViewModelExternalSyncTest, ReopenLoadsWelcomeOnlyAndActivatesSavedRecordOnDemand) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
 
@@ -2133,7 +2141,8 @@ TEST(ProjectViewModelTest, ReopenLoadsWelcomeOnlyAndActivatesSavedRecordOnDemand
     QTRY_VERIFY(reopened.mesh_snapshot() != nullptr);
 }
 
-TEST(ProjectViewModelTest, DuplicateImportOrdinalsFollowImportOrderAcrossActivationAndClose) {
+TEST(ProjectViewModelExternalSyncTest,
+     DuplicateImportOrdinalsFollowImportOrderAcrossActivationAndClose) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
     const QString sourcePath = QDir(fixture.path()).filePath(QStringLiteral("part.stl"));
@@ -2177,7 +2186,8 @@ TEST(ProjectViewModelTest, DuplicateImportOrdinalsFollowImportOrderAcrossActivat
     EXPECT_EQ(ordinal_for(QStringLiteral("import-2")), qMakePair(2, 2));
 }
 
-TEST(ProjectViewModelTest, ClosedDocumentsReleaseTheirMeshSnapshotsAfterRepeatedSwitching) {
+TEST(ProjectViewModelExternalSyncTest,
+     ClosedDocumentsReleaseTheirMeshSnapshotsAfterRepeatedSwitching) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
 
@@ -2240,7 +2250,7 @@ TEST(ProjectViewModelTest, ClosedDocumentsReleaseTheirMeshSnapshotsAfterRepeated
     EXPECT_EQ(view_model.mesh_snapshot(), nullptr);
 }
 
-TEST(ProjectViewModelTest, ClosingLastTabFlipsPlaceholderVisibility) {
+TEST(ProjectViewModelExternalSyncTest, ClosingLastTabFlipsPlaceholderVisibility) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
     ProjectViewModel view_model;
@@ -2255,7 +2265,7 @@ TEST(ProjectViewModelTest, ClosingLastTabFlipsPlaceholderVisibility) {
     EXPECT_EQ(view_model.mesh_snapshot(), nullptr);
 }
 
-TEST(ProjectViewModelTest, FailedLoadRetainsTabAndCloseReleasesActivationState) {
+TEST(ProjectViewModelExternalSyncTest, FailedLoadRetainsTabAndCloseReleasesActivationState) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
 
@@ -2319,7 +2329,7 @@ TEST(ProjectViewModelTest, FailedLoadRetainsTabAndCloseReleasesActivationState) 
         reopened.openDocuments()[1].toMap().value(QStringLiteral("diagnostic")).toMap().isEmpty());
 }
 
-TEST(ProjectViewModelTest, FillSettingsConfirmAsynchronouslyAndReopenFromRust) {
+TEST(ProjectViewModelExternalSyncTest, FillSettingsConfirmAsynchronouslyAndReopenFromRust) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
     const QString sourcePath = QDir(fixture.path()).filePath(QStringLiteral("part.stl"));

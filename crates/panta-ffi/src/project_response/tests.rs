@@ -225,6 +225,12 @@ fn domain_diagnostics_preserve_codes_categories_and_verbatim_context() {
             context,
         ),
         (
+            ProjectError::VolumeMeshCancelled,
+            "project.volume_mesh_cancelled",
+            "state",
+            "",
+        ),
+        (
             ProjectError::ImportFileMissing(context.into()),
             "project.import_file_missing",
             "missing",

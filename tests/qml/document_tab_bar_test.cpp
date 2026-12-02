@@ -93,7 +93,7 @@ class DocumentTabBarTest final : public QObject {
         bar->setHeight(39);
 
         QQuickWindow window;
-        window.resize(400, 39);
+        window.resize(400, 80);
         bar->setParentItem(window.contentItem());
         window.show();
         QVERIFY2(QTest::qWaitForWindowExposed(&window), "window was not exposed");
@@ -181,13 +181,16 @@ class DocumentTabBarTest final : public QObject {
         QTRY_VERIFY_WITH_TIMEOUT(qAbs(welcomeTab->x() - 2.0) < 0.1, 10000);
 
         // 垂直手势不开始拖动，也不改变显示顺序。
+        QSignalSpy moved(bar, SIGNAL(moveDocument(int, int)));
         const QStringList initialOrder = bar->property("order").toStringList();
-        QVERIFY(QMetaObject::invokeMethod(bar, "begin_press", Q_ARG(QVariant, "welcome"),
-                                          Q_ARG(QVariant, 20.0), Q_ARG(QVariant, 20.0)));
-        QVERIFY(QMetaObject::invokeMethod(bar, "detect_drag", Q_ARG(QVariant, "welcome"),
-                                          Q_ARG(QVariant, 21.0), Q_ARG(QVariant, 50.0)));
+        QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, QPoint(20, 20));
+        QTest::mouseMove(&window, QPoint(21, 55));
+        QCOMPARE(bar->property("draggedId").toString(), QString{});
+        QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, QPoint(21, 55));
         QCOMPARE(bar->property("draggedId").toString(), QString{});
         QCOMPARE(bar->property("order").toStringList(), initialOrder);
+        QCOMPARE(activated.count(), 0);
+        QCOMPARE(moved.count(), 0);
 
         // 关闭按钮独占按压；拖出按钮区域不能启动页签拖拽或关闭标签。
         QSignalSpy closed(bar, SIGNAL(closeDocument(QString)));
@@ -200,19 +203,6 @@ class DocumentTabBarTest final : public QObject {
         QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, closeCenter + QPoint(-40, 0));
         QCOMPARE(closed.count(), 0);
 
-        QVERIFY(QMetaObject::invokeMethod(bar, "begin_press", Q_ARG(QVariant, "welcome"),
-                                          Q_ARG(QVariant, 20.0), Q_ARG(QVariant, 20.0)));
-        QVERIFY(QMetaObject::invokeMethod(bar, "detect_drag", Q_ARG(QVariant, "welcome"),
-                                          Q_ARG(QVariant, 30.0), Q_ARG(QVariant, 20.0)));
-        QCOMPARE(bar->property("draggedId").toString(), QStringLiteral("welcome"));
-        QVERIFY(welcomeTab->x() > 2.0);
-        QVERIFY(QMetaObject::invokeMethod(bar, "drag_move", Q_ARG(QVariant, 60.0)));
-        QVERIFY(welcomeTab->x() > 2.0);
-        QVERIFY(QMetaObject::invokeMethod(bar, "finish_drag", Q_ARG(QVariant, true)));
-        QTRY_VERIFY_WITH_TIMEOUT(qAbs(welcomeTab->x() - 2.0) < 0.1, 10000);
-        QCOMPARE(activated.count(), 1);
-        QCOMPARE(activated.takeFirst().at(0).toString(), QStringLiteral("welcome"));
-
         // 悬停移动不能复用上一次按下坐标；真实左键拖动才进入拖拽态。
         QTest::mouseMove(&window, QPoint(20, 20));
         QTest::mouseMove(&window, QPoint(80, 20));
@@ -221,24 +211,26 @@ class DocumentTabBarTest final : public QObject {
         QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, QPoint(20, 20));
         QTest::mouseMove(&window, QPoint(40, 20));
         QTRY_COMPARE(bar->property("draggedId").toString(), QStringLiteral("welcome"));
+        QVERIFY(welcomeTab->x() > 2.0);
         QCOMPARE(dragArea->property("cursorShape").toInt(), int(Qt::ClosedHandCursor));
         QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, QPoint(40, 20));
         QCOMPARE(bar->property("draggedId").toString(), QString{});
         QCOMPARE(dragArea->property("cursorShape").toInt(), int(Qt::OpenHandCursor));
+        QTRY_VERIFY_WITH_TIMEOUT(qAbs(welcomeTab->x() - 2.0) < 0.1, 10000);
+        QCOMPARE(bar->property("order").toStringList(), initialOrder);
         QCOMPARE(activated.count(), 1);
         QCOMPARE(activated.takeFirst().at(0).toString(), QStringLiteral("welcome"));
+        QCOMPARE(moved.count(), 0);
         QTest::mouseMove(&window, QPoint(80, 20));
         QCOMPARE(bar->property("draggedId").toString(), QString{});
 
-        QSignalSpy moved(bar, SIGNAL(moveDocument(int, int)));
-        QVERIFY(QMetaObject::invokeMethod(bar, "begin_press", Q_ARG(QVariant, "welcome"),
-                                          Q_ARG(QVariant, 20.0), Q_ARG(QVariant, 20.0)));
-        QVERIFY(QMetaObject::invokeMethod(bar, "detect_drag", Q_ARG(QVariant, "welcome"),
-                                          Q_ARG(QVariant, 40.0), Q_ARG(QVariant, 20.0)));
+        QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, QPoint(20, 20));
+        QTest::mouseMove(&window, QPoint(40, 20));
         QCOMPARE(activated.count(), 1);
         QCOMPARE(activated.takeFirst().at(0).toString(), QStringLiteral("welcome"));
-        QVERIFY(QMetaObject::invokeMethod(bar, "drag_move", Q_ARG(QVariant, 220.0)));
-        QVERIFY(QMetaObject::invokeMethod(bar, "finish_drag", Q_ARG(QVariant, true)));
+        QTest::mouseMove(&window, QPoint(220, 20));
+        QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, QPoint(220, 20));
+        QCOMPARE(bar->property("draggedId").toString(), QString{});
         QCOMPARE(moved.count(), 1);
         QCOMPARE(moved.takeFirst(), (QList<QVariant>{0, 1}));
         QVariantList reordered{documents[1], documents[0]};

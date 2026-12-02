@@ -337,15 +337,15 @@ void ProjectViewModel::pollVolumeMesh() {
                 return;
             }
         } else {
+            const bool cancelled = QString::fromUtf8(snapshot.error.code) ==
+                                   QStringLiteral("project.volume_mesh_cancelled");
             const QString error = QString::fromUtf8(snapshot.error.detail);
-            if (error == QStringLiteral("volume mesh generation cancelled")) {
-                emit volumeMeshGenerationFinished(mesh_text("Volume mesh generation cancelled."));
-            } else {
-                emit volumeMeshGenerationFinished(mesh_text("Volume mesh generation failed.") +
-                                                  QStringLiteral("\n") + error);
-            }
+            const QString message = cancelled ? mesh_text("Volume mesh generation cancelled.")
+                                              : mesh_text("Volume mesh generation failed.") +
+                                                    QStringLiteral("\n") + error;
+            emit volumeMeshGenerationFinished(message);
             if (current) {
-                m_volumeMeshStatus = mesh_text(error.toUtf8().constData());
+                m_volumeMeshStatus = cancelled ? message : mesh_text(error.toUtf8().constData());
             }
         }
     } else if (binding) {

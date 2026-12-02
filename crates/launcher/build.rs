@@ -17,7 +17,6 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
-use std::time::SystemTime;
 
 /// Cargo 递归追踪源码目录；第三方与生成文件不在监听范围内。
 const RERUN_PATHS: &[&str] = &[
@@ -141,7 +140,19 @@ fn orchestrate() -> Result<PathBuf, String> {
     } else {
         "OFF"
     };
-    let (ffi_include, ffi_staticlib) = ffi_artifacts(&PathBuf::from(&out_dir))?;
+    let ffi_out = Path::new(panta_ffi::CXX_OUT_DIR);
+    let ffi_include = ffi_out.join("cxxbridge/include");
+    let ffi_header = ffi_include.join("panta_ffi.h");
+    let ffi_database = ffi_out.join("compile_commands.json");
+    if !ffi_header.is_file() {
+        return Err(format!("panta-ffi 生成头不存在：{}", ffi_header.display()));
+    }
+    let build_script =
+        std::env::current_exe().map_err(|error| format!("无法定位 launcher 构建脚本：{error}"))?;
+    let ffi_staticlib = provision::panta_ffi_staticlib(&build_script)?;
+    println!("cargo:rerun-if-changed={}", ffi_header.display());
+    println!("cargo:rerun-if-changed={}", ffi_database.display());
+    println!("cargo:rerun-if-changed={}", ffi_staticlib.display());
 
     // 有效配置与 native/CMakePresets.json 一致：差异项只有构建类型，
     // 其余默认值（安装前缀、compile_commands 导出）由 native/CMakeLists.txt 统一。
@@ -257,7 +268,6 @@ fn orchestrate() -> Result<PathBuf, String> {
     }
     run_step("build", &mut build)?;
 
-    let ffi_database = PathBuf::from(required_var("DEP_PANTA_FFI_COMPILE_DATABASE")?);
     let mut commands = provision::database::read(&binary_dir.join("compile_commands.json"))?;
     commands.extend(provision::database::read(&ffi_database)?);
     let root = PathBuf::from(&manifest_dir)
@@ -333,62 +343,6 @@ fn locate_product(binary_dir: &Path, build_type: &str, exe_name: &str) -> Result
                 "CMake 构建成功但未找到产物（尝试：{expected}）；检查 native/app 的 OUTPUT_NAME 与生成器配置"
             )
         })
-}
-
-fn ffi_artifacts(out_dir: &Path) -> Result<(PathBuf, PathBuf), String> {
-    let include = std::env::var_os("DEP_PANTA_FFI_INCLUDE")
-        .map(PathBuf::from)
-        .ok_or_else(|| "Cargo 未提供 DEP_PANTA_FFI_INCLUDE，panta-ffi 桥接头不可用".to_owned())?;
-    if !include.join("panta_ffi.h").is_file() {
-        return Err(format!(
-            "panta-ffi 生成头不存在：{}",
-            include.join("panta_ffi.h").display()
-        ));
-    }
-
-    // build.rs 的 OUT_DIR 位于 target/<profile>/build/<pkg-hash>/out；Cargo
-    // staticlib 既可能在 profile 根，也可能在 deps/。两处均可
-    // 留有旧制品；按修改时间取最新，避免新桥接头配上旧 staticlib。
-    let profile_dir = out_dir.ancestors().nth(3).ok_or_else(|| {
-        format!(
-            "无法从 launcher OUT_DIR 推导 profile：{}",
-            out_dir.display()
-        )
-    })?;
-    let deps_dir = profile_dir.join("deps");
-    let mut candidates = Vec::new();
-    for directory in [profile_dir, deps_dir.as_path()] {
-        let entries = fs::read_dir(directory)
-            .map_err(|error| format!("读取 panta-ffi 产物目录 {}：{error}", directory.display()))?;
-        candidates.extend(
-            entries
-                .filter_map(Result::ok)
-                .map(|entry| entry.path())
-                .filter(|path| {
-                    let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
-                        return false;
-                    };
-                    let is_library = path
-                        .extension()
-                        .is_some_and(|extension| extension == "a" || extension == "lib");
-                    is_library
-                        && (name.starts_with("libpanta_ffi") || name.starts_with("panta_ffi"))
-                }),
-        );
-    }
-    candidates.sort_by_key(|path| {
-        fs::metadata(path)
-            .and_then(|metadata| metadata.modified())
-            .unwrap_or(SystemTime::UNIX_EPOCH)
-    });
-    let staticlib = candidates.into_iter().next_back().ok_or_else(|| {
-        format!(
-            "未找到 panta-ffi staticlib（检查 {} 与 {}）",
-            profile_dir.display(),
-            deps_dir.display()
-        )
-    })?;
-    Ok((include, staticlib))
 }
 
 fn emit_translation_sources(i18n_dir: &Path, ts_dir: &Path) -> Result<(), String> {

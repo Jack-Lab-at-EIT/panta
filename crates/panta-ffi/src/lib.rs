@@ -1,6 +1,9 @@
 //! 最小 CXX 双向边界：验证 DTO、opaque 句柄所有权、错误转换、C++ 实现
 //! 调用，以及路径服务（任务 023）与工程 application service（任务 057）。
 
+/// 当前 Cargo 编译单元的 CXX 生成目录，供 launcher 取得桥接头和编译数据库。
+pub const CXX_OUT_DIR: &str = env!("OUT_DIR");
+
 mod project_response;
 
 #[cfg(test)]

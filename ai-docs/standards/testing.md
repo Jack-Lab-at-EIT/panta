@@ -71,6 +71,8 @@ cargo ub-check   # 完整 Miri 范围，可指定 focused 运行基础库和并�
 
 Nightly 在上海时间 02:17 调度。周日和手动运行使用完整 Miri，其余日期使用聚焦范围。macOS 和 Windows 运行完整 workspace 测试，macOS 同一 job 检查 Objective-C++。Ubuntu 将 workspace 测试分配到 Rust coverage、native coverage 与补充的构建工具、runner 和 doctest 步骤。Rust coverage 门槛为函数 / 行各 85%，native coverage 归档报告。每个 sanitizer 组合独立构建和测试，CTest 并发度为 3。性能基准不设 CI 失败阈值。
 
+依赖未插桩 Rust 或 Qt 同步的桥接用例注册在 `ProjectViewModelExternalSyncTest`，Linux TSan 按测试套件排除。常规 CTest、ASan/UBSan 和 macOS TSan 仍执行该套件。
+
 `cargo test-scope` 默认将工作树与 `origin/main` 的 merge-base 比较；可传 `--base <ref>` 选择其他基线。运行 native 范围时，命令会先准备 launcher/native 构建树，再只构建并执行所选 CTest labels。
 
 `cargo lint <tool>` 用于单项定位。`cargo lint clang-tidy --check` 包含 analyzer 和 include-cleaner，`cargo lint includes --check` 可独立定位头文件诊断。`cargo quality` 是本地全量聚合入口。CI 命令锁定依赖，确保 `Cargo.lock` 与 manifests 漂移时立即失败。

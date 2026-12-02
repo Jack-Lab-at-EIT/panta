@@ -250,12 +250,16 @@ fn imported_volume_cancel_and_source_errors_keep_the_previous_binding() -> TestR
 
     let cancelled = service.begin_import_volume_mesh(&part.id, 1.0)?;
     cancelled.cancellation().store(true, Ordering::Release);
-    assert!(cancelled.read_surface().is_err());
-    assert!(
-        service
-            .finish_project_operation(cancelled.finish(Ok(unit_mesh())))
-            .is_err()
-    );
+    assert!(matches!(
+        cancelled.read_surface(),
+        Err(ProjectError::VolumeMeshCancelled)
+    ));
+    let error = service
+        .finish_project_operation(cancelled.finish(Ok(unit_mesh())))
+        .err()
+        .ok_or("the cancelled operation must fail")?;
+    assert_eq!(error.code(), "project.volume_mesh_cancelled");
+    assert_eq!(error.category(), "state");
 
     assert!(
         service
