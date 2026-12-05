@@ -265,11 +265,11 @@ fn project_error_codes_map_to_stable_translation_sources() {
         ),
         (
             "project.import_file_missing",
-            "The selected STL file does not exist.",
+            "The selected file does not exist.",
         ),
         (
             "project.import_invalid_file",
-            "Choose an STL file to import.",
+            "Choose a STEP, STP, or STL file.",
         ),
         (
             "project.import_unsupported_mesh_type",
@@ -281,15 +281,15 @@ fn project_error_codes_map_to_stable_translation_sources() {
         ),
         (
             "project.import_source_changed",
-            "The STL file changed after preview. Select it again.",
+            "The file changed after preview. Select it again.",
         ),
         (
             "project.import_parse_failed",
-            "The selected STL file could not be read.",
+            "The selected file could not be read.",
         ),
         (
             "project.import_asset_write_failed",
-            "The mesh asset could not be saved into the project.",
+            "The asset could not be saved into the project.",
         ),
         ("unknown", "The project operation could not be completed."),
     ];

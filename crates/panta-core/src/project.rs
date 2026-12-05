@@ -52,6 +52,10 @@ mod import;
 mod import_volume_mesh;
 pub use import_volume_mesh::PreparedImportVolumeMesh;
 mod mesh_assets;
+mod step_import;
+pub use step_import::{
+    PreparedStepImport, StepImportCancellation, StepImportInput, StepImportScope, StepImportSource,
+};
 mod step_mesh;
 pub use step_mesh::section::StepMeshSectionCompletion;
 pub use step_mesh::{GeneratedStepMesh, PreparedStepMesh};

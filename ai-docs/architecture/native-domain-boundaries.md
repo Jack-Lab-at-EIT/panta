@@ -92,7 +92,7 @@ Rust 工作区由 `panta-import` 承担统一的**导入服务契约**。请求�
 | 输入 | Rust 领域归属 | 实际读取 / 算法 | 输出契约 |
 |---|---|---|---|
 | STL | `panta-import` 分发，`panta-mesh` 持有网格及解码器 | `panta-mesh` 解析 binary / ASCII，得到表面三角网格；不假装 STL 包含 B-rep 拓扑或体网格 | `SurfaceMesh`、原始单位解释、摘要与解析诊断 |
-| STEP / STP | `panta-import` 分发，Rust 管理工程几何和网格资产（规划） | C++ OCCT STEP reader / translator；装配、名称、颜色能力按所选路径明确 | 按内容返回 B-rep 几何、表面网格或两者，附单位、来源与诊断。纯三角化数据按表面网格保存。 |
+| STEP / STP | `panta-import` 识别格式并读取来源快照，`panta-core` 提交 `.pbrep` 几何和 `.pmesh` 表面 | C++ OCCT STEP reader / translator；当前保留精确几何与附着面片 | 按内容返回 B-rep 几何、表面网格或两者，附单位、来源与诊断。纯三角化数据按表面网格保存。 |
 | IGES | `panta-import` 分发，`panta-geom`（规划）持有几何 | C++ OCCT IGES reader / translator；实测后再确定修复与实体支持范围 | 与 STEP 同一几何领域契约，但保留格式特有诊断 |
 | VTU（规划） | `panta-import` 编排，Rust 校验并拥有 Mesh 与结果资产 | 按 [161](../task/161-mesh-and-result-import.md) 验证通用 VTU reader；现有 C++ VTK reader 用于 Fill 结果外表面显示 | 保留可支持的原网格拓扑，节点/单元场绑定网格修订，允许导入只有网格的文件 |
 
@@ -133,7 +133,7 @@ Rust 工作区由 `panta-import` 承担统一的**导入服务契约**。请求�
 
 | crate | 拥有的内容 | 领域依赖上限 | 创建触发条件 |
 |---|---|---|---|
-| `panta-import`（067） | 格式识别、来源快照、预览、选项与导入准备 | `panta-mesh`；STEP / IGES 落地后按需依赖 `panta-geom` | STL 工程导入已有实际消费者 |
+| `panta-import`（067） | 格式识别、来源快照、预览、选项与导入准备 | `panta-mesh` | STL 和 STEP 工程导入使用来源快照；STEP 的持久化引用由 `panta-core` 拥有 |
 | `panta-geom`（规划） | Shape/Face/Edge ID、几何修订、单位、导入请求与摘要、拓扑引用有效性、后端操作契约 | 无 | 实现 STEP 导入到工程资产的完整通路；不存 `TopoDS_Shape` |
 | `panta-mesh`（067） | 表面 / 体 Mesh IR、连接关系、分组、来源几何修订、STL 解码、体网格校验与总体积摘要 | `panta-geom`，仅当实际需要来源几何契约时 | 统一 STL 解析与显示数据通路，并承接 Netgen DTO 校验 |
 | `panta-material`（规划） | 材料定义、属性及单位、来源版本、表格数据和校验 | 无 | 首次材料编辑 / 持久化功能；不实现外部求解器的本构计算 |
@@ -163,5 +163,5 @@ geom、material → 无其他上述领域 crate
 ## 实施顺序与门槛
 
 1. [067](../task/067-rust-mesh-domain-migration.md) 已统一 Rust STL 解析并返回表面 Mesh，通过一次批量快照交付给 C++ VTK 转换；Rust `panta-mesh` 拥有体网格 IR、规则校验和总体积计算，native Netgen DTO 不重复承载领域规则。
-2. STEP 资产闭环引入 `panta-geom` 与自有 native shape 所有者；Netgen 后台任务接入 Rust 服务时，定义取消、安全串行、失败保留旧网格和迟到修订拒绝。
+2. STEP 工程导入和 Netgen 已复用 native shape 所有者。稳定的工程几何引用和取消、失败保留旧资产与过期修订拒绝由 `panta-core` 管理。更广的拓扑编辑和引用能力按需要引入几何领域 crate。
 3. 随材料 / Study 边界和字段显示功能分别建立余下三个 crate。每次迁移包含实现、旧代码删除、测试、构建和规则同步，不保留双权威模型或空包装层。

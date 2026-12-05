@@ -1177,13 +1177,14 @@ class ShellModuleLoadTest final : public QObject {
         const auto* root = engine.rootObjects().constFirst();
         const auto* importDialog = root->findChild<QObject*>(QStringLiteral("importDialog"));
         QVERIFY(importDialog != nullptr);
-        const auto* stlDialog =
+        const auto* partFileDialog =
             importDialog->findChild<QObject*>(QStringLiteral("importFileDialog"));
         const auto* projectDialog =
             root->findChild<QObject*>(QStringLiteral("openProjectFileDialog"));
-        QVERIFY(stlDialog && projectDialog);
-        QCOMPARE(stlDialog->property("nameFilters").toStringList(),
-                 QStringList{QStringLiteral("STL 文件 (*.stl)")});
+        QVERIFY(partFileDialog && projectDialog);
+        QCOMPARE(partFileDialog->property("nameFilters").toStringList(),
+                 QStringList{
+                     QStringLiteral("STEP 和 STL 文件 (*.step *.stp *.stl *.STEP *.STP *.STL)")});
         QCOMPARE(projectDialog->property("nameFilters").toStringList(),
                  QStringList{QStringLiteral("Panta 工程文件 (*.panta)")});
     }

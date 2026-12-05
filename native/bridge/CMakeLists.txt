@@ -43,7 +43,7 @@ target_link_libraries(
   panta_bridge
   PUBLIC Qt6::Core Qt6::Qml Qt6::StateMachine panta::visualization panta::qt_adapter
          "${PANTA_FFI_STATIC_LIB}"
-  PRIVATE panta::mesh)
+  PRIVATE panta::geometry panta::mesh)
 if(UNIX)
   find_package(Threads REQUIRED)
   target_link_libraries(panta_bridge PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
@@ -79,6 +79,11 @@ if(BUILD_TESTING)
                  ../../tests/cpp/bridge/project_view_model_test.cpp)
   panta_native_defaults(panta_bridge_project_view_model_test)
   target_include_directories(panta_bridge_project_view_model_test PRIVATE ../../tests/support/qt)
+  get_filename_component(_panta_bridge_geometry_fixtures
+                         "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/fixtures/geometry" ABSOLUTE)
+  target_compile_definitions(
+    panta_bridge_project_view_model_test
+    PRIVATE PANTA_BRIDGE_GEOMETRY_FIXTURES=${_panta_bridge_geometry_fixtures})
   target_link_libraries(panta_bridge_project_view_model_test
                         PRIVATE panta_bridge_native_test_support GTest::gtest Qt6::Test)
   gtest_discover_tests(panta_bridge_project_view_model_test DISCOVERY_TIMEOUT 120 PROPERTIES LABELS

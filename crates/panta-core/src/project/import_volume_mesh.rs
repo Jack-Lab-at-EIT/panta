@@ -18,13 +18,23 @@ pub(super) struct VolumeImport {
     pub(super) surface_asset_id: String,
     surface_revision: u64,
     max_size_mm: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    geometry_digest: Option<String>,
 }
 
 impl VolumeImport {
     pub(super) fn matches_source(&self, record: &ImportRecord, surface: &MeshAssetRef) -> bool {
         record.id == self.import_id
             && record.mesh_type == "solid-3d"
-            && record.format == "stl"
+            && match (
+                record.format.as_str(),
+                &self.geometry_digest,
+                &surface.step_geometry,
+            ) {
+                ("stl", None, None) => true,
+                ("step", Some(digest), Some(geometry)) => digest == &geometry.digest,
+                _ => false,
+            }
             && self.surface_asset_id == record.mesh_asset_id
             && surface.id == record.mesh_asset_id
             && surface.kind == "surface"
@@ -51,6 +61,18 @@ impl PreparedImportVolumeMesh {
 
     pub fn cancellation(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.cancelled)
+    }
+
+    pub fn read_brep(&self) -> Result<Option<Vec<u8>>, ProjectError> {
+        check_cancelled(&self.cancelled)?;
+        let source = &self.candidate.mesh_assets[&self.generation.surface_asset_id];
+        let bytes = source
+            .step_geometry
+            .as_ref()
+            .map(|geometry| geometry.read(mesh_assets::project_root(&self.candidate)?))
+            .transpose()?;
+        check_cancelled(&self.cancelled)?;
+        Ok(bytes)
     }
 
     /// 读取已提交的毫米坐标。不会读取导入时记录的原始文件路径。
@@ -123,10 +145,14 @@ impl ProjectService {
             surface_asset_id: surface.id.clone(),
             surface_revision: surface.revision,
             max_size_mm,
+            geometry_digest: surface
+                .step_geometry
+                .as_ref()
+                .map(|geometry| geometry.digest.clone()),
         };
         if !generation.matches_source(record, surface) {
             return Err(ProjectError::CommandInvalid(
-                "meshing requires a Solid 3D STL import and a positive finite size in millimeters"
+                "meshing requires a supported Solid 3D part and a positive finite size in millimeters"
                     .to_owned(),
             ));
         }

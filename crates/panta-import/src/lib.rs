@@ -1,5 +1,5 @@
 //! 格式识别和来源快照；格式专属算法由对应领域后端执行。
-//! STEP / IGES 的几何读取由后续 OCCT adapter 接入。
+//! STEP 几何读取由 OCCT adapter 执行，IGES 接入仍在规划中。
 
 use panta_mesh::{StlError, SurfaceMesh, SurfaceSummary, parse_stl, surface_mesh_expanded_bytes};
 use serde::{Deserialize, Serialize};
@@ -81,7 +81,7 @@ pub struct StlImportPreview {
 }
 
 impl StlImportPreview {
-    fn from_summary(source_name: String, summary: SurfaceSummary) -> Self {
+    pub fn from_summary(source_name: String, summary: SurfaceSummary) -> Self {
         const LARGE_MESH_WARNING_BYTES: u64 = 2 * 1024 * 1024 * 1024;
         let expanded_mesh_bytes = surface_mesh_expanded_bytes(summary.triangle_count);
         Self {

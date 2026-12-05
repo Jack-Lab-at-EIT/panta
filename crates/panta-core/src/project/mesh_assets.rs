@@ -87,6 +87,7 @@ pub(super) fn publish_generated_volume(
                 source_revision: Some(source_revision),
                 step_generation,
                 volume_import,
+                step_geometry: None,
             },
         );
         lease.commit_with_before_replace(&mut candidate, before_replace)?;

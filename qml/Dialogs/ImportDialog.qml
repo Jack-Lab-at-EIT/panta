@@ -1,4 +1,4 @@
-// 导入窗口只提交意图；预检由 Rust 后台完成，工程提交由服务持有。
+// 导入窗口展示后台预览，工程提交由 Rust 服务持有。
 import QtQuick
 import QtQuick.Dialogs
 import QtQuick.Layouts
@@ -18,7 +18,8 @@ DialogWindow {
     title: qsTranslate("UiCommon", "Import")
 
     readonly property var meshTypes: projectModel.meshTypes
-    readonly property bool meshTypeSupported: projectModel.importInteraction.meshType === projectModel.defaultMeshType
+    readonly property bool stepSelected: projectModel.importPreviewIsStep
+    readonly property bool meshTypeSupported: stepSelected || projectModel.importInteraction.meshType === projectModel.defaultMeshType
     readonly property var unitValues: ["millimeters", "centimeters", "inches"]
 
     onClosing: event => {
@@ -56,18 +57,30 @@ DialogWindow {
         if (!meshTypeSupported)
             return qsTranslate("FillWorkflow", "This mesh type is not supported for Fill. Select Solid 3D.");
         if (projectModel.importInteraction.stateName === "projection-refresh-failed") {
-            const message = qsTranslate("ImportDialogErrors", "The STL was imported, but the project view could not be refreshed. Reopen the project to reload its contents.");
+            const message = qsTranslate("ImportDialogErrors", "The file was imported, but the project view could not be refreshed. Reopen the project to reload its contents.");
             return projectModel.errorDetail.length > 0 ? message + "\n" + projectModel.errorDetail : message;
         }
         if (projectModel.errorCode === "project.import_file_missing")
-            return qsTranslate("ImportDialogErrors", "The selected STL file does not exist.");
+            return qsTranslate("ImportDialogErrors", "The selected file does not exist.");
         if (projectModel.errorCode === "project.import_invalid_file")
-            return qsTranslate("ImportDialogErrors", "Choose an STL file to import.");
+            return qsTranslate("ImportDialogErrors", "Choose a STEP, STP, or STL file.");
         if (projectModel.errorCode === "project.import_parse_failed")
-            return qsTranslate("ImportDialogErrors", "The selected STL file could not be read.");
+            return qsTranslate("ImportDialogErrors", "The selected file could not be read.");
+        if (projectModel.errorCode === "project.import_source_changed")
+            return qsTranslate("ImportDialogErrors", "The file changed after preview. Select it again.");
         if (projectModel.errorCode === "project.import_asset_write_failed")
-            return qsTranslate("ImportDialogErrors", "The mesh asset could not be saved into the project.");
+            return qsTranslate("ImportDialogErrors", "The asset could not be saved into the project.");
         return qsTranslate("ImportDialogErrors", "The import operation could not be completed.");
+    }
+
+    function stepAssetText() {
+        if (!projectModel.importPreviewReady)
+            return "—";
+        if (!projectModel.importPreviewHasBrep)
+            return qsTranslate("ImportDialogForm", "Surface mesh");
+        if (projectModel.importPreviewHasEmbeddedMesh)
+            return qsTranslate("ImportDialogForm", "CAD geometry and surface mesh");
+        return qsTranslate("ImportDialogForm", "CAD geometry");
     }
 
     DialogFrame {
@@ -85,7 +98,7 @@ DialogWindow {
 
             ThemedLabel {
                 Layout.fillWidth: true
-                text: qsTranslate("ImportDialogForm", "Select a mesh type and units before importing the STL file.")
+                text: qsTranslate("ImportDialogForm", "Import CAD geometry or a surface mesh into the project.")
                 textSize: Theme.fontSmall
                 textColor: Theme.colorTextMuted
                 wrapMode: Text.Wrap
@@ -111,8 +124,8 @@ DialogWindow {
                         Layout.preferredHeight: Theme.controlHeight
                         text: dialog.projectModel.importInteraction.sourcePath
                         readOnly: true
-                        placeholderText: qsTranslate("ImportDialogForm", "Choose an STL file")
-                        Accessible.name: qsTranslate("ImportDialogForm", "STL file")
+                        placeholderText: qsTranslate("ImportDialogForm", "Choose a STEP, STP, or STL file")
+                        Accessible.name: qsTranslate("UiCommon", "File")
                     }
                     ThemedButton {
                         text: qsTranslate("UiCommonNavigation", "Browse")
@@ -127,11 +140,13 @@ DialogWindow {
                 }
 
                 ThemedLabel {
+                    visible: !dialog.stepSelected
                     text: qsTranslate("ImportDialogForm", "Mesh type")
                     textSize: Theme.fontBody
                 }
                 ThemedComboBox {
                     id: meshTypeCombo
+                    visible: !dialog.stepSelected
                     Layout.fillWidth: true
                     enabled: dialog.projectModel.importInteraction.canEdit
                     model: dialog.meshTypes.map(entry => qsTranslate("MeshType", entry.sourceText))
@@ -141,11 +156,13 @@ DialogWindow {
                 }
 
                 ThemedLabel {
+                    visible: !dialog.stepSelected
                     text: qsTranslate("ImportDialogForm", "Units")
                     textSize: Theme.fontBody
                 }
                 ThemedComboBox {
                     id: unitsCombo
+                    visible: !dialog.stepSelected
                     Layout.fillWidth: true
                     enabled: dialog.projectModel.importInteraction.canEdit
                     model: [qsTranslate("UiCommonUnitMillimeters", "Millimeters"), qsTranslate("UiCommonUnitCentimeters", "Centimeters"), qsTranslate("UiCommonUnitInches", "Inches")]
@@ -155,12 +172,36 @@ DialogWindow {
                 }
 
                 ThemedLabel {
+                    visible: dialog.stepSelected
+                    text: qsTranslate("ImportDialogForm", "Asset")
+                    textSize: Theme.fontBody
+                }
+                ThemedLabel {
+                    visible: dialog.stepSelected
+                    Layout.fillWidth: true
+                    text: dialog.stepAssetText()
+                    textColor: Theme.colorTextMuted
+                    wrapMode: Text.Wrap
+                }
+                ThemedLabel {
+                    visible: dialog.stepSelected
+                    text: qsTranslate("ImportDialogForm", "Source units")
+                    textSize: Theme.fontBody
+                }
+                ThemedLabel {
+                    visible: dialog.stepSelected
+                    Layout.fillWidth: true
+                    text: dialog.projectModel.importPreviewSourceUnits || "—"
+                    textColor: Theme.colorTextMuted
+                }
+
+                ThemedLabel {
                     text: qsTranslate("ImportDialogForm", "Approximate dimensions")
                     textSize: Theme.fontBody
                 }
                 ThemedLabel {
                     Layout.fillWidth: true
-                    text: dialog.projectModel.importPreviewReady && dialog.projectModel.importInteraction.sourcePath.length > 0 ? dialog.projectModel.importPreviewDimensions + " " + unitsCombo.currentText.toLowerCase() : qsTranslate("ImportDialogStatus", "Select an STL file")
+                    text: dialog.projectModel.importPreviewReady ? dialog.projectModel.importPreviewDimensions + " " + (dialog.stepSelected ? "mm" : unitsCombo.currentText.toLowerCase()) : qsTranslate("ImportDialogStatus", "Select a file")
                     textSize: Theme.fontBody
                     textColor: Theme.colorTextMuted
                 }
@@ -189,7 +230,7 @@ DialogWindow {
                 id: helpText
                 Layout.fillWidth: true
                 visible: false
-                text: qsTranslate("ImportDialogHelp", "A mesh asset is saved into the project. The original STL can be moved or deleted after import.")
+                text: qsTranslate("ImportDialogHelp", "The project keeps a copy of the imported geometry or surface mesh. Use Mesh Tool to generate a volume mesh for a supported part.")
                 textSize: Theme.fontSmall
                 textColor: Theme.colorTextMuted
                 wrapMode: Text.Wrap
@@ -198,7 +239,7 @@ DialogWindow {
             ThemedLabel {
                 Layout.fillWidth: true
                 visible: dialog.projectModel.importInteraction.stateName === "submitting" || dialog.projectModel.importPending
-                text: qsTranslate("ImportDialogStatus", "Adding the STL file to the project…")
+                text: qsTranslate("ImportDialogStatus", "Adding the file to the project…")
                 textSize: Theme.fontSmall
                 textColor: Theme.colorTextMuted
             }
@@ -257,9 +298,9 @@ DialogWindow {
     FileDialog {
         id: fileDialog
         objectName: "importFileDialog"
-        title: qsTranslate("ImportDialogFile", "Choose STL File")
+        title: qsTranslate("ImportDialogFile", "Choose Import File")
         fileMode: FileDialog.OpenFile
-        nameFilters: [qsTranslate("ImportDialogFile", "STL files") + " (*.stl)"]
+        nameFilters: [qsTranslate("ImportDialogFile", "STEP and STL files") + " (*.step *.stp *.stl *.STEP *.STP *.STL)"]
         onAccepted: {
             if (!dialog.visible)
                 return;

@@ -6,6 +6,7 @@
 #include "path_host.hpp"
 #include <QCoreApplication>
 #include <QDir>
+#include <QFileInfo>
 #include <QFuture>
 #include <QFutureWatcher>
 #include <QLatin1Char>
@@ -13,12 +14,14 @@
 #include <QObject>
 #include <QPromise>
 #include <QString>
+#include <QThreadPool>
 #include <QUrl>
 #include <QVariantMap>
 #include <QtCore/qcontainerfwd.h>
 #include <QtCore/qnamespace.h>
 #include <QtCore/qtmetamacros.h>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -28,8 +31,11 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <panta/geometry/step_import.hpp>
 #include <panta/qt_adapter/standard_paths.hpp>
 #include <rust/cxx.h>
+#include <sstream>
+#include <stdexcept>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -60,6 +66,80 @@ QString translated_project_error(const QString& code) {
     const QString message_key =
         QString::fromUtf8(panta::ffi::project_error_message_key(code.toStdString()));
     return QCoreApplication::translate("ProjectViewModel", message_key.toUtf8().constData());
+}
+
+bool is_step_path(const QString& path) {
+    return path.endsWith(QStringLiteral(".step"), Qt::CaseInsensitive) ||
+           path.endsWith(QStringLiteral(".stp"), Qt::CaseInsensitive);
+}
+
+const char* step_unit(geometry::LengthUnit unit) {
+    using enum geometry::LengthUnit;
+    switch (unit) {
+    case kMillimetre:
+        return "mm";
+    case kCentimetre:
+        return "cm";
+    case kMetre:
+        return "m";
+    case kMicron:
+        return "µm";
+    case kInch:
+        return "in";
+    case kFoot:
+        return "ft";
+    case kMile:
+        return "mi";
+    case kMil:
+        return "mil";
+    case kMicroinch:
+        return "µin";
+    case kUnknown:
+        return "";
+    }
+    return "";
+}
+
+QThreadPool& step_preview_pool() {
+    // OCCT 串行读取，让队列中未开始的预检只保留路径与取消令牌。
+    static const auto pool = [] {
+        auto worker = std::make_unique<QThreadPool>();
+        worker->setMaxThreadCount(1);
+        return worker;
+    }();
+    return *pool;
+}
+
+rust::Box<ffi::PreparedStepImport>
+prepare_step_preview(rust::Box<ffi::StepImportScope> scope, const std::string& path,
+                     const ffi::StepImportCancellation& cancellation) {
+    auto source = ffi::step_import_source(std::move(scope), path);
+    if (ffi::step_import_is_cancelled(cancellation))
+        throw std::runtime_error("STEP preview cancelled");
+    const auto bytes = ffi::step_import_bytes(*source);
+    std::istringstream snapshot(
+        std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+    const auto asset = geometry::prepare_step_asset(snapshot);
+    if (ffi::step_import_is_cancelled(cancellation))
+        throw std::runtime_error("STEP preview cancelled");
+    if (asset.status != geometry::StepImportStatus::kNone)
+        throw std::runtime_error(asset.detail);
+
+    ffi::StepImportData input;
+    input.coordinates.reserve(asset.triangles.size() * 9);
+    for (const auto& triangle : asset.triangles) {
+        for (const auto& point : triangle) {
+            for (const double coordinate : point)
+                input.coordinates.push_back(coordinate);
+        }
+    }
+    input.brep.reserve(asset.brep.size());
+    for (const auto byte : asset.brep)
+        input.brep.push_back(static_cast<std::uint8_t>(byte));
+    input.embedded_triangle_count = asset.embedded_triangle_count;
+    input.can_mesh_solid = asset.can_mesh_solid;
+    input.source_units = step_unit(asset.summary.source_unit);
+    return ffi::step_import_prepare(std::move(source), std::move(input));
 }
 
 QVariantMap draft_validation_map(const panta::ffi::ProcessDraftValidation& result) {
@@ -929,6 +1009,24 @@ bool ProjectViewModel::beginImportStl(const QString& rawPath, const QString& raw
     }
     const auto result = panta::ffi::project_service_begin_stl_import(*m_service, path, meshType,
                                                                      units, showImportLog);
+    return accept_import_request(result);
+}
+
+bool ProjectViewModel::beginImportPart(const QString& path, const QString& meshType,
+                                       const QString& units, bool showImportLog) {
+    if (!is_step_path(path.trimmed()))
+        return beginImportStl(path, meshType, units, showImportLog);
+    clearError();
+    if (!m_stepPreview)
+        return fail(QStringLiteral("project.import_parse_failed"), QStringLiteral("validation"),
+                    QStringLiteral("STEP preview is unavailable"));
+    auto preview = std::move(*m_stepPreview);
+    m_stepPreview.reset();
+    return accept_import_request(
+        ffi::project_service_begin_step_import(*m_service, std::move(preview), showImportLog));
+}
+
+bool ProjectViewModel::accept_import_request(const ffi::StlPreviewRequestResult& result) {
     if (!result.error.code.empty()) {
         return fail(result.error);
     }
@@ -1010,13 +1108,24 @@ bool ProjectViewModel::refresh_committed_import_projection(
 
 void ProjectViewModel::cancelImportPreview() {
     m_importPreviewPoll.stop();
-    if (m_previewRequest != 0) {
-        panta::ffi::project_service_cancel_stl_preview(*m_service, m_previewRequest);
-        m_previewRequest = 0;
+    if (m_stlPreviewRequest != 0) {
+        panta::ffi::project_service_cancel_stl_preview(*m_service, m_stlPreviewRequest);
+        m_stlPreviewRequest = 0;
     }
-    const bool changed = m_importPreviewPending || m_importPreviewReady;
+    m_previewRequest = 0;
+    if (m_stepPreviewCancellation) {
+        ffi::step_import_cancel(**m_stepPreviewCancellation);
+        m_stepPreviewCancellation.reset();
+    }
+    m_stepPreviewWork = {};
+    m_stepPreview.reset();
+    const bool changed = m_importPreviewPending || m_importPreviewReady || m_importPreviewIsStep;
     m_importPreviewPending = false;
     m_importPreviewReady = false;
+    m_importPreviewIsStep = false;
+    m_importPreviewHasBrep = false;
+    m_importPreviewHasEmbeddedMesh = false;
+    m_importPreviewSourceUnits.clear();
     m_importPreviewName.clear();
     m_importPreviewDimensions.clear();
     m_importPreviewTriangleCount = 0;
@@ -1038,7 +1147,56 @@ bool ProjectViewModel::inspectStl(const QString& rawPath) {
     const auto result = panta::ffi::project_service_begin_stl_preview(*m_service, path);
     if (!result.error.code.empty())
         return fail(result.error);
-    m_previewRequest = result.value;
+    m_stlPreviewRequest = result.value;
+    m_previewRequest = ++m_previewSequence;
+    m_importPreviewPending = true;
+    m_importPreviewPoll.start();
+    emit importPreviewChanged();
+    return true;
+}
+
+bool ProjectViewModel::inspectPart(const QString& rawPath) {
+    if (!is_step_path(rawPath.trimmed()))
+        return inspectStl(rawPath);
+    cancelImportPreview();
+    clearError();
+    std::string path;
+    QString conversionError;
+    if (!toBoundaryText(QDir::cleanPath(QDir::fromNativeSeparators(rawPath.trimmed())), &path,
+                        &conversionError)) {
+        return fail(conversionError);
+    }
+    try {
+        auto scope =
+            std::make_shared<rust::Box<ffi::StepImportScope>>(ffi::step_import_scope(*m_service));
+        auto cancellation = std::make_shared<rust::Box<ffi::StepImportCancellation>>(
+            ffi::step_import_cancellation(**scope));
+        auto result = std::make_shared<std::promise<StepPreviewWork>>();
+        step_preview_pool().start([scope, cancellation, result, path] {
+            if (ffi::step_import_is_cancelled(**cancellation))
+                return;
+            StepPreviewWork work;
+            if (!QFileInfo(QString::fromStdString(path)).isFile()) {
+                work.errorCode = QStringLiteral("project.import_file_missing");
+            } else {
+                try {
+                    work.preview.emplace(
+                        prepare_step_preview(std::move(*scope), path, **cancellation));
+                } catch (const std::exception& error) {
+                    work.errorCode = QStringLiteral("project.import_parse_failed");
+                    work.errorDetail = QString::fromUtf8(error.what());
+                }
+            }
+            result->set_value(std::move(work));
+        });
+        m_stepPreviewCancellation = std::move(cancellation);
+        m_stepPreviewWork = result->get_future();
+    } catch (const std::exception& error) {
+        return fail(QStringLiteral("project.import_parse_failed"), QStringLiteral("validation"),
+                    QString::fromUtf8(error.what()));
+    }
+    m_previewRequest = ++m_previewSequence;
+    m_importPreviewIsStep = true;
     m_importPreviewPending = true;
     m_importPreviewPoll.start();
     emit importPreviewChanged();
@@ -1047,22 +1205,44 @@ bool ProjectViewModel::inspectStl(const QString& rawPath) {
 
 void ProjectViewModel::finish_import_preview() {
     const auto request = m_previewRequest;
-    const auto result = panta::ffi::project_service_finish_stl_preview(*m_service, request);
-    if (!result.ready && result.error.code.empty())
-        return;
+    ffi::StlImportPreview value;
+    ffi::ProjectDiagnostic error;
+    if (m_stepPreviewWork.valid()) {
+        if (m_stepPreviewWork.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+            return;
+        auto work = m_stepPreviewWork.get();
+        if (work.preview) {
+            m_stepPreview = std::move(work.preview);
+            auto preview = ffi::step_import_preview(**m_stepPreview);
+            value = std::move(preview.surface);
+            m_importPreviewHasBrep = preview.has_brep;
+            m_importPreviewHasEmbeddedMesh = preview.has_embedded_mesh;
+            m_importPreviewSourceUnits = QString::fromUtf8(preview.source_units);
+        } else {
+            error.code = work.errorCode.toStdString();
+            error.category = "validation";
+            error.detail = work.errorDetail.toStdString();
+        }
+    } else {
+        auto result = ffi::project_service_finish_stl_preview(*m_service, m_stlPreviewRequest);
+        if (!result.ready && result.error.code.empty())
+            return;
+        error = std::move(result.error);
+        value = std::move(result.value);
+    }
     m_importPreviewPoll.stop();
     m_importPreviewPending = false;
-    const bool succeeded = result.error.code.empty();
+    const bool succeeded = error.code.empty();
     if (succeeded) {
         m_importPreviewReady = true;
-        m_importPreviewName = QString::fromUtf8(result.value.source_name);
-        m_importPreviewDimensions = QString::fromUtf8(panta::ffi::format_project_dimensions(
-            result.value.size_x, result.value.size_y, result.value.size_z, ""));
-        m_importPreviewTriangleCount = result.value.triangle_count;
-        m_importPreviewLargeMeshWarning = result.value.large_mesh_warning;
-        m_importPreviewExpandedBytes = result.value.expanded_mesh_bytes;
+        m_importPreviewName = QString::fromUtf8(value.source_name);
+        m_importPreviewDimensions = QString::fromUtf8(
+            panta::ffi::format_project_dimensions(value.size_x, value.size_y, value.size_z, ""));
+        m_importPreviewTriangleCount = value.triangle_count;
+        m_importPreviewLargeMeshWarning = value.large_mesh_warning;
+        m_importPreviewExpandedBytes = value.expanded_mesh_bytes;
     } else {
-        fail(result.error);
+        fail(error);
     }
     // 错误或属性通知可重入并替换请求；旧完成事件不能再驱动新表单。
     if (m_previewRequest != request)

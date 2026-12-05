@@ -15,7 +15,7 @@ target_sources(panta_geometry PRIVATE include/panta/geometry/step_import.hpp
 panta_native_defaults(panta_geometry)
 # TKDESTEP 覆盖 STEPControl 读取与 STEP 单位实体；拓扑遍历/包围盒工具
 # （TKBRep/TKTopAlgo/TKMath）经其 imported target 传递依赖解析。
-target_link_libraries(panta_geometry PRIVATE TKernel TKDESTEP)
+target_link_libraries(panta_geometry PRIVATE TKernel TKDESTEP TKMesh)
 
 # 私有静态适配器编入应用，通过应用依赖扫描交付运行库。
 if(BUILD_TESTING)

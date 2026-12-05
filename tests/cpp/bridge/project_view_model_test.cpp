@@ -397,6 +397,62 @@ TEST(ProjectViewModelExternalSyncTest,
     EXPECT_EQ(model.mesh_snapshot()->vertices[1], (std::array<double, 3>{2.0, 0.0, 0.0}));
 }
 
+TEST(ProjectViewModelExternalSyncTest, StepImportReopensAndUsesSavedGeometryForMeshTool) {
+#define PANTA_BRIDGE_STRINGIFY_IMPL(path) #path
+#define PANTA_BRIDGE_STRINGIFY(path) PANTA_BRIDGE_STRINGIFY_IMPL(path)
+    const auto fixtures = QString::fromUtf8(PANTA_BRIDGE_STRINGIFY(PANTA_BRIDGE_GEOMETRY_FIXTURES));
+#undef PANTA_BRIDGE_STRINGIFY
+#undef PANTA_BRIDGE_STRINGIFY_IMPL
+    QTemporaryDir fixture;
+    ASSERT_TRUE(fixture.isValid());
+    const auto source = fixture.filePath(QStringLiteral("solid.StP"));
+    ASSERT_TRUE(QFile::copy(fixtures + QStringLiteral("/box_ap242_tessellated.step"), source));
+    ProjectViewModel model;
+    ASSERT_TRUE(finish_project_operation(
+        model, model.createProject(QStringLiteral("CAD"), fixture.path())));
+    auto* interaction = model.importInteraction();
+    ASSERT_TRUE(interaction->open());
+    QTRY_VERIFY(interaction->canEdit());
+    ASSERT_TRUE(interaction->previewFile(source));
+    QTRY_VERIFY(interaction->canSubmit());
+    EXPECT_TRUE(model.importPreviewIsStep());
+    EXPECT_TRUE(model.importPreviewHasBrep());
+    EXPECT_TRUE(model.importPreviewHasEmbeddedMesh());
+    EXPECT_EQ(model.importPreviewSourceUnits(), QStringLiteral("mm"));
+    EXPECT_EQ(model.importPreviewTriangleCount(), 12U);
+    ASSERT_TRUE(interaction->submit());
+    QTRY_COMPARE(model.importedPartIds().size(), 1);
+    ASSERT_TRUE(wait_for_active_mesh(model, QStringLiteral("import-1")));
+    ASSERT_TRUE(QFile::remove(source));
+
+    ProjectViewModel reopened;
+    ASSERT_TRUE(finish_project_operation(reopened, reopened.openProject(model.currentPath())));
+    reopened.openImportRecord(QStringLiteral("import-1"));
+    ASSERT_TRUE(wait_for_active_mesh(reopened, QStringLiteral("import-1")));
+    ASSERT_EQ(reopened.mesh_snapshot()->vertices.size(), 36U);
+    reopened.generateVolumeMesh(8.0);
+    QTRY_VERIFY_WITH_TIMEOUT(!reopened.volumeMeshBusy(), 20000);
+    EXPECT_FALSE(reopened.previewedVolumeMesh().isEmpty())
+        << reopened.volumeMeshStatus().toStdString();
+
+    const auto surface = fixture.filePath(QStringLiteral("surface.step"));
+    ASSERT_TRUE(QFile::copy(fixtures + QStringLiteral("/triangle_ap242.step"), surface));
+    ASSERT_TRUE(reopened.inspectPart(surface));
+    reopened.cancelImportPreview();
+    QSignalSpy previewFinished(&reopened, &ProjectViewModel::importPreviewFinished);
+    ASSERT_TRUE(reopened.inspectPart(surface));
+    QTRY_VERIFY(reopened.importPreviewReady());
+    EXPECT_EQ(previewFinished.size(), 1);
+    EXPECT_FALSE(reopened.importPreviewHasBrep());
+    EXPECT_TRUE(reopened.importPreviewHasEmbeddedMesh());
+    ASSERT_TRUE(QFile::remove(surface));
+    ASSERT_TRUE(QFile::copy(fixtures + QStringLiteral("/box_mm.step"), surface));
+    ASSERT_TRUE(reopened.beginImportPart(surface, {}, {}, false));
+    QTRY_VERIFY(!reopened.importPending());
+    EXPECT_EQ(reopened.errorCode(), QStringLiteral("project.import_source_changed"));
+    EXPECT_EQ(reopened.importedPartIds(), QStringList{QStringLiteral("import-1")});
+}
+
 TEST(ProjectViewModelExternalSyncTest, VolumeMeshPublishesAndRefreshesTheActivePartRevision) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());

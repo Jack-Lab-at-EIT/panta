@@ -1,6 +1,8 @@
-//! STL 导入的工程事务；读取、预览和解析由 panta-import 负责。
+//! 表面导入的工程事务；预览和解析由对应的文件适配器负责。
 use super::model::{MeshAssetRef, next_revision};
-use super::{ImportRecord, ProjectError, ProjectService, StlImportPreview, mesh_assets};
+use super::{
+    ImportRecord, ProjectError, ProjectService, StlImportPreview, mesh_assets, step_import,
+};
 use panta_import::{CheckedReadError, StlImportSession};
 use panta_import::{ImportError, ImportOptions};
 use std::path::Path;
@@ -42,6 +44,52 @@ impl Drop for PendingImport {
 }
 
 impl ProjectService {
+    /// 确认后台预览，只接收仍属于当前工程会话的 STEP 快照。
+    pub fn begin_step_import(
+        &mut self,
+        preview: step_import::PreparedStepImport,
+        show_import_log: bool,
+    ) -> Result<u64, ProjectError> {
+        self.ensure_project_writable()?;
+        preview.verify_scope(self)?;
+        let request = self
+            .import_request
+            .checked_add(1)
+            .ok_or_else(|| ProjectError::CommandInvalid("import request exhausted".to_owned()))?;
+        let mut candidate = self
+            .current
+            .as_ref()
+            .ok_or(ProjectError::NoProject)?
+            .clone();
+        candidate.revision = next_revision(candidate.revision)?;
+        candidate.dirty = false;
+        let phase = Arc::new(AtomicU8::new(IMPORT_RUNNING));
+        let worker_phase = Arc::clone(&phase);
+        let (sender, receiver) = mpsc::channel();
+        self.execution
+            .writes
+            .submit(move || {
+                let outcome = preview
+                    .prepare_commit(candidate.imports.len() + 1, show_import_log, || {
+                        worker_phase.load(Ordering::Acquire) == IMPORT_CANCELLED
+                    })
+                    .and_then(|(record, mesh, geometry)| {
+                        commit_surface_import(&mut candidate, record, mesh, geometry, &worker_phase)
+                    });
+                if let Err(mpsc::SendError(Ok(_))) = sender.send(outcome) {
+                    eprintln!("panta: STEP import committed after service teardown");
+                }
+            })
+            .map_err(|error| ProjectError::Io(format!("start STEP import: {error}")))?;
+        self.import_request = request;
+        self.pending_import = Some(PendingImport {
+            request,
+            phase,
+            receiver,
+        });
+        Ok(request)
+    }
+
     /// 启动确认导入事务。源复核、Mesh sidecar 写入和清单提交都由 Rust 写入 worker 执行。
     /// 成功提交只有在 `finish_stl_import` 消费结果后才发布到内存模型。
     pub fn begin_stl_import(
@@ -197,25 +245,43 @@ fn commit_import(
             CheckedReadError::Cancelled(_) => import_cancelled(),
         })?;
     ensure_import_running(phase)?;
-    let mut record = prepared.record(import_number, options);
+    let record = prepared.record(import_number, options);
     drop(std::mem::take(&mut prepared.bytes));
     prepared.scale_mesh_mm(options).map_err(map_import_error)?;
+    commit_surface_import(candidate, record, prepared.mesh, None, phase)
+}
+
+fn commit_surface_import(
+    candidate: &mut super::ProjectState,
+    mut record: ImportRecord,
+    mesh: panta_mesh::SurfaceMesh,
+    geometry: Option<step_import::GeometryPayload>,
+    phase: &AtomicU8,
+) -> Result<(super::ProjectState, ImportRecord, panta_mesh::SurfaceMesh), ProjectError> {
     let lease = super::repository::WriteLease::acquire(candidate)?;
     let project_root = candidate
         .path
         .parent()
         .ok_or_else(|| ProjectError::Io("project has no package directory".to_owned()))?;
-    let (asset_reference, asset_path, created) =
-        write_import_mesh_asset(project_root, &mut record, &prepared.mesh, Some(phase))?;
-    candidate
-        .mesh_assets
-        .insert(asset_reference.id.clone(), asset_reference);
-    candidate.imports.push(record.clone());
+    let (mut asset_reference, asset_path, created) =
+        write_import_mesh_asset(project_root, &mut record, &mesh, Some(phase))?;
     let mut asset = mesh_assets::MeshAssetPublication {
         path: asset_path,
         created,
         committed: false,
     };
+    let mut geometry_publication = if let Some(geometry) = geometry {
+        ensure_import_running(phase)?;
+        let (reference, publication) = geometry.publish(project_root, &asset_reference.id)?;
+        asset_reference.step_geometry = Some(reference);
+        Some(publication)
+    } else {
+        None
+    };
+    candidate
+        .mesh_assets
+        .insert(asset_reference.id.clone(), asset_reference);
+    candidate.imports.push(record.clone());
     let commit_result = lease.commit_with_before_replace(candidate, || {
         phase
             .compare_exchange(
@@ -229,8 +295,11 @@ fn commit_import(
     });
     commit_result?;
     asset.committed = true;
+    if let Some(publication) = &mut geometry_publication {
+        publication.committed = true;
+    }
     phase.store(IMPORT_COMMITTED, Ordering::Release);
-    Ok((candidate.clone(), record, prepared.mesh))
+    Ok((candidate.clone(), record, mesh))
 }
 
 fn write_import_mesh_asset(
@@ -278,8 +347,8 @@ fn ensure_import_running(phase: &AtomicU8) -> Result<(), ProjectError> {
     }
 }
 
-fn import_cancelled() -> ProjectError {
-    ProjectError::CommandInvalid("STL import cancelled".to_owned())
+pub(super) fn import_cancelled() -> ProjectError {
+    ProjectError::CommandInvalid("import cancelled".to_owned())
 }
 
 impl ProjectService {
@@ -358,6 +427,7 @@ fn new_surface_asset_ref(record: &ImportRecord, units: &str) -> MeshAssetRef {
         source_revision: record.source_digest.clone(),
         step_generation: None,
         volume_import: None,
+        step_geometry: None,
     }
 }
 
