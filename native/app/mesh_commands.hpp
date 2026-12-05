@@ -5,4 +5,4 @@
 
 namespace panta {
 int run_mesh_commands(const QStringList& arguments);
-}
+} // namespace panta

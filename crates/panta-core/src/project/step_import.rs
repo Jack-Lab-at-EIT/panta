@@ -3,7 +3,7 @@
 use super::mesh_assets::{self, MeshAssetPublication};
 use super::native_import::{NativeImportScope, NativeImportSource};
 use super::{ImportRecord, ProjectError, ProjectService, import, resolve_asset_path};
-use panta_import::{ImportFormat, SourceSnapshot, source_digest};
+use panta_file_exchange::import::{ImportFormat, SourceSnapshot, source_digest};
 use panta_mesh::{SurfaceMesh, SurfaceSummary};
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
@@ -98,10 +98,10 @@ impl PreparedStepImport {
             .and_then(|value| value.to_str())
             .unwrap_or("step");
         let record = ImportRecord {
-            record_version: panta_import::IMPORT_RECORD_VERSION,
+            record_version: panta_file_exchange::import::IMPORT_RECORD_VERSION,
             parser_version: PARSER_VERSION,
             id: format!("import-{import_number}"),
-            display_name: panta_import::default_display_name(self.name(), extension),
+            display_name: panta_file_exchange::import::default_display_name(self.name(), extension),
             source_name: self.source.source_name,
             source_path: self.source.path.to_string_lossy().into_owned(),
             source_digest: Some(source_digest(&self.source.bytes)),

@@ -2,7 +2,7 @@ use super::{IMPORT_CANCELLED, IMPORT_COMMITTING, IMPORT_RUNNING, PendingImport, 
 use crate::execution::Executor;
 use crate::project::ProjectService;
 use crate::project::temp_directory;
-use panta_import::ImportError;
+use panta_file_exchange::import::ImportError;
 use panta_mesh::StlError;
 use std::fs;
 use std::sync::{Arc, atomic::Ordering, mpsc};

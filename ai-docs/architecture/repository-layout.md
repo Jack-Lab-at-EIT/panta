@@ -26,7 +26,7 @@ panta/
 │   ├── panta-dsl-core/        # .pa parser、Artifact、诊断与生成
 │   ├── panta-ffi/             # CXX 契约与 Rust staticlib
 │   ├── panta-foundation/      # 进程级设施
-│   ├── panta-import/          # 导入准备与来源快照
+│   ├── panta-file-exchange/          # 导入准备与来源快照
 │   └── panta-mesh/            # Surface/Volume Mesh IR 与校验
 ├── native/
 │   ├── CMakeLists.txt、CMakePresets.json

@@ -26,7 +26,7 @@ const RERUN_PATHS: &[&str] = &[
     "../../tests/qml",
     "../panta-ffi",
     "../panta-core",
-    "../panta-import",
+    "../panta-file-exchange",
     "../panta-mesh",
     "../panta-foundation",
     "../../qml",

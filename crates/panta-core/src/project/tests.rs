@@ -3,7 +3,7 @@ use super::{
     DocumentState, ProjectCommand, ProjectError, ProjectService, SurfaceMeshCache, temp_directory,
 };
 use crate::fsm::open_saved_stl::{ActivationCoordinator, ActivationRequest, OUTCOME_CAPACITY};
-use panta_import::ImportRecord;
+use panta_file_exchange::import::ImportRecord;
 use panta_mesh::SurfaceMesh;
 use std::path::PathBuf;
 use std::sync::Arc;

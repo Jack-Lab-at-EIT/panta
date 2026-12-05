@@ -28,4 +28,4 @@ CLI 工程检查使用隔离的 `ProjectService` 实例读取 `.panta` 文件并
 
 开发时可运行 `cargo run -p panta-cli -- project inspect <工程文件.panta>` 检查工程及资产、`cargo run -p panta-cli -- project create <父目录> <工程名>` 创建工程、`cargo run -p panta-cli -- stl inspect <文件.stl>` 查看只读预检摘要，或 `cargo run -p panta-cli -- stl import <工程文件.panta> <文件.stl> [--mesh-type <id>] [--units <unit>]` 导入 STL。默认网格类型来自 Rust 领域常量，单位为毫米；STL 预检不推断单位，也不评估网格质量。新增跨 GUI/CLI 的用户操作时，先定义 Qt 无关输入/输出和错误，再由 FFI 与 CLI 各自做薄适配。
 
-现有无窗口 `mesh export-vtu` 和 `mesh section-vtu` 经 launcher 调用 Rust 工程服务，读取指定的 STEP 网格资产并写出文件。规划中的通用导出让 GUI 与 CLI 共用 Rust 入口，按资产身份和修订选择数据。结果导出进一步指定结果或历史作业及帧。格式写出与输出发布的职责见[导出任务 163](../task/163-geometry-mesh-and-result-export.md)。
+无窗口 `mesh export-vtu` 和 `mesh section-vtu` 继续读取指定的 STEP 网格资产。通用的 `panta export` 与桌面共用 Rust 入口和 native 转换接口，按资产身份和修订选择数据。结果导出进一步指定导入结果或历史作业及帧。格式写出与输出发布的职责见[导出任务 163](../task/163-geometry-mesh-and-result-export.md)。

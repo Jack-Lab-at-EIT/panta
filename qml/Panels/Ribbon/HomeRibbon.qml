@@ -5,6 +5,7 @@ RibbonContent {
     id: homeRibbon
 
     signal importRequested
+    signal exportRequested
     signal resultsRequested
     signal logsRequested
     signal analyzeRequested
@@ -21,6 +22,11 @@ RibbonContent {
                     key: "import",
                     label: qsTranslate("UiCommon", "Import"),
                     icon: "ribbon-import"
+                },
+                {
+                    key: "export",
+                    label: qsTranslate("FileExport", "Export"),
+                    icon: "results-export"
                 }
             ]
         },
@@ -147,6 +153,8 @@ RibbonContent {
     onActionRequested: key => {
         if (key === "import")
             homeRibbon.importRequested();
+        else if (key === "export")
+            homeRibbon.exportRequested();
         else if (key === "results")
             homeRibbon.resultsRequested();
         else if (key === "logs")

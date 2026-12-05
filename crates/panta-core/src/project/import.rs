@@ -4,8 +4,8 @@ use super::{
     ImportRecord, ProjectError, ProjectService, StlImportPreview, mesh_assets, step_import,
     vtu_import,
 };
-use panta_import::{CheckedReadError, StlImportSession};
-use panta_import::{ImportError, ImportOptions};
+use panta_file_exchange::import::{CheckedReadError, StlImportSession};
+use panta_file_exchange::import::{ImportError, ImportOptions};
 use std::path::Path;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};

@@ -75,6 +75,7 @@ ApplicationWindow {
     readonly property bool layersDockShown: layersPanel.dockOpen
     readonly property bool meshStatusVisible: projectViewModel.volumeMeshStatus.length > 0
     readonly property bool gateStatusVisible: fillController.gateEditing || fillController.gateSaving || fillController.gateError.length > 0
+    property string exportNotice: ""
     readonly property string statusMessage: {
         if (projectViewModel.error.length > 0)
             return projectViewModel.error;
@@ -92,6 +93,8 @@ ApplicationWindow {
             return qsTranslate("VolumeMeshRevision", "Mesh catalog: %1").arg(projectViewModel.volumeMeshCatalogError);
         if (meshStatusVisible)
             return projectViewModel.volumeMeshStatus;
+        if (exportNotice.length > 0)
+            return exportNotice;
         const part = projectViewModel.planSettings.importId;
         return part && part === projectViewModel.activeDocumentId && !fillController.canAnalyze ? fillController.reason : "";
     }
@@ -267,6 +270,22 @@ ApplicationWindow {
         }
     }
 
+    FileExportDialog {
+        id: fileExportDialog
+        ownerWindow: shellWindow
+        initialFolder: projectViewModel.defaultLocationUrl
+        onExported: file => {
+            shellWindow.exportNotice = qsTranslate("FileExport", "Exported %1").arg(file);
+            exportNoticeTimer.restart();
+        }
+    }
+
+    Timer {
+        id: exportNoticeTimer
+        interval: 5000
+        onTriggered: shellWindow.exportNotice = ""
+    }
+
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
@@ -293,6 +312,7 @@ ApplicationWindow {
             Layout.fillWidth: true
             activeRibbonTab: shellWindow.activeRibbonTab
             fillModel: fillController
+            projectOpen: shellWindow.projectOpen
             cameraNavigationAvailable: viewportPane.visible && viewportPane.camera.hasModel
             perspectiveProjection: viewportPane.camera.perspectiveProjection
             onPerspectiveRequested: enabled => viewportPane.camera.perspectiveProjection = enabled
@@ -301,6 +321,7 @@ ApplicationWindow {
             onOpenProjectRequested: openProjectFileDialog.open()
             onNewProjectRequested: newProjectDialog.open()
             onImportRequested: importDialog.open()
+            onExportRequested: results => fileExportDialog.open(projectViewModel.currentPath, projectViewModel.activeDocumentId, results)
             onResultsRequested: shellWindow.selectRibbonTab("results")
             onLogsRequested: viewportPane.logsOpen = !viewportPane.logsOpen
             onFillMeshRequested: sidebarPanel.openMeshTool()

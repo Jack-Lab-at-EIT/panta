@@ -14,16 +14,20 @@
 #include <vtkCellType.h>
 #include <vtkCommand.h>
 #include <vtkDataArray.h>
+#include <vtkDoubleArray.h>
 #include <vtkFieldData.h>
 #include <vtkInformation.h>
 #include <vtkNew.h>
 #include <vtkObject.h>
 #include <vtkPointData.h>
+#include <vtkSmartPointer.h>
 #include <vtkType.h>
+#include <vtkUnsignedLongLongArray.h>
 #include <vtkUnstructuredGrid.h>
 #include <vtkXMLDataElement.h>
 #include <vtkXMLDataParser.h>
 #include <vtkXMLUnstructuredGridReader.h>
+#include <vtkXMLUnstructuredGridWriter.h>
 
 namespace panta::visualization {
 namespace {
@@ -137,9 +141,7 @@ void read_fields(vtkFieldData& arrays, vtkIdType size, bool point_data, std::siz
     }
 }
 
-} // namespace
-
-VtuImportData read_vtu(std::string_view bytes) {
+vtkSmartPointer<vtkUnstructuredGrid> read_grid(std::string_view bytes) {
     if (bytes.empty() || bytes.size() > max_source_bytes)
         throw std::runtime_error("VTU size is outside the import limit");
 
@@ -179,29 +181,41 @@ VtuImportData read_vtu(std::string_view bytes) {
         grid->GetNumberOfCells() != cell_count)
         throw std::runtime_error("VTU could not be decoded completely");
 
+    return grid;
+}
+
+VtuCell read_cell(vtkUnstructuredGrid& grid, vtkIdType index) {
+    const int type = grid.GetCellType(index);
+    if (type != VTK_TRIANGLE && type != VTK_TETRA)
+        throw std::runtime_error("Unsupported VTU cell type " + std::to_string(type));
+    VtuCell cell;
+    cell.tetrahedron = type == VTK_TETRA;
+    vtkIdType size = 0;
+    const vtkIdType* nodes = nullptr;
+    grid.GetCellPoints(index, size, nodes);
+    if (size != (cell.tetrahedron ? 4 : 3))
+        throw std::runtime_error("VTU cell connectivity length does not match its type");
+    for (vtkIdType node = 0; node < size; ++node) {
+        if (nodes[node] < 0 || nodes[node] >= grid.GetNumberOfPoints())
+            throw std::runtime_error("VTU cell node lies outside the point array");
+        cell.nodes[static_cast<std::size_t>(node)] = static_cast<std::uint32_t>(nodes[node]);
+    }
+    return cell;
+}
+
+} // namespace
+
+VtuImportData read_vtu(std::string_view bytes) {
+    const auto grid = read_grid(bytes);
+    const auto point_count = grid->GetNumberOfPoints();
+    const auto cell_count = grid->GetNumberOfCells();
     VtuImportData result;
     result.points.resize(static_cast<std::size_t>(point_count));
     for (vtkIdType index = 0; index < point_count; ++index)
         grid->GetPoint(index, result.points[static_cast<std::size_t>(index)].data());
     result.cells.reserve(static_cast<std::size_t>(cell_count));
-    for (vtkIdType index = 0; index < cell_count; ++index) {
-        const int type = grid->GetCellType(index);
-        if (type != VTK_TRIANGLE && type != VTK_TETRA)
-            throw std::runtime_error("Unsupported VTU cell type " + std::to_string(type));
-        VtuCell cell;
-        cell.tetrahedron = type == VTK_TETRA;
-        vtkIdType size = 0;
-        const vtkIdType* nodes = nullptr;
-        grid->GetCellPoints(index, size, nodes);
-        if (size != (cell.tetrahedron ? 4 : 3))
-            throw std::runtime_error("VTU cell connectivity length does not match its type");
-        for (vtkIdType node = 0; node < size; ++node) {
-            if (nodes[node] < 0 || nodes[node] >= point_count)
-                throw std::runtime_error("VTU cell node lies outside the point array");
-            cell.nodes[static_cast<std::size_t>(node)] = static_cast<std::uint32_t>(nodes[node]);
-        }
-        result.cells.push_back(cell);
-    }
+    for (vtkIdType index = 0; index < cell_count; ++index)
+        result.cells.push_back(read_cell(*grid, index));
     std::size_t remaining = max_scalar_values;
     vtkPointData& point_data = *grid->GetPointData();
     vtkCellData& cell_data = *grid->GetCellData();
@@ -210,6 +224,60 @@ VtuImportData read_vtu(std::string_view bytes) {
     result.millimetres_per_unit = metadata_scalar(*grid->GetFieldData(), "panta_mm_per_unit");
     result.time = metadata_scalar(*grid->GetFieldData(), "TimeValue");
     return result;
+}
+
+std::string write_fill_vtu(std::string_view bytes, FillVtuMetadata frame) {
+    const auto grid = read_grid(bytes);
+    bool has_volume = false;
+    for (vtkIdType index = 0; index < grid->GetNumberOfCells(); ++index)
+        has_volume |= read_cell(*grid, index).tetrahedron;
+    if (!has_volume || !std::isfinite(frame.time_s))
+        throw std::runtime_error("The Fill frame has no valid volume or time");
+    for (vtkIdType index = 0; index < grid->GetNumberOfPoints(); ++index) {
+        double point[3];
+        grid->GetPoint(index, point);
+        for (const double coordinate : point)
+            if (!std::isfinite(coordinate * 1000))
+                throw std::runtime_error("The Fill frame contains invalid coordinates");
+    }
+    for (auto* data : {static_cast<vtkFieldData*>(grid->GetPointData()),
+                       static_cast<vtkFieldData*>(grid->GetCellData())}) {
+        const auto count =
+            data == grid->GetPointData() ? grid->GetNumberOfPoints() : grid->GetNumberOfCells();
+        for (int index = 0; index < data->GetNumberOfArrays(); ++index) {
+            if (data->GetAbstractArray(index)->GetNumberOfTuples() != count)
+                throw std::runtime_error("The Fill frame has mismatched field values");
+        }
+        const auto set_unit = [data](const char* name, const char* unit) {
+            if (auto* array = data->GetArray(name);
+                array && !array->GetInformation()->Has(vtkDataArray::UNITS_LABEL())) {
+                array->GetInformation()->Set(vtkDataArray::UNITS_LABEL(), unit);
+            }
+        };
+        set_unit("fill_fraction", "1");
+        set_unit("pressure_gauge_Pa", "Pa");
+        set_unit("temperature_K", "K");
+    }
+    auto& metadata = *grid->GetFieldData();
+    vtkNew<vtkDoubleArray> units;
+    units->SetName("panta_mm_per_unit");
+    units->InsertNextValue(1000);
+    metadata.AddArray(units);
+    vtkNew<vtkDoubleArray> time;
+    time->SetName("TimeValue");
+    time->InsertNextValue(frame.time_s);
+    metadata.AddArray(time);
+    vtkNew<vtkUnsignedLongLongArray> mesh_revision;
+    mesh_revision->SetName("panta_mesh_revision");
+    mesh_revision->InsertNextValue(frame.revision);
+    metadata.AddArray(mesh_revision);
+    vtkNew<vtkXMLUnstructuredGridWriter> writer;
+    writer->SetInputData(grid);
+    writer->SetDataModeToBinary();
+    writer->WriteToOutputStringOn();
+    if (writer->Write() == 0 || writer->GetOutputString().empty())
+        throw std::runtime_error("VTK could not write the Fill frame");
+    return writer->GetOutputString();
 }
 
 } // namespace panta::visualization

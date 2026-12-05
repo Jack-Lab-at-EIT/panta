@@ -16,6 +16,7 @@
   <script src="cutting-plane.js" defer></script>
   <script src="mesh-revisions.js" defer></script>
   <script src="imported-results.js" defer></script>
+  <script src="file-export.js" defer></script>
   <script src="viewport-navigation.js" defer></script>
 </head>
 <body class="project-workspace imported-project-workspace">
@@ -38,6 +39,7 @@
     <div class="ribbon-group">
       <div class="ribbon-tools">
         <button type="button" class="ribbon-button" aria-label="Import"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-import"/></svg><span class="label">Import</span></button>
+        <button type="button" class="ribbon-button" aria-label="Export" data-export-open="assets" hidden><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-results-export"/></svg><span class="label">Export</span></button>
       </div>
       <span class="ribbon-label">Import</span>
     </div>
@@ -130,7 +132,7 @@
       <span class="ribbon-label">Warpage</span>
     </div>
     <div class="ribbon-group">
-      <div class="ribbon-tools"><button type="button" class="ribbon-button" aria-label="Defect / Visualization" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-results-defect"/></svg><span class="label">Defect<br>Visualization</span></button><button type="button" class="ribbon-button" aria-label="Export / Results" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-results-export"/></svg><span class="label">Export<br>Results</span></button><div class="results-small-stack"><button type="button" class="ribbon-button" aria-label="Mark" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-results-mark"/></svg><span class="label">Mark</span><svg class="icon caret" aria-hidden="true" focusable="false"><use href="#i-caret"/></svg></button><button type="button" class="ribbon-button" aria-label="Unmark" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-results-unmark"/></svg><span class="label">Unmark</span><svg class="icon caret" aria-hidden="true" focusable="false"><use href="#i-caret"/></svg></button><button type="button" class="ribbon-button" aria-label="XY Plot" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-results-xy-curve"/></svg><span class="label">XY Plot</span></button></div></div>
+      <div class="ribbon-tools"><button type="button" class="ribbon-button" aria-label="Defect / Visualization" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-results-defect"/></svg><span class="label">Defect<br>Visualization</span></button><button type="button" class="ribbon-button" aria-label="Export Results" data-export-open="results" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-results-export"/></svg><span class="label">Export<br>Results</span></button><div class="results-small-stack"><button type="button" class="ribbon-button" aria-label="Mark" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-results-mark"/></svg><span class="label">Mark</span><svg class="icon caret" aria-hidden="true" focusable="false"><use href="#i-caret"/></svg></button><button type="button" class="ribbon-button" aria-label="Unmark" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-results-unmark"/></svg><span class="label">Unmark</span><svg class="icon caret" aria-hidden="true" focusable="false"><use href="#i-caret"/></svg></button><button type="button" class="ribbon-button" aria-label="XY Plot" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-results-xy-curve"/></svg><span class="label">XY Plot</span></button></div></div>
       <span class="ribbon-label">Export and Publish</span>
     </div>
     <div class="ribbon-group">
@@ -611,6 +613,22 @@
     </section>
   </div>
 </template>
+
+
+<dialog class="dialog file-export-dialog" aria-labelledby="file-export-title" data-file-export>
+  <div class="dialog-titlebar"><h2 id="file-export-title">Export</h2><button type="button" class="dialog-close" data-export-cancel aria-label="Close dialog">×</button></div>
+  <form class="dialog-body file-export-form">
+    <label>Part <select name="part"></select></label>
+    <label>Asset <select name="asset"></select></label>
+    <label data-export-frames hidden>Frame <select name="frame"></select></label>
+    <label>Format <select name="format"></select></label>
+    <p class="dialog-note" data-export-note></p>
+    <label>File name <input name="destination" required></label>
+    <p class="dialog-note" data-export-status role="status" hidden></p>
+    <div class="dialog-actions"><button type="button" data-export-cancel>Cancel</button><button type="submit" class="dialog-primary">Save…</button></div>
+  </form>
+</dialog>
+<output class="file-export-toast" aria-live="polite" hidden></output>
 
 <noscript>This design reference requires JavaScript to display the shared layout.</noscript>
 </body>

@@ -139,7 +139,7 @@
 | 160 | [STEP / STP 几何导入与工程资产](task/160-step-geometry-import.md) | CAE 导入扩展 | 088, 126, 135 | done |
 | 161 | [预划分网格与外部结果导入](task/161-mesh-and-result-import.md) | CAE 导入扩展 | 088, 138, 146 | done |
 | 162 | [重新划分网格后的历史结果加载](task/162-result-history-across-mesh-revisions.md) | 应用平台维护 | 146, 147 | done |
-| 163 | [几何、网格与结果导出](task/163-geometry-mesh-and-result-export.md) | CAE 数据交换 | 138, 139, 160, 161, 162 | planned |
+| 163 | [几何、网格与结果导出](task/163-geometry-mesh-and-result-export.md) | CAE 数据交换 | 138, 139, 160, 161, 162 | done |
 
 ## 验证与质量扩展队列
 

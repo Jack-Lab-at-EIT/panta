@@ -9,7 +9,8 @@ impl Fixture {
     fn new() -> Result<Self, Box<dyn std::error::Error>> {
         static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!("panta-import-{}-{id}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("panta-file-exchange-{}-{id}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root)?;
         Ok(Self { root })

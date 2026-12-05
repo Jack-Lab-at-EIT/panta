@@ -46,6 +46,10 @@ Cargo 按锁定清单将 LLVM、CMake、Ninja、Qt 和 native SDK 安装到 `.to
 | `cargo run --locked -- mesh list <工程文件.panta>` | 列出已提交的 STEP 网格资产 ID、修订号和来源摘要。 |
 | `cargo run --locked -- mesh quality <工程文件.panta> <资产ID>` | 报告体积、单元数量、最差单元 ID、最小内二面角和半径比分布。 |
 | `cargo run --locked -- mesh export-vtu <工程文件.panta> <资产ID> <输出.vtu>` | 导出指定修订的四面体、区域、边界三角形及来源面 ID，供独立读取器检查。 |
+| `cargo run --locked -- export list <工程文件.panta> [--results]` | 列出可导出的已提交资产、结果作业和帧数。 |
+| `cargo run --locked -- export <step\|stl\|grid\|result> <工程文件.panta> <零件ID> <输出路径>` | 导出 B-rep 到 STEP/STP、表面到 STL、导入网格或导入结果到 VTU。 |
+| `cargo run --locked -- export mesh <工程文件.panta> <资产ID> <输出.vtu>` | 导出指定体网格修订。 |
+| `cargo run --locked -- export fill <工程文件.panta> <零件ID> <作业ID> <帧号> <输出.vtu>` | 导出历史作业的单帧 VTU，帧号从 1 开始。 |
 | `cargo run --locked -- mesh section-vtu <工程文件.panta> <资产ID> <nx> <ny> <nz> <比例> <输出.vtu>` | 以法向和投影区间的 0 到 1 比例提取平面截面，输出含原四面体和区域编号的三角网格。 |
 | `cargo panta-package` | 生成当前 profile 的可搬迁安装目录，默认位于 `target/package/<profile>`。 |
 | `cargo panta-package /path/to/output` | 将安装目录写到指定路径。macOS 输出 `panta.app`，Windows/Linux 输出 `bin/panta[.exe]`。 |
@@ -61,6 +65,8 @@ Cargo 按锁定清单将 LLVM、CMake、Ninja、Qt 和 native SDK 安装到 `.to
 | `cargo hyperfine --runs 15 <命令>` | 按需下载并校验托管的 hyperfine 2.0.0，再执行命令级性能测量。 |
 | `cargo run --locked --package panta-tests -- toolchain` | 检查 Cargo 托管的编译、格式和构建工具。 |
 | `cargo run -p panta-dslc -- check resources/i18n/panta-cn.pa` | 校验 `.pa` 语言字典；`format --check` 检查格式。 |
+
+桌面可从 Home 的 Export 选择几何或网格，从 Results 的 Export Results 选择导入结果或历史作业帧。二进制 STL 使用毫米和 float32 坐标。CLI 导出已有目标时需显式加入 `--overwrite`。
 
 本地 Debug、Release、Windows 内部包和 GitHub Actions 公共交付统一见 [桌面打包与交付](package.md)。
 

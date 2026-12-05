@@ -90,11 +90,17 @@ pub use display::MeshDisplayInput;
 use display::{prepare_mesh_display, project_service_mesh_display_input};
 mod mesh;
 use mesh::{mesh_allocate_tet_data, mesh_coordinates, mesh_validate_tet};
+mod file_export;
 mod fill;
 mod step_import;
 mod step_mesh;
 mod volume_mesh;
 mod vtu_import;
+use file_export::{
+    ExportCancellation, ExportDestination, ExportJob, export_cancel, export_cancellation_new,
+    export_catalog, export_destination, export_fill_info, export_is_cancelled, export_prepare,
+    export_publish, export_source_bytes,
+};
 use fill::{
     FillRun, fill_cancel, fill_complete_validation, fill_confirm_gate,
     fill_generate_gate_candidates, fill_load_history, fill_load_mesh_plan, fill_poll, fill_start,
@@ -526,6 +532,36 @@ pub mod bridge {
         melt_celsius: f64,
         flow_cm3_s: f64,
         target_percent: f64,
+    }
+
+    enum ExportKind {
+        Geometry,
+        Surface,
+        Volume,
+        Grid,
+        ImportedResult,
+        FillFrame,
+    }
+
+    struct ExportSelection {
+        kind: ExportKind,
+        part: String,
+        key: String,
+        frame: usize,
+    }
+
+    struct ExportChoice {
+        selection: ExportSelection,
+        part_name: String,
+        revision: u64,
+        analysis: bool,
+        started_ms: i64,
+        times: Vec<f64>,
+    }
+
+    struct ExportFillInfo {
+        time: f64,
+        revision: u64,
     }
 
     struct FillHistory {
@@ -1070,6 +1106,32 @@ pub mod bridge {
         ) -> Result<VolumeMeshPreview>;
         fn volume_mesh_catalog(project_path: &str) -> Result<Vec<PartVolumeMeshes>>;
         fn volume_mesh_bind(project_path: &str, part: &str, asset: &str) -> Result<()>;
+        type ExportJob;
+        type ExportCancellation;
+        type ExportDestination;
+        fn export_cancellation_new() -> Box<ExportCancellation>;
+        fn export_cancel(token: &ExportCancellation);
+        fn export_is_cancelled(token: &ExportCancellation) -> bool;
+        fn export_catalog(path: &str, results: bool) -> Result<Vec<ExportChoice>>;
+        fn export_destination(
+            project_path: &str,
+            kind: ExportKind,
+            path: &str,
+        ) -> Result<Box<ExportDestination>>;
+        fn export_prepare(
+            project_path: &str,
+            selection: &ExportSelection,
+            target: Box<ExportDestination>,
+            overwrite: bool,
+            token: &ExportCancellation,
+        ) -> Result<Box<ExportJob>>;
+        fn export_source_bytes(job: &ExportJob) -> &[u8];
+        fn export_fill_info(job: &ExportJob) -> ExportFillInfo;
+        fn export_publish(
+            job: Box<ExportJob>,
+            converted: &[u8],
+            token: &ExportCancellation,
+        ) -> Result<()>;
         type PreparedStepMesh;
         fn mesh_cli_open_project(path: &str) -> Result<Box<ProjectService>>;
         fn step_mesh_prepare(

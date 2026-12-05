@@ -53,7 +53,8 @@ endif()
 if(PANTA_ENABLE_BRIDGE_MODULE)
   # main.cpp 的进程级 crash handler 已在上方链接 FFI；这里仅追加 Bridge/VTK
   # 的插件和渲染依赖，关闭 Bridge 时不会把可选模块带入 app。
-  target_link_libraries(panta_native_app PRIVATE panta::visualization)
+  target_sources(panta_native_app PRIVATE file_export_commands.cpp file_export_commands.hpp)
+  target_link_libraries(panta_native_app PRIVATE panta::bridge panta::visualization)
   target_link_libraries(panta_native_app PRIVATE panta_bridgeplugin panta_visualizationplugin)
   target_compile_definitions(panta_native_app PRIVATE PANTA_ENABLE_BRIDGE_MODULE=1)
   set(_panta_entry "${CMAKE_CURRENT_SOURCE_DIR}/../../qml/AppEntry.qml")

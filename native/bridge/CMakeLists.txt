@@ -21,6 +21,8 @@ qt_add_qml_module(
   "${CMAKE_BINARY_DIR}/Panta/Bridge"
   ${PANTA_QML_MODULE_OPTIONS}
   SOURCES
+  src/file_export_controller.hpp
+  src/file_export_controller.cpp
   src/fill_controller.hpp
   src/fill_controller.cpp
   src/fill_gate.cpp

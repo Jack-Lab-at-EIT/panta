@@ -2,7 +2,7 @@
 
 use super::{ProjectError, ProjectService, import};
 use crate::fsm::open_saved_stl::ActivationCoordinator;
-use panta_import::{ImportFormat, SourceSnapshot};
+use panta_file_exchange::import::{ImportFormat, SourceSnapshot};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -37,15 +37,15 @@ pub(super) fn verify_source(
     source: &SourceSnapshot,
     cancelled: impl Fn() -> bool,
 ) -> Result<(), ProjectError> {
-    let current =
-        panta_import::read_source_checked(&source.path, cancelled).map_err(
-            |error| match error {
-                panta_import::CheckedReadError::Cancelled(_) => import::import_cancelled(),
-                panta_import::CheckedReadError::Failed(_) => {
-                    ProjectError::ImportSourceChanged(source.path.display().to_string())
-                }
-            },
-        )?;
+    let current = panta_file_exchange::import::read_source_checked(&source.path, cancelled)
+        .map_err(|error| match error {
+            panta_file_exchange::import::CheckedReadError::Cancelled(_) => {
+                import::import_cancelled()
+            }
+            panta_file_exchange::import::CheckedReadError::Failed(_) => {
+                ProjectError::ImportSourceChanged(source.path.display().to_string())
+            }
+        })?;
     if current.bytes != source.bytes {
         return Err(ProjectError::ImportSourceChanged(
             source.path.display().to_string(),
@@ -73,7 +73,8 @@ impl ProjectService {
 
 impl NativeImportSource {
     pub fn read(scope: NativeImportScope, path: &Path) -> Result<Self, ProjectError> {
-        let format = panta_import::detect_format(path).map_err(import::map_import_error)?;
+        let format =
+            panta_file_exchange::import::detect_format(path).map_err(import::map_import_error)?;
         if !matches!(format, ImportFormat::Step | ImportFormat::Vtu) {
             return Err(ProjectError::ImportInvalidFile(path.display().to_string()));
         }
@@ -88,11 +89,16 @@ impl NativeImportSource {
         if cancellation.is_cancelled() {
             return Err(import::import_cancelled());
         }
-        let snapshot = panta_import::read_source_checked(path, || cancellation.is_cancelled())
-            .map_err(|error| match error {
-                panta_import::CheckedReadError::Failed(error) => import::map_import_error(error),
-                panta_import::CheckedReadError::Cancelled(_) => import::import_cancelled(),
-            })?;
+        let snapshot =
+            panta_file_exchange::import::read_source_checked(path, || cancellation.is_cancelled())
+                .map_err(|error| match error {
+                    panta_file_exchange::import::CheckedReadError::Failed(error) => {
+                        import::map_import_error(error)
+                    }
+                    panta_file_exchange::import::CheckedReadError::Cancelled(_) => {
+                        import::import_cancelled()
+                    }
+                })?;
         Ok(Self { scope, snapshot })
     }
 

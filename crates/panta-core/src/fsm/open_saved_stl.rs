@@ -13,7 +13,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError};
 
-use panta_import::ImportError;
+use panta_file_exchange::import::ImportError;
 use panta_mesh::{MeshAsset, SurfaceMesh, decode_mesh_asset_with_digest, mesh_asset_encoded_len};
 
 use super::generated as fsm;

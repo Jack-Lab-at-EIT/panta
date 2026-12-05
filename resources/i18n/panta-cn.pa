@@ -2179,6 +2179,103 @@ language-apply-failed:
   src: The selected language could not be applied. Your current language is unchanged.
   tr: 无法应用所选语言。当前语言保持不变。
 
+[FileExport]
+export:
+  src: Export
+  tr: 导出
+
+export-results:
+  src: Export Results
+  tr: 导出结果
+
+geometry:
+  src: B-rep geometry
+  tr: B-rep 几何
+
+surface:
+  src: Surface mesh
+  tr: 表面网格
+
+volume:
+  src: Volume mesh · r%1
+  tr: 体网格 · r%1
+
+analysis:
+  src: Volume mesh · r%1 · Analysis
+  tr: 体网格 · r%1 · 分析网格
+
+grid:
+  src: Imported grid
+  tr: 导入网格
+
+results:
+  src: Imported results
+  tr: 导入结果
+
+fill:
+  src: Fill · %1 · Mesh r%2
+  tr: 充填 · %1 · 网格 r%2
+
+part:
+  src: Part
+  tr: 零件
+
+asset:
+  src: Asset
+  tr: 资产
+
+frame:
+  src: Frame
+  tr: 帧
+
+frame-time:
+  src: %1 s
+  tr: %1 s
+
+format:
+  src: Format
+  tr: 格式
+
+cancel:
+  src: Cancel
+  tr: 取消
+
+save:
+  src: Save…
+  tr: 保存…
+
+exporting:
+  src: Exporting…
+  tr: 正在导出…
+
+loading:
+  src: Loading assets…
+  tr: 正在加载资产…
+
+empty:
+  src: There are no assets of this kind to export.
+  tr: 没有可导出的同类资产。
+
+complete:
+  src: Exported %1
+  tr: 已导出 %1
+
+stl-info:
+  src: Binary STL writes triangles in millimetres at float32 precision. STL carries no units or result fields.
+  tr: 二进制 STL 使用毫米坐标和 float32 精度写出三角面。STL 不记录单位或结果场。
+
+step-info:
+  src: STEP writes the stored B-rep geometry in millimetres.
+  tr: STEP 以毫米为单位写出保存的 B-rep 几何。
+
+result-info:
+  src: VTU includes the grid paired with these fields and this frame.
+  tr: VTU 包含与所选帧及字段配对的网格。
+
+mesh-info:
+  src: VTU writes the selected grid, its units and available mesh attributes.
+  tr: VTU 写出选定网格、坐标单位和可用的网格属性。
+
 [FillHistory]
 history:
   src: Result history

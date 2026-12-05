@@ -756,6 +756,12 @@ button.gate-pin[aria-pressed="false"] { background: #fff; color: #064b61; box-sh
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: auto; }
 .dialog-actions button, .input-with-button button { min-width: 82px; height: 30px; padding: 0 12px; border: 1px solid var(--color-panel-line); border-radius: var(--radius); background: var(--color-panel); }
 .dialog-actions .dialog-primary { background: var(--color-dialog-primary); border-color: var(--color-dialog-primary-border); }
+.file-export-dialog { width: min(510px, calc(100% - 36px)); max-height: calc(100% - 36px); padding: 0; }
+.file-export-dialog::backdrop { background: rgb(17 27 38 / 36%); }
+.file-export-form { display: grid; gap: 12px; }
+.file-export-form label:not([hidden]) { display: grid; grid-template-columns: 82px minmax(0, 1fr); align-items: center; gap: 10px; }
+.file-export-form select, .file-export-form input { min-width: 0; width: 100%; }
+.file-export-toast { position: fixed; inset: auto 18px 36px auto; padding: 8px 12px; border: 1px solid var(--color-panel-line); border-radius: var(--radius); background: var(--color-panel); }
 
 /* 可独立嵌入的对话框页面及共享 Settings 内容布局。 */
 .dialog-frame-host:not([hidden]) { position: fixed; z-index: 80; inset: 0; display: block; }

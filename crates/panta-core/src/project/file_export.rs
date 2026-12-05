@@ -1,0 +1,553 @@
+//! 按稳定资产身份捕获已提交数据并原子发布外部文件。
+
+use super::step_mesh::decode_digest;
+use super::{ProjectError, ProjectService, VtuDataset, mesh_assets, resolve_asset_path};
+use crate::solver::FillHistoryRun;
+use panta_file_exchange::export::{
+    VtuProvenance, write_binary_stl, write_dataset_vtu, write_tet_vtu,
+};
+use panta_file_exchange::import::read_source_checked;
+use panta_mesh::{MeshAsset, SurfaceMesh, TetMesh};
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportKind {
+    Geometry,
+    Surface,
+    Volume,
+    Grid,
+    ImportedResult,
+    FillFrame,
+}
+
+impl ExportKind {
+    fn accepts(self, extension: &str) -> bool {
+        match self {
+            Self::Geometry => ["step", "stp"].contains(&extension),
+            Self::Surface => extension == "stl",
+            Self::Volume | Self::Grid | Self::ImportedResult | Self::FillFrame => {
+                extension == "vtu"
+            }
+        }
+    }
+}
+
+pub struct ExportSelection<'a> {
+    pub kind: ExportKind,
+    pub part: &'a str,
+    pub key: &'a str,
+    pub frame: usize,
+}
+
+pub struct ExportChoice {
+    pub kind: ExportKind,
+    pub part: String,
+    pub part_name: String,
+    pub key: String,
+    pub revision: u64,
+    pub analysis: bool,
+    pub started_ms: i64,
+    pub times: Vec<f64>,
+}
+
+enum Input {
+    Geometry(Vec<u8>),
+    Surface(SurfaceMesh),
+    Volume(TetMesh, Vec<u32>, [u8; 32]),
+    Grid(VtuDataset),
+    FillFrame { bytes: Vec<u8>, time_s: f64 },
+}
+
+pub struct ExportJob {
+    destination: ExportDestination,
+    input: Input,
+    revision: u64,
+}
+
+pub struct ExportDestination {
+    path: PathBuf,
+    project: PathBuf,
+    kind: ExportKind,
+    existing: Option<OutputStamp>,
+}
+
+impl ExportDestination {
+    /// 保存面板接受路径时记录文件身份。清单与源资产由后台准备步骤读取。
+    pub fn capture(
+        project_path: &Path,
+        kind: ExportKind,
+        output: &Path,
+    ) -> Result<Self, ProjectError> {
+        let project = project_path.canonicalize().map_err(io_error)?;
+        let root = project
+            .parent()
+            .ok_or_else(|| invalid("Invalid project directory."))?;
+        let path = export_path(output, root, kind)?;
+        Ok(Self {
+            existing: output_stamp(&path)?,
+            path,
+            project,
+            kind,
+        })
+    }
+
+    pub fn exists(&self) -> bool {
+        self.existing.is_some()
+    }
+}
+
+#[derive(PartialEq, Eq)]
+struct OutputStamp {
+    len: u64,
+    modified: SystemTime,
+    created: Option<SystemTime>,
+    #[cfg(unix)]
+    identity: (u64, u64),
+}
+
+impl ExportJob {
+    pub fn brep(&self) -> Option<&[u8]> {
+        match &self.input {
+            Input::Geometry(bytes) => Some(bytes),
+            _ => None,
+        }
+    }
+
+    pub fn fill_frame(&self) -> Option<(&[u8], f64, u64)> {
+        match &self.input {
+            Input::FillFrame { bytes, time_s } => Some((bytes, *time_s, self.revision)),
+            _ => None,
+        }
+    }
+
+    pub fn publish(
+        self,
+        converted: &[u8],
+        cancelled: impl Fn() -> bool,
+    ) -> Result<(), ProjectError> {
+        check_cancelled(&cancelled)?;
+        let write = |writer: &mut io::BufWriter<&mut fs::File>| {
+            let mut writer = Cancellable {
+                writer,
+                cancelled: &cancelled,
+            };
+            match &self.input {
+                Input::Surface(mesh) => write_binary_stl(&mut writer, mesh),
+                Input::Volume(mesh, face_ids, source_sha256) => write_tet_vtu(
+                    &mut writer,
+                    mesh,
+                    &VtuProvenance {
+                        mesh_revision: self.revision,
+                        source_sha256,
+                        boundary_group_face_ids: face_ids,
+                    },
+                ),
+                Input::Grid(dataset) => write_dataset_vtu(&mut writer, dataset, self.revision),
+                Input::Geometry(_) | Input::FillFrame { .. } if !converted.is_empty() => {
+                    for bytes in converted.chunks(64 * 1024) {
+                        writer.write_all(bytes)?;
+                    }
+                    Ok(())
+                }
+                Input::Geometry(_) | Input::FillFrame { .. } => Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "file conversion produced no data",
+                )),
+            }
+        };
+        let before_publish = || {
+            check_cancelled(&cancelled)?;
+            if output_stamp(&self.destination.path)? == self.destination.existing {
+                Ok(())
+            } else {
+                Err(invalid("The export destination changed. Choose it again."))
+            }
+        };
+        if self.destination.exists() {
+            mesh_assets::publish_file(&self.destination.path, write, before_publish)
+        } else {
+            mesh_assets::publish_new_file(&self.destination.path, write, before_publish)
+        }
+    }
+}
+
+struct Cancellable<'a, W, F> {
+    writer: W,
+    cancelled: &'a F,
+}
+
+impl<W: Write, F: Fn() -> bool> Write for Cancellable<'_, W, F> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if (self.cancelled)() {
+            return Err(io::Error::other("Export cancelled."));
+        }
+        self.writer.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.writer.flush()
+    }
+}
+
+impl ProjectService {
+    pub fn export_choices(&self, results: bool) -> Result<Vec<ExportChoice>, ProjectError> {
+        let state = self.current.as_ref().ok_or(ProjectError::NoProject)?;
+        let mut choices = Vec::new();
+        for part in &state.imports {
+            let Some(surface) = state.mesh_assets.get(&part.mesh_asset_id) else {
+                continue;
+            };
+            let choice = |kind, key, revision| ExportChoice {
+                kind,
+                part: part.id.clone(),
+                part_name: part.display_name.clone(),
+                key,
+                revision,
+                analysis: false,
+                started_ms: 0,
+                times: Vec::new(),
+            };
+            if results {
+                if surface
+                    .vtu_assets
+                    .as_ref()
+                    .is_some_and(|refs| !refs.fields.is_empty())
+                {
+                    choices.push(choice(
+                        ExportKind::ImportedResult,
+                        String::new(),
+                        surface.revision,
+                    ));
+                }
+                let runs = FillHistoryRun::load(&state.path, &part.id)
+                    .map_err(|error| ProjectError::Io(error.to_string()))?;
+                for run in runs {
+                    if run.update.frames.is_empty() {
+                        continue;
+                    }
+                    let Some(key) = run.update.directory.as_deref().and_then(Path::file_name)
+                    else {
+                        continue;
+                    };
+                    let mut row = choice(
+                        ExportKind::FillFrame,
+                        key.to_string_lossy().into_owned(),
+                        run.mesh_revision.unwrap_or_default(),
+                    );
+                    row.started_ms = run.started_ms;
+                    row.times = run.update.frames.iter().map(|frame| frame.time_s).collect();
+                    choices.push(row);
+                }
+                continue;
+            }
+            if surface.step_geometry.is_some() {
+                choices.push(choice(
+                    ExportKind::Geometry,
+                    String::new(),
+                    surface.revision,
+                ));
+            }
+            choices.push(choice(ExportKind::Surface, String::new(), surface.revision));
+            if surface.vtu_assets.is_some() {
+                choices.push(choice(ExportKind::Grid, String::new(), surface.revision));
+            }
+            let analysis = crate::solver::FillMeshPlan::for_part(self, &part.id)
+                .ok()
+                .flatten()
+                .map(|plan| plan.asset);
+            for mesh in state.mesh_assets.values().filter(|mesh| {
+                mesh.volume_import
+                    .as_ref()
+                    .is_some_and(|origin| origin.import_id == part.id)
+            }) {
+                let mut row = choice(ExportKind::Volume, mesh.id.clone(), mesh.revision);
+                row.analysis = analysis.as_ref() == Some(&mesh.id);
+                choices.push(row);
+            }
+        }
+        if !results {
+            for mesh in state
+                .mesh_assets
+                .values()
+                .filter(|mesh| mesh.step_generation.is_some())
+            {
+                choices.push(ExportChoice {
+                    kind: ExportKind::Volume,
+                    part: String::new(),
+                    part_name: state.name.clone(),
+                    key: mesh.id.clone(),
+                    revision: mesh.revision,
+                    analysis: false,
+                    started_ms: 0,
+                    times: Vec::new(),
+                });
+            }
+        }
+        Ok(choices)
+    }
+
+    pub fn prepare_export(
+        &self,
+        selection: ExportSelection<'_>,
+        destination: ExportDestination,
+        overwrite: bool,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<ExportJob, ProjectError> {
+        check_cancelled(&cancelled)?;
+        let state = self.current.as_ref().ok_or(ProjectError::NoProject)?;
+        let root = mesh_assets::project_root(state)?;
+        if state.path.canonicalize().map_err(io_error)? != destination.project
+            || selection.kind != destination.kind
+        {
+            return Err(invalid(
+                "The export destination belongs to a different request.",
+            ));
+        }
+        if destination.exists() && !overwrite {
+            return Err(invalid("The export destination already exists."));
+        }
+        if output_stamp(&destination.path)? != destination.existing {
+            return Err(invalid("The export destination changed. Choose it again."));
+        }
+        let (revision, input) = match selection.kind {
+            ExportKind::Geometry | ExportKind::Surface => {
+                let part = state
+                    .imports
+                    .iter()
+                    .find(|part| part.id == selection.part)
+                    .ok_or_else(|| ProjectError::ImportRecordMissing(selection.part.to_owned()))?;
+                let asset = state
+                    .mesh_assets
+                    .get(&part.mesh_asset_id)
+                    .ok_or_else(|| invalid("The part has no committed mesh."))?;
+                let input = if selection.kind == ExportKind::Geometry {
+                    let geometry = asset
+                        .step_geometry
+                        .as_ref()
+                        .ok_or_else(|| invalid("The part has no B-rep geometry."))?;
+                    Input::Geometry(geometry.read(root)?)
+                } else {
+                    let path = resolve_asset_path(root, &asset.relative_path)?;
+                    let MeshAsset::Surface(mesh) =
+                        mesh_assets::read_verified_mesh(&path, &asset.digest)?
+                    else {
+                        return Err(invalid("The part has no surface mesh."));
+                    };
+                    Input::Surface(mesh)
+                };
+                (asset.revision, input)
+            }
+            ExportKind::Volume => self.export_volume(selection.part, selection.key)?,
+            ExportKind::Grid | ExportKind::ImportedResult => {
+                let (revision, dataset) = self.read_imported_vtu_dataset(
+                    selection.part,
+                    selection.kind == ExportKind::ImportedResult,
+                )?;
+                (revision, Input::Grid(dataset))
+            }
+            ExportKind::FillFrame => {
+                let run = FillHistoryRun::load(&state.path, selection.part)
+                    .map_err(|error| ProjectError::Io(error.to_string()))?
+                    .into_iter()
+                    .find(|run| {
+                        run.update
+                            .directory
+                            .as_deref()
+                            .and_then(Path::file_name)
+                            .is_some_and(|name| name == selection.key)
+                    })
+                    .ok_or_else(|| invalid("The selected Fill job does not exist."))?;
+                let frame = run
+                    .update
+                    .frames
+                    .get(selection.frame)
+                    .ok_or_else(|| invalid("The selected Fill frame is unavailable."))?;
+                let source = read_source_checked(&frame.path, &cancelled)
+                    .map_err(|_| invalid("The selected Fill frame could not be read."))?;
+                (
+                    run.mesh_revision
+                        .ok_or_else(|| invalid("The job has no mesh revision."))?,
+                    Input::FillFrame {
+                        bytes: source.bytes,
+                        time_s: frame.time_s,
+                    },
+                )
+            }
+        };
+        check_cancelled(&cancelled)?;
+        Ok(ExportJob {
+            destination,
+            input,
+            revision,
+        })
+    }
+
+    fn export_volume(&self, part: &str, asset_id: &str) -> Result<(u64, Input), ProjectError> {
+        let state = self.current.as_ref().ok_or(ProjectError::NoProject)?;
+        let asset = state
+            .mesh_assets
+            .get(asset_id)
+            .ok_or_else(|| invalid("Unknown volume mesh."))?;
+        if !part.is_empty() && self.volume_asset_import_id(asset_id) != Some(part) {
+            return Err(invalid("The volume mesh belongs to a different part."));
+        }
+        let mesh = self.read_generated_volume_mesh(asset_id)?;
+        let source_digest = asset
+            .source_revision
+            .as_deref()
+            .and_then(decode_digest)
+            .ok_or_else(|| invalid("The volume mesh has no usable source digest."))?;
+        let face_ids = asset
+            .step_generation
+            .as_ref()
+            .map_or_else(Vec::new, |step| step.boundary_group_face_ids.clone());
+        Ok((asset.revision, Input::Volume(mesh, face_ids, source_digest)))
+    }
+}
+
+fn export_path(
+    path: &Path,
+    project_root: &Path,
+    kind: ExportKind,
+) -> Result<PathBuf, ProjectError> {
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("");
+    if !kind.accepts(&extension.to_ascii_lowercase()) {
+        return Err(invalid(
+            "The file extension does not match the selected export format.",
+        ));
+    }
+    let name = path
+        .file_name()
+        .ok_or_else(|| invalid("Choose an export file name."))?;
+    let path = std::path::absolute(path).map_err(io_error)?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| invalid("Choose an export directory."))?;
+    let parent = parent.canonicalize().map_err(io_error)?;
+    if ["assets", "runs"].iter().any(|directory| {
+        let protected = project_root.join(directory);
+        parent.starts_with(protected.canonicalize().unwrap_or(protected))
+    }) {
+        return Err(invalid(
+            "Choose a destination outside the project's asset and run directories.",
+        ));
+    }
+    Ok(parent.join(name))
+}
+
+fn output_stamp(path: &Path) -> Result<Option<OutputStamp>, ProjectError> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() => metadata,
+        Ok(_) => return Err(invalid("The export destination is not a regular file.")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(io_error(error)),
+    };
+    Ok(Some(OutputStamp {
+        len: metadata.len(),
+        modified: metadata.modified().map_err(io_error)?,
+        created: metadata.created().ok(),
+        #[cfg(unix)]
+        identity: {
+            use std::os::unix::fs::MetadataExt;
+            (metadata.dev(), metadata.ino())
+        },
+    }))
+}
+
+fn check_cancelled(cancelled: &impl Fn() -> bool) -> Result<(), ProjectError> {
+    if cancelled() {
+        Err(invalid("Export cancelled."))
+    } else {
+        Ok(())
+    }
+}
+
+fn invalid(detail: &str) -> ProjectError {
+    ProjectError::CommandInvalid(detail.to_owned())
+}
+
+fn io_error(error: io::Error) -> ProjectError {
+    ProjectError::Io(error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::project::temp_directory::Fixture;
+    use panta_mesh::parse_stl;
+
+    #[test]
+    fn surface_export_round_trips_and_preserves_existing_targets()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = Fixture::new()?;
+        let mut service = ProjectService::new();
+        let project = service.create(&fixture.root, "Synthetic")?;
+        let source = fixture.root.join("source.stl");
+        fs::write(&source, b"vertex 0 0 0\nvertex 2 0 0\nvertex 0 3 0\n")?;
+        let id = service
+            .import_stl(&source, "dual-domain", "millimeters", false)?
+            .id;
+        let selection = || ExportSelection {
+            kind: ExportKind::Surface,
+            part: &id,
+            key: "",
+            frame: 0,
+        };
+        let committed = fs::read(&project.path)?;
+        fs::remove_file(source)?;
+        let output = fixture.root.join("export.stl");
+        let target = || ExportDestination::capture(&project.path, ExportKind::Surface, &output);
+        let job = service.prepare_export(selection(), target()?, false, || false)?;
+        job.publish(&[], || false)?;
+        let bytes = fs::read(&output)?;
+        let surface = parse_stl(&bytes)?;
+        assert_eq!(
+            surface.triangles,
+            vec![[[0., 0., 0.], [2., 0., 0.], [0., 3., 0.]]]
+        );
+        assert!(
+            service
+                .prepare_export(selection(), target()?, false, || false)
+                .is_err()
+        );
+        assert_eq!(fs::read(&output)?, bytes);
+
+        let before = target()?;
+        fs::write(&output, b"changed since confirmation")?;
+        assert!(
+            service
+                .prepare_export(selection(), before, true, || false)
+                .is_err()
+        );
+        let job = service.prepare_export(selection(), target()?, true, || false)?;
+        assert!(job.publish(&[], || true).is_err());
+        assert_eq!(fs::read(&output)?, b"changed since confirmation");
+        service
+            .prepare_export(selection(), target()?, true, || false)?
+            .publish(&[], || false)?;
+        assert_eq!(fs::read(&output)?, bytes);
+
+        let concurrent = fixture.root.join("concurrent.stl");
+        let target = ExportDestination::capture(&project.path, ExportKind::Surface, &concurrent)?;
+        let job = service.prepare_export(selection(), target, false, || false)?;
+        fs::write(&concurrent, b"another writer won")?;
+        assert!(job.publish(&[], || false).is_err());
+        assert_eq!(fs::read(concurrent)?, b"another writer won");
+        assert!(
+            ExportDestination::capture(
+                &project.path,
+                ExportKind::Surface,
+                &fixture.root.join("bad.vtu")
+            )
+            .is_err()
+        );
+        assert_eq!(fs::read(project.path)?, committed);
+        Ok(())
+    }
+}

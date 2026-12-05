@@ -540,7 +540,8 @@ dependencies = [
  "criterion",
  "fs4",
  "panta-dsl-core",
- "panta-import",
+ "panta-file-exchange",
+ "panta-foundation",
  "panta-mesh",
  "serde",
  "serde_json",
@@ -578,19 +579,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "panta-foundation"
-version = "0.1.0"
-dependencies = [
- "libc",
-]
-
-[[package]]
-name = "panta-import"
+name = "panta-file-exchange"
 version = "0.1.0"
 dependencies = [
  "panta-mesh",
  "serde",
  "sha2",
+]
+
+[[package]]
+name = "panta-foundation"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "rustix",
+ "windows-sys",
 ]
 
 [[package]]

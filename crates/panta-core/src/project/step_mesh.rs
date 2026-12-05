@@ -2,9 +2,9 @@
 use super::model::{MeshAssetRef, next_revision};
 use super::{ProjectError, ProjectService, mesh_assets, resolve_asset_path};
 use crate::fsm::open_saved_stl::ActivationCoordinator;
+use panta_file_exchange::export::{VtuProvenance, write_section_vtu, write_tet_vtu};
 use panta_mesh::{
-    MeshAsset, TetMesh, TetQuality, VtuProvenance, section_tet_mesh, tet_quality,
-    validate_tet_mesh, write_section_vtu, write_tet_vtu,
+    MeshAsset, TetMesh, TetQuality, section_tet_mesh, tet_quality, validate_tet_mesh,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -143,7 +143,7 @@ impl ProjectService {
             project: Arc::clone(&self.activation),
             generation: self.session_generation()?,
             project_revision: current.revision,
-            source_digest: panta_import::source_digest(&bytes),
+            source_digest: panta_file_exchange::import::source_digest(&bytes),
             source_name: source
                 .file_name()
                 .ok_or_else(|| invalid("STEP source has no filename"))?
@@ -350,7 +350,7 @@ fn step_record(asset: &MeshAssetRef) -> Option<GeneratedStepMesh> {
     })
 }
 
-fn decode_digest(value: &str) -> Option<[u8; 32]> {
+pub(super) fn decode_digest(value: &str) -> Option<[u8; 32]> {
     let hex = value.strip_prefix("sha256:")?;
     if hex.len() != 64 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
