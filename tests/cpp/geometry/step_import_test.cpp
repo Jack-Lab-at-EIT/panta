@@ -1,9 +1,13 @@
 /// 任务 009 的有效/无效 STEP 样例导入冒烟。夹具来源、单位与预期记录在
 /// tests/fixtures/geometry/README.md；断言值与该文件保持同步。
 #include <filesystem>
+#include <fstream>
 #include <gtest/gtest.h>
+#include <ios>
 #include <panta/geometry/step_import.hpp>
+#include <sstream>
 #include <string>
+#include <utility>
 
 namespace {
 
@@ -150,6 +154,92 @@ TEST(StepImport, ReleasedShapeCannotBeQueriedOrReleasedAgain) {
     EXPECT_EQ(query_shape_summary(result.shape).status, ShapeRepositoryStatus::kNotFound);
     EXPECT_EQ(query_shape_faces(result.shape).status, ShapeRepositoryStatus::kNotFound);
     EXPECT_EQ(release_shape(result.shape), ShapeRepositoryStatus::kNotFound);
+}
+
+TEST(StepImport, ProjectAssetsUseMillimetrePreviewAndRestoreExactTopology) {
+    for (const auto& fixture : {"box_mm.step", "box_metre.step"}) {
+        SCOPED_TRACE(fixture);
+        std::ifstream source(fixture_dir() / fixture, std::ios::binary);
+        const auto imported = panta::geometry::prepare_step_asset(source);
+        ASSERT_EQ(imported.status, StepImportStatus::kNone) << imported.detail;
+        EXPECT_EQ(imported.embedded_triangle_count, 0u);
+        EXPECT_EQ(imported.triangles.size(), 12u);
+        EXPECT_TRUE(imported.can_mesh_solid);
+        std::istringstream archive(imported.brep, std::ios::binary);
+        const auto restored = panta::geometry::restore_brep(archive);
+        const ShapeGuard guard{restored.shape};
+        ASSERT_EQ(restored.status, StepImportStatus::kNone) << restored.detail;
+        EXPECT_EQ(restored.summary.solids, 1u);
+        EXPECT_EQ(restored.summary.faces, 6u);
+        EXPECT_NEAR(restored.summary.bbox_max[0], imported.summary.bbox_max[0], 1e-6);
+        EXPECT_NEAR(restored.summary.bbox_max[0],
+                    imported.summary.source_unit_to_mm == 1.0 ? 10.0 : 1000.0, 1e-6);
+    }
+}
+
+TEST(StepImport, ProjectAssetsKeepBothAttachedAndDiscreteAp242Triangulations) {
+    std::ifstream combined(fixture_dir() / "box_ap242_tessellated.step", std::ios::binary);
+    const auto cad = panta::geometry::prepare_step_asset(combined);
+    ASSERT_EQ(cad.status, StepImportStatus::kNone) << cad.detail;
+    EXPECT_TRUE(cad.can_mesh_solid);
+    EXPECT_FALSE(cad.brep.empty());
+    EXPECT_EQ(cad.triangles.size(), 12u);
+    EXPECT_EQ(cad.embedded_triangle_count, cad.triangles.size());
+    EXPECT_NEAR(cad.summary.bbox_min[0], 13.0, 1e-6);
+    EXPECT_NEAR(cad.summary.bbox_max[2], 73.0, 1e-6);
+    for (const auto& triangle : cad.triangles) {
+        for (const auto& point : triangle) {
+            EXPECT_TRUE(point[0] == 13.0 || point[0] == 23.0);
+            EXPECT_TRUE(point[1] == 29.0 || point[1] == 49.0);
+            EXPECT_TRUE(point[2] == 43.0 || point[2] == 73.0);
+        }
+    }
+
+    std::ifstream faceted(fixture_dir() / "triangle_ap242.step", std::ios::binary);
+    const auto surface = panta::geometry::prepare_step_asset(faceted);
+    ASSERT_EQ(surface.status, StepImportStatus::kNone) << surface.detail;
+    EXPECT_FALSE(surface.can_mesh_solid);
+    EXPECT_TRUE(surface.brep.empty());
+    ASSERT_EQ(surface.triangles.size(), 1u);
+    EXPECT_EQ(surface.embedded_triangle_count, 1u);
+    EXPECT_EQ(surface.triangles.front(),
+              (panta::geometry::SurfaceTriangle{{{17, 22, 0}, {18, 24, 0}, {16, 24, 0}}}));
+}
+
+TEST(StepImport, InvalidBinaryBRepReturnsStructuredError) {
+    std::istringstream invalid("invalid B-rep");
+    const auto result = panta::geometry::restore_brep(invalid);
+    EXPECT_NE(result.status, StepImportStatus::kNone);
+    EXPECT_EQ(result.shape.id, 0u);
+}
+
+TEST(StepImport, MalformedEmbeddedTriangleRejectsTheWholeSourceSurface) {
+    std::ifstream fixture(fixture_dir() / "triangle_ap242.step", std::ios::binary);
+    std::ostringstream text;
+    text << fixture.rdbuf();
+    auto source = std::move(text).str();
+    const auto index = source.find("    (1,2,3)));");
+    ASSERT_NE(index, std::string::npos);
+    source.insert(index, "    (1,1,2),\n");
+    std::istringstream invalid(source);
+    const auto result = panta::geometry::prepare_step_asset(invalid);
+    EXPECT_EQ(result.status, StepImportStatus::kParseFailed);
+    EXPECT_EQ(result.detail, "invalid triangle in the embedded STEP surface mesh");
+}
+
+TEST(StepImport, AttachedMeshOutsideItsExactFaceIsRejected) {
+    std::ifstream fixture(fixture_dir() / "box_ap242_tessellated.step", std::ios::binary);
+    std::ostringstream text;
+    text << fixture.rdbuf();
+    auto source = std::move(text).str();
+    const std::string vertex = "COORDINATES_LIST('',4,((0.,0.,0.)";
+    const auto index = source.find(vertex);
+    ASSERT_NE(index, std::string::npos);
+    source.replace(index, vertex.size(), "COORDINATES_LIST('',4,((100.,0.,0.)");
+    std::istringstream invalid(source);
+    const auto result = panta::geometry::prepare_step_asset(invalid);
+    EXPECT_EQ(result.status, StepImportStatus::kParseFailed);
+    EXPECT_EQ(result.detail, "invalid triangle in the embedded STEP surface mesh");
 }
 
 } // namespace

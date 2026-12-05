@@ -7,7 +7,7 @@
 
 Panta 是一个规划中的 CAE 桌面平台，使用 Qt Quick/QML 构建界面，以 OpenCASCADE、Netgen 和 VTK 提供几何、网格与可视化基础；物理求解通过外部进程接入。
 
-**当前已交付：** Rust workspace、Cargo 驱动的 native 构建、Qt Quick/C++ ViewModel 桌面骨架、`.pa` parser/formatter CLI、工程与 STL 导入，以及 STEP 四面体网格生成、质量统计和 VTU 检查导出。外部物理求解接入仍在开发中。
+**当前已交付：** Rust workspace、Cargo 驱动的 native 构建、Qt Quick/C++ ViewModel 桌面骨架、`.pa` parser/formatter CLI、工程与 STL/STEP/STP 导入，以及 STEP 四面体网格生成、质量统计和 VTU 检查导出。外部物理求解接入仍在开发中。
 
 ## 快速开始
 

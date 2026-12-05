@@ -317,7 +317,7 @@ impl ProjectService {
         Ok((record, mesh, digest))
     }
 
-    fn session_generation(&self) -> Result<u64, ProjectError> {
+    pub(super) fn session_generation(&self) -> Result<u64, ProjectError> {
         self.runtime_context()
             .map(crate::runtime::RuntimeContext::generation)
             .ok_or(ProjectError::NoProject)

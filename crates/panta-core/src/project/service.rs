@@ -783,6 +783,12 @@ pub(super) fn validate_schema_four_mesh_assets(
             || !is_sha256_digest(&asset.digest)
             || asset.units != "millimeters"
             || !matches!(asset.kind.as_str(), "surface" | "volume")
+            || asset.step_geometry.as_ref().is_some_and(|geometry| {
+                asset.kind != "surface"
+                    || !imports
+                        .iter()
+                        .any(|record| record.mesh_asset_id == asset.id && geometry.is_valid(record))
+            })
             || asset.step_generation.as_ref().is_some_and(|generation| {
                 asset.kind != "volume"
                     || Path::new(&asset.relative_path)
@@ -821,7 +827,7 @@ pub(super) fn validate_schema_four_mesh_assets(
     Ok(())
 }
 
-fn is_sha256_digest(value: &str) -> bool {
+pub(super) fn is_sha256_digest(value: &str) -> bool {
     value
         .strip_prefix("sha256:")
         .is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))

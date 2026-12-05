@@ -5,13 +5,14 @@
 | 入口 | QML 参照 |
 |---|---|
 | [首页](homepage/homepage.html) | [首页工具栏](../../qml/Panels/Ribbon/StartLearnRibbon.qml)、[新建工程](../../qml/Dialogs/NewProjectDialog.qml) |
-| [打开工程和导入 STL](open-project/open-project.html?import) | [工程任务树](../../qml/Panels/Sidebar/ProjectTasksPage.qml)、[导入](../../qml/Dialogs/ImportDialog.qml) |
+| [打开工程和导入](open-project/open-project.html?import) | [工程任务树](../../qml/Panels/Sidebar/ProjectTasksPage.qml)、[导入](../../qml/Dialogs/ImportDialog.qml) |
 | [导入后的工程](imported-project/imported-project.html) | [侧栏](../../qml/Panels/SidebarPanel.qml)、[视口](../../qml/Panels/ViewportPane.qml) |
 | [Mesh Tool](mesh-tool/mesh-tool.html) | [网格工具](../../qml/Panels/MeshToolPanel.qml)。此入口打开导入工程的 Tools 页 |
 | [应用菜单](application-menu/application-menu.html)与[设置](application-menu/settings-dialog.html) | [应用后台菜单](../../qml/Panels/ApplicationBackstage.qml)、[原生菜单](../../qml/Panels/PlatformMenuBar.qml)、[设置](../../qml/Dialogs/SettingsDialog.qml) |
 
 ## 工程示例
 
+- [STEP 几何](open-project/open-project.html?import&example=step)、[STEP 表面网格](open-project/open-project.html?import&example=faceted)和 [STEP 几何与表面网格](open-project/open-project.html?import&example=combined)展示 [任务 160](../../ai-docs/task/160-step-geometry-import.md)的三种预览状态。
 - [已有网格](imported-project/imported-project.html?mesh-ready)可在同一工程里选择零件、划分网格、设置入口、开始分析并查看日志。选择 Gate Location 后运行 Analyze，点选候选后可切回 Fill。
 - [点选入口](imported-project/imported-project.html?pick-gate)直接进入拾取模式。点模型保存，Esc 保留已确认的入口。
 - [Fill 色标与播放](imported-project/imported-project.html?fill-colorbar)预载一项已完成结果。先选择填充率、压力或温度，悬停或聚焦色标时查看中间刻度。选择其他日志时仍可播放当前结果。

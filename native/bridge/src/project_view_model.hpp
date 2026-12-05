@@ -57,6 +57,12 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     Q_PROPERTY(QVariantMap planSettings READ planSettings NOTIFY planSettingsChanged)
     Q_PROPERTY(bool importPreviewPending READ importPreviewPending NOTIFY importPreviewChanged)
     Q_PROPERTY(bool importPreviewReady READ importPreviewReady NOTIFY importPreviewChanged)
+    Q_PROPERTY(bool importPreviewIsStep READ importPreviewIsStep NOTIFY importPreviewChanged)
+    Q_PROPERTY(bool importPreviewHasBrep READ importPreviewHasBrep NOTIFY importPreviewChanged)
+    Q_PROPERTY(bool importPreviewHasEmbeddedMesh READ importPreviewHasEmbeddedMesh NOTIFY
+                   importPreviewChanged)
+    Q_PROPERTY(
+        QString importPreviewSourceUnits READ importPreviewSourceUnits NOTIFY importPreviewChanged)
     Q_PROPERTY(QString importPreviewName READ importPreviewName NOTIFY importPreviewChanged)
     Q_PROPERTY(
         QString importPreviewDimensions READ importPreviewDimensions NOTIFY importPreviewChanged)
@@ -121,6 +127,12 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     [[nodiscard]] QStringList importedPartIds() const;
     [[nodiscard]] bool importPreviewPending() const;
     [[nodiscard]] bool importPreviewReady() const;
+    [[nodiscard]] bool importPreviewIsStep() const { return m_importPreviewIsStep; }
+    [[nodiscard]] bool importPreviewHasBrep() const { return m_importPreviewHasBrep; }
+    [[nodiscard]] bool importPreviewHasEmbeddedMesh() const {
+        return m_importPreviewHasEmbeddedMesh;
+    }
+    [[nodiscard]] QString importPreviewSourceUnits() const { return m_importPreviewSourceUnits; }
     [[nodiscard]] const QString& importPreviewName() const;
     [[nodiscard]] const QString& importPreviewDimensions() const;
     [[nodiscard]] quint64 importPreviewTriangleCount() const;
@@ -183,18 +195,21 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     /// 示例模型命令：修改显示名称并将工程标记为 dirty。
     Q_INVOKABLE bool renameProject(const QString& name);
 
-    /// 同步导入供非 GUI 调用与行为测试使用；QML 必须使用 beginImportStl。
+    /// 同步 STL 导入供非 GUI 调用与行为测试使用。
     bool importStl(const QString& path, const QString& meshType, const QString& units,
                    bool showImportLog);
     /// 启动 Rust 后台确认导入；完成由 projectImportFinished 通知。
     Q_INVOKABLE bool beginImportStl(const QString& path, const QString& meshType,
                                     const QString& units, bool showImportLog);
+    bool beginImportPart(const QString& path, const QString& meshType, const QString& units,
+                         bool showImportLog);
     /// 请求取消导入；manifest 替换阶段开始后返回 false，完成回执仍由 ViewModel 消费。
     Q_INVOKABLE bool cancelImport();
 
     /// 发起 Rust 后台预检；返回请求是否被接受，完成由 importPreviewFinished 通知。
     /// 新选择替换旧请求，关闭弹窗需调用 cancelImportPreview，不等待解析线程。
     Q_INVOKABLE bool inspectStl(const QString& path);
+    bool inspectPart(const QString& path);
     /// 废弃进行中的请求及已完成的预检快照，清空表单投影。
     Q_INVOKABLE void cancelImportPreview();
 
@@ -352,6 +367,7 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     void drain_activations();
     void sync_activation_poll();
     void finish_import_preview();
+    bool accept_import_request(const panta::ffi::StlPreviewRequestResult& result);
     void finish_stl_import();
 
     QString m_defaultLocation;
@@ -410,7 +426,21 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     QTimer m_importPreviewPoll;
     QTimer m_stlImportPoll;
     quint64 m_previewRequest = 0;
+    quint64 m_previewSequence = 0;
+    quint64 m_stlPreviewRequest = 0;
+    struct StepPreviewWork {
+        std::optional<rust::Box<panta::ffi::PreparedStepImport>> preview;
+        QString errorCode;
+        QString errorDetail;
+    };
+    std::future<StepPreviewWork> m_stepPreviewWork;
+    std::shared_ptr<rust::Box<panta::ffi::StepImportCancellation>> m_stepPreviewCancellation;
+    std::optional<rust::Box<panta::ffi::PreparedStepImport>> m_stepPreview;
     bool m_importPreviewPending = false;
+    bool m_importPreviewIsStep = false;
+    bool m_importPreviewHasBrep = false;
+    bool m_importPreviewHasEmbeddedMesh = false;
+    QString m_importPreviewSourceUnits;
     QTimer m_activationPoll;
     QTimer m_metadataConfirmationPoll;
     ConfirmationKind m_pendingConfirmation = ConfirmationKind::None;

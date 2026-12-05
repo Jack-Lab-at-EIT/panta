@@ -175,16 +175,32 @@ error-generic:
 
 [ImportDialogForm]
 description:
-  src: Select a mesh type and units before importing the STL file.
-  tr: 导入 STL 文件前请选择网格类型和单位。
+  src: Import CAD geometry or a surface mesh into the project.
+  tr: 将 CAD 几何或表面网格导入工程。
 
 choose-file:
-  src: Choose an STL file
-  tr: 选择 STL 文件
+  src: Choose a STEP, STP, or STL file
+  tr: 选择 STEP、STP 或 STL 文件
 
-stl-file:
-  src: STL file
-  tr: STL 文件
+asset:
+  src: Asset
+  tr: 资产
+
+source-units:
+  src: Source units
+  tr: 来源单位
+
+cad-geometry:
+  src: CAD geometry
+  tr: CAD 几何
+
+surface-mesh:
+  src: Surface mesh
+  tr: 表面网格
+
+cad-geometry-with-mesh:
+  src: CAD geometry and surface mesh
+  tr: CAD 几何和表面网格
 
 mesh-type:
   src: Mesh type
@@ -204,12 +220,12 @@ show-log:
 
 [ImportDialogStatus]
 select-file:
-  src: Select an STL file
-  tr: 请选择 STL 文件
+  src: Select a file
+  tr: 请选择文件
 
 adding-to-project:
-  src: Adding the STL file to the project…
-  tr: 正在将 STL 文件添加到工程…
+  src: Adding the file to the project…
+  tr: 正在将文件添加到工程…
 
 importing:
   src: Importing…
@@ -221,42 +237,46 @@ large-mesh-warning:
 
 [ImportDialogHelp]
 help-text:
-  src: A mesh asset is saved into the project. The original STL can be moved or deleted after import.
-  tr: 导入后会将网格资产保存到工程中。原始 STL 文件之后可以移动或删除。
+  src: The project keeps a copy of the imported geometry or surface mesh. Use Mesh Tool to generate a volume mesh for a supported part.
+  tr: 工程会保存导入的几何或表面网格。支持划分的零件可使用网格工具生成体网格。
 
 [ImportDialogErrors]
 error-file-missing:
-  src: The selected STL file does not exist.
-  tr: 所选 STL 文件不存在。
+  src: The selected file does not exist.
+  tr: 所选文件不存在。
 
 error-invalid-file:
-  src: Choose an STL file to import.
-  tr: 请选择要导入的 STL 文件。
+  src: Choose a STEP, STP, or STL file.
+  tr: 请选择 STEP、STP 或 STL 文件。
 
 error-parse:
-  src: The selected STL file could not be read.
-  tr: 无法读取所选 STL 文件。
+  src: The selected file could not be read.
+  tr: 无法读取所选文件。
 
 error-write:
-  src: The mesh asset could not be saved into the project.
-  tr: 无法将网格资产保存到工程中。
+  src: The asset could not be saved into the project.
+  tr: 无法将资产保存到工程中。
+
+error-source-changed:
+  src: The file changed after preview. Select it again.
+  tr: 文件在预览后发生变化，请重新选择。
 
 error-generic:
   src: The import operation could not be completed.
   tr: 导入操作无法完成。
 
 error-projection-refresh:
-  src: The STL was imported, but the project view could not be refreshed. Reopen the project to reload its contents.
-  tr: STL 已导入，但工程视图未能刷新。重新打开工程即可重新加载内容。
+  src: The file was imported, but the project view could not be refreshed. Reopen the project to reload its contents.
+  tr: 文件已导入，但工程视图未能刷新。重新打开工程即可重新加载内容。
 
 [ImportDialogFile]
 choose-title:
-  src: Choose STL File
-  tr: 选择 STL 文件
+  src: Choose Import File
+  tr: 选择导入文件
 
 file-filter:
-  src: STL files
-  tr: STL 文件
+  src: STEP and STL files
+  tr: STEP 和 STL 文件
 
 [DialogAction]
 ok:
@@ -868,28 +888,28 @@ invalid-project-change:
   tr: 工程更改无效。
 
 import-file-missing:
-  src: The selected STL file does not exist.
-  tr: 所选 STL 文件不存在。
+  src: The selected file does not exist.
+  tr: 所选文件不存在。
 
 invalid-import-file:
-  src: Choose an STL file to import.
-  tr: 请选择要导入的 STL 文件。
+  src: Choose a STEP, STP, or STL file.
+  tr: 请选择 STEP、STP 或 STL 文件。
 
 invalid-import-options:
   src: Choose valid STL import options.
   tr: 请选择有效的 STL 导入选项。
 
 import-source-changed:
-  src: The STL file changed after preview. Select it again.
-  tr: 预览后 STL 文件已更改，请重新选择。
+  src: The file changed after preview. Select it again.
+  tr: 文件在预览后发生变化，请重新选择。
 
 import-read-failed:
-  src: The selected STL file could not be read.
-  tr: 无法读取所选 STL 文件。
+  src: The selected file could not be read.
+  tr: 无法读取所选文件。
 
 import-asset-write-failed:
-  src: The mesh asset could not be saved into the project.
-  tr: 无法将网格资产保存到工程中。
+  src: The asset could not be saved into the project.
+  tr: 无法将资产保存到工程中。
 
 project-operation-failed:
   src: The project operation could not be completed.

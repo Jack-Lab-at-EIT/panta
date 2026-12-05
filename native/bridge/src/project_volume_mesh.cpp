@@ -16,12 +16,16 @@
 #include <cstddef>
 #include <exception>
 #include <future>
+#include <ios>
 #include <memory>
 #include <optional>
+#include <panta/geometry/step_import.hpp>
 #include <panta/mesh/mesh_ir.hpp>
 #include <panta/mesh/netgen_mesher.hpp>
 #include <panta/visualization/mesh_source.hpp>
 #include <rust/cxx.h>
+#include <sstream>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -40,9 +44,28 @@ std::vector<std::array<double, 3>> mesh_points(const rust::Vec<double>& coordina
     return points;
 }
 
+mesh::TetMeshGenerationResult generate_volume(const ffi::VolumeMeshRequest& request, double size) {
+    const auto brep = ffi::volume_mesh_brep(request);
+    if (brep.empty())
+        return mesh::generate_tet_mesh(mesh_points(ffi::volume_mesh_source(request)), {size});
+
+    std::istringstream source(std::string(reinterpret_cast<const char*>(brep.data()), brep.size()),
+                              std::ios::binary);
+    const auto restored = geometry::restore_brep(source);
+    if (restored.status != geometry::StepImportStatus::kNone)
+        throw std::runtime_error(restored.detail);
+    const struct ShapeGuard {
+        geometry::ShapeRef shape;
+        ~ShapeGuard() { geometry::release_shape(shape); }
+    } guard{restored.shape};
+    return mesh::generate_tet_mesh(guard.shape, {size});
+}
+
 } // namespace
 
 ProjectViewModel::~ProjectViewModel() {
+    if (m_stepPreviewCancellation)
+        ffi::step_import_cancel(**m_stepPreviewCancellation);
     if (m_volumeCancellation) {
         ffi::volume_mesh_cancel(**m_volumeCancellation);
     }
@@ -79,8 +102,7 @@ void ProjectViewModel::generateVolumeMesh(double sizeMm) {
             ffi::TetMeshData data{};
             std::string error;
             try {
-                const auto points = mesh_points(ffi::volume_mesh_source(*request));
-                const auto built = mesh::generate_tet_mesh(points, {sizeMm});
+                const auto built = generate_volume(*request, sizeMm);
                 if (built.status == mesh::TetMeshGenerationStatus::kNone) {
                     data = mesh::to_rust_tet_mesh_data(built.mesh);
                 } else {

@@ -399,16 +399,14 @@ pub fn project_error_message_key(code: &str) -> &'static str {
         }
         "project.no_project" => "Open or create a project first.",
         "project.command_invalid" => "The project change is not valid.",
-        "project.import_file_missing" => "The selected STL file does not exist.",
-        "project.import_invalid_file" => "Choose an STL file to import.",
+        "project.import_file_missing" => "The selected file does not exist.",
+        "project.import_invalid_file" => "Choose a STEP, STP, or STL file.",
         "project.import_unsupported_mesh_type" | "project.import_unsupported_units" => {
             "Choose valid STL import options."
         }
-        "project.import_source_changed" => "The STL file changed after preview. Select it again.",
-        "project.import_parse_failed" => "The selected STL file could not be read.",
-        "project.import_asset_write_failed" => {
-            "The mesh asset could not be saved into the project."
-        }
+        "project.import_source_changed" => "The file changed after preview. Select it again.",
+        "project.import_parse_failed" => "The selected file could not be read.",
+        "project.import_asset_write_failed" => "The asset could not be saved into the project.",
         _ => "The project operation could not be completed.",
     }
 }

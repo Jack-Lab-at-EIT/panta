@@ -34,6 +34,10 @@ pub(super) fn volume_mesh_source(request: &VolumeMeshRequest) -> Result<Vec<f64>
     mesh::mesh_coordinates(&surface).map_err(ProjectError::CommandInvalid)
 }
 
+pub(super) fn volume_mesh_brep(request: &VolumeMeshRequest) -> Result<Vec<u8>, ProjectError> {
+    request.0.read_brep().map(Option::unwrap_or_default)
+}
+
 pub(super) fn volume_mesh_finish(
     request: Box<VolumeMeshRequest>,
     data: bridge::TetMeshData,

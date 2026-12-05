@@ -1,6 +1,6 @@
 # 160 — STEP / STP 几何导入与工程资产
 
-- 状态：planned
+- 状态：done
 - 阶段：CAE 导入扩展
 - 依赖：[088](088-mesh-asset-sidecar-storage.md)、[126](126-native-shape-repository-and-netgen-reuse.md)、[135](135-step-volume-mesh-for-molding.md)
 - 优先级：P1
@@ -28,14 +28,27 @@ Panta 已识别两个扩展名。任务 126 提供 OCCT 读取和进程内 shape
 
 ## 验收
 
-- [ ] 同一模型使用 `.step`、`.stp` 或大小写别名导入符合相同约定。毫米和米样例的尺寸正确。保存、移走源文件、重开、显示及合格零件的再次划分使用工程资产。
-- [ ] 对纯 B-rep、纯三角化和组合输入明确给出保留内容与可用操作。组合输入核对面片变换与 B-rep 一致。可划分工况提交新体网格修订，保留先前修订。
-- [ ] 文件损坏、受支持语义缺失、取消、来源变更、写入失败或切换工程时，原工程仍可打开，错误可定位到具体文件或阶段。
-- [ ] 持久化标识、快照、导入和重开的回归通过。可见入口完成原型确认及真实窗口验收。
+- [x] 同一模型使用 `.step`、`.stp` 或大小写别名导入符合相同约定。毫米和米样例的尺寸正确。保存、移走源文件、重开、显示及合格零件的再次划分使用工程资产。
+- [x] 对纯 B-rep、纯三角化和组合输入明确给出保留内容与可用操作。组合输入核对面片变换与 B-rep 一致。可划分工况提交新体网格修订，保留先前修订。
+- [x] 文件损坏、受支持语义缺失、取消、来源变更、写入失败或切换工程时，原工程仍可打开，错误可定位到具体文件或阶段。
+- [x] 持久化标识、快照、导入和重开的回归通过。可见入口完成原型确认及真实窗口验收。
 
 ## 研究与验证记录
 
 - 2026-12-05：核对 Panta 的 `panta-import`、OCCT adapter 和 STEP 网格命令，以及 `vtk-test` 的已实现命令与仍在规划的几何资产。已将设计写入[几何架构](../architecture/geometry.md)和[导入分层](../architecture/native-domain-boundaries.md)。
 - 2026-12-05：macOS arm64 使用工作区 Debug 构建，从仓库根目录用托管 CTest 4.4.3 执行 `-R '^StepImport[.]|^App[.]MeshCommands$'`，9 项 STEP 读取和 1 项应用网格命令通过。验证覆盖现行读取及生成路线。
 - 2026-12-05：独立评审发现原分层说明将所有 STEP 输出限定为几何资产。已同步为按读取内容发布 B-rep、表面网格或两者，复核通过。
-- 当前为研究记录。三角化样例矩阵、内部几何载荷和通用导入尚待实现与验证。
+
+## 2026-12-05 实施
+
+先更新[工程导入原型](../../prototypes/shell/open-project/open-project.html?import&example=step)，在同一入口选择 STL、STEP、STP。STEP 根据文件单位显示毫米尺寸并区分几何和表面网格。保留导入与显式划分网格两个操作。原型只用合成数据，确认后再迁移 QML。
+
+后台几何适配先验证锁定 OCCT 的精确几何、内嵌三角化与二进制往返。自动检查使用可分发样例。私有样本只在本机以临时目录验证，结果只记录通过数和能力分类。
+
+- macOS arm64 的 Edge 原型验证覆盖三种 STEP 预览、STL 选项、扩展名拦截、帮助、取消与提交跳转。用户已确认按原型迁移 QML。
+- macOS arm64 的 OCCT 8.0.1 合成 AP242 验证，精确几何加内嵌面片读出 6 个几何面和 12 个三角形，纯离散输入读出 1 个三角形。`BinTools` 版本 4 往返保留面片计数和包围盒。本机私有 STEP 样本的读取和二进制往返均通过，全部为精确几何输入。
+- 工程 `.pbrep` v1 持有 BinTools v4 载荷。`.pmesh` 显示表面和可选 `.pbrep` 共享清单提交，几何读回校验摘要。撤走源文件后从工程内读取表面用于显示，并从保存的几何为单个有效闭合实体生成新体网格。
+- 独立评审发现损坏的内嵌三角形可能静默丢弃，且取消 STEP 预览会遗留无界后台任务。已改为拒绝损坏面片，使用单 worker 并在读取和交接阶段检查取消。复核通过。OCCT 已进入的计算会自然结束，过期结果丢弃。
+- macOS arm64 的 `cargo build --locked` 成功；真实 Panta 窗口通过合成 STEP 转入、组合预览、毫米尺寸与 VTK 模型显示的检查。应用在验收结束后关闭。
+- macOS arm64 的聚焦验证通过。`cargo test --locked -p panta-core -p panta-ffi --lib` 通过 194 项；托管 CTest 执行 `-R '^StepImport[.]|^ProjectViewModelExternalSyncTest[.]StepImportReopensAndUsesSavedGeometryForMeshTool$|^App[.]MeshCommands$'` 通过 15 项，覆盖源文件撤走后的重开、从内部几何划分、取消、变源、AP242 装配变换和损坏面片。
+- `cargo verify-changed` 的格式、Clippy、native 静态检查、分层、QML lint 和 Rust 测试通过；CTest 首轮 101/103 项通过。更新中文导入过滤器断言后 `Qml.ShellModuleLoads` 复验通过，新增的装配面片越界用例通过。`QtAdapter.UserSettingsStore` 在允许写入随机隔离偏好项的环境中复验通过。真实窗口验收在 macOS 完成。

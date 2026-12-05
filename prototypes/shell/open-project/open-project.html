@@ -146,37 +146,41 @@
         <button type="button" class="dialog-close" data-dialog-close aria-label="Close dialog" title="Close dialog"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-close"/></svg></button>
       </header>
       <form class="dialog-body" action="../imported-project/imported-project.html" data-import-form>
-        <p class="dialog-intro">Select a mesh type and units before importing the STL file.</p>
+        <p class="dialog-intro">Import CAD geometry or a surface mesh into the project.</p>
         <div class="form-grid">
           <label for="import-source">File</label>
           <div class="input-with-button">
-            <input id="import-source" type="text" placeholder="Choose an STL file" readonly>
+            <input id="import-source" type="text" placeholder="Choose a STEP, STP, or STL file" readonly>
             <button type="button" class="dialog-secondary" data-import-browse>Browse</button>
           </div>
-          <label for="mesh-type">Mesh type</label>
-          <select id="mesh-type" aria-describedby="import-message">
+          <label for="mesh-type" data-stl-option>Mesh type</label>
+          <select id="mesh-type" data-stl-option aria-describedby="import-message">
             <option value="midplane">Midplane</option>
             <option value="dual-domain">Dual Domain</option>
             <option value="solid-3d" selected>Solid 3D</option>
           </select>
-          <label for="mesh-units">Units</label>
-          <select id="mesh-units">
+          <label for="mesh-units" data-stl-option>Units</label>
+          <select id="mesh-units" data-stl-option>
             <option selected>Millimeters</option>
             <option>Centimeters</option>
             <option>Inches</option>
           </select>
+          <span data-step-preview hidden>Asset</span>
+          <output class="dialog-note" id="import-asset" data-step-preview hidden></output>
+          <span data-step-preview hidden>Source units</span>
+          <output class="dialog-note" id="import-source-units" data-step-preview hidden></output>
           <span>Approximate dimensions</span>
-          <output class="dialog-note" id="import-dimensions">Select an STL file</output>
+          <output class="dialog-note" id="import-dimensions">Select a file</output>
         </div>
         <label class="checkbox-row"><input type="checkbox" checked><span>Show import log</span></label>
-        <p class="dialog-note" id="import-help-text" hidden>A mesh asset is saved into the project. The original STL can be moved or deleted after import.</p>
+        <p class="dialog-note" id="import-help-text" hidden>The project keeps a copy of the imported geometry or surface mesh. Use Mesh Tool to generate a volume mesh for a supported part.</p>
         <p class="import-warning" id="import-message" role="status" hidden></p>
         <div class="dialog-actions">
           <button type="button" class="dialog-secondary" data-import-help aria-expanded="false" aria-controls="import-help-text">Help</button>
           <button type="submit" class="dialog-primary" data-import-confirm disabled>OK</button>
           <button type="button" class="dialog-secondary" data-dialog-close>Cancel</button>
         </div>
-        <input type="file" accept=".stl" data-import-picker aria-label="Choose STL File" hidden>
+        <input type="file" accept=".step,.stp,.stl" data-import-picker aria-label="Choose STEP, STP, or STL file" hidden>
       </form>
     </section>
   </div>

@@ -3,23 +3,37 @@
 /// 见公共头与任务记录。坐标在 OCCT 模型空间内一律毫米。
 #include "shape_repository_internal.hpp"
 #include <BRepBndLib.hxx>
+#include <BRepBuilderAPI_Copy.hxx>
 #include <BRepCheck_Analyzer.hxx>
+#include <BRepMesh_IncrementalMesh.hxx>
+#include <BRep_Tool.hxx>
+#include <BinTools.hxx>
+#include <BinTools_FormatVersion.hxx>
 #include <Bnd_Box.hxx>
+#include <DESTEP_Parameters.hxx>
 #include <IFSelect_ReturnStatus.hxx>
 #include <NCollection_Sequence.hxx>
 #include <STEPControl_Reader.hxx>
 #include <Standard_Failure.hxx>
 #include <TCollection_AsciiString.hxx>
+#include <TopAbs_Orientation.hxx>
 #include <TopAbs_ShapeEnum.hxx>
 #include <TopExp.hxx>
+#include <TopoDS.hxx>
+#include <TopoDS_Face.hxx>
 #include <TopoDS_Shape.hxx>
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <filesystem>
+#include <ios>
 #include <istream>
 #include <mutex>
 #include <panta/geometry/step_import.hpp>
+#include <sstream>
 #include <string_view>
 #include <unordered_map>
 #include <utility>
@@ -171,6 +185,113 @@ void fill_geometry_summary(const TopoDS_Shape& shape, StepImportSummary& summary
     }
 }
 
+bool can_mesh_solid(const TopoDS_Shape& shape, const StepImportSummary& summary) {
+    return summary.solids == 1 && BRepCheck_Analyzer(shape).IsValid();
+}
+
+bool append_face_triangles(const TopoDS_Face& face, std::vector<SurfaceTriangle>& output,
+                           bool check_geometry_bounds) {
+    TopLoc_Location location;
+    const auto& mesh = BRep_Tool::Triangulation(face, location);
+    if (mesh.IsNull())
+        return true;
+    Bnd_Box exact_bounds;
+    if (check_geometry_bounds && !BRep_Tool::Surface(face).IsNull()) {
+        BRepBndLib::AddOptimal(face, exact_bounds, false, true);
+        if (std::isfinite(mesh->Deflection()) && mesh->Deflection() > 0.0)
+            exact_bounds.Enlarge(mesh->Deflection());
+    }
+    bool valid = true;
+    for (int index = 1; index <= mesh->NbTriangles(); ++index) {
+        std::array<int, 3> nodes{};
+        mesh->Triangle(index).Get(nodes[0], nodes[1], nodes[2]);
+        if (std::ranges::any_of(nodes,
+                                [&mesh](int node) { return node < 1 || node > mesh->NbNodes(); })) {
+            valid = false;
+            continue;
+        }
+        if (face.Orientation() == TopAbs_REVERSED)
+            std::swap(nodes[1], nodes[2]);
+        SurfaceTriangle triangle{};
+        bool usable = true;
+        for (std::size_t vertex = 0; vertex < nodes.size(); ++vertex) {
+            const auto point = mesh->Node(nodes[vertex]).Transformed(location.Transformation());
+            triangle[vertex] = {point.X(), point.Y(), point.Z()};
+            usable = usable && std::isfinite(point.X()) && std::isfinite(point.Y()) &&
+                     std::isfinite(point.Z()) &&
+                     (exact_bounds.IsVoid() || !exact_bounds.IsOut(point));
+        }
+        if (usable && triangle[0] != triangle[1] && triangle[1] != triangle[2] &&
+            triangle[0] != triangle[2]) {
+            output.push_back(triangle);
+        } else {
+            valid = false;
+        }
+    }
+    return valid;
+}
+
+StepProjectAsset build_step_asset(const ShapeEntry& entry) {
+    StepProjectAsset result;
+    result.summary = entry.summary;
+    bool exact = false;
+    std::vector<TopoDS_Face> missing_preview;
+    for (int index = 1; index <= entry.faces.Extent(); ++index) {
+        const TopoDS_Face& face = TopoDS::Face(entry.faces(index));
+        const auto before = result.triangles.size();
+        if (!append_face_triangles(face, result.triangles, true)) {
+            result.status = StepImportStatus::kParseFailed;
+            result.detail = "invalid triangle in the embedded STEP surface mesh";
+            return result;
+        }
+        if (!BRep_Tool::Surface(face).IsNull()) {
+            exact = true;
+            if (result.triangles.size() == before)
+                missing_preview.push_back(face);
+        } else if (result.triangles.size() == before) {
+            result.status = StepImportStatus::kEmptyResult;
+            result.detail = "a discrete STEP face has no usable triangles";
+            return result;
+        }
+    }
+    result.embedded_triangle_count = result.triangles.size();
+    if (exact) {
+        std::ostringstream archive(std::ios::binary);
+        BinTools::Write(entry.shape, archive, true, false, BinTools_FormatVersion_VERSION_4);
+        if (!archive) {
+            result.status = StepImportStatus::kInternalFailure;
+            result.detail = "could not serialize the STEP geometry";
+            return result;
+        }
+        result.brep = std::move(archive).str();
+        result.can_mesh_solid = can_mesh_solid(entry.shape, entry.summary);
+    }
+    if (!missing_preview.empty()) {
+        // Tessellate a separate shape so display precision cannot change the saved model.
+        BRepBuilderAPI_Copy copy(entry.shape, true, false);
+        const auto& min = entry.summary.bbox_min;
+        const auto& max = entry.summary.bbox_max;
+        const double span = std::hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
+        const BRepMesh_IncrementalMesh mesher(copy.Shape(), std::max(span * 0.001, 1e-6));
+        for (const auto& face : missing_preview) {
+            const auto before = result.triangles.size();
+            const auto mapped = copy.ModifiedShape(face);
+            if (!mapped.IsNull())
+                append_face_triangles(TopoDS::Face(mapped), result.triangles, false);
+            if (result.triangles.size() == before) {
+                result.status = StepImportStatus::kEmptyResult;
+                result.detail = "could not tessellate a STEP geometry face";
+                return result;
+            }
+        }
+    }
+    if (result.triangles.empty()) {
+        result.status = StepImportStatus::kEmptyResult;
+        result.detail = "STEP contains no displayable faces";
+    }
+    return result;
+}
+
 template <typename Read> StepImportResult read_step(Read read, bool require_solid) {
     StepImportResult result;
     const std::lock_guard<std::mutex> lock(occt_repository_mutex());
@@ -229,7 +350,7 @@ template <typename Read> StepImportResult read_step(Read read, bool require_soli
         fill_geometry_summary(shape, result.summary, result_shape_faces);
         if (result.status != StepImportStatus::kNone)
             return result;
-        if (require_solid && (result.summary.solids != 1 || !BRepCheck_Analyzer(shape).IsValid())) {
+        if (require_solid && !can_mesh_solid(shape, result.summary)) {
             result.status = StepImportStatus::kInvalidSolid;
             result.detail = "STEP volume meshing requires one valid closed solid";
             return result;
@@ -268,6 +389,67 @@ StepImportResult import_step_solid(std::istream& source) {
     return read_step(
         [&source](STEPControl_Reader& reader) { return reader.ReadStream("source.step", source); },
         true);
+}
+
+StepProjectAsset prepare_step_asset(std::istream& source) {
+    const auto imported = read_step(
+        [&source](STEPControl_Reader& reader) {
+            const DESTEP_Parameters parameters;
+            return reader.ReadStream("source.step", parameters, source);
+        },
+        false);
+    StepProjectAsset result;
+    if (imported.status != StepImportStatus::kNone) {
+        result.status = imported.status;
+        result.detail = imported.detail;
+        return result;
+    }
+    try {
+        const std::lock_guard<std::mutex> lock(occt_repository_mutex());
+        auto shape = shape_repository().extract(imported.shape.id);
+        result = build_step_asset(shape.mapped());
+    } catch (const Standard_Failure& error) {
+        result.status = StepImportStatus::kInternalFailure;
+        result.detail = error.what();
+    } catch (const std::exception& error) {
+        result.status = StepImportStatus::kInternalFailure;
+        result.detail = error.what();
+    } catch (...) {
+        result.status = StepImportStatus::kInternalFailure;
+        result.detail = "unknown exception while preparing a STEP asset";
+    }
+    return result;
+}
+
+StepImportResult restore_brep(std::istream& source) {
+    StepImportResult result;
+    const std::lock_guard<std::mutex> lock(occt_repository_mutex());
+    try {
+        TopoDS_Shape shape;
+        BinTools::Read(shape, source);
+        if (shape.IsNull() || !source) {
+            result.status = StepImportStatus::kParseFailed;
+            result.detail = "invalid binary B-rep payload";
+            return result;
+        }
+        detail::ShapeFaceMap faces;
+        fill_geometry_summary(shape, result.summary, faces);
+        result.shape = store_shape(shape, faces, result.summary);
+        if (result.shape.id == 0) {
+            result.status = StepImportStatus::kInternalFailure;
+            result.detail = "shape repository exhausted its identifier space";
+        }
+    } catch (const Standard_Failure& error) {
+        result.status = StepImportStatus::kParseFailed;
+        result.detail = error.what();
+    } catch (const std::exception& error) {
+        result.status = StepImportStatus::kParseFailed;
+        result.detail = error.what();
+    } catch (...) {
+        result.status = StepImportStatus::kInternalFailure;
+        result.detail = "unknown exception while restoring a B-rep asset";
+    }
+    return result;
 }
 
 ShapeSummaryResult query_shape_summary(ShapeRef shape) {

@@ -91,11 +91,18 @@ use display::{prepare_mesh_display, project_service_mesh_display_input};
 mod mesh;
 use mesh::{mesh_allocate_tet_data, mesh_coordinates, mesh_validate_tet};
 mod fill;
+mod step_import;
 mod step_mesh;
 mod volume_mesh;
 use fill::{
     FillRun, fill_cancel, fill_complete_validation, fill_confirm_gate,
     fill_generate_gate_candidates, fill_load_history, fill_load_mesh_plan, fill_poll, fill_start,
+};
+use step_import::{
+    PreparedStepImport, StepImportCancellation, StepImportScope, StepImportSource,
+    project_service_begin_step_import, step_import_bytes, step_import_cancel,
+    step_import_cancellation, step_import_is_cancelled, step_import_prepare, step_import_preview,
+    step_import_scope, step_import_source,
 };
 use step_mesh::{
     PreparedStepMesh, mesh_cli_open_project, prepared_step_mesh_size, prepared_step_mesh_source,
@@ -104,8 +111,8 @@ use step_mesh::{
 };
 use volume_mesh::{
     VolumeMeshCancellation, VolumeMeshRequest, volume_mesh_begin, volume_mesh_bind,
-    volume_mesh_cancel, volume_mesh_cancellation, volume_mesh_catalog, volume_mesh_finish,
-    volume_mesh_preview, volume_mesh_source,
+    volume_mesh_brep, volume_mesh_cancel, volume_mesh_cancellation, volume_mesh_catalog,
+    volume_mesh_finish, volume_mesh_preview, volume_mesh_source,
 };
 
 const MAX_REPEAT: u32 = 8;
@@ -352,6 +359,21 @@ pub mod bridge {
         pub size_x: f64,
         pub size_y: f64,
         pub size_z: f64,
+    }
+
+    pub struct StepImportData {
+        pub coordinates: Vec<f64>,
+        pub brep: Vec<u8>,
+        pub embedded_triangle_count: u64,
+        pub can_mesh_solid: bool,
+        pub source_units: String,
+    }
+
+    pub struct StepImportPreview {
+        pub surface: StlImportPreview,
+        pub source_units: String,
+        pub has_brep: bool,
+        pub has_embedded_mesh: bool,
     }
 
     /// 连续三角面坐标：每三个 f64 为一个点，每三个点为一片面；
@@ -879,6 +901,29 @@ pub mod bridge {
             request: u64,
         ) -> StlPreviewPoll;
         fn project_service_cancel_stl_preview(service: &mut ProjectService, request: u64) -> bool;
+        type StepImportScope;
+        type StepImportSource;
+        type StepImportCancellation;
+        type PreparedStepImport;
+        fn step_import_scope(service: &ProjectService) -> Result<Box<StepImportScope>>;
+        fn step_import_cancellation(scope: &StepImportScope) -> Box<StepImportCancellation>;
+        fn step_import_cancel(cancellation: &StepImportCancellation);
+        fn step_import_is_cancelled(cancellation: &StepImportCancellation) -> bool;
+        fn step_import_source(
+            scope: Box<StepImportScope>,
+            filename: &str,
+        ) -> Result<Box<StepImportSource>>;
+        fn step_import_bytes(source: &StepImportSource) -> &[u8];
+        fn step_import_prepare(
+            source: Box<StepImportSource>,
+            input: StepImportData,
+        ) -> Result<Box<PreparedStepImport>>;
+        fn step_import_preview(preview: &PreparedStepImport) -> StepImportPreview;
+        fn project_service_begin_step_import(
+            service: &mut ProjectService,
+            preview: Box<PreparedStepImport>,
+            show_import_log: bool,
+        ) -> StlPreviewRequestResult;
         #[rust_name = "project_service_begin_stl_import_response"]
         fn project_service_begin_stl_import(
             service: &mut ProjectService,
@@ -941,6 +986,7 @@ pub mod bridge {
         fn volume_mesh_cancellation(request: &VolumeMeshRequest) -> Box<VolumeMeshCancellation>;
         fn volume_mesh_cancel(handle: &VolumeMeshCancellation);
         fn volume_mesh_source(request: &VolumeMeshRequest) -> Result<Vec<f64>>;
+        fn volume_mesh_brep(request: &VolumeMeshRequest) -> Result<Vec<u8>>;
         fn volume_mesh_finish(
             request: Box<VolumeMeshRequest>,
             data: TetMeshData,

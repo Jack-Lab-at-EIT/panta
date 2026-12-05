@@ -4,7 +4,7 @@
 
 ## 职责
 
-目标几何模块负责 STEP 导入、工程几何资产、拓扑枚举、显示所需离散数据以及可被网格模块引用的几何身份。当前 OCCT adapter 封装在 `native/geometry/src/occt/`，提供进程内 shape 仓库、摘要查询和 Netgen 复用；尚无持久化几何资产。公共 native 接口使用自有句柄、ID 和诊断类型。
+几何模块负责 STEP 导入、工程几何资产、拓扑枚举、显示所需离散数据以及可被网格模块引用的几何身份。OCCT adapter 封装在 `native/geometry/src/occt/`，提供进程内 shape 仓库、摘要查询、BinTools 读写和 Netgen 复用。公共 native 接口使用自有句柄、ID 和诊断类型。
 
 V1 先保证导入与检查闭环，不预设完整 CAD 建模、布尔编辑或自动修复能力。原始输入和派生显示数据应分开管理，不能把三角化表面当成完整 B-rep 替代品。
 
@@ -27,6 +27,8 @@ V1 先保证导入与检查闭环，不预设完整 CAD 建模、布尔编辑或
 5. 在候选资产与清单都可发布后提交工程变更。持久化后用于重开和再次划分的载荷保存在工程内。失败时保留此前有效状态。
 
 OCCT 可读取部分 STEP 的 tessellated geometry 并携带于 `Poly_Triangulation`。它表示离散表面，分析网格需要另行确认拓扑、单元和边界信息。几何载荷格式、STEP 实体覆盖和组合输入的保真度以锁定 OCCT 版本的往返验证为准。 [OCCT STEP Translator](https://occt3d.com/dev/doc/overview/html/occt_user_guides__step.html)
+
+工程以 `.pmesh` 保存毫米坐标表面，并在同一清单事务中记录可选的 `.pbrep` 几何引用和摘要。`.pbrep` v1 封装 OCCT BinTools v4 和附着面片，精确面缺失离散数据时由临时副本补齐显示三角形。纯三角化输入只发布表面。单个有效闭合实体可在 Mesh Tool 中从工程内几何恢复并划分体网格。重开显示使用工程表面资产。
 
 大型或异常模型要支持进度反馈，必要时分阶段取消。导入单位转换必须一致影响坐标、长度参数与网格尺寸，避免界面看似正确但数值相差数量级。
 

@@ -175,16 +175,32 @@ error-generic:
 
 [ImportDialogForm]
 description:
-  src: Select a mesh type and units before importing the STL file.
-  tr: Select a mesh type and units before importing the STL file.
+  src: Import CAD geometry or a surface mesh into the project.
+  tr: Import CAD geometry or a surface mesh into the project.
 
 choose-file:
-  src: Choose an STL file
-  tr: Choose an STL file
+  src: Choose a STEP, STP, or STL file
+  tr: Choose a STEP, STP, or STL file
 
-stl-file:
-  src: STL file
-  tr: STL file
+asset:
+  src: Asset
+  tr: Asset
+
+source-units:
+  src: Source units
+  tr: Source units
+
+cad-geometry:
+  src: CAD geometry
+  tr: CAD geometry
+
+surface-mesh:
+  src: Surface mesh
+  tr: Surface mesh
+
+cad-geometry-with-mesh:
+  src: CAD geometry and surface mesh
+  tr: CAD geometry and surface mesh
 
 mesh-type:
   src: Mesh type
@@ -204,12 +220,12 @@ show-log:
 
 [ImportDialogStatus]
 select-file:
-  src: Select an STL file
-  tr: Select an STL file
+  src: Select a file
+  tr: Select a file
 
 adding-to-project:
-  src: Adding the STL file to the project…
-  tr: Adding the STL file to the project…
+  src: Adding the file to the project…
+  tr: Adding the file to the project…
 
 importing:
   src: Importing…
@@ -221,42 +237,46 @@ large-mesh-warning:
 
 [ImportDialogHelp]
 help-text:
-  src: A mesh asset is saved into the project. The original STL can be moved or deleted after import.
-  tr: A mesh asset is saved into the project. The original STL can be moved or deleted after import.
+  src: The project keeps a copy of the imported geometry or surface mesh. Use Mesh Tool to generate a volume mesh for a supported part.
+  tr: The project keeps a copy of the imported geometry or surface mesh. Use Mesh Tool to generate a volume mesh for a supported part.
 
 [ImportDialogErrors]
 error-file-missing:
-  src: The selected STL file does not exist.
-  tr: The selected STL file does not exist.
+  src: The selected file does not exist.
+  tr: The selected file does not exist.
 
 error-invalid-file:
-  src: Choose an STL file to import.
-  tr: Choose an STL file to import.
+  src: Choose a STEP, STP, or STL file.
+  tr: Choose a STEP, STP, or STL file.
 
 error-parse:
-  src: The selected STL file could not be read.
-  tr: The selected STL file could not be read.
+  src: The selected file could not be read.
+  tr: The selected file could not be read.
 
 error-write:
-  src: The mesh asset could not be saved into the project.
-  tr: The mesh asset could not be saved into the project.
+  src: The asset could not be saved into the project.
+  tr: The asset could not be saved into the project.
+
+error-source-changed:
+  src: The file changed after preview. Select it again.
+  tr: The file changed after preview. Select it again.
 
 error-generic:
   src: The import operation could not be completed.
   tr: The import operation could not be completed.
 
 error-projection-refresh:
-  src: The STL was imported, but the project view could not be refreshed. Reopen the project to reload its contents.
-  tr: The STL was imported, but the project view could not be refreshed. Reopen the project to reload its contents.
+  src: The file was imported, but the project view could not be refreshed. Reopen the project to reload its contents.
+  tr: The file was imported, but the project view could not be refreshed. Reopen the project to reload its contents.
 
 [ImportDialogFile]
 choose-title:
-  src: Choose STL File
-  tr: Choose STL File
+  src: Choose Import File
+  tr: Choose Import File
 
 file-filter:
-  src: STL files
-  tr: STL files
+  src: STEP and STL files
+  tr: STEP and STL files
 
 [DialogAction]
 ok:
@@ -868,28 +888,28 @@ invalid-project-change:
   tr: The project change is not valid.
 
 import-file-missing:
-  src: The selected STL file does not exist.
-  tr: The selected STL file does not exist.
+  src: The selected file does not exist.
+  tr: The selected file does not exist.
 
 invalid-import-file:
-  src: Choose an STL file to import.
-  tr: Choose an STL file to import.
+  src: Choose a STEP, STP, or STL file.
+  tr: Choose a STEP, STP, or STL file.
 
 invalid-import-options:
   src: Choose valid STL import options.
   tr: Choose valid STL import options.
 
 import-source-changed:
-  src: The STL file changed after preview. Select it again.
-  tr: The STL file changed after preview. Select it again.
+  src: The file changed after preview. Select it again.
+  tr: The file changed after preview. Select it again.
 
 import-read-failed:
-  src: The selected STL file could not be read.
-  tr: The selected STL file could not be read.
+  src: The selected file could not be read.
+  tr: The selected file could not be read.
 
 import-asset-write-failed:
-  src: The mesh asset could not be saved into the project.
-  tr: The mesh asset could not be saved into the project.
+  src: The asset could not be saved into the project.
+  tr: The asset could not be saved into the project.
 
 project-operation-failed:
   src: The project operation could not be completed.

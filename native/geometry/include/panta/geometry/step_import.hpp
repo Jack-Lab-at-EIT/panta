@@ -7,6 +7,7 @@
 /// 不保留；完整导入产品流程另建业务任务。
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <iosfwd>
@@ -103,6 +104,19 @@ struct StepImportResult {
     ShapeRef shape;
 };
 
+using SurfaceTriangle = std::array<std::array<double, 3>, 3>;
+
+/// 从 STEP 中得到的工程载荷。坐标为毫米；三角面可由来源提供或从精确面生成。
+struct StepProjectAsset {
+    StepImportStatus status = StepImportStatus::kNone;
+    std::string detail;
+    StepImportSummary summary;
+    std::vector<SurfaceTriangle> triangles;
+    std::string brep;
+    std::uint64_t embedded_triangle_count = 0;
+    bool can_mesh_solid = false;
+};
+
 struct ShapeFaceSummary {
     /// 对应 ShapeRef revision 内的零起 FaceId。
     FaceId id = 0;
@@ -137,6 +151,12 @@ StepImportResult import_step(const std::filesystem::path& file);
 
 /// 从冻结的 STEP 内容读取单个有效实体，返回由调用方释放的 shape。
 StepImportResult import_step_solid(std::istream& source);
+
+/// 读取冻结的工程外 STEP 字节，生成预览与可选的 OCCT BinTools v4 几何。
+StepProjectAsset prepare_step_asset(std::istream& source);
+
+/// 从工程内核对过的 BinTools v4 载荷恢复一个由调用方释放的 shape。
+StepImportResult restore_brep(std::istream& source);
 
 /// 按完整句柄查询已缓存的形状摘要，不重新遍历几何。已释放或未知 ID 返回
 /// kNotFound，旧 revision 返回 kRevisionMismatch；查询不转移仓库所有权。

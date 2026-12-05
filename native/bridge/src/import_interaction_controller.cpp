@@ -82,7 +82,7 @@ ImportInteractionController::ImportInteractionController(ProjectViewModel* proje
     });
     connect(previewingState, &QState::entered, this, [this] {
         finishStateEntry(State::Previewing);
-        if (!m_project->inspectStl(m_sourcePath)) {
+        if (!m_project->inspectPart(m_sourcePath)) {
             emit previewFailed();
             return;
         }
@@ -91,7 +91,7 @@ ImportInteractionController::ImportInteractionController(ProjectViewModel* proje
     connect(readyState, &QState::entered, this, [this] { finishStateEntry(State::Ready); });
     connect(submittingState, &QState::entered, this, [this] {
         finishStateEntry(State::Submitting);
-        if (!m_project->beginImportStl(m_sourcePath, m_meshType, m_units, m_showImportLog)) {
+        if (!m_project->beginImportPart(m_sourcePath, m_meshType, m_units, m_showImportLog)) {
             emit submitRejected();
             return;
         }
