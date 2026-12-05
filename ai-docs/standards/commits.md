@@ -1,6 +1,13 @@
 # Commit 规范与变更一致性
 
-更新日期：2026-10-20。以下是项目约定；当前 pre-commit 只运行格式检查，CI 门禁与影响范围见[验证规范](validation-and-review.md)和[测试规范](testing.md)。
+更新日期：2026-12-05。CI 门禁与影响范围见[验证规范](validation-and-review.md)和[测试规范](testing.md)。
+
+## 本地 Git hooks
+
+在仓库根目录运行 `git config core.hooksPath .githooks` 启用 hooks。hooks 使用 Python 3，Windows、macOS 和 Linux 均通过 PATH 中的 `python3` 命令启动。
+
+- `pre-commit` 只拦截在本地 `main` 上提交。
+- `pre-push` 先拒绝以本地 `main` 为来源或以远端 `main` 为目标的推送，再用 `cargo format --check` 检查工作树。分支合并经 PR 完成。
 
 ## 一个 commit 是一个可验证的行为单元
 

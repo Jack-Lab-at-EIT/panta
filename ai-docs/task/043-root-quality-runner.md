@@ -5,7 +5,7 @@
 - 依赖：[011](011-test-quality-entrypoints.md)、[032](032-cross-language-quality-gates.md)
 - 优先级：P0
 - 负责人：待分配
-- 创建 / 更新：2026-09-18 / 2026-09-19
+- 创建 / 更新：2026-09-18 / 2026-12-05
 
 ## 本轮修复范围（2026-09-19）
 
@@ -126,3 +126,11 @@ Windows/Linux 当前代码 CI 与 Windows `ctest.exe` 证据由 run [35425146629
 ## 2026-09-19 include 列表格式约定
 
 按维护者要求清理自有 C++/CXX 的 include 列表分组空行和注释，保留接口契约及条件编译；`.clang-format` 设置 `IncludeBlocks: Merge`，通过现有 `cargo format` / CI 持续检查连续排列。include-cleaner 的 QtTest 例外留在 `.clang-tidy` 说明，不写回头文件列表。使用托管 clang-format 重新检查，pre-commit 的聚合 format 和 Clippy 通过。
+
+## 2026-12-05 本地 Git hooks
+
+按维护者要求改用 Python。pre-commit 只拦截在本地 `main` 上提交。pre-push 检查 Git 提供的推送引用，拦截以本地 `main` 为来源的更新及针对远端 `main` 的更新或删除。其他推送执行现有的 `cargo format --check` 工作树检查。沿用 `core.hooksPath=.githooks`，不涉及界面。
+
+- macOS arm64 的隔离 Git 仓库和本地 bare 远端验证通过。覆盖已经建立与尚无提交的 `main`、普通分支、detached HEAD、`HEAD` / `@` 重映射、远端 `main` 删除和多引用推送。被拒绝的推送不执行格式检查且远端引用保持原值。正常推送检查一次，格式非零退出码按原值传递。
+- 两个 hook 的 Python 语法、LF 和可执行位通过检查。仓库根目录运行 `cargo format --check` 和直接调用 pre-push 的真实格式检查均通过。`cargo test --locked -p panta-tests --bin panta-tests` 通过 45 项，3 项按既有条件忽略。
+- 当前工作区缺少 `origin/main`，使用 `git diff --name-only main | cargo test-plan --ci` 确认对 hook 路径保守扩大范围。独立复核通过。Windows 原生运行尚未实测，本地启用要求 Git 能从 PATH 找到 `python3`。

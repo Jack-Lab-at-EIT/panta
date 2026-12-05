@@ -78,7 +78,7 @@ fn main() -> ExitCode {
 }
 
 /// 从剩余参数摘除 `--check`（位置不限）。缺省行为是就地修复（写文件），
-/// `--check` 只验证不改动；CI 与 pre-commit 一律带 `--check`。
+/// `--check` 只验证不改动；CI 与 pre-push 一律带 `--check`。
 fn take_check_flag(arguments: &mut Vec<String>) -> bool {
     let check = arguments.iter().any(|argument| argument == "--check");
     arguments.retain(|argument| argument != "--check");
