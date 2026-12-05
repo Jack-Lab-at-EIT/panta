@@ -85,19 +85,20 @@ Gate Location 使用 Rust 的 `GateLocationSettings` 与 `GateLocatorAlgorithm`�
 
 提取时应让预览、导入与显示消费同一解析结果或同一内容修订的缓存，避免二次读盘后二次解析，也避免源文件变化导致预览和提交不一致。完整的读取、快照和提交方案在实施 task 中确定。
 
-## STEP / IGES / STL 的导入扩展
+## 几何、网格与结果导入
 
-Rust 工作区由 `panta-import` 承担统一的**导入服务契约**，不要求三种格式共用一个文本或几何解析器。请求记录格式、来源资产、用户确认的长度单位策略和工程修订；结果包含可提交的资产引用、数据类别、来源与诊断。`panta-import` 负责格式识别、来源快照、预览 / 导入准备和格式诊断；`panta-core` 负责工程修订、失败保留旧资产和持久化。格式解码器由拥有数据模型的领域 crate 持有：STL 解码器在 `panta-mesh`，未来 STEP/IGES 读取通过 `panta-geom` 的后端契约调用 OCCT。按实际消费者添加格式路由，禁止一个 `parse<T>` 之类的空泛框架遮盖三者完全不同的语义。可共享的是来源快照、单位策略、修订与失败保留旧资产的导入事务，不是解析接口；STL 返回 `SurfaceMesh`，STEP 和 IGES 分别返回带格式诊断的 `GeometryAsset`。
+Rust 工作区由 `panta-import` 承担统一的**导入服务契约**。请求记录格式、来源资产、用户确认的长度单位策略和工程修订。候选结果包含可提交的数据类别、来源与诊断。`panta-import` 负责格式识别、来源快照、预览和导入准备。`panta-core` 负责工程修订、失败保留旧资产和持久化。STL 解码归 `panta-mesh`，STEP/IGES 几何读取规划经几何后端契约调用 OCCT。按实际消费者增加格式路由，类型与诊断按实际读出的数据表达。
 
 | 输入 | Rust 领域归属 | 实际读取 / 算法 | 输出契约 |
 |---|---|---|---|
 | STL | `panta-import` 分发，`panta-mesh` 持有网格及解码器 | `panta-mesh` 解析 binary / ASCII，得到表面三角网格；不假装 STL 包含 B-rep 拓扑或体网格 | `SurfaceMesh`、原始单位解释、摘要与解析诊断 |
-| STEP | `panta-import` 分发，`panta-geom`（规划）持有几何 | C++ OCCT STEP reader / translator；装配、名称、颜色能力按所选路径明确 | 几何资产身份、单位、拓扑引用及按需显示三角化 |
+| STEP / STP | `panta-import` 分发，Rust 管理工程几何和网格资产（规划） | C++ OCCT STEP reader / translator；装配、名称、颜色能力按所选路径明确 | 按内容返回 B-rep 几何、表面网格或两者，附单位、来源与诊断。纯三角化数据按表面网格保存。 |
 | IGES | `panta-import` 分发，`panta-geom`（规划）持有几何 | C++ OCCT IGES reader / translator；实测后再确定修复与实体支持范围 | 与 STEP 同一几何领域契约，但保留格式特有诊断 |
+| VTU（规划） | `panta-import` 编排，Rust 校验并拥有 Mesh 与结果资产 | 按 [161](../task/161-mesh-and-result-import.md) 验证通用 VTU reader；现有 C++ VTK reader 用于 Fill 结果外表面显示 | 保留可支持的原网格拓扑，节点/单元场绑定网格修订，允许导入只有网格的文件 |
 
-跨格式共享的是导入编排和工程资产元数据，不是所有文件都先化成同一种 Mesh。STEP/IGES 的 B-rep 由 C++ adapter 的 native shape 所有者管理并释放，Rust 只保存稳定领域 ID 与修订号；跨 FFI 通过 ID 寻址，修订不匹配则拒绝操作。可视化三角化是派生缓存，不能替代几何资产。STL 是表面网格，若未来用于体网格生成，应经明确的转换 / 网格任务，不把它伪装成原生 OCCT shape。
+跨格式共享导入编排和工程资产元数据。STEP/IGES 的 B-rep 由 C++ adapter 的 native shape 所有者管理并释放，Rust 保存稳定领域 ID、修订、来源和持久化引用。跨 FFI 通过 ID 寻址，修订不匹配则拒绝操作。可视化三角化是派生数据，精确几何有独立载荷。STL 作为表面网格直接显示，也可由独立的 Netgen 任务生成体网格。
 
-从 STL 派生显示、修复几何和生成体网格时，目标职责保持如下；表中 B / C 尚无端到端实现：
+从 STL 派生显示和生成体网格已有桌面入口。表中的几何修复为规划。
 
 | 阶段 | Rust 权威 | C++ / 重库适配 | 提交结果 |
 |---|---|---|---|
@@ -111,6 +112,14 @@ Rust 工作区由 `panta-import` 承担统一的**导入服务契约**，不要�
 格式分发以显式声明或扩展名为入口，再由实际解析器验证内容；扩展名本身不保证格式有效。各格式返回结构化错误，公共流程只决定是否提交，不吞掉 OCCT / STL 的专门诊断。新的导入格式在有端到端使用者时才加入路由、bridge 和测试；若新增本构、网格生成或格式修复算法，仍调用相应重库或另立明确的轻量功能任务。
 
 异步 FSM 的职责见 [FSM 与 Rust 状态机](../modules/fsm.md)。只读视口激活由 [080](../task/080-qml-viewport-document-tabs.md) 落地；STL 后台导入由 [063](../task/063-stl-import-and-mesh-workspace.md) 接入 `panta-core`，协调来源校验、Mesh sidecar 与清单提交。Rust 校验工程代次、记录身份和迟到结果，C++/QML 消费关联回执。FSM parser 复用 `panta-dsl-core`，生成产物不进入运行期解析。
+
+## 外部格式读写与工程导出
+
+当前 `panta-import` 负责导入准备，STEP 体网格检查用的 VTU 和截面写出仍在 `panta-mesh`。随 [163](../task/163-geometry-mesh-and-result-export.md) 的首个通用导出实现，格式入口更名为 `panta-file-exchange`。互不依赖的 `import` 和 `export` 模块负责几何、网格和结果的外部文件交换。
+
+`panta-core` 冻结要导出的工程资产、网格修订或结果及帧，负责目标路径、任务调度、取消和发布。`panta-file-exchange` 按明确的外部格式契约读写，`panta-mesh` 拥有领域网格及内部资产编解码。Rust 用域内类型表达格式选项和诊断。OCCT 几何读写由 C++ adapter 执行，CXX 保持声明和所有权边界。
+
+规划中的依赖方向为 `panta-core → panta-file-exchange → panta-mesh`，核心仍可直接使用领域 crate。更名时同步更新 workspace、构建监听、分层规则和影响范围选择器。当前 crate 路由继续以实际 Cargo manifest 为准。
 
 ## OCCT / Netgen 当前边界
 
