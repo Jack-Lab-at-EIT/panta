@@ -9,6 +9,9 @@
   const logTabs = $(".analysis-log-tabs");
   const logText = $("[data-log-text]");
   const resultTree = $("[data-analysis-results]");
+  const historyBox = $("[data-result-history]");
+  const historySelect = $("#result-history-run");
+  const historyError = $("[data-result-history-error]");
   const gateSurface = $("[data-gate-surface]");
   const gates = $("[data-gate-markers]");
   const gateTriggers = all("[data-gate-open]");
@@ -51,9 +54,9 @@
     const id = $(".document-tab-select[aria-selected='true']")?.dataset.documentId;
     if (!id || id === "welcome") return null;
     if (!parts.has(id)) {
-      const ready = id === "import-1" && ["mesh-ready", "pick-gate", "fill-colorbar", "mesh-revisions"].some(key => fixture.has(key));
+      const ready = id === "import-1" && ["mesh-ready", "pick-gate", "fill-colorbar", "mesh-revisions", "result-history"].some(key => fixture.has(key));
       parts.set(id, {
-        id, runs: [], selectedRun: null, inlet: null,
+        id, runs: [], selectedRun: null, selectedHistory: null, inlet: null,
         mesh: ready ? { revision: 3, tetrahedra: 28227 } : null,
       });
     }
@@ -180,8 +183,26 @@
   }
 
   function renderResults() {
-    const run = selectedRun();
-    const names = run?.candidates ? ["Gate candidates"] : run?.kind === "fill" && run.state === "Completed" ? Object.keys(fields) : [];
+    const history = active?.runs.filter(run => run.kind === "fill" && (run.state === "Completed" || run.historyError)) ?? [];
+    const useHistory = fixture.has("result-history") && history.length > 0;
+    const run = useHistory ? active.selectedHistory ?? history.findLast(item => !item.historyError) ?? history.at(-1) : selectedRun();
+    historyBox.hidden = !useHistory;
+    if (useHistory) {
+      historySelect.replaceChildren(...history.map((item, index) => {
+        const timestamp = new Date(item.started).toLocaleString("sv-SE");
+        const status = item.historyError ? "Unavailable" : "Completed";
+        return new Option(`${timestamp} · Mesh r${item.revision} · ${status}`, index);
+      }));
+      historySelect.selectedIndex = history.indexOf(run);
+      historySelect.onchange = () => {
+        active.selectedHistory = history[historySelect.selectedIndex];
+        clearDisplayedResult();
+        refresh();
+      };
+    }
+    historyError.textContent = run?.historyError ?? "";
+    historyError.hidden = !run?.historyError;
+    const names = run?.historyError ? [] : run?.candidates ? ["Gate candidates"] : run?.kind === "fill" && run.state === "Completed" ? Object.keys(fields) : [];
     resultTree.replaceChildren();
     resultTree.hidden = !names.length;
     if (names.length === 0) return;
@@ -205,7 +226,7 @@
           candidateSection.scrollIntoView({block: "nearest"});
         } else {
           pause();
-          displayed = { field: name, frame: finalFrame };
+          displayed = { field: name, frame: finalFrame, revision: run.revision };
           refreshResultColors();
           $("[data-ribbon-tab='results']").click();
           renderPlayback();
@@ -247,6 +268,9 @@
     timeline.value = displayed.frame;
     bar.querySelector("strong").textContent = displayed.field;
     bar.querySelector("[data-fill-unit]").textContent = `(${field.unit})`;
+    const meshRevision = bar.querySelector("[data-fill-mesh-revision]");
+    meshRevision.hidden = !fixture.has("result-history") || !displayed.revision;
+    meshRevision.textContent = meshRevision.hidden ? "" : `Mesh r${displayed.revision}`;
     bar.querySelectorAll("li").forEach((tick, index) => {
       tick.textContent = field.max - index * (field.max - field.min) / 4;
     });
@@ -334,7 +358,7 @@
   }
 
   function addRun(part, kind, state, details = "") {
-    const run = { kind, state, details, started: Date.now() };
+    const run = { kind, state, details, started: Date.now(), revision: part.mesh?.revision };
     if (kind === "fill") run.directory = `runs/fill/${part.id}/run-${part.runs.length + 1}`;
     part.runs.push(run);
     part.selectedRun = run;
@@ -531,10 +555,22 @@
     refresh();
   });
 
-  if (fixture.has("fill-colorbar") || fixture.has("pick-gate")) {
+  if (fixture.has("fill-colorbar") || fixture.has("pick-gate") || fixture.has("result-history")) {
     $("[data-import-id='import-1']").click();
   }
   activatePart();
+  if (active && fixture.has("result-history")) {
+    const seed = Date.now() - 3600000;
+    const old = addRun(active, "fill", "Completed");
+    Object.assign(old, { revision: 2, started: seed, finished: seed + 120000 });
+    const recent = addRun(active, "fill", "Completed");
+    Object.assign(recent, { revision: 3, started: seed + 300000, finished: seed + 420000 });
+    const unavailable = addRun(active, "fill", "Unavailable");
+    Object.assign(unavailable, { revision: 4, started: seed + 600000, finished: seed + 720000, historyError: "A result frame is missing. This run cannot be played." });
+    const mesh = addRun(active, "mesh", "Volume mesh generated and assigned for analysis.");
+    mesh.finished = Date.now();
+    active.mesh = { revision: 5, tetrahedra: 28227 };
+  }
   if (active && fixture.has("fill-colorbar")) {
     active.inlet = { point: [0.25, 0.32], revision: active.mesh.revision };
     const run = addRun(active, "fill", "Completed");

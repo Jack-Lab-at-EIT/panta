@@ -2097,6 +2097,67 @@ language-apply-failed:
   src: The selected language could not be applied. Your current language is unchanged.
   tr: The selected language could not be applied. Your current language is unchanged.
 
+[FillHistory]
+history:
+  src: Result history
+  tr: Result history
+
+mesh:
+  src: Mesh r%1
+  tr: Mesh r%1
+
+unknown-mesh:
+  src: Unknown mesh
+  tr: Unknown mesh
+
+unavailable:
+  src: Unavailable (%1)
+  tr: Unavailable (%1)
+
+mesh-provenance:
+  src: The archived job does not match this part's mesh provenance.
+  tr: The archived job does not match this part's mesh provenance.
+
+invalid-state:
+  src: The archived job has an invalid terminal state.
+  tr: The archived job has an invalid terminal state.
+
+unreadable-state:
+  src: The archived job has no readable terminal state.
+  tr: The archived job has no readable terminal state.
+
+state-mismatch:
+  src: The archived job state does not match the solver summary.
+  tr: The archived job state does not match the solver summary.
+
+mesh-unavailable:
+  src: The archived job's volume mesh is unavailable.
+  tr: The archived job's volume mesh is unavailable.
+
+missing-final-result:
+  src: The archived job is missing its result summary or final frame.
+  tr: The archived job is missing its result summary or final frame.
+
+missing-indexed-frame:
+  src: The archived job is missing an indexed result frame.
+  tr: The archived job is missing an indexed result frame.
+
+no-frames:
+  src: The archived job has no readable result frames.
+  tr: The archived job has no readable result frames.
+
+frame-unreadable:
+  src: The archived final frame is unreadable. %1
+  tr: The archived final frame is unreadable. %1
+
+archived-frame-unreadable:
+  src: An archived frame is unreadable. %1
+  tr: An archived frame is unreadable. %1
+
+no-result:
+  src: This job has no playable result.
+  tr: This job has no playable result.
+
 [FillWorkflow]
 entry-5:
   src: Stop analysis

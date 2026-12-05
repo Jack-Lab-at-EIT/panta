@@ -531,11 +531,14 @@ pub mod bridge {
     struct FillHistory {
         started_ms: i64,
         finished_ms: i64,
+        mesh_revision: u64,
+        unavailable_reason: String,
         update: FillPoll,
     }
 
     struct FillMeshPlan {
         asset: String,
+        mesh_revision: u64,
         mesh_available: bool,
         has_gate: bool,
         gate_ready: bool,

@@ -227,8 +227,13 @@ void FillController::startMeshPlanRead() {
             try {
                 const auto plan = ffi::fill_load_mesh_plan(
                     project.toStdString(), part.toStdString(), profile.toStdString());
-                output.plan = {from_rust(plan.asset), plan.mesh_available,    plan.has_gate,
-                               plan.gate_ready,       plan.runtime_available, plan.gate};
+                output.plan = {from_rust(plan.asset),
+                               plan.mesh_revision,
+                               plan.mesh_available,
+                               plan.has_gate,
+                               plan.gate_ready,
+                               plan.runtime_available,
+                               plan.gate};
             } catch (const std::exception& error) {
                 output.error = QString::fromUtf8(error.what());
             }
@@ -236,18 +241,26 @@ void FillController::startMeshPlanRead() {
                 try {
                     for (const auto& history :
                          ffi::fill_load_history(project.toStdString(), part.toStdString())) {
+                        Run run;
+                        const auto reason = from_rust(history.unavailable_reason);
+                        if (!reason.isEmpty()) {
+                            run.historyError = QCoreApplication::translate(
+                                "FillHistory", reason.toUtf8().constData());
+                        }
                         if (!history.update.frames.empty()) {
                             try {
                                 static_cast<void>(visualization::read_result_surface(
                                     from_rust(history.update.frames.back().path),
                                     visualization::FillField::Fraction));
-                            } catch (const std::exception&) {
-                                // 历史终场可能已损坏，重新读取后再发布结果。
-                                continue;
+                            } catch (const std::exception& error) {
+                                run.historyError =
+                                    QCoreApplication::translate(
+                                        "FillHistory", "The archived final frame is unreadable. %1")
+                                        .arg(QString::fromUtf8(error.what()));
                             }
                         }
-                        Run run;
                         run.archived = true;
+                        run.meshRevision = history.mesh_revision;
                         run.context = context;
                         run.status = statusText(history.update.stage);
                         run.directory = from_rust(history.update.directory);
@@ -255,8 +268,10 @@ void FillController::startMeshPlanRead() {
                         run.startedAt = QDateTime::fromMSecsSinceEpoch(history.started_ms);
                         run.finishedAt = QDateTime::fromMSecsSinceEpoch(history.finished_ms);
                         run.durationMs = history.finished_ms - history.started_ms;
-                        for (const auto& frame : history.update.frames) {
-                            run.frames.push_back({from_rust(frame.path), frame.time_s});
+                        if (run.historyError.isEmpty()) {
+                            for (const auto& frame : history.update.frames) {
+                                run.frames.push_back({from_rust(frame.path), frame.time_s});
+                            }
                         }
                         output.restoredRuns.push_back(std::move(run));
                     }
@@ -376,6 +391,7 @@ bool FillController::analyze() {
     Run entry;
     entry.context = m_context;
     entry.status = fill_text("Preparing");
+    entry.meshRevision = m_plan.meshRevision;
     auto& run = appendRun(std::move(entry));
     m_analysisRun = &run;
     try {
@@ -486,6 +502,16 @@ void FillController::poll() {
         m_frameRead.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         const auto loaded = m_frameRead.get();
         if (m_startedFrameRequest == m_frameRequest) {
+            if (loaded.invalidFrame) {
+                const auto run = std::ranges::find(m_history, m_resultId, &Run::id);
+                if (run != m_history.end()) {
+                    run->frames.clear();
+                    run->historyError = QCoreApplication::translate(
+                                            "FillHistory", "An archived frame is unreadable. %1")
+                                            .arg(loaded.error);
+                }
+                pause();
+            }
             m_resultError = loaded.error;
             m_resultMesh = loaded.mesh;
             m_displayedField = loaded.field;
@@ -577,6 +603,10 @@ QVariantList FillController::logRuns() const {
         if (!run.log.isEmpty()) {
             text += QStringLiteral("\n\n") + run.log;
         }
+        const auto historyError =
+            run.archived && run.frames.isEmpty() && run.historyError.isEmpty()
+                ? QCoreApplication::translate("FillHistory", "This job has no playable result.")
+                : run.historyError;
         QVariantList categories{QVariantMap{
             {QStringLiteral("id"),
              run.volumeMesh ? QStringLiteral("mesh") : QStringLiteral("analysis")},
@@ -596,10 +626,17 @@ QVariantList FillController::logRuns() const {
                                                               ? QStringLiteral("Flow")
                                                               : QStringLiteral("Gate Location")},
                                                          {QStringLiteral("results"), results}}};
-        runs.push_back(QVariantMap{{QStringLiteral("id"), run.id},
-                                   {QStringLiteral("contextId"), run.context},
-                                   {QStringLiteral("categories"), categories},
-                                   {QStringLiteral("resultGroups"), groups}});
+        runs.push_back(
+            QVariantMap{{QStringLiteral("id"), run.id},
+                        {QStringLiteral("contextId"), run.context},
+                        {QStringLiteral("categories"), categories},
+                        {QStringLiteral("resultGroups"), groups},
+                        {QStringLiteral("fillHistory"), run.archived || !run.frames.isEmpty()},
+                        {QStringLiteral("gateHistory"), !run.candidates.isEmpty()},
+                        {QStringLiteral("startedAt"), run.startedAt.toString(dateTimeFormat)},
+                        {QStringLiteral("status"), run.status},
+                        {QStringLiteral("meshRevision"), run.meshRevision},
+                        {QStringLiteral("historyError"), historyError}});
     }
     return runs;
 }
@@ -626,7 +663,11 @@ bool FillController::selectResult(const QString& run, const QString& field) {
     if (selected->frames.isEmpty() || result_field(field) == nullptr) {
         return false;
     }
-    pause();
+    if (m_resultId != run) {
+        resetResult();
+    } else {
+        pause();
+    }
     m_resultId = run;
     m_field = field;
     seek(frameCount() - 1);
@@ -666,7 +707,17 @@ void FillController::startFrameRead() {
             auto mesh = visualization::read_result_surface(path, field);
             return FrameRead{std::move(mesh), id, {}};
         } catch (const std::exception& error) {
-            return FrameRead{nullptr, {}, QString::fromUtf8(error.what())};
+            const auto detail = QString::fromUtf8(error.what());
+            if (field != visualization::FillField::Fraction) {
+                try {
+                    static_cast<void>(visualization::read_result_surface(
+                        path, visualization::FillField::Fraction));
+                    return FrameRead{nullptr, {}, detail};
+                } catch (const std::exception& frameError) {
+                    return FrameRead{nullptr, {}, QString::fromUtf8(frameError.what()), true};
+                }
+            }
+            return FrameRead{nullptr, {}, detail, true};
         }
     });
     m_poll.start();
@@ -738,8 +789,10 @@ QVariantMap FillController::resultScale() const {
     for (const auto color : visualization::result_colormap(result_colormap_id())) {
         colors.push_back(QColor::fromRgb(color));
     }
+    const auto* run = findRun(m_resultId);
     return {{QStringLiteral("sourceText"), QString::fromLatin1(field.title)},
             {QStringLiteral("unit"), QString::fromUtf8(field.unit)},
+            {QStringLiteral("meshRevision"), run ? run->meshRevision : 0},
             {QStringLiteral("minimum"), m_resultMesh->scalar_range[0]},
             {QStringLiteral("maximum"), m_resultMesh->scalar_range[1]},
             {QStringLiteral("colors"), colors}};

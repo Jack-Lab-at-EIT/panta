@@ -33,6 +33,7 @@ pub(super) fn fill_load_mesh_plan(
             },
         ),
         asset: plan.asset,
+        mesh_revision: plan.mesh_revision.unwrap_or_default(),
     })
 }
 
@@ -122,6 +123,8 @@ pub(super) fn fill_load_history(project: &str, part: &str) -> io::Result<Vec<bri
         .map(|run| bridge::FillHistory {
             started_ms: run.started_ms,
             finished_ms: run.finished_ms,
+            mesh_revision: run.mesh_revision.unwrap_or_default(),
+            unavailable_reason: run.unavailable_reason.unwrap_or_default(),
             update: fill_update(run.update),
         })
         .collect())

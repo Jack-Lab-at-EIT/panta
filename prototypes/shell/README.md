@@ -19,6 +19,7 @@
 - [Fill 色标与播放](imported-project/imported-project.html?fill-colorbar)预载一项已完成结果。先选择填充率、压力或温度，悬停或聚焦色标时查看中间刻度。选择其他日志时仍可播放当前结果。
 - [General → Preferences](application-menu/settings-dialog.html) 可分别调整压力、温度、填充率的色图。用同一浏览器打开 Fill 色标示例，保存后可查看模型和色标的配色。[任务 152](../../ai-docs/task/152-cfd-colormap-preferences.md) 跟踪原型确认与桌面迁移。
 - [网格修订](imported-project/imported-project.html?mesh-ready&mesh-revisions)用同一零件展示网格预览和显式分析绑定。
+- [历史结果](imported-project/imported-project.html?result-history)展示新网格日志打开时按原网格修订选择历史结果，并标明缺帧的归档。
 - [切片设计](imported-project/imported-project.html?cutting-plane)为尚未迁移的独立设计，见 [任务 140](../../ai-docs/task/140-resident-mesh-section-scheduling.md)。[设置失败示例](application-menu/settings-dialog.html?preview-failure)展示设置提交失败。
 
 文件选择使用浏览器原生控件。页面内的示例网格、日志、终场和色标由固定数据生成。STL 解析、工程写入、求解和 VTK 渲染由桌面处理。

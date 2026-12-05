@@ -341,7 +341,8 @@ ApplicationWindow {
                     projectName: projectViewModel.currentName
                     logsOpen: viewportPane.logsOpen
                     logRunCount: viewportPane.logRunCount
-                    resultRun: viewportPane.selectedLogRun
+                    resultHistoryContext: projectViewModel.planSettings.importId === projectViewModel.activeDocumentId ? viewportPane.logContextId : ""
+                    gateResultRun: resultHistoryContext && viewportPane.selectedLogRun?.gateHistory ? viewportPane.selectedLogRun : null
                     vtuResultFields: projectViewModel.vtuResultFields
                     selectedVtuField: projectViewModel.selectedVtuField
                     fillModel: fillController
@@ -376,8 +377,9 @@ ApplicationWindow {
                         projectViewModel.clearVtuResult();
                         fillController.openManualGate();
                     }
-                    onResultSelected: resultId => {
-                        if (fillController.selectResult(viewportPane.selectedLogRun.id, resultId)) {
+                    onResultHistoryChanged: fillController.showGeometry()
+                    onResultSelected: (runId, resultId) => {
+                        if (fillController.selectResult(runId, resultId)) {
                             projectViewModel.clearVtuResult();
                             if (resultId !== "gate-candidates")
                                 shellWindow.selectRibbonTab("results");

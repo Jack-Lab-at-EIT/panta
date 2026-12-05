@@ -88,7 +88,8 @@ PanelSurface {
                         objectName: "fillColorbarTitle"
                         text: {
                             const name = colorbar.values.rawName ?? (colorbar.values.sourceText ? qsTranslate("AnalysisResult", colorbar.values.sourceText) : "");
-                            return name && colorbar.values.unit ? `${name} (${colorbar.values.unit})` : name;
+                            const fieldTitle = name && colorbar.values.unit ? `${name} (${colorbar.values.unit})` : name;
+                            return colorbar.values.meshRevision ? fieldTitle + "\n" + qsTranslate("FillHistory", "Mesh r%1").arg(colorbar.values.meshRevision) : fieldTitle;
                         }
                         font.weight: Font.DemiBold
                         textSize: Theme.fontSmall

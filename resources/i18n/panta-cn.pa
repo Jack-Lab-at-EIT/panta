@@ -2179,6 +2179,67 @@ language-apply-failed:
   src: The selected language could not be applied. Your current language is unchanged.
   tr: 无法应用所选语言。当前语言保持不变。
 
+[FillHistory]
+history:
+  src: Result history
+  tr: 结果历史
+
+mesh:
+  src: Mesh r%1
+  tr: 网格 r%1
+
+unknown-mesh:
+  src: Unknown mesh
+  tr: 未知网格
+
+unavailable:
+  src: Unavailable (%1)
+  tr: 无法加载（%1）
+
+mesh-provenance:
+  src: The archived job does not match this part's mesh provenance.
+  tr: 归档作业的网格来源与当前零件不符。
+
+invalid-state:
+  src: The archived job has an invalid terminal state.
+  tr: 归档作业的终态无效。
+
+unreadable-state:
+  src: The archived job has no readable terminal state.
+  tr: 无法读取归档作业的终态。
+
+state-mismatch:
+  src: The archived job state does not match the solver summary.
+  tr: 归档作业的终态与求解摘要不符。
+
+mesh-unavailable:
+  src: The archived job's volume mesh is unavailable.
+  tr: 归档作业的体网格无法读取。
+
+missing-final-result:
+  src: The archived job is missing its result summary or final frame.
+  tr: 归档作业缺少结果摘要或终场。
+
+missing-indexed-frame:
+  src: The archived job is missing an indexed result frame.
+  tr: 归档作业缺少索引中的结果帧。
+
+no-frames:
+  src: The archived job has no readable result frames.
+  tr: 归档作业没有可读取的结果帧。
+
+frame-unreadable:
+  src: The archived final frame is unreadable. %1
+  tr: 归档作业的终场无法读取。%1
+
+archived-frame-unreadable:
+  src: An archived frame is unreadable. %1
+  tr: 归档作业的某个结果帧无法读取。%1
+
+no-result:
+  src: This job has no playable result.
+  tr: 该作业没有可播放的结果。
+
 [FillWorkflow]
 entry-5:
   src: Stop analysis

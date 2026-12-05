@@ -965,6 +965,8 @@ body.settings-dialog-document .statusbar { display: none !important; }
 .logs-visibility-check .icon { width: 14px; height: 14px; visibility: hidden; }
 [data-logs-toggle][aria-expanded="true"] .logs-visibility-check .icon { visibility: visible; }
 .analysis-results { padding: 4px 8px 8px 30px; font-size: var(--font-small); }
+.analysis-history { display: grid; gap: 4px; }
+.analysis-history select { min-width: 0; height: 26px; border: 1px solid var(--color-panel-line); border-radius: var(--radius); background: var(--color-panel); color: var(--color-text); }
 .analysis-results details > summary { display: flex; align-items: center; gap: 5px; min-height: 24px; cursor: pointer; list-style: none; }
 .analysis-results summary::-webkit-details-marker { display: none; }
 .analysis-results summary::before { content: "▸"; width: 10px; color: var(--color-muted); }
