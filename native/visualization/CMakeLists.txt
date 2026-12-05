@@ -44,6 +44,7 @@ qt_add_qml_module(
   src/vtk/surface_mesh.cpp
   src/vtk/surface_mesh.hpp
   src/vtk/result_surface.cpp
+  src/vtk/vtu_import.cpp
   src/vtk/welcome/welcome_scene.cpp
   src/vtk/welcome/welcome_scene.hpp
   src/vtk/vtk_native_surface.hpp)
@@ -76,6 +77,7 @@ target_link_libraries(
           VTK::FiltersGeneral
           VTK::FiltersGeometry
           VTK::IOXML
+          VTK::IOXMLParser
           VTK::FiltersSources
   PUBLIC Qt6::Quick)
 if(UNIX AND NOT APPLE)

@@ -300,6 +300,9 @@ pub(super) fn prepare_open(path: &Path) -> Result<PreparedReplacement, ProjectEr
         if let Some(geometry) = &asset.step_geometry {
             resolve_asset_path(project_root, &geometry.relative_path)?;
         }
+        if let Some(vtu) = &asset.vtu_assets {
+            vtu.validate(project_root)?;
+        }
     }
     let state = ProjectState {
         path: path.to_path_buf(),

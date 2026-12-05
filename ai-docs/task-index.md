@@ -137,7 +137,7 @@
 | 154 | [视口滚轮以鼠标位置缩放](task/154-viewport-cursor-zoom.md) | 应用平台扩展 | 153 | implemented |
 | 155 | [视口旋转方向偏好](task/155-viewport-rotation-preferences.md) | 应用平台扩展 | 125, 152, 154 | implemented |
 | 160 | [STEP / STP 几何导入与工程资产](task/160-step-geometry-import.md) | CAE 导入扩展 | 088, 126, 135 | done |
-| 161 | [预划分网格与外部结果导入](task/161-mesh-and-result-import.md) | CAE 导入扩展 | 088, 138, 146 | planned |
+| 161 | [预划分网格与外部结果导入](task/161-mesh-and-result-import.md) | CAE 导入扩展 | 088, 138, 146 | done |
 | 162 | [重新划分网格后的历史结果加载](task/162-result-history-across-mesh-revisions.md) | 应用平台维护 | 146, 147 | ready |
 | 163 | [几何、网格与结果导出](task/163-geometry-mesh-and-result-export.md) | CAE 数据交换 | 138, 139, 160, 161, 162 | planned |
 

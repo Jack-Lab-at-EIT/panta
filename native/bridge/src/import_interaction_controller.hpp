@@ -18,6 +18,8 @@ class ImportInteractionController final : public QObject {
     Q_PROPERTY(QString sourcePath READ sourcePath NOTIFY formChanged)
     Q_PROPERTY(QString meshType READ meshType WRITE setMeshType NOTIFY formChanged)
     Q_PROPERTY(QString units READ units WRITE setUnits NOTIFY formChanged)
+    Q_PROPERTY(
+        double coordinateScale READ coordinateScale WRITE setCoordinateScale NOTIFY formChanged)
     Q_PROPERTY(bool showImportLog READ showImportLog WRITE setShowImportLog NOTIFY formChanged)
     Q_PROPERTY(bool canEdit READ canEdit NOTIFY stateChanged)
     Q_PROPERTY(bool canSubmit READ canSubmit NOTIFY stateChanged)
@@ -40,6 +42,7 @@ class ImportInteractionController final : public QObject {
     [[nodiscard]] const QString& sourcePath() const { return m_sourcePath; }
     [[nodiscard]] const QString& meshType() const { return m_meshType; }
     [[nodiscard]] const QString& units() const { return m_units; }
+    [[nodiscard]] double coordinateScale() const { return m_coordinateScale; }
     [[nodiscard]] bool showImportLog() const { return m_showImportLog; }
     [[nodiscard]] bool canEdit() const;
     [[nodiscard]] bool canSubmit() const;
@@ -47,6 +50,7 @@ class ImportInteractionController final : public QObject {
 
     void setMeshType(const QString& value);
     void setUnits(const QString& value);
+    void setCoordinateScale(double value);
     void setShowImportLog(bool value);
 
     Q_INVOKABLE bool open();
@@ -92,6 +96,7 @@ class ImportInteractionController final : public QObject {
     QString m_sourcePath;
     QString m_meshType;
     QString m_units = QStringLiteral("millimeters");
+    double m_coordinateScale = 0.0;
     bool m_showImportLog = true;
     bool m_machineStarted = false;
     bool m_initialStateEntered = false;

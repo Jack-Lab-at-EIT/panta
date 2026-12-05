@@ -1183,8 +1183,8 @@ class ShellModuleLoadTest final : public QObject {
             root->findChild<QObject*>(QStringLiteral("openProjectFileDialog"));
         QVERIFY(partFileDialog && projectDialog);
         QCOMPARE(partFileDialog->property("nameFilters").toStringList(),
-                 QStringList{
-                     QStringLiteral("STEP 和 STL 文件 (*.step *.stp *.stl *.STEP *.STP *.STL)")});
+                 QStringList{QStringLiteral(
+                     "STEP、STL 和 VTU 文件 (*.step *.stp *.stl *.vtu *.STEP *.STP *.STL *.VTU)")});
         QCOMPARE(projectDialog->property("nameFilters").toStringList(),
                  QStringList{QStringLiteral("Panta 工程文件 (*.panta)")});
     }

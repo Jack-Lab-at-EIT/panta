@@ -770,7 +770,9 @@ pub(super) fn validate_schema_four_mesh_assets(
                 .source_digest
                 .as_deref()
                 .is_some_and(|digest| !is_sha256_digest(digest))
-            || !mesh_assets.contains_key(&import.mesh_asset_id)
+            || mesh_assets
+                .get(&import.mesh_asset_id)
+                .is_none_or(|asset| import.format == "vtu" && asset.vtu_assets.is_none())
     }) {
         return Err(ProjectError::ManifestInvalid(
             "schema 4 imports require a mesh asset index entry and display name".to_owned(),
@@ -783,6 +785,11 @@ pub(super) fn validate_schema_four_mesh_assets(
             || !is_sha256_digest(&asset.digest)
             || asset.units != "millimeters"
             || !matches!(asset.kind.as_str(), "surface" | "volume")
+            || asset.vtu_assets.is_some()
+                && (asset.kind != "surface"
+                    || !imports
+                        .iter()
+                        .any(|record| record.mesh_asset_id == asset.id && record.format == "vtu"))
             || asset.step_geometry.as_ref().is_some_and(|geometry| {
                 asset.kind != "surface"
                     || !imports
@@ -814,7 +821,7 @@ pub(super) fn validate_schema_four_mesh_assets(
                                 .is_some_and(|source| {
                                     origin.matches_source(record, source)
                                         && asset.source_revision.as_ref() == Some(&source.digest)
-                                        && asset.revision > source.revision
+                                        && origin.matches_revision(asset.revision, source)
                                 })
                         })
             })

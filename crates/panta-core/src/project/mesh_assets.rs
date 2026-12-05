@@ -88,6 +88,7 @@ pub(super) fn publish_generated_volume(
                 step_generation,
                 volume_import,
                 step_geometry: None,
+                vtu_assets: None,
             },
         );
         lease.commit_with_before_replace(&mut candidate, before_replace)?;

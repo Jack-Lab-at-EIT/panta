@@ -17,12 +17,23 @@ pub(super) struct VolumeImport {
     pub(super) import_id: String,
     pub(super) surface_asset_id: String,
     surface_revision: u64,
-    max_size_mm: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    max_size_mm: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     geometry_digest: Option<String>,
 }
 
 impl VolumeImport {
+    pub(super) fn imported_vtu(record: &ImportRecord, surface: &MeshAssetRef) -> Self {
+        Self {
+            import_id: record.id.clone(),
+            surface_asset_id: surface.id.clone(),
+            surface_revision: surface.revision,
+            max_size_mm: None,
+            geometry_digest: None,
+        }
+    }
+
     pub(super) fn matches_source(&self, record: &ImportRecord, surface: &MeshAssetRef) -> bool {
         record.id == self.import_id
             && record.mesh_type == "solid-3d"
@@ -31,8 +42,14 @@ impl VolumeImport {
                 &self.geometry_digest,
                 &surface.step_geometry,
             ) {
-                ("stl", None, None) => true,
-                ("step", Some(digest), Some(geometry)) => digest == &geometry.digest,
+                ("stl", None, None) => self.valid_generation_size(),
+                ("step", Some(digest), Some(geometry)) => {
+                    digest == &geometry.digest && self.valid_generation_size()
+                }
+                ("vtu", None, None) => {
+                    surface.vtu_assets.is_some()
+                        && (self.max_size_mm.is_none() || self.valid_generation_size())
+                }
                 _ => false,
             }
             && self.surface_asset_id == record.mesh_asset_id
@@ -40,8 +57,19 @@ impl VolumeImport {
             && surface.kind == "surface"
             && surface.revision == self.surface_revision
             && surface.source_revision == record.source_digest
-            && self.max_size_mm.is_finite()
-            && self.max_size_mm > 0.0
+    }
+
+    fn valid_generation_size(&self) -> bool {
+        self.max_size_mm
+            .is_some_and(|size| size.is_finite() && size > 0.0)
+    }
+
+    pub(super) fn matches_revision(&self, revision: u64, surface: &MeshAssetRef) -> bool {
+        if self.max_size_mm.is_some() {
+            revision > surface.revision
+        } else {
+            revision >= surface.revision
+        }
     }
 }
 
@@ -56,7 +84,7 @@ pub struct PreparedImportVolumeMesh {
 
 impl PreparedImportVolumeMesh {
     pub fn max_size_mm(&self) -> f64 {
-        self.generation.max_size_mm
+        self.generation.max_size_mm.unwrap_or_default()
     }
 
     pub fn cancellation(&self) -> Arc<AtomicBool> {
@@ -144,7 +172,7 @@ impl ProjectService {
             import_id: part.to_owned(),
             surface_asset_id: surface.id.clone(),
             surface_revision: surface.revision,
-            max_size_mm,
+            max_size_mm: Some(max_size_mm),
             geometry_digest: surface
                 .step_geometry
                 .as_ref()

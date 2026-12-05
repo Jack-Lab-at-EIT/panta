@@ -17,6 +17,7 @@ pub use error::ProjectError;
 use mesh_cache::SurfaceMeshCache;
 pub use model::{ProjectCommand, ProjectSnapshot};
 use model::{ProjectManifest, ProjectState};
+pub use panta_import::vtu::{VtuAssociation, VtuCell, VtuDataset, VtuField, VtuTopology};
 pub use panta_import::{
     DEFAULT_MESH_TYPE, IMPORT_RECORD_VERSION, ImportRecord, MESH_TYPES, STL_IMPORT_PARSER_VERSION,
     StlImportPreview, default_display_name,
@@ -52,10 +53,12 @@ mod import;
 mod import_volume_mesh;
 pub use import_volume_mesh::PreparedImportVolumeMesh;
 mod mesh_assets;
+mod native_import;
+pub use native_import::{NativeImportCancellation, NativeImportScope, NativeImportSource};
 mod step_import;
-pub use step_import::{
-    PreparedStepImport, StepImportCancellation, StepImportInput, StepImportScope, StepImportSource,
-};
+pub use step_import::{PreparedStepImport, StepImportInput};
+mod vtu_import;
+pub use vtu_import::{ImportedVtuField, PreparedVtuImport};
 mod step_mesh;
 pub use step_mesh::section::StepMeshSectionCompletion;
 pub use step_mesh::{GeneratedStepMesh, PreparedStepMesh};

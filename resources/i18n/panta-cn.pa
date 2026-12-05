@@ -175,12 +175,12 @@ error-generic:
 
 [ImportDialogForm]
 description:
-  src: Import CAD geometry or a surface mesh into the project.
-  tr: 将 CAD 几何或表面网格导入工程。
+  src: Import geometry, a mesh, or a result into the project.
+  tr: 将几何、网格或结果导入工程。
 
 choose-file:
-  src: Choose a STEP, STP, or STL file
-  tr: 选择 STEP、STP 或 STL 文件
+  src: Choose a STEP, STP, STL, or VTU file
+  tr: 选择 STEP、STP、STL 或 VTU 文件
 
 asset:
   src: Asset
@@ -246,8 +246,8 @@ error-file-missing:
   tr: 所选文件不存在。
 
 error-invalid-file:
-  src: Choose a STEP, STP, or STL file.
-  tr: 请选择 STEP、STP 或 STL 文件。
+  src: Choose a STEP, STP, STL, or VTU file.
+  tr: 请选择 STEP、STP、STL 或 VTU 文件。
 
 error-parse:
   src: The selected file could not be read.
@@ -275,8 +275,66 @@ choose-title:
   tr: 选择导入文件
 
 file-filter:
-  src: STEP and STL files
-  tr: STEP 和 STL 文件
+  src: STEP, STL, and VTU files
+  tr: STEP、STL 和 VTU 文件
+
+[ImportDialogVtu]
+mesh:
+  src: Mesh
+  tr: 网格
+
+tetrahedra:
+  src: %1 tetrahedra
+  tr: %1 个四面体
+
+triangles:
+  src: %1 triangles
+  tr: %1 个三角形
+
+result-fields:
+  src: Result fields
+  tr: 结果场
+
+none:
+  src: None
+  tr: 无
+
+point-data:
+  src: Point data
+  tr: 节点数据
+
+cell-data:
+  src: Cell data
+  tr: 单元数据
+
+coordinate-units:
+  src: Coordinate units
+  tr: 坐标单位
+
+choose-units:
+  src: Choose units for this file
+  tr: 请选择该文件的单位
+
+metres:
+  src: Metres
+  tr: 米
+
+from-file:
+  src: %1 mm per unit (from file)
+  tr: 每单位 %1 mm（来自文件）
+
+skipped:
+  src: Unsupported arrays: %1
+  tr: 暂不支持的数据数组：%1
+
+help:
+  src: The project saves the imported mesh and its fields. Open Imported Results to inspect the fields.
+  tr: 工程会保存导入的网格和字段。可在“导入结果”中查看字段。
+
+[ImportedResults]
+title:
+  src: Imported Results
+  tr: 导入结果
 
 [DialogAction]
 ok:
@@ -892,8 +950,8 @@ import-file-missing:
   tr: 所选文件不存在。
 
 invalid-import-file:
-  src: Choose a STEP, STP, or STL file.
-  tr: 请选择 STEP、STP 或 STL 文件。
+  src: Choose a STEP, STP, STL, or VTU file.
+  tr: 请选择 STEP、STP、STL 或 VTU 文件。
 
 invalid-import-options:
   src: Choose valid STL import options.

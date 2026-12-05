@@ -94,15 +94,16 @@ mod fill;
 mod step_import;
 mod step_mesh;
 mod volume_mesh;
+mod vtu_import;
 use fill::{
     FillRun, fill_cancel, fill_complete_validation, fill_confirm_gate,
     fill_generate_gate_candidates, fill_load_history, fill_load_mesh_plan, fill_poll, fill_start,
 };
 use step_import::{
-    PreparedStepImport, StepImportCancellation, StepImportScope, StepImportSource,
-    project_service_begin_step_import, step_import_bytes, step_import_cancel,
-    step_import_cancellation, step_import_is_cancelled, step_import_prepare, step_import_preview,
-    step_import_scope, step_import_source,
+    NativeImportCancellation, NativeImportScope, NativeImportSource, PreparedStepImport,
+    native_import_bytes, native_import_cancel, native_import_cancellation,
+    native_import_is_cancelled, native_import_scope, native_import_source,
+    project_service_begin_step_import, step_import_prepare, step_import_preview,
 };
 use step_mesh::{
     PreparedStepMesh, mesh_cli_open_project, prepared_step_mesh_size, prepared_step_mesh_source,
@@ -113,6 +114,10 @@ use volume_mesh::{
     VolumeMeshCancellation, VolumeMeshRequest, volume_mesh_begin, volume_mesh_bind,
     volume_mesh_brep, volume_mesh_cancel, volume_mesh_cancellation, volume_mesh_catalog,
     volume_mesh_finish, volume_mesh_preview, volume_mesh_source,
+};
+use vtu_import::{
+    PreparedVtuImport, project_service_begin_vtu_import, project_service_vtu_display,
+    project_service_vtu_fields, vtu_import_prepare, vtu_import_preview,
 };
 
 const MAX_REPEAT: u32 = 8;
@@ -374,6 +379,51 @@ pub mod bridge {
         pub source_units: String,
         pub has_brep: bool,
         pub has_embedded_mesh: bool,
+    }
+
+    pub struct VtuInputCell {
+        pub nodes: [u32; 4],
+        pub tetrahedron: bool,
+    }
+
+    pub struct VtuInputScalar {
+        pub name: String,
+        pub units: String,
+        pub values: Vec<f64>,
+        pub point_data: bool,
+    }
+
+    pub struct VtuImportData {
+        pub coordinates: Vec<f64>,
+        pub cells: Vec<VtuInputCell>,
+        pub fields: Vec<VtuInputScalar>,
+        pub skipped_arrays: Vec<String>,
+        pub has_coordinate_scale: bool,
+        pub coordinate_scale_mm: f64,
+        pub has_time: bool,
+        pub time: f64,
+    }
+
+    pub struct VtuFieldItem {
+        pub name: String,
+        pub units: String,
+        pub point_data: bool,
+    }
+
+    pub struct VtuImportPreview {
+        pub surface: StlImportPreview,
+        pub tetrahedra: u64,
+        pub fields: Vec<VtuFieldItem>,
+        pub skipped_arrays: Vec<String>,
+        pub coordinate_scale_mm: f64,
+    }
+
+    pub struct ImportedVtuDisplay {
+        pub coordinates: Vec<f64>,
+        pub point_values: Vec<f64>,
+        pub minimum: f64,
+        pub maximum: f64,
+        pub revision: u64,
     }
 
     /// 连续三角面坐标：每三个 f64 为一个点，每三个点为一片面；
@@ -901,21 +951,21 @@ pub mod bridge {
             request: u64,
         ) -> StlPreviewPoll;
         fn project_service_cancel_stl_preview(service: &mut ProjectService, request: u64) -> bool;
-        type StepImportScope;
-        type StepImportSource;
-        type StepImportCancellation;
+        type NativeImportScope;
+        type NativeImportSource;
+        type NativeImportCancellation;
         type PreparedStepImport;
-        fn step_import_scope(service: &ProjectService) -> Result<Box<StepImportScope>>;
-        fn step_import_cancellation(scope: &StepImportScope) -> Box<StepImportCancellation>;
-        fn step_import_cancel(cancellation: &StepImportCancellation);
-        fn step_import_is_cancelled(cancellation: &StepImportCancellation) -> bool;
-        fn step_import_source(
-            scope: Box<StepImportScope>,
+        fn native_import_scope(service: &ProjectService) -> Result<Box<NativeImportScope>>;
+        fn native_import_cancellation(scope: &NativeImportScope) -> Box<NativeImportCancellation>;
+        fn native_import_cancel(cancellation: &NativeImportCancellation);
+        fn native_import_is_cancelled(cancellation: &NativeImportCancellation) -> bool;
+        fn native_import_source(
+            scope: Box<NativeImportScope>,
             filename: &str,
-        ) -> Result<Box<StepImportSource>>;
-        fn step_import_bytes(source: &StepImportSource) -> &[u8];
+        ) -> Result<Box<NativeImportSource>>;
+        fn native_import_bytes(source: &NativeImportSource) -> &[u8];
         fn step_import_prepare(
-            source: Box<StepImportSource>,
+            source: Box<NativeImportSource>,
             input: StepImportData,
         ) -> Result<Box<PreparedStepImport>>;
         fn step_import_preview(preview: &PreparedStepImport) -> StepImportPreview;
@@ -924,6 +974,24 @@ pub mod bridge {
             preview: Box<PreparedStepImport>,
             show_import_log: bool,
         ) -> StlPreviewRequestResult;
+        type PreparedVtuImport;
+        fn vtu_import_prepare(
+            source: Box<NativeImportSource>,
+            data: VtuImportData,
+        ) -> Result<Box<PreparedVtuImport>>;
+        fn vtu_import_preview(preview: &PreparedVtuImport) -> VtuImportPreview;
+        fn project_service_begin_vtu_import(
+            service: &mut ProjectService,
+            preview: Box<PreparedVtuImport>,
+            show_import_log: bool,
+            requested_scale: f64,
+        ) -> StlPreviewRequestResult;
+        fn project_service_vtu_fields(service: &ProjectService, part: &str) -> Vec<VtuFieldItem>;
+        fn project_service_vtu_display(
+            project: &str,
+            part: &str,
+            field: usize,
+        ) -> Result<ImportedVtuDisplay>;
         #[rust_name = "project_service_begin_stl_import_response"]
         fn project_service_begin_stl_import(
             service: &mut ProjectService,

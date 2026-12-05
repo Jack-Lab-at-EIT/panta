@@ -4,48 +4,50 @@ use crate::{ProjectService, bridge};
 use panta_core::project::{self, ProjectError};
 use std::path::Path;
 
-pub struct StepImportScope(project::StepImportScope);
-pub struct StepImportCancellation(project::StepImportCancellation);
-pub struct StepImportSource(project::StepImportSource);
+pub struct NativeImportScope(project::NativeImportScope);
+pub struct NativeImportCancellation(project::NativeImportCancellation);
+pub struct NativeImportSource(pub(super) project::NativeImportSource);
 pub struct PreparedStepImport(project::PreparedStepImport);
 
-pub(super) fn step_import_cancellation(scope: &StepImportScope) -> Box<StepImportCancellation> {
-    Box::new(StepImportCancellation(scope.0.cancellation()))
+pub(super) fn native_import_cancellation(
+    scope: &NativeImportScope,
+) -> Box<NativeImportCancellation> {
+    Box::new(NativeImportCancellation(scope.0.cancellation()))
 }
 
-pub(super) fn step_import_cancel(cancellation: &StepImportCancellation) {
+pub(super) fn native_import_cancel(cancellation: &NativeImportCancellation) {
     cancellation.0.cancel();
 }
 
-pub(super) fn step_import_is_cancelled(cancellation: &StepImportCancellation) -> bool {
+pub(super) fn native_import_is_cancelled(cancellation: &NativeImportCancellation) -> bool {
     cancellation.0.is_cancelled()
 }
 
-pub(super) fn step_import_scope(
+pub(super) fn native_import_scope(
     service: &ProjectService,
-) -> Result<Box<StepImportScope>, ProjectError> {
+) -> Result<Box<NativeImportScope>, ProjectError> {
     service
         .service
-        .step_import_scope()
-        .map(|scope| Box::new(StepImportScope(scope)))
+        .native_import_scope()
+        .map(|scope| Box::new(NativeImportScope(scope)))
 }
 
 #[expect(clippy::boxed_local, reason = "CXX opaque 预览范围由调用方独占移交")]
-pub(super) fn step_import_source(
-    scope: Box<StepImportScope>,
+pub(super) fn native_import_source(
+    scope: Box<NativeImportScope>,
     filename: &str,
-) -> Result<Box<StepImportSource>, ProjectError> {
-    project::StepImportSource::read(scope.0, Path::new(filename))
-        .map(|source| Box::new(StepImportSource(source)))
+) -> Result<Box<NativeImportSource>, ProjectError> {
+    project::NativeImportSource::read(scope.0, Path::new(filename))
+        .map(|source| Box::new(NativeImportSource(source)))
 }
 
-pub(super) fn step_import_bytes(source: &StepImportSource) -> &[u8] {
+pub(super) fn native_import_bytes(source: &NativeImportSource) -> &[u8] {
     source.0.bytes()
 }
 
 #[expect(clippy::boxed_local, reason = "CXX opaque 来源快照由调用方独占移交")]
 pub(super) fn step_import_prepare(
-    source: Box<StepImportSource>,
+    source: Box<NativeImportSource>,
     input: bridge::StepImportData,
 ) -> Result<Box<PreparedStepImport>, ProjectError> {
     let (triangles, remainder) = input.coordinates.as_chunks::<9>();
