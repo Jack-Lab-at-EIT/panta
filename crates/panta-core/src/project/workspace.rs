@@ -400,7 +400,7 @@ pub fn project_error_message_key(code: &str) -> &'static str {
         "project.no_project" => "Open or create a project first.",
         "project.command_invalid" => "The project change is not valid.",
         "project.import_file_missing" => "The selected file does not exist.",
-        "project.import_invalid_file" => "Choose a STEP, STP, or STL file.",
+        "project.import_invalid_file" => "Choose a STEP, STP, STL, or VTU file.",
         "project.import_unsupported_mesh_type" | "project.import_unsupported_units" => {
             "Choose valid STL import options."
         }

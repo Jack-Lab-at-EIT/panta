@@ -7,6 +7,7 @@
 #include <QString>
 #include <QtCore/qtmetamacros.h>
 #include <array>
+#include <cmath>
 #include <utility>
 
 namespace panta::bridge {
@@ -91,7 +92,8 @@ ImportInteractionController::ImportInteractionController(ProjectViewModel* proje
     connect(readyState, &QState::entered, this, [this] { finishStateEntry(State::Ready); });
     connect(submittingState, &QState::entered, this, [this] {
         finishStateEntry(State::Submitting);
-        if (!m_project->beginImportPart(m_sourcePath, m_meshType, m_units, m_showImportLog)) {
+        if (!m_project->beginImportPart(m_sourcePath, m_meshType, m_units, m_showImportLog,
+                                        m_coordinateScale)) {
             emit submitRejected();
             return;
         }
@@ -139,7 +141,9 @@ bool ImportInteractionController::canEdit() const {
 }
 
 bool ImportInteractionController::canSubmit() const {
-    return m_state == State::Ready && !m_project->importPending();
+    return m_state == State::Ready && !m_project->importPending() &&
+           (!m_project->importPreviewIsVtu() || m_project->importPreviewCoordinateScale() > 0.0 ||
+            m_coordinateScale > 0.0);
 }
 
 void ImportInteractionController::setMeshType(const QString& value) {
@@ -156,6 +160,14 @@ void ImportInteractionController::setUnits(const QString& value) {
     }
     m_units = value;
     emit formChanged();
+}
+
+void ImportInteractionController::setCoordinateScale(double value) {
+    if (!canEdit() || !std::isfinite(value) || value < 0.0 || m_coordinateScale == value)
+        return;
+    m_coordinateScale = value;
+    emit formChanged();
+    emit stateChanged();
 }
 
 void ImportInteractionController::setShowImportLog(bool value) {
@@ -184,6 +196,7 @@ bool ImportInteractionController::open() {
         m_sourcePath.clear();
         m_meshType = m_project->defaultMeshType();
         m_units = QStringLiteral("millimeters");
+        m_coordinateScale = 0.0;
         m_showImportLog = true;
         emit formChanged();
     }
@@ -247,6 +260,7 @@ bool ImportInteractionController::previewFile(const QString& path) {
     }
     m_fileSelectionTransitionPending = false;
     m_sourcePath = path;
+    m_coordinateScale = 0.0;
     m_transitionPending = true;
     emit formChanged();
     emit previewRequested();
@@ -261,6 +275,7 @@ bool ImportInteractionController::previewFileForSelection(const QString& path,
     }
     m_fileSelectionTransitionPending = false;
     m_sourcePath = path;
+    m_coordinateScale = 0.0;
     m_transitionPending = true;
     emit formChanged();
     emit fileSelectionAccepted();

@@ -29,6 +29,8 @@ ColumnLayout {
     property bool logsOpen: false
     property int logRunCount: 0
     property var resultRun: null
+    property var vtuResultFields: []
+    property int selectedVtuField: -1
     property var fillModel: null
     property var volumeMeshCatalog: ({})
     property string previewedVolumeMesh: ""
@@ -45,6 +47,8 @@ ColumnLayout {
     }
 
     function meshTypeText() {
+        if (meshType === "surface-3d")
+            return qsTranslate("ImportDialogForm", "Surface mesh");
         const entry = meshTypes.find(entry => entry.id === meshType);
         return entry ? qsTranslate("MeshType", entry.sourceText) : meshType;
     }
@@ -157,6 +161,7 @@ ColumnLayout {
     signal processSettingsRequested
     signal logsRequested
     signal resultSelected(string resultId)
+    signal vtuResultSelected(int field)
     signal analyzeRequested
     signal injectionLocationsRequested
     signal materialRequested
@@ -512,6 +517,37 @@ ColumnLayout {
                 enabled: !(panel.fillModel?.gateEditing ?? false) && !(panel.fillModel?.gateSaving ?? false)
                 run: panel.resultRun
                 onResultSelected: resultId => panel.resultSelected(resultId)
+            }
+            ColumnLayout {
+                objectName: "importedVtuResults"
+                Layout.fillWidth: true
+                Layout.leftMargin: Theme.iconSizeSmall + Theme.spacingMedium + Theme.spacingSmall
+                Layout.rightMargin: Theme.spacingSmall
+                visible: panel.vtuResultFields.length > 0
+                enabled: !(panel.fillModel?.gateEditing ?? false) && !(panel.fillModel?.gateSaving ?? false)
+                spacing: Theme.spacingTiny
+
+                ThemedLabel {
+                    text: qsTranslate("ImportedResults", "Imported Results")
+                    font.weight: Font.DemiBold
+                }
+                ThemedCheckBox {
+                    text: qsTranslate("ImportDialogVtu", "Mesh")
+                    checked: panel.selectedVtuField < 0
+                    onClicked: panel.vtuResultSelected(-1)
+                }
+                Repeater {
+                    model: panel.vtuResultFields
+                    delegate: ThemedCheckBox {
+                        required property int index
+                        required property var modelData
+                        objectName: "importedVtuField" + index
+                        Layout.fillWidth: true
+                        text: modelData.name + " (" + (modelData.pointData ? qsTranslate("ImportDialogVtu", "Point data") : qsTranslate("ImportDialogVtu", "Cell data")) + ")"
+                        checked: panel.selectedVtuField === index
+                        onClicked: panel.vtuResultSelected(index)
+                    }
+                }
             }
         }
     }

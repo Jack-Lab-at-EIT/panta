@@ -229,6 +229,7 @@ fn activation_admission_failure_is_mapped_without_recording_an_attempt()
             step_generation: None,
             volume_import: None,
             step_geometry: None,
+            vtu_assets: None,
         },
     );
 
@@ -356,6 +357,7 @@ fn opening_saved_import_starts_a_loading_attempt() -> Result<(), Box<dyn std::er
             step_generation: None,
             volume_import: None,
             step_geometry: None,
+            vtu_assets: None,
         },
     );
 
@@ -415,6 +417,7 @@ fn background_workspace_activation_failure_uses_saved_asset_message()
             step_generation: None,
             volume_import: None,
             step_geometry: None,
+            vtu_assets: None,
         },
     );
 

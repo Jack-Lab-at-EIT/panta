@@ -146,11 +146,11 @@
         <button type="button" class="dialog-close" data-dialog-close aria-label="Close dialog" title="Close dialog"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-close"/></svg></button>
       </header>
       <form class="dialog-body" action="../imported-project/imported-project.html" data-import-form>
-        <p class="dialog-intro">Import CAD geometry or a surface mesh into the project.</p>
+        <p class="dialog-intro">Import geometry, a mesh, or a result into the project.</p>
         <div class="form-grid">
           <label for="import-source">File</label>
           <div class="input-with-button">
-            <input id="import-source" type="text" placeholder="Choose a STEP, STP, or STL file" readonly>
+            <input id="import-source" type="text" placeholder="Choose a STEP, STP, STL, or VTU file" readonly>
             <button type="button" class="dialog-secondary" data-import-browse>Browse</button>
           </div>
           <label for="mesh-type" data-stl-option>Mesh type</label>
@@ -169,18 +169,29 @@
           <output class="dialog-note" id="import-asset" data-step-preview hidden></output>
           <span data-step-preview hidden>Source units</span>
           <output class="dialog-note" id="import-source-units" data-step-preview hidden></output>
+          <span data-vtu-preview hidden>Mesh</span>
+          <output class="dialog-note" id="import-vtu-mesh" data-vtu-preview hidden></output>
+          <span data-vtu-preview hidden>Result fields</span>
+          <output class="dialog-note" id="import-vtu-results" data-vtu-preview hidden></output>
+          <label for="vtu-units" data-vtu-preview hidden>Coordinate units</label>
+          <select id="vtu-units" data-vtu-preview hidden>
+            <option value="">Choose units for this file</option>
+            <option value="mm">Millimetres</option>
+            <option value="m">Metres</option>
+            <option value="in">Inches</option>
+          </select>
           <span>Approximate dimensions</span>
           <output class="dialog-note" id="import-dimensions">Select a file</output>
         </div>
         <label class="checkbox-row"><input type="checkbox" checked><span>Show import log</span></label>
-        <p class="dialog-note" id="import-help-text" hidden>The project keeps a copy of the imported geometry or surface mesh. Use Mesh Tool to generate a volume mesh for a supported part.</p>
+        <p class="dialog-note" id="import-help-text" hidden>The project saves the imported assets. VTU result fields keep their original mesh and can be viewed in the part's Imported Results.</p>
         <p class="import-warning" id="import-message" role="status" hidden></p>
         <div class="dialog-actions">
           <button type="button" class="dialog-secondary" data-import-help aria-expanded="false" aria-controls="import-help-text">Help</button>
           <button type="submit" class="dialog-primary" data-import-confirm disabled>OK</button>
           <button type="button" class="dialog-secondary" data-dialog-close>Cancel</button>
         </div>
-        <input type="file" accept=".step,.stp,.stl" data-import-picker aria-label="Choose STEP, STP, or STL file" hidden>
+        <input type="file" accept=".step,.stp,.stl,.vtu" data-import-picker aria-label="Choose STEP, STP, STL, or VTU file" hidden>
       </form>
     </section>
   </div>

@@ -269,7 +269,7 @@ fn project_error_codes_map_to_stable_translation_sources() {
         ),
         (
             "project.import_invalid_file",
-            "Choose a STEP, STP, or STL file.",
+            "Choose a STEP, STP, STL, or VTU file.",
         ),
         (
             "project.import_unsupported_mesh_type",

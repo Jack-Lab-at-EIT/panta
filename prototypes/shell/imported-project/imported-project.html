@@ -15,6 +15,7 @@
   <script src="analysis.js" defer></script>
   <script src="cutting-plane.js" defer></script>
   <script src="mesh-revisions.js" defer></script>
+  <script src="imported-results.js" defer></script>
   <script src="viewport-navigation.js" defer></script>
 </head>
 <body class="project-workspace imported-project-workspace">
@@ -318,6 +319,16 @@
           <p class="analyze-hint inspector-indent" data-analyze-hint hidden></p>
           <button type="button" class="inspector-row" data-logs-toggle aria-controls="analysis-log-dock" aria-expanded="false"><span class="logs-visibility-check status-placeholder" aria-hidden="true"><svg class="icon"><use href="#i-check"/></svg></span><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-log"/></svg><span data-logs-label>Logs</span></button>
           <div class="analysis-results" data-analysis-results hidden></div>
+          <div class="analysis-results" data-imported-results hidden>
+            <details open>
+              <summary>Imported Results</summary>
+              <div class="result-children">
+                <label class="analysis-result-item"><input type="radio" name="imported-field" value="mesh" checked>Mesh</label>
+                <label class="analysis-result-item"><input type="radio" name="imported-field" value="temperature">Temperature <small>Point data</small></label>
+                <label class="analysis-result-item"><input type="radio" name="imported-field" value="pressure">Pressure <small>Cell data</small></label>
+              </div>
+            </details>
+          </div>
         </div>
       </div>
     </div>
@@ -410,6 +421,16 @@
         <li style="--tick-fraction: .25" class="fill-colorbar-detail"></li>
         <li style="--tick-fraction: .5" class="fill-colorbar-detail"></li>
         <li style="--tick-fraction: .75" class="fill-colorbar-detail"></li>
+        <li style="--tick-fraction: 1"></li>
+      </ol>
+    </section>
+    <div class="fill-playback-model" data-imported-result-model role="img" aria-label="Imported result on original mesh" hidden>
+      <div class="fill-playback-shape" style="--fill-position: 100%"></div>
+    </div>
+    <section class="fill-colorbar" data-imported-result-legend aria-label="Imported result scale" hidden>
+      <header><strong></strong> <span></span></header>
+      <ol class="fill-colorbar-scale">
+        <li style="--tick-fraction: 0"></li>
         <li style="--tick-fraction: 1"></li>
       </ol>
     </section>

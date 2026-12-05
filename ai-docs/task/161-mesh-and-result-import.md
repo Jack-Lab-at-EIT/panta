@@ -1,6 +1,6 @@
 # 161 — 预划分网格与外部结果导入
 
-- 状态：planned
+- 状态：done
 - 阶段：CAE 导入扩展
 - 依赖：[088](088-mesh-asset-sidecar-storage.md)、[138](138-vtu-mesh-inspection-export.md)、[146](146-solid-3d-gui-filling.md)
 - 优先级：P1
@@ -28,14 +28,24 @@ Panta 可导出 Tet4 VTU，也能从本地 Fill 作业的 VTU 读取指定场进
 
 ## 验收
 
-- [ ] 无字段 VTU 的体/表面连接关系可在导入后核对。有效 Tet4 保留单元数、体积和可识别分组，导入时不触发 Netgen。
-- [ ] 含节点标量和单元标量的 VTU 可直接选场显示。值与原节点/单元对应。非填充率场也可加载。源文件移走后重开仍可加载内部资产。
-- [ ] 文件损坏、未支持单元或字段、数组长度错误、越界与写入失败有明确诊断。禁止发布缺失拓扑或字段错配的资产。失败保留原工程；允许导入其余有效字段时明确列出跳过项。
-- [ ] 用 [138](138-vtu-mesh-inspection-export.md) 实际导出的 Tet4 VTU 和独立构造的标量夹具分别验收，并核对当前 Fill 作业结果播放和 STL 导入回归。
+- [x] 无字段 VTU 的体/表面连接关系可在导入后核对。有效 Tet4 保留单元数、体积和可识别分组，导入时不触发 Netgen。
+- [x] 含节点标量和单元标量的 VTU 可直接选场显示。值与原节点/单元对应。非填充率场也可加载。源文件移走后重开仍可加载内部资产。
+- [x] 文件损坏、未支持单元或字段、数组长度错误、越界与写入失败有明确诊断。禁止发布缺失拓扑或字段错配的资产。失败保留原工程；允许导入其余有效字段时明确列出跳过项。
+- [x] 用 [138](138-vtu-mesh-inspection-export.md) 实际导出的 Tet4 VTU 和独立构造的标量夹具分别验收，并核对当前 Fill 作业结果播放和 STL 导入回归。
 
 ## 研究与验证记录
 
 - 2026-12-05：核对 Panta 的 [Fill 专用 reader](../../native/visualization/src/vtk/result_surface.cpp) 与 [工程网格存储](../architecture/application-and-storage.md)，以及 `vtk-test` 的 VTU 拓扑、字段读入和结果持久化路径。导入后的资产关系写入[网格架构](../architecture/mesh.md)。
 - 2026-12-05：macOS arm64、Rust 1.99.0，在 `vtk-test` 根目录执行 `cargo test --offline --locked --target-dir /tmp/panta-study-vtk-test-target -p panta-io`，72 项通过，包含原生单元、VTU 节点和单元字段、PVD 拓扑一致性及异常输入。该结果验证参考 checkout 的读写能力。
 - 2026-12-05：独立评审核对了参考仓库的结果持久化、当前 Fill reader 的输入限制及两者与规划的边界。
-- 通用 VTU 导入、单元矩阵和内部结果格式决策尚未完成。
+
+## 2026-12-05 实施
+
+- macOS arm64 使用工程冻结的 VTK 9.7.0 对同一合成 Tet4 网格执行内存写出和读回。ASCII、内联二进制、附加 Base64、附加原始二进制均保持节点顺序、四面体连接和节点/单元标量。选用现有 VTK IOXML 做外部解码，Rust 校验并发布工程资产。
+- [VTU 导入原型](../../prototypes/shell/open-project/open-project.html?import&example=vtu)展示网格类型、原文件结果场与未知单位确认。[已导入的结果原型](../../prototypes/shell/imported-project/imported-project.html?external-result)供切换节点场与单元场。两者仅使用合成数据，确认后迁移 QML。
+- 用户已确认原型。QML 保留显式单位确认、可识别场清单和零件下的“导入结果”。原型逻辑验证覆盖已有单位、缺单位、纯网格、结果跳转和 STEP 路径。
+- 首期读取独立 VTU 的一个 `Piece`。可识别的网格为 Tri3、Tet4，以及同时提供完整外边界三角形的 Tet4。保留原始索引网格、`region_id`、`boundary_group_id` 和 `source_face_id`，支持点和单元标量。暂不支持的数组在预览中列出，包括多分量、未命名和超过精确浮点表示范围的整数数组。当前读取限制为 256 MiB 源文件、1000 万点、1000 万单元和 3200 万个场数组值。
+- 存储使用 `.pgrid` v1、绑定网格身份的 `.presult` v1，以及用于显示和适用分析的 `.pmesh`。未知坐标单位由用户选择，工程坐标保存为毫米。分析绑定变化和显式重划分保留已导入的结果网格。
+- macOS 真实窗口直接导入 Panta 工具生成的检查 VTU，识别 125 个 Tet4 和文件的毫米单位；另导入合成标量 VTU，切换节点温度和单元压力，实际色标分别显示 290–320 和 125。验收窗口已关闭。
+- macOS arm64 的 Cargo 构建通过。`cargo test --locked -p panta-import -p panta-core -p panta-ffi --lib` 通过 204 项。托管 CTest 的 VTU 撤源重开和重划分回归、STEP 导入回归、`Qml.ShellModuleLoads` 均通过。另用合成数据复验四种编码以及过短和过长的场数组、非法索引和不支持的单元。
+- 独立评审发现首次导入的体网格与显示表面同修订时重开失败，且原网格作显式再划分的准入与界面不一致。两项均修复并复核通过。重划分保留原字段与原始网格，拾取入口一致恢复零件几何。

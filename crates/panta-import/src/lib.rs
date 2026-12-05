@@ -8,9 +8,12 @@ use std::fmt::{Display, Formatter};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+pub mod vtu;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImportFormat {
     Stl,
+    Vtu,
     Step,
     Iges,
 }
@@ -193,6 +196,7 @@ pub fn detect_format(path: &Path) -> Result<ImportFormat, ImportError> {
         .unwrap_or_default();
     match extension.to_ascii_lowercase().as_str() {
         "stl" => Ok(ImportFormat::Stl),
+        "vtu" => Ok(ImportFormat::Vtu),
         "step" | "stp" => Ok(ImportFormat::Step),
         "iges" | "igs" => Ok(ImportFormat::Iges),
         _ => Err(ImportError::UnsupportedFormat(path.display().to_string())),

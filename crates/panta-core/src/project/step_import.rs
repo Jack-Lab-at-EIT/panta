@@ -1,49 +1,17 @@
 //! STEP 来源快照以及工程几何的版本、引用和持久化。
 
 use super::mesh_assets::{self, MeshAssetPublication};
+use super::native_import::{NativeImportScope, NativeImportSource};
 use super::{ImportRecord, ProjectError, ProjectService, import, resolve_asset_path};
-use crate::fsm::open_saved_stl::ActivationCoordinator;
 use panta_import::{ImportFormat, SourceSnapshot, source_digest};
 use panta_mesh::{SurfaceMesh, SurfaceSummary};
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::{fs, path::Path, sync::Arc};
+use std::{fs, path::Path};
 
 const FORMAT_VERSION: u32 = 1;
 const PARSER_VERSION: u32 = 1;
 // pbrep v1 carries millimetre coordinates and an OCCT BinTools v4 model.
 const SIGNATURE: &[u8] = b"PANTABREP\x01";
-
-pub struct StepImportScope {
-    activation: Arc<ActivationCoordinator>,
-    generation: u64,
-    revision: u64,
-    cancelled: Arc<AtomicBool>,
-}
-
-#[derive(Clone)]
-pub struct StepImportCancellation(Arc<AtomicBool>);
-
-impl StepImportCancellation {
-    pub fn cancel(&self) {
-        self.0.store(true, Ordering::Release);
-    }
-
-    pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::Acquire)
-    }
-}
-
-impl StepImportScope {
-    pub fn cancellation(&self) -> StepImportCancellation {
-        StepImportCancellation(Arc::clone(&self.cancelled))
-    }
-}
-
-pub struct StepImportSource {
-    scope: StepImportScope,
-    snapshot: SourceSnapshot,
-}
 
 pub struct StepImportInput {
     pub mesh: SurfaceMesh,
@@ -54,50 +22,21 @@ pub struct StepImportInput {
 }
 
 pub struct PreparedStepImport {
-    scope: StepImportScope,
+    scope: NativeImportScope,
     source: SourceSnapshot,
     input: StepImportInput,
     summary: SurfaceSummary,
 }
 
-impl ProjectService {
-    pub fn step_import_scope(&self) -> Result<StepImportScope, ProjectError> {
-        self.ensure_project_writable()?;
-        Ok(StepImportScope {
-            activation: Arc::clone(&self.activation),
-            generation: self.session_generation()?,
-            revision: self.current()?.revision,
-            cancelled: Arc::new(AtomicBool::new(false)),
-        })
-    }
-}
-
-impl StepImportSource {
-    pub fn read(scope: StepImportScope, path: &Path) -> Result<Self, ProjectError> {
-        if panta_import::detect_format(path).map_err(import::map_import_error)?
-            != ImportFormat::Step
-        {
-            return Err(ProjectError::ImportInvalidFile(path.display().to_string()));
-        }
-        let cancellation = scope.cancellation();
-        if cancellation.is_cancelled() {
-            return Err(import::import_cancelled());
-        }
-        let snapshot = panta_import::read_source_checked(path, || cancellation.is_cancelled())
-            .map_err(|error| match error {
-                panta_import::CheckedReadError::Failed(error) => import::map_import_error(error),
-                panta_import::CheckedReadError::Cancelled(_) => import::import_cancelled(),
-            })?;
-        Ok(Self { scope, snapshot })
-    }
-
-    pub fn bytes(&self) -> &[u8] {
-        &self.snapshot.bytes
-    }
-
+impl NativeImportSource {
     pub fn prepare(self, input: StepImportInput) -> Result<PreparedStepImport, ProjectError> {
         if self.scope.cancellation().is_cancelled() {
             return Err(import::import_cancelled());
+        }
+        if self.snapshot.format != ImportFormat::Step {
+            return Err(ProjectError::ImportInvalidFile(
+                self.snapshot.path.display().to_string(),
+            ));
         }
         let summary = input.mesh.summary();
         if summary.triangle_count == 0
@@ -142,16 +81,7 @@ impl PreparedStepImport {
     }
 
     pub(super) fn verify_scope(&self, service: &ProjectService) -> Result<(), ProjectError> {
-        if self.scope.cancellation().is_cancelled()
-            || !Arc::ptr_eq(&self.scope.activation, &service.activation)
-            || self.scope.generation != service.session_generation()?
-            || self.scope.revision != service.current()?.revision
-        {
-            return Err(ProjectError::CommandInvalid(
-                "STEP preview has a stale project revision".to_owned(),
-            ));
-        }
-        Ok(())
+        self.scope.verify(service)
     }
 
     pub(super) fn prepare_commit(
@@ -160,20 +90,7 @@ impl PreparedStepImport {
         show_import_log: bool,
         cancelled: impl Fn() -> bool,
     ) -> Result<(ImportRecord, SurfaceMesh, Option<GeometryPayload>), ProjectError> {
-        let current =
-            panta_import::read_source_checked(&self.source.path, cancelled).map_err(|error| {
-                match error {
-                    panta_import::CheckedReadError::Cancelled(_) => import::import_cancelled(),
-                    panta_import::CheckedReadError::Failed(_) => {
-                        ProjectError::ImportSourceChanged(self.source.path.display().to_string())
-                    }
-                }
-            })?;
-        if current.bytes != self.source.bytes {
-            return Err(ProjectError::ImportSourceChanged(
-                self.source.path.display().to_string(),
-            ));
-        }
+        super::native_import::verify_source(&self.source, cancelled)?;
         let extension = self
             .source
             .path

@@ -305,7 +305,10 @@ ApplicationWindow {
             onLogsRequested: viewportPane.logsOpen = !viewportPane.logsOpen
             onFillMeshRequested: sidebarPanel.openMeshTool()
             onAnalyzeRequested: shellWindow.analyzeFill()
-            onInjectionLocationsRequested: fillController.openManualGate()
+            onInjectionLocationsRequested: {
+                projectViewModel.clearVtuResult();
+                fillController.openManualGate();
+            }
         }
 
         // 先确定左栏比例宽度，再把剩余区域交给原生视口。
@@ -339,6 +342,8 @@ ApplicationWindow {
                     logsOpen: viewportPane.logsOpen
                     logRunCount: viewportPane.logRunCount
                     resultRun: viewportPane.selectedLogRun
+                    vtuResultFields: projectViewModel.vtuResultFields
+                    selectedVtuField: projectViewModel.selectedVtuField
                     fillModel: fillController
                     meshActionsAvailable: fillController.meshChangeAllowed && projectViewModel.planSettings.importId === projectViewModel.activeDocumentId && meshType === "solid-3d"
                     meshBusy: projectViewModel.volumeMeshBusy
@@ -347,15 +352,18 @@ ApplicationWindow {
                     volumeMeshBusy: projectViewModel.volumeMeshBusy
                     onVolumeMeshPreviewRequested: (part, asset) => {
                         fillController.showGeometry();
+                        projectViewModel.clearVtuResult();
                         projectViewModel.previewVolumeMesh(part, asset);
                     }
                     onVolumeMeshBindingRequested: projectViewModel.bindPreviewedVolumeMesh()
                     onMeshGenerateRequested: sizeMm => {
                         fillController.showGeometry();
+                        projectViewModel.clearVtuResult();
                         projectViewModel.generateVolumeMesh(sizeMm);
                     }
                     onMeshPreviewRequested: {
                         fillController.showGeometry();
+                        projectViewModel.clearVtuResult();
                         projectViewModel.toggleVolumeMeshPreview();
                     }
                     onMeshCancelRequested: {
@@ -364,10 +372,23 @@ ApplicationWindow {
                             sidebarPanel.closeMeshTool();
                     }
                     onAnalyzeRequested: shellWindow.analyzeFill()
-                    onInjectionLocationsRequested: fillController.openManualGate()
+                    onInjectionLocationsRequested: {
+                        projectViewModel.clearVtuResult();
+                        fillController.openManualGate();
+                    }
                     onResultSelected: resultId => {
-                        if (fillController.selectResult(viewportPane.selectedLogRun.id, resultId) && resultId !== "gate-candidates")
-                            shellWindow.selectRibbonTab("results");
+                        if (fillController.selectResult(viewportPane.selectedLogRun.id, resultId)) {
+                            projectViewModel.clearVtuResult();
+                            if (resultId !== "gate-candidates")
+                                shellWindow.selectRibbonTab("results");
+                        }
+                    }
+                    onVtuResultSelected: field => {
+                        fillController.showGeometry();
+                        if (field < 0)
+                            projectViewModel.clearVtuResult();
+                        else
+                            projectViewModel.showVtuResult(field);
                     }
                     onLogsRequested: viewportPane.logsOpen = !viewportPane.logsOpen
                     importedPartNames: projectViewModel.importedPartNames
@@ -440,6 +461,7 @@ ApplicationWindow {
 
                 meshSource: projectViewModel
                 fillModel: fillController
+                vtuResultScale: projectViewModel.vtuResultScale
                 logRuns: fillController.logRuns
                 reducedMotion: Settings.reducedMotion
                 invertRotationX: Settings.invertRotationX

@@ -13,6 +13,8 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
+#include <array>
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <future>
@@ -58,6 +60,15 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     Q_PROPERTY(bool importPreviewPending READ importPreviewPending NOTIFY importPreviewChanged)
     Q_PROPERTY(bool importPreviewReady READ importPreviewReady NOTIFY importPreviewChanged)
     Q_PROPERTY(bool importPreviewIsStep READ importPreviewIsStep NOTIFY importPreviewChanged)
+    Q_PROPERTY(bool importPreviewIsVtu READ importPreviewIsVtu NOTIFY importPreviewChanged)
+    Q_PROPERTY(double importPreviewCoordinateScale READ importPreviewCoordinateScale NOTIFY
+                   importPreviewChanged)
+    Q_PROPERTY(
+        quint64 importPreviewTetrahedra READ importPreviewTetrahedra NOTIFY importPreviewChanged)
+    Q_PROPERTY(
+        QVariantList importPreviewFields READ importPreviewFields NOTIFY importPreviewChanged)
+    Q_PROPERTY(QStringList importPreviewSkippedFields READ importPreviewSkippedFields NOTIFY
+                   importPreviewChanged)
     Q_PROPERTY(bool importPreviewHasBrep READ importPreviewHasBrep NOTIFY importPreviewChanged)
     Q_PROPERTY(bool importPreviewHasEmbeddedMesh READ importPreviewHasEmbeddedMesh NOTIFY
                    importPreviewChanged)
@@ -83,6 +94,9 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     Q_PROPERTY(QString volumeMeshStatus READ volumeMeshStatus NOTIFY volumeMeshChanged)
     Q_PROPERTY(QString previewedVolumeMesh READ previewedVolumeMesh NOTIFY volumeMeshChanged)
     Q_PROPERTY(QVariantMap volumeMeshCatalog READ volumeMeshCatalog NOTIFY volumeMeshCatalogChanged)
+    Q_PROPERTY(QVariantList vtuResultFields READ vtuResultFields NOTIFY vtuResultChanged)
+    Q_PROPERTY(int selectedVtuField READ selectedVtuField NOTIFY vtuResultChanged)
+    Q_PROPERTY(QVariantMap vtuResultScale READ vtuResultScale NOTIFY vtuResultChanged)
     Q_PROPERTY(QString volumeMeshCatalogError READ volumeMeshCatalogError NOTIFY
                    volumeMeshCatalogErrorChanged)
     Q_PROPERTY(QString variableSource READ variableSource NOTIFY variableDocumentChanged)
@@ -104,6 +118,12 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     }
     [[nodiscard]] std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot>
     mesh_snapshot() const override;
+    [[nodiscard]] QString result_colormap_id() const override;
+    [[nodiscard]] QVariantList vtuResultFields() const;
+    [[nodiscard]] int selectedVtuField() const { return m_selectedVtuField; }
+    [[nodiscard]] QVariantMap vtuResultScale() const { return m_vtuResultScale; }
+    Q_INVOKABLE void showVtuResult(int field);
+    Q_INVOKABLE void clearVtuResult();
 
     /// 默认工程目录为平台 Documents 目录下的 panta 子目录；不会在构造时写盘。
     [[nodiscard]] const QString& defaultLocation() const;
@@ -128,6 +148,16 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     [[nodiscard]] bool importPreviewPending() const;
     [[nodiscard]] bool importPreviewReady() const;
     [[nodiscard]] bool importPreviewIsStep() const { return m_importPreviewIsStep; }
+    [[nodiscard]] bool importPreviewIsVtu() const { return m_importPreviewIsVtu; }
+    [[nodiscard]] double importPreviewCoordinateScale() const {
+        return m_importPreviewCoordinateScale;
+    }
+    [[nodiscard]] quint64 importPreviewTetrahedra() const { return m_importPreviewTetrahedra; }
+    [[nodiscard]] QVariantList importPreviewFields() const { return m_importPreviewFields; }
+    [[nodiscard]] QStringList importPreviewSkippedFields() const {
+        return m_importPreviewSkippedFields;
+    }
+    Q_INVOKABLE QString vtuPreviewDimensions(double scale) const;
     [[nodiscard]] bool importPreviewHasBrep() const { return m_importPreviewHasBrep; }
     [[nodiscard]] bool importPreviewHasEmbeddedMesh() const {
         return m_importPreviewHasEmbeddedMesh;
@@ -202,7 +232,7 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     Q_INVOKABLE bool beginImportStl(const QString& path, const QString& meshType,
                                     const QString& units, bool showImportLog);
     bool beginImportPart(const QString& path, const QString& meshType, const QString& units,
-                         bool showImportLog);
+                         bool showImportLog, double scale = 0.0);
     /// 请求取消导入；manifest 替换阶段开始后返回 false，完成回执仍由 ViewModel 消费。
     Q_INVOKABLE bool cancelImport();
 
@@ -274,6 +304,7 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     void volumeMeshChanged();
     void volumeMeshCommitted();
     void volumeMeshCatalogChanged();
+    void vtuResultChanged();
     void volumeMeshCatalogErrorChanged();
     /// 网格生成启动时携带原始工程、零件和毫米边长，完成时报告发布结果。
     void volumeMeshGenerationStarted(const QString& project, const QString& part, double sizeMm);
@@ -367,6 +398,7 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     void drain_activations();
     void sync_activation_poll();
     void finish_import_preview();
+    void finish_vtu_result();
     bool accept_import_request(const panta::ffi::StlPreviewRequestResult& result);
     void finish_stl_import();
 
@@ -409,6 +441,17 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     /// 当前活动文档的 C++ 显示 DTO；Rust ProjectService 拥有所有驻留 Mesh 与缓存策略。
     std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> m_activeMesh;
     std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> m_volumePreview;
+    struct VtuResultWork {
+        std::shared_ptr<panta::visualization::SurfaceMeshSnapshot> mesh;
+        QString error;
+        int field = -1;
+    };
+    std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> m_vtuResultMesh;
+    std::shared_ptr<std::atomic_bool> m_vtuResultCancelled;
+    std::future<VtuResultWork> m_vtuResultWork;
+    QTimer m_vtuResultPoll;
+    QVariantMap m_vtuResultScale;
+    int m_selectedVtuField = -1;
     std::optional<rust::Box<panta::ffi::VolumeMeshCancellation>> m_volumeCancellation;
     std::future<VolumeMeshWork> m_volumeWork;
     QTimer m_volumePoll;
@@ -428,16 +471,24 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     quint64 m_previewRequest = 0;
     quint64 m_previewSequence = 0;
     quint64 m_stlPreviewRequest = 0;
-    struct StepPreviewWork {
+    struct NativePreviewWork {
         std::optional<rust::Box<panta::ffi::PreparedStepImport>> preview;
+        std::optional<rust::Box<panta::ffi::PreparedVtuImport>> vtuPreview;
         QString errorCode;
         QString errorDetail;
     };
-    std::future<StepPreviewWork> m_stepPreviewWork;
-    std::shared_ptr<rust::Box<panta::ffi::StepImportCancellation>> m_stepPreviewCancellation;
+    std::future<NativePreviewWork> m_nativePreviewWork;
+    std::shared_ptr<rust::Box<panta::ffi::NativeImportCancellation>> m_nativePreviewCancellation;
     std::optional<rust::Box<panta::ffi::PreparedStepImport>> m_stepPreview;
+    std::optional<rust::Box<panta::ffi::PreparedVtuImport>> m_vtuPreview;
     bool m_importPreviewPending = false;
     bool m_importPreviewIsStep = false;
+    bool m_importPreviewIsVtu = false;
+    double m_importPreviewCoordinateScale = 0.0;
+    quint64 m_importPreviewTetrahedra = 0;
+    QVariantList m_importPreviewFields;
+    QStringList m_importPreviewSkippedFields;
+    std::array<double, 3> m_unscaledImportDimensions{};
     bool m_importPreviewHasBrep = false;
     bool m_importPreviewHasEmbeddedMesh = false;
     QString m_importPreviewSourceUnits;

@@ -64,8 +64,10 @@ mesh::TetMeshGenerationResult generate_volume(const ffi::VolumeMeshRequest& requ
 } // namespace
 
 ProjectViewModel::~ProjectViewModel() {
-    if (m_stepPreviewCancellation)
-        ffi::step_import_cancel(**m_stepPreviewCancellation);
+    if (m_vtuResultCancelled)
+        m_vtuResultCancelled->store(true);
+    if (m_nativePreviewCancellation)
+        ffi::native_import_cancel(**m_nativePreviewCancellation);
     if (m_volumeCancellation) {
         ffi::volume_mesh_cancel(**m_volumeCancellation);
     }

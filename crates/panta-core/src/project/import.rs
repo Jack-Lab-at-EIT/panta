@@ -2,6 +2,7 @@
 use super::model::{MeshAssetRef, next_revision};
 use super::{
     ImportRecord, ProjectError, ProjectService, StlImportPreview, mesh_assets, step_import,
+    vtu_import,
 };
 use panta_import::{CheckedReadError, StlImportSession};
 use panta_import::{ImportError, ImportOptions};
@@ -14,6 +15,17 @@ const IMPORT_RUNNING: u8 = 0;
 const IMPORT_COMMITTING: u8 = 1;
 const IMPORT_CANCELLED: u8 = 2;
 const IMPORT_COMMITTED: u8 = 3;
+
+enum ImportAttachment {
+    Step(step_import::GeometryPayload),
+    Vtu(Box<vtu_import::VtuPayload>),
+}
+
+type PreparedSurface = (
+    ImportRecord,
+    panta_mesh::SurfaceMesh,
+    Option<ImportAttachment>,
+);
 
 #[derive(Debug)]
 pub(super) struct PendingImport {
@@ -52,6 +64,36 @@ impl ProjectService {
     ) -> Result<u64, ProjectError> {
         self.ensure_project_writable()?;
         preview.verify_scope(self)?;
+        self.queue_native_import(move |number, phase| {
+            let (record, mesh, geometry) =
+                preview.prepare_commit(number, show_import_log, || {
+                    phase.load(Ordering::Acquire) == IMPORT_CANCELLED
+                })?;
+            Ok((record, mesh, geometry.map(ImportAttachment::Step)))
+        })
+    }
+
+    pub fn begin_vtu_import(
+        &mut self,
+        preview: vtu_import::PreparedVtuImport,
+        show_import_log: bool,
+        requested_scale: Option<f64>,
+    ) -> Result<u64, ProjectError> {
+        self.ensure_project_writable()?;
+        preview.verify_scope(self)?;
+        self.queue_native_import(move |number, phase| {
+            let (record, mesh, vtu) =
+                preview.prepare_commit(number, show_import_log, requested_scale, || {
+                    phase.load(Ordering::Acquire) == IMPORT_CANCELLED
+                })?;
+            Ok((record, mesh, Some(ImportAttachment::Vtu(Box::new(vtu)))))
+        })
+    }
+
+    fn queue_native_import(
+        &mut self,
+        prepare: impl FnOnce(usize, &AtomicU8) -> Result<PreparedSurface, ProjectError> + Send + 'static,
+    ) -> Result<u64, ProjectError> {
         let request = self
             .import_request
             .checked_add(1)
@@ -69,18 +111,22 @@ impl ProjectService {
         self.execution
             .writes
             .submit(move || {
-                let outcome = preview
-                    .prepare_commit(candidate.imports.len() + 1, show_import_log, || {
-                        worker_phase.load(Ordering::Acquire) == IMPORT_CANCELLED
-                    })
-                    .and_then(|(record, mesh, geometry)| {
-                        commit_surface_import(&mut candidate, record, mesh, geometry, &worker_phase)
-                    });
+                let outcome = prepare(candidate.imports.len() + 1, &worker_phase).and_then(
+                    |(record, mesh, attachment)| {
+                        commit_surface_import(
+                            &mut candidate,
+                            record,
+                            mesh,
+                            attachment,
+                            &worker_phase,
+                        )
+                    },
+                );
                 if let Err(mpsc::SendError(Ok(_))) = sender.send(outcome) {
-                    eprintln!("panta: STEP import committed after service teardown");
+                    eprintln!("panta: import committed after service teardown");
                 }
             })
-            .map_err(|error| ProjectError::Io(format!("start STEP import: {error}")))?;
+            .map_err(|error| ProjectError::Io(format!("start import: {error}")))?;
         self.import_request = request;
         self.pending_import = Some(PendingImport {
             request,
@@ -255,7 +301,7 @@ fn commit_surface_import(
     candidate: &mut super::ProjectState,
     mut record: ImportRecord,
     mesh: panta_mesh::SurfaceMesh,
-    geometry: Option<step_import::GeometryPayload>,
+    attachment: Option<ImportAttachment>,
     phase: &AtomicU8,
 ) -> Result<(super::ProjectState, ImportRecord, panta_mesh::SurfaceMesh), ProjectError> {
     let lease = super::repository::WriteLease::acquire(candidate)?;
@@ -270,13 +316,26 @@ fn commit_surface_import(
         created,
         committed: false,
     };
-    let mut geometry_publication = if let Some(geometry) = geometry {
-        ensure_import_running(phase)?;
-        let (reference, publication) = geometry.publish(project_root, &asset_reference.id)?;
-        asset_reference.step_geometry = Some(reference);
-        Some(publication)
-    } else {
-        None
+    ensure_import_running(phase)?;
+    let mut related_publications = match attachment {
+        Some(ImportAttachment::Step(geometry)) => {
+            let (reference, publication) = geometry.publish(project_root, &asset_reference.id)?;
+            asset_reference.step_geometry = Some(reference);
+            vec![publication]
+        }
+        Some(ImportAttachment::Vtu(vtu)) => {
+            let (publications, volume) = vtu.publish(
+                project_root,
+                &mut asset_reference,
+                &record,
+                candidate.revision,
+            )?;
+            if let Some(volume) = volume {
+                candidate.mesh_assets.insert(volume.id.clone(), volume);
+            }
+            publications
+        }
+        None => Vec::new(),
     };
     candidate
         .mesh_assets
@@ -295,7 +354,7 @@ fn commit_surface_import(
     });
     commit_result?;
     asset.committed = true;
-    if let Some(publication) = &mut geometry_publication {
+    for publication in &mut related_publications {
         publication.committed = true;
     }
     phase.store(IMPORT_COMMITTED, Ordering::Release);
@@ -428,6 +487,7 @@ fn new_surface_asset_ref(record: &ImportRecord, units: &str) -> MeshAssetRef {
         step_generation: None,
         volume_import: None,
         step_geometry: None,
+        vtu_assets: None,
     }
 }
 

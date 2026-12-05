@@ -32,6 +32,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <functional>
 #include <future>
 #include <gtest/gtest.h>
@@ -451,6 +452,91 @@ TEST(ProjectViewModelExternalSyncTest, StepImportReopensAndUsesSavedGeometryForM
     QTRY_VERIFY(!reopened.importPending());
     EXPECT_EQ(reopened.errorCode(), QStringLiteral("project.import_source_changed"));
     EXPECT_EQ(reopened.importedPartIds(), QStringList{QStringLiteral("import-1")});
+}
+
+TEST(ProjectViewModelExternalSyncTest, VtuImportRetainsMeshAndBothScalarAssociationsAfterReopen) {
+    QTemporaryDir fixture;
+    ASSERT_TRUE(fixture.isValid());
+    const auto source = fixture.filePath(QStringLiteral("synthetic.VTU"));
+    ASSERT_TRUE(write_fixture_file(source, R"xml(<?xml version="1.0"?>
+<VTKFile type="UnstructuredGrid" version="1.0" byte_order="LittleEndian">
+<UnstructuredGrid><Piece NumberOfPoints="4" NumberOfCells="1">
+<PointData><DataArray type="Float64" Name="temperature" format="ascii">290 300 310 320</DataArray></PointData>
+<CellData><DataArray type="Float64" Name="pressure" format="ascii">125</DataArray></CellData>
+<Points><DataArray type="Float64" NumberOfComponents="3" format="ascii">0 0 0 10 0 0 0 20 0 0 0 30</DataArray></Points>
+<Cells>
+<DataArray type="Int64" Name="connectivity" format="ascii">0 1 2 3</DataArray>
+<DataArray type="Int64" Name="offsets" format="ascii">4</DataArray>
+<DataArray type="UInt8" Name="types" format="ascii">10</DataArray>
+</Cells></Piece></UnstructuredGrid></VTKFile>)xml"));
+
+    ProjectViewModel model;
+    ASSERT_TRUE(finish_project_operation(
+        model, model.createProject(QStringLiteral("VTU"), fixture.path())));
+    auto* interaction = model.importInteraction();
+    ASSERT_TRUE(interaction->open());
+    QTRY_VERIFY(interaction->canEdit());
+    QFile original(source);
+    ASSERT_TRUE(original.open(QIODevice::ReadOnly));
+    auto oversized = original.readAll();
+    original.close();
+    oversized.replace("290 300 310 320", "290 300 310 320 330");
+    const auto invalid = fixture.filePath(QStringLiteral("invalid-tuples.vtu"));
+    ASSERT_TRUE(write_fixture_file(invalid, oversized));
+    ASSERT_TRUE(interaction->previewFile(invalid));
+    QTRY_COMPARE(model.errorCode(), QStringLiteral("project.import_parse_failed"));
+    EXPECT_TRUE(model.errorDetail().contains(QStringLiteral("temperature")));
+    EXPECT_TRUE(model.importedPartIds().isEmpty());
+    QTRY_VERIFY(interaction->canEdit());
+    ASSERT_TRUE(interaction->previewFile(source));
+    QTRY_VERIFY(model.importPreviewReady());
+    EXPECT_TRUE(model.importPreviewIsVtu());
+    EXPECT_EQ(model.importPreviewTetrahedra(), 1U);
+    EXPECT_EQ(model.importPreviewFields().size(), 2);
+    EXPECT_FALSE(interaction->canSubmit());
+    interaction->setCoordinateScale(1.0);
+    ASSERT_TRUE(interaction->canSubmit());
+    ASSERT_TRUE(interaction->submit());
+    QTRY_COMPARE(model.importedPartIds().size(), 1);
+    ASSERT_TRUE(wait_for_active_mesh(model, QStringLiteral("import-1")));
+    ASSERT_TRUE(QFile::remove(source));
+
+    ProjectViewModel reopened;
+    ASSERT_TRUE(finish_project_operation(reopened, reopened.openProject(model.currentPath())));
+    reopened.openImportRecord(QStringLiteral("import-1"));
+    ASSERT_TRUE(wait_for_active_mesh(reopened, QStringLiteral("import-1")));
+    const auto fields = reopened.vtuResultFields();
+    ASSERT_EQ(fields.size(), 2);
+    EXPECT_TRUE(fields.at(0).toMap().value(QStringLiteral("pointData")).toBool());
+    EXPECT_FALSE(fields.at(1).toMap().value(QStringLiteral("pointData")).toBool());
+
+    reopened.showVtuResult(0);
+    QTRY_COMPARE(reopened.selectedVtuField(), 0);
+    const auto points = reopened.mesh_snapshot();
+    ASSERT_EQ(points->vertices.size(), 12U);
+    ASSERT_EQ(points->point_scalars.size(), 12U);
+    for (std::size_t index = 0; index < points->vertices.size(); ++index) {
+        const auto& position = points->vertices[index];
+        const double expected = 290.0 + position[0] + position[1] + position[2];
+        EXPECT_DOUBLE_EQ(points->point_scalars[index], expected);
+    }
+    reopened.showVtuResult(1);
+    QTRY_COMPARE(reopened.selectedVtuField(), 1);
+    EXPECT_EQ(reopened.mesh_snapshot()->point_scalars, std::vector<double>(12, 125.0));
+    reopened.clearVtuResult();
+    EXPECT_TRUE(reopened.mesh_snapshot()->point_scalars.empty());
+    QTRY_VERIFY(!reopened.volumeMeshCatalog().value(QStringLiteral("import-1")).toList().isEmpty());
+    const auto meshVersions =
+        reopened.volumeMeshCatalog().value(QStringLiteral("import-1")).toList();
+    ASSERT_EQ(meshVersions.size(), 1);
+    EXPECT_EQ(meshVersions.constFirst().toMap().value(QStringLiteral("tetrahedra")).toULongLong(),
+              1U);
+    reopened.generateVolumeMesh(8.0);
+    QTRY_VERIFY_WITH_TIMEOUT(!reopened.volumeMeshBusy(), 20000);
+    QTRY_COMPARE(reopened.volumeMeshCatalog().value(QStringLiteral("import-1")).toList().size(), 2);
+    reopened.showVtuResult(1);
+    QTRY_COMPARE(reopened.selectedVtuField(), 1);
+    EXPECT_EQ(reopened.mesh_snapshot()->point_scalars, std::vector<double>(12, 125.0));
 }
 
 TEST(ProjectViewModelExternalSyncTest, VolumeMeshPublishesAndRefreshesTheActivePartRevision) {
