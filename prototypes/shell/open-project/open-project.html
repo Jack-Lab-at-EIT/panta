@@ -41,11 +41,6 @@
           <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-add"/></svg>
           <span class="label">Add</span>
         </button>
-        <button type="button" class="ribbon-button" aria-label="Dual Domain">
-          <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-dual-domain"/></svg>
-          <span class="label">Dual<br>Domain</span>
-          <svg class="icon caret" aria-hidden="true" focusable="false"><use href="#i-caret"/></svg>
-        </button>
         <button type="button" class="ribbon-button" aria-label="Geometry">
           <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-geometry"/></svg>
           <span class="label">Geometry</span>
@@ -153,12 +148,6 @@
             <input id="import-source" type="text" placeholder="Choose a STEP, STP, STL, or VTU file" readonly>
             <button type="button" class="dialog-secondary" data-import-browse>Browse</button>
           </div>
-          <label for="mesh-type" data-stl-option>Mesh type</label>
-          <select id="mesh-type" data-stl-option aria-describedby="import-message">
-            <option value="midplane">Midplane</option>
-            <option value="dual-domain">Dual Domain</option>
-            <option value="solid-3d" selected>Solid 3D</option>
-          </select>
           <label for="mesh-units" data-stl-option>Units</label>
           <select id="mesh-units" data-stl-option>
             <option selected>Millimeters</option>

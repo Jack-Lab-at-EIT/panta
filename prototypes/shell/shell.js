@@ -510,9 +510,7 @@ const activateDocument = (documentId) => {
   if (part) updateInspector(part);
   const caption = document.querySelector("[data-viewport-caption]");
   if (caption && part) {
-    const type = new URLSearchParams(location.search).get("mesh");
-    const label = type === "dual-domain" ? "Dual Domain" : type === "midplane" ? "Midplane" : "Solid 3D";
-    caption.textContent = `${part.dataset.sourceName} · ${label} · Millimeters`;
+    caption.textContent = `${part.dataset.sourceName} · Millimeters`;
   }
   notifyDocumentActivation(part);
 };

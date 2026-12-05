@@ -17,7 +17,10 @@
   const gateTriggers = all("[data-gate-open]");
   const logToggles = all("[data-logs-toggle]");
   const analyzeButtons = all("[data-preview-analyze]");
-  const meshActions = all("[data-mesh-generate], [data-mesh-preview]");
+  const meshTypeControl = $("#analysis-mesh-type");
+  const meshSource = $("#analysis-mesh-source");
+  const meshGenerate = $("[data-mesh-generate]");
+  const meshPreview = $("[data-mesh-preview]");
   const candidateSection = $("[data-gate-candidates]");
   const candidateList = $("[data-gate-candidate-list]");
   const status = $(".statusbar");
@@ -55,18 +58,22 @@
     if (!id || id === "welcome") return null;
     if (!parts.has(id)) {
       const ready = id === "import-1" && ["mesh-ready", "pick-gate", "fill-colorbar", "mesh-revisions", "result-history"].some(key => fixture.has(key));
+      const source = id === "import-1" ? fixture.get("source") ?? (fixture.has("external-result") ? "volume" : "stl") : "stl";
       parts.set(id, {
         id, runs: [], selectedRun: null, selectedHistory: null, inlet: null,
-        mesh: ready ? { revision: 3, tetrahedra: 28227 } : null,
+        source, meshType: ready ? "Solid 3D" : "",
+        mesh: source === "volume" ? { revision: 1, tetrahedra: 48 } : ready ? { revision: 3, tetrahedra: 28227 } : null,
       });
     }
     return parts.get(id);
   }
 
-  const meshType = fixture.get("mesh") === "midplane" ? "Midplane" : fixture.get("mesh") === "dual-domain" ? "Dual Domain" : "Solid 3D";
   const supported = () => active && ["Fill", "Gate Location"].includes(sequence);
-  const canSetGate = () => meshType === "Solid 3D" && supported() && !job;
-  const canChangeMesh = () => active && active.id !== "section-example" && meshType === "Solid 3D" && !job && !gateTrigger;
+  const canSetGate = () => active?.meshType === "Solid 3D" && supported() && !job;
+  const canEditMesh = () => active && active.id !== "section-example" && !job && !gateTrigger;
+  const canGenerateVolume = () => ["stl", "cad"].includes(active?.source);
+  const canSelectMeshType = () => canEditMesh() && (canGenerateVolume() || active.source === "volume");
+  const canGenerateMesh = () => canEditMesh() && canGenerateVolume() && active.meshType === "Solid 3D";
   const boundInlet = () => active?.inlet && active.mesh && active.inlet.revision === active.mesh.revision;
   const candidates = () => reviewing ?? active?.runs.findLast(run => run.candidates && run.revision === active.mesh?.revision);
   const isFillBusy = () => job?.part === active && job.run.kind === "fill";
@@ -75,7 +82,8 @@
 
   function analyzeReason() {
     if (!active) return "Open a part to start an analysis.";
-    if (meshType !== "Solid 3D") return "This mesh type is not supported for Fill. Select Solid 3D.";
+    if (["surface", "cad-surface"].includes(active.source)) return "This part has a surface mesh only.";
+    if (!active.meshType) return "Choose an analysis mesh type in Mesh.";
     if (!supported()) return "This analysis sequence is not supported.";
     if (job) return "Wait for the active operation to finish.";
     if (gateTrigger) return "Set the injection location or exit picking before analysis.";
@@ -98,16 +106,26 @@
     hint.hidden = !active || !disabled || !reason;
     hint.textContent = reason;
     const meshNode = $("[data-section-mesh-description]");
-    if (active?.id !== "section-example") {
-      meshNode.textContent = `Mesh (${meshType})${active?.mesh ? ` · ${active.mesh.tetrahedra.toLocaleString()} tetrahedra` : ""}`;
+    if (active && active.id !== "section-example") {
+      const count = active.mesh ? ` · ${active.mesh.tetrahedra.toLocaleString()} tetrahedra` : "";
+      meshNode.textContent = `Mesh (${active.meshType || "Not set"})${count}`;
     }
+    meshTypeControl.disabled = !canSelectMeshType();
+    meshTypeControl.value = active?.meshType ?? "";
+    meshSource.textContent = active?.source === "volume"
+      ? `Imported volume mesh · ${active.mesh.tetrahedra.toLocaleString()} tetrahedra`
+      : ["surface", "cad-surface"].includes(active?.source) ? "Imported surface mesh · 3D analysis unavailable" : "";
+    meshSource.hidden = !meshSource.textContent;
+    meshGenerate.disabled = !canGenerateMesh();
+    meshPreview.disabled = !canEditMesh() || !active.mesh;
+    $("#global-edge-length").disabled = !canEditMesh() || !canGenerateVolume();
+    $("[data-mesh-length]").hidden = $(".mesh-tool-checks").hidden = !canGenerateVolume();
     $("[data-gate-task-label]").textContent = boundInlet() ? "Injection Location (Set)" : "Set Injection Locations...";
     $("[data-gate-status]").dataset.completed = String(Boolean(boundInlet()));
     gateTriggers.forEach(button => {
       button.disabled = !canSetGate();
       button.setAttribute("aria-pressed", String(Boolean(gateTrigger)));
     });
-    meshActions.forEach(button => { button.disabled = !canChangeMesh(); });
     gateSurface.hidden = !gateTrigger;
     const pickingHint = gateTrigger ? "Click the cavity surface to set the injection location. Esc to cancel." : "";
     status.textContent = gateError || pickingHint || (active ? reason : "") || "Ready";
@@ -514,6 +532,12 @@
     });
   }
   analyzeButtons.forEach(button => button.addEventListener("click", analyze));
+  meshTypeControl.addEventListener("change", () => {
+    if (canSelectMeshType() && meshTypeControl.value === "Solid 3D") {
+      active.meshType = meshTypeControl.value;
+    }
+    renderTasks();
+  });
   window.addEventListener("storage", event => {
     if (event.key === userPreferences.storageKey || event.key === null) refreshResultColors();
   });
@@ -546,7 +570,7 @@
     }
   });
   document.addEventListener("panta-volume-mesh-generated", event => {
-    if (!canChangeMesh()) return;
+    if (!canGenerateMesh()) return;
     const run = addRun(active, "mesh", "Volume mesh generated and assigned for analysis.", `Global edge length: ${event.detail.sizeMm} mm`);
     run.finished = Date.now();
     document.dispatchEvent(new CustomEvent("panta-fill-mesh-revision", {
