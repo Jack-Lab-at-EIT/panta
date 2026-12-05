@@ -318,6 +318,11 @@
           <button type="button" class="inspector-row" data-preview-analyze><span class="status-placeholder" aria-hidden="true"></span><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-analysis"/></svg><span data-analysis-action>Analyze</span></button>
           <p class="analyze-hint inspector-indent" data-analyze-hint hidden></p>
           <button type="button" class="inspector-row" data-logs-toggle aria-controls="analysis-log-dock" aria-expanded="false"><span class="logs-visibility-check status-placeholder" aria-hidden="true"><svg class="icon"><use href="#i-check"/></svg></span><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-log"/></svg><span data-logs-label>Logs</span></button>
+          <div class="analysis-results analysis-history" data-result-history hidden>
+            <label for="result-history-run">Result history</label>
+            <select id="result-history-run"></select>
+            <p class="dialog-note" role="status" data-result-history-error hidden></p>
+          </div>
           <div class="analysis-results" data-analysis-results hidden></div>
           <div class="analysis-results" data-imported-results hidden>
             <details open>
@@ -415,7 +420,7 @@
       <div class="fill-playback-shape"></div>
     </div>
     <section class="fill-colorbar" data-fill-colorbar aria-labelledby="fill-colorbar-field" tabindex="0" hidden>
-      <header><strong id="fill-colorbar-field"></strong> <span data-fill-unit></span></header>
+      <header><strong id="fill-colorbar-field"></strong> <span data-fill-unit></span><div data-fill-mesh-revision hidden></div></header>
       <ol class="fill-colorbar-scale" aria-label="Scale from maximum to minimum">
         <li style="--tick-fraction: 0"></li>
         <li style="--tick-fraction: .25" class="fill-colorbar-detail"></li>

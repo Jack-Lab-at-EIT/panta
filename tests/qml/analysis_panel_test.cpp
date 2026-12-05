@@ -21,6 +21,7 @@ using panta::bridge::ProjectViewModel;
 #include <QPointer>
 #include <QQmlComponent>
 #include <QQmlEngine>
+#include <QQmlPropertyMap>
 #include <QQuickImageProvider>
 #include <QQuickItem>
 #include <QQuickItemGrabResult>
@@ -233,6 +234,65 @@ class AnalysisPanelTest final : public QObject {
         QTRY_COMPARE(tree->property("selectedResultId").toString(), QStringLiteral("temperature"));
         tree->setProperty("run", QVariant{});
         QTRY_VERIFY(tree->property("selectedResultId").toString().isEmpty());
+    }
+    void fill_history_selects_result_jobs_independently_of_logs() {
+        QQmlEngine engine;
+        panta::install_icon_provider(engine);
+        QQmlPropertyMap model;
+        QObject owner;
+        auto* panel = qobject_cast<QQuickItem*>(create_component(
+            engine, QStringLiteral("qrc:/qt/qml/Panta/Shell/Panels/SidebarPanel.qml"), owner));
+        QVERIFY(panel != nullptr);
+        panel->setProperty("projectOpen", true);
+        panel->setProperty("importedPartIds", QStringList{QStringLiteral("part")});
+        panel->setProperty("importedPartNames", QStringList{QStringLiteral("synthetic.stl")});
+        panel->setProperty("activeDocumentId", QStringLiteral("part"));
+        panel->setProperty("resultHistoryContext", QStringLiteral("part"));
+        panel->setProperty("fillModel", QVariant::fromValue(static_cast<QObject*>(&model)));
+
+        const QVariantList fields{
+            QVariantMap{{QStringLiteral("id"), QStringLiteral("fill")},
+                        {QStringLiteral("sourceText"), QStringLiteral("Fill time")}}};
+        auto older = output_run(QStringLiteral("part"), QStringLiteral("old"), {});
+        older[QStringLiteral("fillHistory")] = true;
+        older[QStringLiteral("meshRevision")] = 2;
+        older[QStringLiteral("startedAt")] = QStringLiteral("2026-01-01 00:00:00");
+        older[QStringLiteral("status")] = QStringLiteral("Completed");
+        older[QStringLiteral("resultGroups")] =
+            QVariantList{QVariantMap{{QStringLiteral("sourceText"), QStringLiteral("Flow")},
+                                     {QStringLiteral("results"), fields}}};
+        auto newer = older;
+        newer[QStringLiteral("id")] = QStringLiteral("new");
+        newer[QStringLiteral("meshRevision")] = 3;
+        auto damaged = newer;
+        damaged[QStringLiteral("id")] = QStringLiteral("damaged");
+        damaged[QStringLiteral("historyError")] = QStringLiteral("Missing frame");
+        damaged[QStringLiteral("resultGroups")] = QVariantList{};
+        auto unrelated = newer;
+        unrelated[QStringLiteral("contextId")] = QStringLiteral("other-part");
+        auto meshLog = output_run(QStringLiteral("part"), QStringLiteral("mesh"), {});
+        model.insert(QStringLiteral("logRuns"),
+                     QVariantList{older, newer, damaged, unrelated, meshLog});
+
+        auto* choice = visual_item(panel, QStringLiteral("fillResultRunChoice"));
+        QVERIFY(choice != nullptr);
+        QTRY_COMPARE(choice->property("count").toInt(), 3);
+        QTRY_COMPARE(choice->property("currentIndex").toInt(), 1);
+        QSignalSpy selected(panel, SIGNAL(resultSelected(QString, QString)));
+        QVERIFY(selected.isValid());
+        QVERIFY(QMetaObject::invokeMethod(choice, "activated", Q_ARG(int, 0)));
+        auto* field = visual_item(panel, QStringLiteral("analysisResult_fill"));
+        QVERIFY(field != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(field, "clicked"));
+        QCOMPARE(selected.size(), 1);
+        QCOMPARE(selected.first().at(0).toString(), QStringLiteral("old"));
+        panel->setProperty("logsOpen", true);
+        QCOMPARE(choice->property("currentIndex").toInt(), 0);
+        QVERIFY(QMetaObject::invokeMethod(choice, "activated", Q_ARG(int, 2)));
+        auto* reason = visual_item(panel, QStringLiteral("fillResultHistoryError"));
+        QVERIFY(reason != nullptr);
+        QTRY_COMPARE(reason->property("text").toString(), QStringLiteral("Missing frame"));
+        QTRY_VERIFY(visual_item(panel, QStringLiteral("analysisResult_fill")) == nullptr);
     }
     void logs_task_visibility_is_separate_from_completion() {
         QQmlEngine engine;

@@ -125,6 +125,7 @@ class FillController : public visualization::MeshSource {
   private:
     struct MeshPlan {
         QString asset;
+        quint64 meshRevision = 0;
         bool meshAvailable = false;
         bool hasGate = false;
         bool gateReady = false;
@@ -141,6 +142,8 @@ class FillController : public visualization::MeshSource {
         QString status;
         QString directory;
         QString log;
+        QString historyError;
+        quint64 meshRevision = 0;
         QList<Frame> frames;
         QString gateAsset;
         QList<ffi::FillGatePoint> candidates;
@@ -161,6 +164,7 @@ class FillController : public visualization::MeshSource {
         std::shared_ptr<const visualization::SurfaceMeshSnapshot> mesh;
         QString field;
         QString error;
+        bool invalidFrame = false;
     };
     enum class GateOperation : std::uint8_t { Generate, Save };
     struct GateResult {

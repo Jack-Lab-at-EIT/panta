@@ -28,7 +28,21 @@ ColumnLayout {
     property var meshTypes: []
     property bool logsOpen: false
     property int logRunCount: 0
-    property var resultRun: null
+    property string resultHistoryContext: ""
+    property var gateResultRun: null
+    property string selectedHistoryId: ""
+    readonly property var historyRuns: (fillModel?.logRuns ?? []).filter(run => run.contextId === resultHistoryContext && run.fillHistory)
+    readonly property int historyIndex: {
+        const chosen = historyRuns.findIndex(run => run.id === selectedHistoryId);
+        if (chosen >= 0)
+            return chosen;
+        for (let index = historyRuns.length - 1; index >= 0; --index) {
+            if (!historyRuns[index].historyError)
+                return index;
+        }
+        return historyRuns.length - 1;
+    }
+    readonly property var historyRun: historyIndex >= 0 ? historyRuns[historyIndex] : null
     property var vtuResultFields: []
     property int selectedVtuField: -1
     property var fillModel: null
@@ -39,6 +53,15 @@ ColumnLayout {
     readonly property var activeVolumeMeshes: volumeMeshCatalog[activeDocumentId] ?? []
     readonly property var analysisVolumeMesh: activeVolumeMeshes.find(mesh => mesh.analysis)
     readonly property var previewedVersion: activeVolumeMeshes.find(mesh => mesh.asset === previewedVolumeMesh)
+
+    onResultHistoryContextChanged: selectedHistoryId = ""
+    onActiveDocumentIdChanged: selectedHistoryId = ""
+
+    function historyLabel(run) {
+        const mesh = run.meshRevision ? qsTranslate("FillHistory", "Mesh r%1").arg(run.meshRevision) : qsTranslate("FillHistory", "Unknown mesh");
+        const status = run.historyError ? qsTranslate("FillHistory", "Unavailable (%1)").arg(run.status) : run.status;
+        return [run.startedAt, mesh, status].join(" · ");
+    }
 
     function toggleMeshHistory(part) {
         const next = Object.assign({}, expandedMeshHistory);
@@ -160,7 +183,8 @@ ColumnLayout {
     signal analysisSequenceRequested
     signal processSettingsRequested
     signal logsRequested
-    signal resultSelected(string resultId)
+    signal resultHistoryChanged
+    signal resultSelected(string runId, string resultId)
     signal vtuResultSelected(int field)
     signal analyzeRequested
     signal injectionLocationsRequested
@@ -509,14 +533,71 @@ ColumnLayout {
                     }
                 }
             }
+            ColumnLayout {
+                objectName: "fillResultHistory"
+                Layout.fillWidth: true
+                Layout.leftMargin: Theme.iconSizeSmall + Theme.spacingMedium + Theme.spacingSmall
+                Layout.rightMargin: Theme.spacingSmall
+                visible: panel.historyRuns.length > 0
+                enabled: !(panel.fillModel?.gateEditing ?? false) && !(panel.fillModel?.gateSaving ?? false)
+                spacing: Theme.spacingTiny
+
+                ThemedLabel {
+                    text: qsTranslate("FillHistory", "Result history")
+                    font.weight: Font.DemiBold
+                }
+                ThemedComboBox {
+                    id: historyChoice
+                    objectName: "fillResultRunChoice"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    font.pixelSize: Theme.fontSmall
+                    Accessible.name: qsTranslate("FillHistory", "Result history")
+                    model: panel.historyRuns.map(run => ({
+                                jobId: run.id,
+                                label: panel.historyLabel(run)
+                            }))
+                    valueRole: "jobId"
+                    textRole: "label"
+                    currentValue: panel.historyRun?.id ?? ""
+                    displayText: panel.historyRun ? panel.historyLabel(panel.historyRun) : ""
+                    ToolTip.visible: hovered && displayText.length > 0
+                    ToolTip.text: displayText
+                    onActivated: index => {
+                        const id = panel.historyRuns[index].id;
+                        if (id !== panel.historyRun?.id)
+                            panel.resultHistoryChanged();
+                        panel.selectedHistoryId = id;
+                    }
+                }
+                ThemedLabel {
+                    objectName: "fillResultHistoryError"
+                    Layout.fillWidth: true
+                    visible: text.length > 0
+                    text: panel.historyRun?.historyError ?? ""
+                    textSize: Theme.fontSmall
+                    textColor: Theme.colorTextMuted
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                }
+                AnalysisResultsTree {
+                    Layout.fillWidth: true
+                    visible: (run?.resultGroups.length ?? 0) > 0
+                    run: panel.historyRun
+                    onResultSelected: resultId => {
+                        panel.selectedHistoryId = panel.historyRun.id;
+                        panel.resultSelected(panel.historyRun.id, resultId);
+                    }
+                }
+            }
             AnalysisResultsTree {
                 Layout.fillWidth: true
                 Layout.leftMargin: Theme.iconSizeSmall + Theme.spacingMedium + Theme.spacingSmall
                 Layout.rightMargin: Theme.spacingSmall
-                visible: panel.resultRun !== null && panel.resultRun.resultGroups.length > 0
+                visible: panel.gateResultRun !== null
                 enabled: !(panel.fillModel?.gateEditing ?? false) && !(panel.fillModel?.gateSaving ?? false)
-                run: panel.resultRun
-                onResultSelected: resultId => panel.resultSelected(resultId)
+                run: panel.gateResultRun
+                onResultSelected: resultId => panel.resultSelected(panel.gateResultRun.id, resultId)
             }
             ColumnLayout {
                 objectName: "importedVtuResults"

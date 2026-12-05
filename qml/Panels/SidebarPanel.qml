@@ -24,7 +24,8 @@ PanelSurface {
     property alias meshTypes: tasksPage.meshTypes
     property alias logsOpen: tasksPage.logsOpen
     property alias logRunCount: tasksPage.logRunCount
-    property alias resultRun: tasksPage.resultRun
+    property alias resultHistoryContext: tasksPage.resultHistoryContext
+    property alias gateResultRun: tasksPage.gateResultRun
     property alias vtuResultFields: tasksPage.vtuResultFields
     property alias selectedVtuField: tasksPage.selectedVtuField
     property alias fillModel: tasksPage.fillModel
@@ -37,7 +38,8 @@ PanelSurface {
     signal analysisSequenceRequested
     signal processSettingsRequested
     signal logsRequested
-    signal resultSelected(string resultId)
+    signal resultHistoryChanged
+    signal resultSelected(string runId, string resultId)
     signal vtuResultSelected(int field)
     signal analyzeRequested
     signal injectionLocationsRequested
@@ -88,7 +90,8 @@ PanelSurface {
                 onAnalysisSequenceRequested: panel.analysisSequenceRequested()
                 onProcessSettingsRequested: panel.processSettingsRequested()
                 onLogsRequested: panel.logsRequested()
-                onResultSelected: resultId => panel.resultSelected(resultId)
+                onResultHistoryChanged: panel.resultHistoryChanged()
+                onResultSelected: (runId, resultId) => panel.resultSelected(runId, resultId)
                 onVtuResultSelected: field => panel.vtuResultSelected(field)
                 onMaterialRequested: panel.materialRequested()
                 onNewProjectRequested: panel.newProjectRequested()
