@@ -1,4 +1,5 @@
 //! 工程应用命令、状态与清单数据；不依赖 Qt、CXX 或命令行解析。
+use super::analysis_mesh_type::AnalysisMeshType;
 use super::{FillSettings, GateLocationSettings, ImportRecord, ProjectError};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -31,6 +32,7 @@ pub(super) struct ProjectState {
     pub(super) imports: Vec<ImportRecord>,
     pub(super) mesh_assets: BTreeMap<String, MeshAssetRef>,
     pub(super) analysis_sequences: BTreeMap<String, String>,
+    pub(super) analysis_mesh_types: BTreeMap<String, AnalysisMeshType>,
     pub(super) materials: BTreeMap<String, String>,
     pub(super) fill_settings: BTreeMap<String, FillSettings>,
     pub(super) gate_location_settings: BTreeMap<String, GateLocationSettings>,
@@ -48,6 +50,8 @@ pub(super) struct ProjectManifest {
     // 稀疏覆盖表；未设置的方案采用领域默认 Fill。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) analysis_sequences: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) analysis_mesh_types: BTreeMap<String, AnalysisMeshType>,
     // 只保存已确认的材料引用；空表表示尚未分配材料。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) materials: BTreeMap<String, String>,
@@ -76,7 +80,13 @@ pub(super) struct MeshAssetRef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) step_geometry: Option<super::step_import::StepGeometry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) vtu_assets: Option<super::vtu_import::VtuAssetRefs>,
+    pub(super) indexed_import: Option<super::mesh_results::IndexedImport>,
+}
+
+impl MeshAssetRef {
+    pub(super) fn is_part_mesh(&self) -> bool {
+        matches!(self.kind.as_str(), "surface" | "indexed")
+    }
 }
 
 pub(super) fn validate_name(name: &str) -> Result<(), ProjectError> {

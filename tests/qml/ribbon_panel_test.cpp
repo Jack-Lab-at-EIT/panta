@@ -121,6 +121,88 @@ class RibbonPanelTest final : public QObject {
         QCOMPARE(actionRequested.count(), 1);
         QCOMPARE(actionRequested.constFirst().constFirst().toString(), firstKey);
     }
+    void home_mesh_type_menu_submits_captured_plan_and_rejects_stale_context() {
+        QQmlEngine engine;
+        panta::install_icon_provider(engine);
+        QQuickWindow window;
+        window.resize(1200, 500);
+        QObject owner;
+        auto* ribbon = qobject_cast<QQuickItem*>(create_component(
+            engine, QStringLiteral("qrc:/qt/qml/Panta/Shell/Panels/Ribbon/HomeRibbon.qml"), owner));
+        QVERIFY(ribbon);
+        ribbon->setParentItem(window.contentItem());
+        const QVariantList types{
+            QVariantMap{{QStringLiteral("id"), QStringLiteral("solid-3d")},
+                        {QStringLiteral("sourceText"), QStringLiteral("Solid 3D")}},
+            QVariantMap{{QStringLiteral("id"), QStringLiteral("dual-domain")},
+                        {QStringLiteral("sourceText"), QStringLiteral("Dual Domain")}},
+            QVariantMap{{QStringLiteral("id"), QStringLiteral("midplane")},
+                        {QStringLiteral("sourceText"), QStringLiteral("Midplane")}}};
+        QVariantMap plan{{QStringLiteral("projectPath"), QStringLiteral("/project/model.panta")},
+                         {QStringLiteral("revision"), 4},
+                         {QStringLiteral("importId"), QStringLiteral("part-a")},
+                         {QStringLiteral("meshType"), QString{}}};
+        ribbon->setProperty("meshTypes", types);
+        ribbon->setProperty("meshPlan", plan);
+        ribbon->setProperty("meshTypeSelectionAvailable", true);
+        QSignalSpy requested(ribbon,
+                             SIGNAL(analysisMeshTypeRequested(QString, double, QString, QString)));
+        QVERIFY(requested.isValid());
+        window.show();
+        auto* button = visual_item(ribbon, QStringLiteral("ribbon-mesh-type"));
+        auto* menu = ribbon->findChild<QObject*>(QStringLiteral("analysisMeshTypeMenu"));
+        QVERIFY(button && menu);
+        QCOMPARE(button->property("text").toString(), QStringLiteral("Mesh Type"));
+        QCOMPARE(button->property("iconName").toString(), QStringLiteral("ribbon-mesh"));
+        QVERIFY(QMetaObject::invokeMethod(button, "clicked"));
+        QTRY_VERIFY(menu->property("visible").toBool());
+        auto* solid = qobject_cast<QQuickItem*>(
+            ribbon->findChild<QObject*>(QStringLiteral("analysisMeshTypeMenu_solid-3d")));
+        auto* dual =
+            ribbon->findChild<QObject*>(QStringLiteral("analysisMeshTypeMenu_dual-domain"));
+        auto* midplane =
+            ribbon->findChild<QObject*>(QStringLiteral("analysisMeshTypeMenu_midplane"));
+        QVERIFY(solid && dual && midplane);
+        QVERIFY(solid->isEnabled());
+        QVERIFY(!dual->property("enabled").toBool());
+        QVERIFY(!midplane->property("enabled").toBool());
+        QVERIFY(QMetaObject::invokeMethod(dual, "triggered"));
+        QCOMPARE(requested.count(), 0);
+        QVERIFY(QMetaObject::invokeMethod(solid, "triggered"));
+        QCOMPARE(requested.count(), 1);
+        QCOMPARE(requested.at(0),
+                 QVariantList({QStringLiteral("/project/model.panta"), 4.0,
+                               QStringLiteral("part-a"), QStringLiteral("solid-3d")}));
+        QCOMPARE(button->property("text").toString(), QStringLiteral("Mesh Type"));
+        plan.insert(QStringLiteral("meshType"), QStringLiteral("solid-3d"));
+        ribbon->setProperty("meshPlan", plan);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QTRY_COMPARE(
+            visual_item(ribbon, QStringLiteral("ribbon-mesh-type"))->property("text").toString(),
+            QStringLiteral("Solid 3D"));
+        QCOMPARE(visual_item(ribbon, QStringLiteral("ribbon-mesh-type"))
+                     ->property("iconName")
+                     .toString(),
+                 QStringLiteral("ribbon-solid-3d"));
+
+        button = visual_item(ribbon, QStringLiteral("ribbon-mesh-type"));
+        QVERIFY(QMetaObject::invokeMethod(button, "clicked"));
+        QTRY_VERIFY(menu->property("visible").toBool());
+        plan.insert(QStringLiteral("importId"), QStringLiteral("part-b"));
+        plan.insert(QStringLiteral("revision"), 5);
+        plan.insert(QStringLiteral("meshType"), QString{});
+        ribbon->setProperty("meshPlan", plan);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QCOMPARE(visual_item(ribbon, QStringLiteral("ribbon-mesh-type"))
+                     ->property("iconName")
+                     .toString(),
+                 QStringLiteral("ribbon-mesh"));
+        QVERIFY(QMetaObject::invokeMethod(solid, "triggered"));
+        QCOMPARE(requested.count(), 1);
+        ribbon->setProperty("meshTypeSelectionPending", true);
+        QVERIFY(!visual_item(ribbon, QStringLiteral("ribbon-mesh-type"))->isEnabled());
+    }
+
     void ribbon_routes_only_existing_project_commands() {
         QQmlEngine engine;
         panta::install_icon_provider(engine);

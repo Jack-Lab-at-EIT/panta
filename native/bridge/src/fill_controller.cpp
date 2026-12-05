@@ -166,20 +166,22 @@ void FillController::bindPlan(const QString& project, const QVariantMap& plan,
     const QString part = plan.value(QStringLiteral("importId")).toString();
     const bool valid = !part.isEmpty() && part == activeDocument;
     const QString context = project.isEmpty() || !valid ? QString{} : project + ':' + part;
-    if (m_context != context) {
+    const bool contextChanged = m_context != context;
+    if (contextChanged) {
         m_context = context;
         m_project = context.isEmpty() ? QString{} : project;
         m_part = context.isEmpty() ? QString{} : part;
         resetResult();
-        resetGateSelection();
-        requestMeshPlan();
     }
-    m_meshType = plan.value(QStringLiteral("meshType")).toString();
+    const auto meshType = plan.value(QStringLiteral("meshType")).toString();
+    const bool meshTypeChanged = m_meshType != meshType;
     const auto sequence = plan.value(QStringLiteral("sequenceId")).toString();
-    if (m_sequence != sequence) {
+    if (contextChanged || meshTypeChanged || m_sequence != sequence)
         resetGateSelection();
-        m_sequence = sequence;
-    }
+    m_meshType = meshType;
+    m_sequence = sequence;
+    if (contextChanged || meshTypeChanged)
+        requestMeshPlan();
     m_gateCount = plan.value(QStringLiteral("gateLocationSettings"))
                       .toMap()
                       .value(QStringLiteral("numberOfGates"), 1)
@@ -344,6 +346,9 @@ bool FillController::canAnalyze() const { return busy() ? m_canStop : reason().i
 QString FillController::reason() const {
     if (m_context.isEmpty()) {
         return fill_text("Open a part to start an analysis.");
+    }
+    if (m_meshType.isEmpty()) {
+        return fill_text("Choose an analysis mesh type in Mesh.");
     }
     if (m_meshType != QStringLiteral("solid-3d")) {
         return fill_text("This mesh type is not supported for Fill. Select Solid 3D.");

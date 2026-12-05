@@ -545,6 +545,7 @@ dependencies = [
  "panta-mesh",
  "serde",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -609,6 +610,7 @@ dependencies = [
 name = "panta-mesh"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "sha2",
  "zstd",
 ]

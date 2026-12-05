@@ -312,6 +312,15 @@ ApplicationWindow {
             Layout.fillWidth: true
             activeRibbonTab: shellWindow.activeRibbonTab
             fillModel: fillController
+            meshTypes: projectViewModel.meshTypes
+            meshPlan: projectViewModel.planSettings
+            meshTypeSelectionAvailable: fillController.meshChangeAllowed && !projectViewModel.volumeMeshBusy && projectViewModel.planSettings.importId === projectViewModel.activeDocumentId && (projectViewModel.planSettings.canSelectSolid3d ?? false)
+            meshTypeSelectionPending: projectViewModel.projectOperationPending
+            onAnalysisMeshTypeRequested: (projectPath, revision, importId, meshType) => {
+                const plan = projectViewModel.planSettings;
+                if (importId === projectViewModel.activeDocumentId && plan.projectPath === projectPath && plan.revision === revision && plan.importId === importId)
+                    projectViewModel.setAnalysisMeshType(projectPath, revision, importId, meshType);
+            }
             projectOpen: shellWindow.projectOpen
             cameraNavigationAvailable: viewportPane.visible && viewportPane.camera.hasModel
             perspectiveProjection: viewportPane.camera.perspectiveProjection
@@ -367,7 +376,23 @@ ApplicationWindow {
                     vtuResultFields: projectViewModel.vtuResultFields
                     selectedVtuField: projectViewModel.selectedVtuField
                     fillModel: fillController
-                    meshActionsAvailable: fillController.meshChangeAllowed && projectViewModel.planSettings.importId === projectViewModel.activeDocumentId && meshType === "solid-3d"
+                    meshActionsAvailable: fillController.meshChangeAllowed && projectViewModel.planSettings.importId === projectViewModel.activeDocumentId && meshType === "solid-3d" && canGenerateVolumeMesh && !projectViewModel.projectOperationPending
+                    canSelectSolid3d: fillController.meshChangeAllowed && projectViewModel.planSettings.importId === projectViewModel.activeDocumentId && (projectViewModel.planSettings.canSelectSolid3d ?? false)
+                    canGenerateVolumeMesh: projectViewModel.planSettings.canGenerateVolumeMesh ?? false
+                    meshSelectionPending: projectViewModel.projectOperationPending
+                    analysisMeshType: projectViewModel.planSettings.meshType ?? ""
+                    meshPreviewAvailable: fillController.meshChangeAllowed && (volumeMeshCatalog[activeDocumentId] ?? []).some(mesh => mesh.available)
+                    meshSourceDescription: {
+                        const versions = volumeMeshCatalog[activeDocumentId] ?? [];
+                        const mesh = versions.find(entry => entry.tetrahedra > 0);
+                        if (!canGenerateVolumeMesh && mesh)
+                            return qsTranslate("MeshTool", "Imported volume mesh · %1 tetrahedra").arg(Number(mesh.tetrahedra).toLocaleString(Qt.locale(), 'f', 0));
+                        return !(projectViewModel.planSettings.canSelectSolid3d ?? false) && projectViewModel.planSettings.importId === projectViewModel.activeDocumentId && !projectViewModel.projectOperationPending ? qsTranslate("MeshTool", "3D analysis unavailable for this source") : "";
+                    }
+                    onAnalysisMeshTypeRequested: meshType => {
+                        const plan = projectViewModel.planSettings;
+                        projectViewModel.setAnalysisMeshType(plan.projectPath, plan.revision, plan.importId, meshType);
+                    }
                     meshBusy: projectViewModel.volumeMeshBusy
                     volumeMeshCatalog: projectViewModel.volumeMeshCatalog
                     previewedVolumeMesh: projectViewModel.previewedVolumeMesh

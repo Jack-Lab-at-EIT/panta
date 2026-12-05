@@ -1,11 +1,12 @@
 //! 后台工程命令只准备拥有式结果，服务线程校验请求身份后发布。
 
 use super::model::validate_name;
-use super::service::{resolve_asset_path, validate_schema_four_mesh_assets};
+use super::service::{resolve_asset_path, validate_mesh_assets};
 use super::storage::write_manifest;
 use super::{
     PROJECT_FILE_EXTENSION, PROJECT_SCHEMA_VERSION, ProjectError, ProjectManifest, ProjectService,
-    ProjectSnapshot, ProjectState, analysis_sequence, gate_location, material, process_settings,
+    ProjectSnapshot, ProjectState, analysis_mesh_type, analysis_sequence, gate_location, material,
+    process_settings,
 };
 use crate::path::{PathService, RootCategory};
 use std::collections::BTreeMap;
@@ -29,6 +30,12 @@ pub enum ProjectOperation {
         expected_revision: u64,
         import_id: String,
         sequence_id: String,
+    },
+    SetAnalysisMeshType {
+        expected_path: PathBuf,
+        expected_revision: u64,
+        import_id: String,
+        mesh_type: String,
     },
 }
 
@@ -94,7 +101,9 @@ impl ProjectService {
     ) -> Result<ProjectOperationRequest, ProjectError> {
         self.ensure_project_writable()?;
         let state = match operation {
-            ProjectOperation::Save | ProjectOperation::SetAnalysisSequence { .. } => Some(
+            ProjectOperation::Save
+            | ProjectOperation::SetAnalysisSequence { .. }
+            | ProjectOperation::SetAnalysisMeshType { .. } => Some(
                 self.current
                     .as_ref()
                     .ok_or(ProjectError::NoProject)?
@@ -183,6 +192,19 @@ fn prepare_operation(
             )?;
             Ok(PreparedOperation::Update(candidate))
         }
+        ProjectOperation::SetAnalysisMeshType {
+            expected_path,
+            expected_revision,
+            import_id,
+            mesh_type,
+        } => analysis_mesh_type::prepare_mesh_type(
+            &state.ok_or(ProjectError::NoProject)?,
+            &expected_path,
+            expected_revision,
+            &import_id,
+            &mesh_type,
+        )
+        .map(PreparedOperation::Update),
     }
 }
 
@@ -238,6 +260,7 @@ pub(super) fn prepare_create(
         imports: Vec::new(),
         mesh_assets: BTreeMap::new(),
         analysis_sequences: BTreeMap::new(),
+        analysis_mesh_types: BTreeMap::new(),
         materials: BTreeMap::new(),
         fill_settings: BTreeMap::new(),
         gate_location_settings: BTreeMap::new(),
@@ -286,9 +309,10 @@ pub(super) fn prepare_open(path: &Path) -> Result<PreparedReplacement, ProjectEr
     }
     let manifest: ProjectManifest = serde_json::from_slice(&bytes)
         .map_err(|error| ProjectError::ManifestInvalid(format!("{}: {error}", path.display())))?;
-    validate_schema_four_mesh_assets(&manifest.imports, &manifest.mesh_assets)?;
+    validate_mesh_assets(&manifest.imports, &manifest.mesh_assets)?;
     validate_name(&manifest.name)?;
     analysis_sequence::validate_sequences(&manifest)?;
+    analysis_mesh_type::validate_mesh_types(&manifest)?;
     material::validate_materials(&manifest)?;
     process_settings::validate_settings(&manifest.imports, &manifest.fill_settings)?;
     gate_location::validate_settings(&manifest.imports, &manifest.gate_location_settings)?;
@@ -300,8 +324,8 @@ pub(super) fn prepare_open(path: &Path) -> Result<PreparedReplacement, ProjectEr
         if let Some(geometry) = &asset.step_geometry {
             resolve_asset_path(project_root, &geometry.relative_path)?;
         }
-        if let Some(vtu) = &asset.vtu_assets {
-            vtu.validate(project_root)?;
+        if let Some(indexed) = &asset.indexed_import {
+            indexed.validate(project_root)?;
         }
     }
     let state = ProjectState {
@@ -313,6 +337,7 @@ pub(super) fn prepare_open(path: &Path) -> Result<PreparedReplacement, ProjectEr
         imports: manifest.imports,
         mesh_assets: manifest.mesh_assets,
         analysis_sequences: manifest.analysis_sequences,
+        analysis_mesh_types: manifest.analysis_mesh_types,
         materials: manifest.materials,
         fill_settings: manifest.fill_settings,
         gate_location_settings: manifest.gate_location_settings,

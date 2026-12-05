@@ -137,10 +137,10 @@ values:
   new-project-dialog-height: int = 360
   new-project-dialog-minimum-width: int = 520
   new-project-dialog-minimum-height: int = 320
-  import-dialog-width: int = 680
-  import-dialog-height: int = 430
-  import-dialog-minimum-width: int = 580
-  import-dialog-minimum-height: int = 360
+  file-exchange-dialog-width: int = 680
+  file-exchange-dialog-height: int = 430
+  file-exchange-dialog-minimum-width: int = 580
+  file-exchange-dialog-minimum-height: int = 360
   analysis-sequence-dialog-width: int = 560
   analysis-sequence-dialog-height: int = 380
   analysis-sequence-dialog-minimum-width: int = 420

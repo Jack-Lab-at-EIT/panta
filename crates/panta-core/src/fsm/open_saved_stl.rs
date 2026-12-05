@@ -14,7 +14,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError};
 
 use panta_file_exchange::import::ImportError;
-use panta_mesh::{MeshAsset, SurfaceMesh, decode_mesh_asset_with_digest, mesh_asset_encoded_len};
+use panta_mesh::{
+    MeshAssetError, SurfaceMesh, decode_mesh_asset_with_digest, mesh_asset_encoded_len,
+};
 
 use super::generated as fsm;
 
@@ -478,25 +480,21 @@ fn run_attempt(
         coordinator.complete(attempt, Event::CancelAcknowledged);
         return;
     }
-    match decode_mesh_asset_with_digest(&bytes) {
-        Ok((MeshAsset::Surface(mesh), digest)) if digest == request.expected_digest => {
+    let mesh = decode_mesh_asset_with_digest(&bytes).and_then(|(asset, digest)| {
+        if digest != request.expected_digest {
+            return Err(MeshAssetError::ChecksumMismatch);
+        }
+        asset.into_surface()
+    });
+    match mesh {
+        Ok(mesh) => {
             if cancelled() {
                 coordinator.complete(attempt, Event::CancelAcknowledged);
             } else {
                 coordinator.complete(attempt, Event::ParseSucceeded { mesh });
             }
         }
-        Ok((MeshAsset::Surface(_), _)) => {
-            coordinator.complete(
-                attempt,
-                Event::Fail {
-                    code: "project.asset_parse_failed",
-                    category: "format",
-                    detail: asset_path.display().to_string(),
-                },
-            );
-        }
-        Ok((MeshAsset::Volume(_), _)) => {
+        Err(MeshAssetError::UnsupportedKind(_)) => {
             coordinator.complete(
                 attempt,
                 Event::Fail {
@@ -627,11 +625,6 @@ fn activation_failure(error: &ImportError) -> (&'static str, &'static str, Strin
         ImportError::UnsupportedUnits(units) => {
             ("project.import_unsupported_units", "format", units.clone())
         }
-        ImportError::UnsupportedMeshType(kind) => (
-            "project.import_unsupported_mesh_type",
-            "format",
-            kind.clone(),
-        ),
         ImportError::CoordinateOverflow => (
             "project.asset_coordinate_overflow",
             "format",

@@ -43,7 +43,10 @@ void QmLoadTest::zhCnDictionaryTranslates() {
     QCOMPARE(translator.translate("UiCommon", "File"), QStringLiteral("文件"));
     QCOMPARE(translator.translate("UiCommonNavigation", "Tools"), QStringLiteral("工具"));
     QCOMPARE(translator.translate("UiCommonResults", "Results"), QStringLiteral("结果"));
-    QCOMPARE(translator.translate("ImportDialogForm", "Mesh type"), QStringLiteral("网格类型"));
+    QCOMPARE(translator.translate("MeshTool", "Analysis mesh type"),
+             QStringLiteral("分析网格类型"));
+    QCOMPARE(translator.translate("MeshTool", "Choose a mesh type"),
+             QStringLiteral("选择网格类型"));
     QCOMPARE(translator.translate("MeshType", "Dual Domain"), QStringLiteral("双层面"));
     QCOMPARE(translator.translate("UiCommonUnitMillimeters", "Millimeters"),
              QStringLiteral("毫米"));

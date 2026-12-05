@@ -41,12 +41,17 @@
         <button type="button" class="ribbon-button" aria-label="Import"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-import"/></svg><span class="label">Import</span></button>
         <button type="button" class="ribbon-button" aria-label="Export" data-export-open="assets" hidden><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-results-export"/></svg><span class="label">Export</span></button>
       </div>
-      <span class="ribbon-label">Import</span>
+      <span class="ribbon-label">File Exchange</span>
     </div>
     <div class="ribbon-group">
       <div class="ribbon-tools">
         <button type="button" class="ribbon-button" aria-label="Add"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-add"/></svg><span class="label">Add</span></button>
-        <button type="button" class="ribbon-button" aria-label="Dual Domain"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-dual-domain"/></svg><span class="label">Dual<br>Domain</span><svg class="icon caret" aria-hidden="true" focusable="false"><use href="#i-caret"/></svg></button>
+        <label class="ribbon-button ribbon-mesh-type">
+          <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-mesh" data-ribbon-mesh-type-icon/></svg>
+          <span class="label" data-ribbon-mesh-type-label>Mesh Type</span>
+          <svg class="icon caret" aria-hidden="true" focusable="false"><use href="#i-caret"/></svg>
+          <select id="ribbon-analysis-mesh-type" aria-label="Analysis mesh type in Home" disabled></select>
+        </label>
         <button type="button" class="ribbon-button" aria-label="Geometry"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-geometry"/></svg><span class="label">Geometry</span></button>
         <button type="button" class="ribbon-button" aria-label="Mesh" data-mesh-open><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-mesh"/></svg><span class="label">Mesh</span></button>
       </div>
@@ -306,7 +311,7 @@
         </div>
         <div class="inspector-list" data-inspector-list role="list">
           <div class="inspector-row" role="listitem"><svg class="status-icon icon" aria-hidden="true" focusable="false"><use href="#i-status-ok"/></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-stl-file"/></svg><span class="inspector-part-name">Part (cover.stl)</span></div>
-          <button type="button" class="inspector-row" role="listitem" aria-label="Create Mesh" data-mesh-open><span class="status-placeholder" aria-hidden="true"></span><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-mesh"/></svg><span data-section-mesh-description>Mesh (Solid 3D)</span></button>
+          <button type="button" class="inspector-row" role="listitem" aria-label="Mesh settings" data-mesh-open><span class="status-placeholder" aria-hidden="true"></span><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-mesh"/></svg><span data-section-mesh-description>Mesh (Not set)</span></button>
           <button type="button" class="inspector-row inspector-indent" data-bind-preview hidden></button>
           <button type="button" class="inspector-row" data-dialog="analysis-sequence" aria-label="Select Analysis Sequence"><svg class="status-icon icon" aria-hidden="true" focusable="false"><use href="#i-status-ok"/></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-analysis-sequence"/></svg><span data-analysis-sequence-current>Fill</span></button>
           <button type="button" class="inspector-row" data-dialog="material" aria-label="Select Material"><svg class="status-icon icon" data-material-status data-completed="false" aria-hidden="true" focusable="false"><use href="#i-status-ok"/></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-task-material"/></svg><span data-material-current>Material Data</span></button>
@@ -344,49 +349,33 @@
 
 <template id="page-tools">
   <section class="mesh-tool-page" aria-label="Mesh Tool" hidden>
-    <div class="mesh-tool-mode-row">
-      <label class="mesh-tool-mode">
-        <span class="visually-hidden">Mesh operation</span>
-        <select aria-label="Mesh operation">
-          <option selected>Generate Mesh</option>
-        </select>
-        <kbd aria-label="Keyboard shortcut F2">F2</kbd>
-        <span class="mesh-tool-select-arrow" aria-hidden="true"></span>
-      </label>
-      <button type="button" class="mesh-tool-more" aria-label="More mesh options" title="More options">…</button>
-    </div>
-
+    <h2 class="mesh-tool-title" data-mesh-tool-title>Mesh Tool</h2>
     <div class="mesh-tool-actions" role="group" aria-label="Mesh actions">
-      <button type="button" class="mesh-primary" data-mesh-generate>Mesh</button>
-      <button type="button">Help</button>
+      <button type="button" class="mesh-primary" data-mesh-generate>Mesh Now</button>
+      <button type="button" data-mesh-help aria-expanded="false" aria-controls="mesh-tool-help">Help</button>
       <button type="button" data-mesh-preview>Preview</button>
       <button type="button" data-mesh-cancel>Cancel</button>
     </div>
-
-    <div class="mesh-tool-checks">
-      <label class="checkbox-row"><input type="checkbox">Remesh already meshed parts of the model</label>
-      <label class="checkbox-row"><input type="checkbox">Place mesh in active layer</label>
-    </div>
-
-    <div class="mesh-tool-general">
-      <h2 class="mesh-tool-heading" id="mesh-general-heading">General</h2>
-      <section class="mesh-tool-settings" aria-labelledby="mesh-general-heading">
-        <p class="mesh-tool-description">Set curve edge lengths on the Curves tab. Set CAD edge lengths on the CAD tab or in Mesh &gt; Density. The global edge length applies when geometry has no local edge length.</p>
-
-        <div class="mesh-tool-global-length">
-          <label for="global-edge-length">Global edge length:</label>
-          <div class="mesh-tool-number">
-            <input id="global-edge-length" type="number" value="1.50" min="0" step="any" required inputmode="decimal">
-            <span>mm</span>
-          </div>
+    <p class="mesh-tool-description" id="mesh-tool-help" hidden>Select an analysis mesh type. Mesh Now generates a volume mesh from supported geometry using the global edge length. Preview shows an existing volume mesh. Cancel stops generation or closes this tool.</p>
+    <section class="mesh-tool-settings" aria-label="Analysis mesh settings">
+      <label class="mesh-tool-type" for="analysis-mesh-type">
+        <span>Analysis mesh type</span>
+        <select id="analysis-mesh-type" aria-describedby="analysis-mesh-source">
+          <option value="" disabled selected>Choose a mesh type</option>
+          <option value="Solid 3D">Solid 3D</option>
+          <option value="Dual Domain" disabled>Dual Domain (Unavailable)</option>
+          <option value="Midplane" disabled>Midplane (Unavailable)</option>
+        </select>
+      </label>
+      <p class="mesh-tool-description" id="analysis-mesh-source" role="status" hidden></p>
+      <div class="mesh-tool-global-length" data-mesh-length>
+        <label for="global-edge-length">Global edge length:</label>
+        <div class="mesh-tool-number">
+          <input id="global-edge-length" type="number" value="1.50" min="0" step="any" required inputmode="decimal">
+          <span>mm</span>
         </div>
-
-        <div class="mesh-tool-options">
-          <label class="checkbox-row"><input type="checkbox" checked>Match mesh</label>
-          <label class="checkbox-row"><input type="checkbox" checked>Calculate thickness for Dual Domain meshes</label>
-        </div>
-      </section>
-    </div>
+      </div>
+    </section>
   </section>
 </template>
 
@@ -615,17 +604,35 @@
 </template>
 
 
-<dialog class="dialog file-export-dialog" aria-labelledby="file-export-title" data-file-export>
-  <div class="dialog-titlebar"><h2 id="file-export-title">Export</h2><button type="button" class="dialog-close" data-export-cancel aria-label="Close dialog">×</button></div>
+<dialog class="dialog file-dialog file-export-dialog" aria-labelledby="file-export-title" data-file-export>
+  <header class="dialog-titlebar">
+    <h2 id="file-export-title">Export</h2>
+    <button type="button" class="dialog-close" data-export-cancel aria-label="Close dialog"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+  </header>
   <form class="dialog-body file-export-form">
     <label>Part <select name="part"></select></label>
     <label>Asset <select name="asset"></select></label>
     <label data-export-frames hidden>Frame <select name="frame"></select></label>
     <label>Format <select name="format"></select></label>
     <p class="dialog-note" data-export-note></p>
-    <label>File name <input name="destination" required></label>
+    <div class="dialog-actions file-dialog-actions">
+      <button type="submit" class="dialog-primary">OK</button>
+      <button type="button" data-export-cancel>Cancel</button>
+    </div>
+  </form>
+</dialog>
+<dialog class="dialog file-export-save-dialog" aria-labelledby="file-export-save-title" data-export-save>
+  <header class="dialog-titlebar"><h2 id="file-export-save-title">Save Export</h2></header>
+  <form class="dialog-body">
+    <div class="form-grid">
+      <label for="export-file-name">File name</label>
+      <input id="export-file-name" name="destination" required autofocus>
+    </div>
     <p class="dialog-note" data-export-status role="status" hidden></p>
-    <div class="dialog-actions"><button type="button" data-export-cancel>Cancel</button><button type="submit" class="dialog-primary">Save…</button></div>
+    <div class="dialog-actions file-dialog-actions">
+      <button type="submit" class="dialog-primary">Save</button>
+      <button type="button" data-export-save-cancel>Cancel</button>
+    </div>
   </form>
 </dialog>
 <output class="file-export-toast" aria-live="polite" hidden></output>

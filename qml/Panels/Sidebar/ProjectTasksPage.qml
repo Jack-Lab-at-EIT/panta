@@ -70,8 +70,8 @@ ColumnLayout {
     }
 
     function meshTypeText() {
-        if (meshType === "surface-3d")
-            return qsTranslate("ImportDialogForm", "Surface mesh");
+        if (meshType.length === 0)
+            return qsTranslate("MeshTool", "Not set");
         const entry = meshTypes.find(entry => entry.id === meshType);
         return entry ? qsTranslate("MeshType", entry.sourceText) : meshType;
     }
@@ -94,7 +94,7 @@ ColumnLayout {
         },
         {
             id: "create-mesh",
-            text: panel.analysisVolumeMesh?.tetrahedra > 0 ? qsTranslate("VolumeMeshRevision", "Mesh (%1) · %2 tetrahedra").arg(panel.meshTypeText()).arg(Number(panel.analysisVolumeMesh.tetrahedra).toLocaleString(Qt.locale(), 'f', 0)) : panel.meshType.length > 0 ? qsTranslate("ImportTask", "Mesh (%1)").arg(panel.meshTypeText()) : qsTranslate("ImportTask", "Create Mesh..."),
+            text: panel.analysisVolumeMesh?.tetrahedra > 0 ? qsTranslate("VolumeMeshRevision", "Mesh (%1) · %2 tetrahedra").arg(panel.meshTypeText()).arg(Number(panel.analysisVolumeMesh.tetrahedra).toLocaleString(Qt.locale(), 'f', 0)) : qsTranslate("ImportTask", "Mesh (%1)").arg(panel.meshTypeText()),
             icon: "task-mesh",
             completed: panel.fillModel?.hasVolumeMesh ?? false
         },

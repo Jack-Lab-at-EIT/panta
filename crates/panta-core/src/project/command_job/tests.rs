@@ -283,6 +283,57 @@ fn sequence_validates_frozen_identity_and_persists_in_worker()
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "commits a compressed mesh sidecar through zstd native FFI"
+)]
+fn mesh_type_confirmation_persists_only_the_confirmed_part()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = Fixture::new()?;
+    let mut service = ProjectService::new();
+    let project = service.create(&fixture.root, "Mesh type")?;
+    let source = fixture.root.join("part.stl");
+    fs::write(&source, b"vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n")?;
+    let first = service.import_stl(&source, "millimeters", false)?;
+    let second = service.import_stl(&source, "millimeters", false)?;
+    let imported = service.current()?;
+    let initial_manifest = fs::read(&project.path)?;
+    assert_eq!(service.analysis_mesh_type(&first.id), None);
+    assert_eq!(service.analysis_mesh_type(&second.id), None);
+
+    for (revision, mesh_type) in [
+        (imported.revision - 1, "solid-3d"),
+        (imported.revision, "dual-domain"),
+    ] {
+        let request = service.begin_project_operation(ProjectOperation::SetAnalysisMeshType {
+            expected_path: project.path.clone(),
+            expected_revision: revision,
+            import_id: first.id.clone(),
+            mesh_type: mesh_type.to_owned(),
+        })?;
+        assert!(service.finish_project_operation(request.wait()).is_err());
+        assert_eq!(service.current()?, imported);
+        assert_eq!(fs::read(&project.path)?, initial_manifest);
+    }
+
+    let request = service.begin_project_operation(ProjectOperation::SetAnalysisMeshType {
+        expected_path: project.path.clone(),
+        expected_revision: imported.revision,
+        import_id: first.id.clone(),
+        mesh_type: "solid-3d".to_owned(),
+    })?;
+    let completion = request.wait();
+    assert_eq!(service.analysis_mesh_type(&first.id), None);
+    let updated = service.finish_project_operation(completion)?;
+    assert_eq!(updated.revision, imported.revision + 1);
+    let mut reopened = ProjectService::new();
+    reopened.open(&project.path)?;
+    assert_eq!(reopened.analysis_mesh_type(&first.id), Some("solid-3d"));
+    assert_eq!(reopened.analysis_mesh_type(&second.id), None);
+    Ok(())
+}
+
+#[test]
 fn variable_save_blocks_project_admission_and_read_completion_cannot_publish_during_switch()
 -> Result<(), Box<dyn std::error::Error>> {
     let fixture = Fixture::new()?;

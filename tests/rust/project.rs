@@ -285,7 +285,7 @@ fn rejects_analysis_sequences_with_missing_imports_or_unknown_ids()
     )?;
     let mut service = ProjectService::new();
     let project = service.create(&fixture.root, "Invalid sequence")?;
-    let imported = service.import_stl(&source, "solid-3d", "millimeters", true)?;
+    let imported = service.import_stl(&source, "millimeters", true)?;
     let original: serde_json::Value = serde_json::from_slice(&fs::read(&project.path)?)?;
 
     let mut manifest = original.clone();
@@ -345,7 +345,7 @@ fn rejects_materials_with_missing_imports_or_unknown_ids() -> Result<(), Box<dyn
     )?;
     let mut service = ProjectService::new();
     let project = service.create(&fixture.root, "Invalid material")?;
-    let imported = service.import_stl(&source, "solid-3d", "millimeters", true)?;
+    let imported = service.import_stl(&source, "millimeters", true)?;
     let before = service.current()?;
     let original: serde_json::Value = serde_json::from_slice(&fs::read(&project.path)?)?;
     let default_material_id = panta_core::project::default_material()?.id.clone();
@@ -380,14 +380,14 @@ fn imports_ascii_stl_and_round_trips_record_and_asset() -> Result<(), Box<dyn st
         )?;
     let mut service = ProjectService::new();
     service.create(&fixture.root, "Demo")?;
-    let record = service.import_stl(&source, "dual-domain", "millimeters", true)?;
+    let record = service.import_stl(&source, "millimeters", true)?;
     assert_eq!(record.record_version, IMPORT_RECORD_VERSION);
     assert_eq!(record.parser_version, STL_IMPORT_PARSER_VERSION);
     assert_eq!(record.id, "import-1");
     assert_eq!(record.display_name, "Case");
     assert_eq!(record.source_name, "Case.STL");
     assert_eq!(record.mesh_asset_id, "mesh-import-1");
-    assert_eq!(record.mesh_type, "dual-domain");
+    assert_eq!(record.mesh_type, "solid-3d");
     assert_eq!(record.units, "millimeters");
     assert_eq!(record.triangle_count, 1);
     assert_eq!(record.dimensions, [4.0, 6.0, 3.0]);
@@ -414,7 +414,7 @@ fn rejects_legacy_schemas_without_mutating_project_or_assets()
     fs::write(&source, b"vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n")?;
     let mut service = ProjectService::new();
     let project = service.create(&fixture.root, "No migration")?;
-    let record = service.import_stl(&source, "dual-domain", "millimeters", false)?;
+    let record = service.import_stl(&source, "millimeters", false)?;
     let asset_path = fixture
         .root
         .join("No migration")
@@ -425,7 +425,7 @@ fn rejects_legacy_schemas_without_mutating_project_or_assets()
     for schema in 1..PROJECT_SCHEMA_VERSION {
         let mut manifest = current_manifest.clone();
         manifest["schema"] = serde_json::json!(schema);
-        // 旧版记录可能缺少当前 schema 4 的必填字段；版本应先于记录解析被拒绝。
+        // 旧版记录可能缺少当前必填字段。先检查版本，再按当前契约解析。
         manifest["imports"][0]
             .as_object_mut()
             .ok_or("import record was not an object")?
@@ -452,7 +452,7 @@ fn rejects_invalid_current_import_records_without_replacing_current_project()
     fs::write(&source, b"vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n")?;
     let mut service = ProjectService::new();
     let created = service.create(&fixture.root, "Invalid current manifest")?;
-    service.import_stl(&source, "solid-3d", "millimeters", false)?;
+    service.import_stl(&source, "millimeters", false)?;
     let before = service.current()?;
     let original: serde_json::Value = serde_json::from_slice(&fs::read(&created.path)?)?;
 
@@ -501,8 +501,8 @@ fn imports_with_same_source_name_keep_the_same_display_name()
     fs::write(&source, b"vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n")?;
     let mut service = ProjectService::new();
     service.create(&fixture.root, "Duplicates")?;
-    let first = service.import_stl(&source, "dual-domain", "millimeters", false)?;
-    let second = service.import_stl(&source, "dual-domain", "millimeters", false)?;
+    let first = service.import_stl(&source, "millimeters", false)?;
+    let second = service.import_stl(&source, "millimeters", false)?;
     assert_eq!(first.display_name, "part");
     assert_eq!(second.display_name, "part");
     assert_ne!(first.id, second.id);
@@ -522,7 +522,7 @@ fn import_asset_collision_uses_a_recovery_path_without_overwriting()
     fs::create_dir_all(&asset_dir)?;
     let occupied_asset = asset_dir.join("mesh-import-1-r1.pmesh");
     fs::write(&occupied_asset, b"preserve this unrelated file")?;
-    let imported = service.import_stl(&source, "solid-3d", "millimeters", false)?;
+    let imported = service.import_stl(&source, "millimeters", false)?;
     assert_eq!(imported.mesh_asset_id, "mesh-import-1-recovery-1");
     assert_eq!(fs::read(&occupied_asset)?, b"preserve this unrelated file");
     assert_eq!(service.imports()?.len(), 1);
@@ -544,7 +544,7 @@ fn import_directory_failure_preserves_the_project() -> Result<(), Box<dyn std::e
     let manifest_before = fs::read(&created.path)?;
 
     assert!(matches!(
-        service.import_stl(&source, "solid-3d", "millimeters", false),
+        service.import_stl(&source, "millimeters", false),
         Err(ProjectError::ImportAssetWriteFailed(_))
     ));
     assert_eq!(fs::read(&blocking_file)?, b"preserve this file");
@@ -572,11 +572,7 @@ fn import_rejects_mesh_directory_symlink_escape() -> Result<(), Box<dyn std::err
     symlink(&outside, project_root.join("assets/meshes"))?;
     let manifest_before = fs::read(&created.path)?;
 
-    assert!(
-        service
-            .import_stl(&source, "solid-3d", "millimeters", false)
-            .is_err()
-    );
+    assert!(service.import_stl(&source, "millimeters", false).is_err());
     assert!(service.imports()?.is_empty());
     assert_eq!(fs::read(&created.path)?, manifest_before);
     assert!(fs::read_dir(&outside)?.next().is_none());
@@ -597,7 +593,7 @@ fn import_recovers_from_an_orphaned_sidecar_with_different_content()
 
     let mut service = ProjectService::new();
     let created = service.create(&fixture.root, "Orphan recovery")?;
-    let original = service.import_stl(&first_source, "solid-3d", "millimeters", false)?;
+    let original = service.import_stl(&first_source, "millimeters", false)?;
     let project_root = fixture.root.join("Orphan recovery");
     let original_path = project_root.join("assets/meshes/mesh-import-1-r1.pmesh");
     assert!(original_path.is_file());
@@ -610,7 +606,7 @@ fn import_recovers_from_an_orphaned_sidecar_with_different_content()
 
     let mut reopened = ProjectService::new();
     reopened.open(&created.path)?;
-    let recovered = reopened.import_stl(&second_source, "solid-3d", "millimeters", false)?;
+    let recovered = reopened.import_stl(&second_source, "millimeters", false)?;
 
     assert_eq!(recovered.id, original.id);
     assert_eq!(recovered.mesh_asset_id, "mesh-import-1-recovery-1");
@@ -636,14 +632,14 @@ fn changed_preview_requires_review_and_failed_import_preserves_mesh()
     assert_eq!(service.inspect_stl(&source)?.dimensions, [1.0, 1.0, 0.0]);
     fs::write(&source, b"vertex 0 0 0\nvertex 2 0 0\nvertex 0 1 0\n")?;
     assert!(matches!(
-        service.import_stl(&source, "solid-3d", "millimeters", false),
+        service.import_stl(&source, "millimeters", false),
         Err(ProjectError::ImportSourceChanged(_))
     ));
     assert_eq!(service.current()?.revision, 0);
     assert!(service.resident_mesh_ids().is_empty());
 
     service.inspect_stl(&source)?;
-    let first_record = service.import_stl(&source, "solid-3d", "centimeters", false)?;
+    let first_record = service.import_stl(&source, "centimeters", false)?;
     assert_eq!(
         service
             .mesh_for_import(&first_record.id)
@@ -654,7 +650,7 @@ fn changed_preview_requires_review_and_failed_import_preserves_mesh()
     let revision = service.current()?.revision;
     fs::write(&source, b"not an stl")?;
     assert!(matches!(
-        service.import_stl(&source, "solid-3d", "millimeters", false),
+        service.import_stl(&source, "millimeters", false),
         Err(ProjectError::ImportParseFailed(_))
     ));
     assert_eq!(service.current()?.revision, revision);
@@ -668,7 +664,7 @@ fn changed_preview_requires_review_and_failed_import_preserves_mesh()
 
     let second = fixture.root.join("second.stl");
     fs::write(&second, b"vertex 0 0 0\nvertex 3 0 0\nvertex 0 4 0\n")?;
-    let second_record = service.import_stl(&second, "solid-3d", "millimeters", false)?;
+    let second_record = service.import_stl(&second, "millimeters", false)?;
     assert_eq!(
         service
             .mesh_for_import(&second_record.id)
@@ -701,7 +697,7 @@ fn converted_coordinate_overflow_leaves_project_unchanged() -> Result<(), Box<dy
     let mut service = ProjectService::new();
     service.create(&fixture.root, "Demo")?;
     assert!(matches!(
-        service.import_stl(&source, "solid-3d", "inches", false),
+        service.import_stl(&source, "inches", false),
         Err(ProjectError::ImportParseFailed(_))
     ));
     assert_eq!(service.current()?.revision, 0);
@@ -741,7 +737,7 @@ fn failed_manifest_commit_preserves_previous_asset_and_mesh()
     fs::write(&source, b"vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n")?;
     let mut service = ProjectService::new();
     let created = service.create(&fixture.root, "Demo")?;
-    let first_record = service.import_stl(&source, "solid-3d", "millimeters", false)?;
+    let first_record = service.import_stl(&source, "millimeters", false)?;
     let snapshot = service.current()?;
     let mesh = service.mesh_for_import(&first_record.id).cloned();
     let manifest = fs::read(&created.path)?;
@@ -750,11 +746,7 @@ fn failed_manifest_commit_preserves_previous_asset_and_mesh()
         created.path.with_extension("panta.write"),
         b"blocked staging directory",
     )?;
-    assert!(
-        service
-            .import_stl(&source, "solid-3d", "millimeters", false)
-            .is_err()
-    );
+    assert!(service.import_stl(&source, "millimeters", false).is_err());
     assert_eq!(service.current()?, snapshot);
     assert_eq!(service.mesh_for_import(&first_record.id).cloned(), mesh);
     assert_eq!(service.imports()?.len(), 1);
@@ -783,24 +775,15 @@ fn rejects_invalid_stl_import_requests_without_project_changes()
     service.create(&fixture.root, "Demo")?;
     let revision = service.current()?.revision;
     assert!(matches!(
-        service.import_stl(&source, "dual-domain", "millimeters", false),
+        service.import_stl(&source, "millimeters", false),
         Err(ProjectError::ImportParseFailed(_))
     ));
     assert!(matches!(
-        service.import_stl(&valid_source, "unknown", "millimeters", false),
-        Err(ProjectError::ImportUnsupportedMeshType(_))
-    ));
-    assert!(matches!(
-        service.import_stl(&valid_source, "dual-domain", "unknown", false),
+        service.import_stl(&valid_source, "unknown", false),
         Err(ProjectError::ImportUnsupportedUnits(_))
     ));
     assert!(matches!(
-        service.import_stl(
-            &fixture.root.join("case.obj"),
-            "dual-domain",
-            "millimeters",
-            false
-        ),
+        service.import_stl(&fixture.root.join("case.obj"), "millimeters", false),
         Err(ProjectError::ImportFileMissing(_))
     ));
     assert_eq!(service.current()?.revision, revision);
@@ -894,10 +877,6 @@ fn error_display_uses_stable_codes_and_details() {
             "project.import_invalid_file: mesh.obj",
         ),
         (
-            ProjectError::ImportUnsupportedMeshType("shell".to_owned()),
-            "project.import_unsupported_mesh_type: shell",
-        ),
-        (
             ProjectError::ImportUnsupportedUnits("unknown".to_owned()),
             "project.import_unsupported_units: unknown",
         ),
@@ -923,17 +902,17 @@ fn plan_settings_are_per_record_and_transactional() -> Result<(), Box<dyn std::e
     fs::write(&source, b"solid case\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid case\n")?;
     let mut service = ProjectService::new();
     let project = service.create(&fixture.root, "Demo")?;
-    let first = service.import_stl(&source, "midplane", "millimeters", false)?;
-    let second = service.import_stl(&source, "solid-3d", "millimeters", false)?;
+    let first = service.import_stl(&source, "millimeters", false)?;
+    let second = service.import_stl(&source, "millimeters", false)?;
     let latest = service
         .plan_settings("welcome")
         .ok_or("missing latest plan")?;
     assert_eq!(latest.import_id, second.id);
-    assert_eq!(latest.mesh_type, "solid-3d");
+    assert_eq!(latest.mesh_type, "");
     let settings = service
         .plan_settings(&first.id)
         .ok_or("missing first plan")?;
-    assert_eq!(settings.mesh_type, "midplane");
+    assert_eq!(settings.mesh_type, "");
     assert_eq!(settings.sequence_id, "fill");
     let before = fs::read(&project.path)?;
     for (path, revision, id, sequence) in [
@@ -1030,8 +1009,8 @@ fn material_confirmation_blocks_competing_writes_and_recovers_from_failure()
     fs::write(&source, b"vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n")?;
     let mut service = ProjectService::new();
     let project = service.create(&fixture.root, "Material")?;
-    let first = service.import_stl(&source, "dual-domain", "millimeters", false)?;
-    let second = service.import_stl(&source, "solid-3d", "millimeters", false)?;
+    let first = service.import_stl(&source, "millimeters", false)?;
+    let second = service.import_stl(&source, "millimeters", false)?;
     let initial = service.plan_settings(&first.id).ok_or("missing plan")?;
     let material = &panta_core::project::default_material()?.id;
     let original = fs::read(&project.path)?;
@@ -1092,11 +1071,7 @@ fn material_confirmation_blocks_competing_writes_and_recovers_from_failure()
             })
             .is_err()
     );
-    assert!(
-        service
-            .import_stl(&source, "solid-3d", "millimeters", false)
-            .is_err()
-    );
+    assert!(service.import_stl(&source, "millimeters", false).is_err());
     assert!(
         service
             .set_analysis_sequence(&project.path, initial.revision, &first.id, "cool")
@@ -1177,8 +1152,8 @@ fn fill_settings_round_trip_is_per_record_and_blocks_competing_writes()
     fs::write(&source, b"solid case\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid case\n")?;
     let mut service = ProjectService::new();
     let project = service.create(&fixture.root, "Demo")?;
-    let first = service.import_stl(&source, "midplane", "millimeters", false)?;
-    let second = service.import_stl(&source, "solid-3d", "millimeters", false)?;
+    let first = service.import_stl(&source, "millimeters", false)?;
+    let second = service.import_stl(&source, "millimeters", false)?;
     let initial = service
         .plan_settings(&first.id)
         .ok_or("missing first plan")?;
@@ -1278,7 +1253,7 @@ fn fill_settings_invalid_candidates_and_io_failure_preserve_manifest_and_release
     fs::write(&source, b"solid case\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid case\n")?;
     let mut service = ProjectService::new();
     let project = service.create(&fixture.root, "Demo")?;
-    let record = service.import_stl(&source, "midplane", "millimeters", false)?;
+    let record = service.import_stl(&source, "millimeters", false)?;
     let initial = service.plan_settings(&record.id).ok_or("missing plan")?;
     let before = fs::read(&project.path)?;
     let mut invalid = Vec::new();
@@ -1388,7 +1363,7 @@ fn gate_location_confirmation_round_trips_and_rejects_invalid_candidates()
     )?;
     let mut service = ProjectService::new();
     let project = service.create(&fixture.root, "Gate")?;
-    let imported = service.import_stl(&source, "solid-3d", "millimeters", false)?;
+    let imported = service.import_stl(&source, "millimeters", false)?;
     let initial = service.plan_settings(&imported.id).ok_or("missing plan")?;
     assert!(!initial.gate_location_settings_confirmed);
     assert_eq!(initial.gate_location_settings.number_of_gates, 1);
@@ -1534,7 +1509,7 @@ fn gate_location_manifest_rejects_missing_import_and_invalid_settings()
         &source,
         b"solid part\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendsolid\n",
     )?;
-    let imported = service.import_stl(&source, "solid-3d", "millimeters", false)?;
+    let imported = service.import_stl(&source, "millimeters", false)?;
     let before = service.current()?;
     let original: serde_json::Value = serde_json::from_slice(&fs::read(&project.path)?)?;
     let mut manifest = original.clone();
@@ -1585,7 +1560,7 @@ fn asynchronous_preview_retains_source_snapshot_and_preserves_committed_state()
     // 即使 worker 已就绪，必须先消费预检结果，不能绕过已显示的来源快照。
     assert_eq!(
         service
-            .import_stl(&path, "solid-3d", "millimeters", false)
+            .import_stl(&path, "millimeters", false)
             .err()
             .map(|error| error.code()),
         Some("project.command_invalid")
@@ -1598,7 +1573,7 @@ fn asynchronous_preview_retains_source_snapshot_and_preserves_committed_state()
     fs::write(&path, "vertex 0 0 0\nvertex 2 0 0\nvertex 0 1 0\n")?;
     assert_eq!(
         service
-            .import_stl(&path, "solid-3d", "millimeters", false)
+            .import_stl(&path, "millimeters", false)
             .err()
             .map(|error| error.code()),
         Some("project.import_source_changed")
@@ -1609,7 +1584,7 @@ fn asynchronous_preview_retains_source_snapshot_and_preserves_committed_state()
         finish_preview(&mut service, request)?.dimensions,
         [2.0, 1.0, 0.0]
     );
-    service.import_stl(&path, "solid-3d", "millimeters", false)?;
+    service.import_stl(&path, "millimeters", false)?;
     assert_eq!(service.imports()?.len(), 1);
     Ok(())
 }
@@ -1665,7 +1640,7 @@ fn exhausted_revision_rejects_all_mutations_without_writing_assets_or_manifest()
     for sequence in ["fill", "gate-location"] {
         let mut service = ProjectService::new();
         let created = service.create(&fixture.root, sequence)?;
-        let record = service.import_stl(&source, "solid-3d", "millimeters", false)?;
+        let record = service.import_stl(&source, "millimeters", false)?;
         let revision = service.current()?.revision;
         service.set_analysis_sequence(&created.path, revision, &record.id, sequence)?;
         let mut manifest: serde_json::Value = serde_json::from_slice(&fs::read(&created.path)?)?;
@@ -1683,7 +1658,7 @@ fn exhausted_revision_rejects_all_mutations_without_writing_assets_or_manifest()
         exhausted(service.execute(ProjectCommand::Rename {
             name: "Changed".into(),
         }));
-        exhausted(service.import_stl(&source, "solid-3d", "millimeters", false));
+        exhausted(service.import_stl(&source, "millimeters", false));
         exhausted(service.set_analysis_sequence(
             &created.path,
             u64::MAX,
@@ -1813,7 +1788,7 @@ fn stale_services_and_parallel_saves_cannot_overwrite_a_committed_revision()
     let source = fixture.root.join("part.stl");
     fs::write(&source, "vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n")?;
     assert!(matches!(
-        stale.import_stl(&source, "solid-3d", "millimeters", false),
+        stale.import_stl(&source, "millimeters", false),
         Err(ProjectError::CommandInvalid(_))
     ));
     assert!(
@@ -1929,8 +1904,7 @@ fn background_write_shutdown_child() -> Result<(), Box<dyn std::error::Error>> {
     let root = std::path::PathBuf::from(root);
     let mut service = ProjectService::new();
     let project = service.create(&root, "Shutdown")?;
-    let record =
-        service.import_stl(&root.join("shutdown.stl"), "solid-3d", "millimeters", false)?;
+    let record = service.import_stl(&root.join("shutdown.stl"), "millimeters", false)?;
     let revision = service.current()?.revision;
     service.begin_material_confirmation(
         &project.path,

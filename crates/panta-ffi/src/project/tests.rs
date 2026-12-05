@@ -133,7 +133,6 @@ fn plan_bridge_preserves_catalogs_confirmation_and_reopened_values()
         &source,
         b"solid part\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendsolid\n",
     )?;
-    assert_eq!(crate::default_mesh_type(), "solid-3d");
     assert_eq!(crate::mesh_type_catalog().len(), 3);
     assert_eq!(crate::analysis_sequence_catalog().len(), 10);
     let material = crate::default_material()?;
@@ -150,12 +149,12 @@ fn plan_bridge_preserves_catalogs_confirmation_and_reopened_values()
     let record = crate::project_service_import_stl(
         &mut service,
         source.display().to_string(),
-        "solid-3d".into(),
         "millimeters".into(),
         false,
     )?;
     let initial = project_service_plan_settings(&service, &record.id);
-    assert_eq!(initial.mesh_type, "solid-3d");
+    assert!(initial.mesh_type.is_empty());
+    assert!(initial.can_select_solid_3d && initial.can_generate_volume_mesh);
     assert_eq!(initial.sequence_id, "fill");
     assert!(!initial.fill_settings_confirmed);
     assert_eq!(initial.fill_settings.mold_temperature_celsius, 50.0);
@@ -422,7 +421,6 @@ endsolid
     crate::project_service_import_stl(
         &mut service,
         source.display().to_string(),
-        "solid-3d".to_owned(),
         "millimeters".to_owned(),
         false,
     )?;
@@ -498,7 +496,6 @@ fn project_activation_success_commits_mesh_and_coordinates()
     let imported = crate::project_service_import_stl(
         &mut service,
         source.display().to_string(),
-        "solid-3d".to_owned(),
         "millimeters".to_owned(),
         false,
     )?;
@@ -564,7 +561,6 @@ fn project_stl_bridge_preserves_preview_commit_and_snapshot_state()
     let import_without_project = match crate::project_service_import_stl(
         &mut service,
         source.display().to_string(),
-        "solid-3d".to_owned(),
         "millimeters".to_owned(),
         false,
     ) {
@@ -581,7 +577,6 @@ fn project_stl_bridge_preserves_preview_commit_and_snapshot_state()
     let imported = crate::project_service_import_stl(
         &mut service,
         source.display().to_string(),
-        "solid-3d".to_owned(),
         "centimeters".to_owned(),
         true,
     )?;
@@ -638,7 +633,6 @@ fn project_stl_bridge_preserves_preview_commit_and_snapshot_state()
     let changed = match crate::project_service_import_stl(
         &mut service,
         source.display().to_string(),
-        "solid-3d".to_owned(),
         "millimeters".to_owned(),
         false,
     ) {
@@ -649,26 +643,9 @@ fn project_stl_bridge_preserves_preview_commit_and_snapshot_state()
     assert_eq!(crate::project_service_imports(&service)?.len(), 1);
 
     fs::write(&source, original)?;
-    let invalid_options = match crate::project_service_import_stl(
-        &mut service,
-        source.display().to_string(),
-        "unknown".to_owned(),
-        "millimeters".to_owned(),
-        false,
-    ) {
-        Ok(imported) => panic!("unsupported mesh type was imported as {}", imported.id),
-        Err(error) => error,
-    };
-    assert_eq!(
-        invalid_options.code(),
-        "project.import_unsupported_mesh_type"
-    );
-    assert_eq!(crate::project_service_imports(&service)?.len(), 1);
-
     let invalid_units = match crate::project_service_import_stl(
         &mut service,
         source.display().to_string(),
-        "solid-3d".to_owned(),
         "yards".to_owned(),
         false,
     ) {

@@ -102,7 +102,6 @@ fn confirmed_import_bridge_returns_committed_record() -> Result<(), Box<dyn std:
     let request = project_service_begin_stl_import_response(
         &mut service,
         source.display().to_string(),
-        "solid-3d".into(),
         "millimeters".into(),
         false,
     );
@@ -243,12 +242,6 @@ fn domain_diagnostics_preserve_codes_categories_and_verbatim_context() {
             context,
         ),
         (
-            ProjectError::ImportUnsupportedMeshType(context.into()),
-            "project.import_unsupported_mesh_type",
-            "format",
-            context,
-        ),
-        (
             ProjectError::ImportUnsupportedUnits(context.into()),
             "project.import_unsupported_units",
             "format",
@@ -378,7 +371,6 @@ fn confirmation_responses_fail_without_a_project() {
     let imported = project_service_import_stl_response(
         &mut service,
         "part.stl".into(),
-        "solid-3d".into(),
         "millimeters".into(),
         false,
     );

@@ -135,7 +135,9 @@ fn supplied_stl_and_sidecar_costs() -> Result<(), Box<dyn std::error::Error>> {
     let asset = MeshAsset::Surface(parse_stl(&bytes)?);
     let mesh = match &asset {
         MeshAsset::Surface(mesh) => mesh,
-        MeshAsset::Volume(_) => return Err("expected a surface mesh".into()),
+        MeshAsset::Volume(_) | MeshAsset::Indexed(_) => {
+            return Err("expected a surface mesh".into());
+        }
     };
     let (encoded, _) = encode_mesh_asset(&asset)?;
     assert_eq!(decode_mesh_asset(&encoded)?, asset);

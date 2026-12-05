@@ -53,6 +53,101 @@ fn block_executor(
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "commits a compressed mesh sidecar through zstd native FFI"
+)]
+fn reopen_validates_indexed_assets_independently_of_source_format()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::project::{
+        NativeImportSource, ProjectError, VtuAssociation, VtuCell, VtuDataset, VtuField,
+        VtuTopology,
+    };
+
+    let fixture = temp_directory::Fixture::new()?;
+    let mut service = ProjectService::new();
+    let project = service.create(&fixture.root, "Indexed import")?;
+    let source = fixture.root.join("part.vtu");
+    fs::write(&source, b"decoded separately by a native reader")?;
+    let prepared = NativeImportSource::read(service.native_import_scope()?, &source)?.prepare_vtu(
+        VtuDataset {
+            topology: VtuTopology {
+                points: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                cells: vec![VtuCell::Tetrahedron([0, 1, 2, 3])],
+                labels: Vec::new(),
+            },
+            fields: vec![VtuField {
+                association: VtuAssociation::Cell,
+                name: "pressure".to_owned(),
+                units: "Pa".to_owned(),
+                values: vec![Some(125.0)],
+            }],
+            skipped_arrays: Vec::new(),
+            time: None,
+            millimetres_per_unit: Some(1.0),
+        },
+    )?;
+    let request = service.begin_vtu_import(prepared, false, None)?;
+    let record = finish_import(&mut service, request)?;
+    drop(service);
+    fs::remove_file(source)?;
+
+    // 模拟另一个解析器发布相同的工程载荷，只替换来源追溯字段。
+    let mut manifest: serde_json::Value = serde_json::from_slice(&fs::read(&project.path)?)?;
+    assert_eq!(
+        manifest["mesh_assets"][&record.mesh_asset_id]["kind"],
+        "indexed"
+    );
+    manifest["imports"][0]["format"] = serde_json::json!("vtk");
+    manifest["imports"][0]["source_name"] = serde_json::json!("part.vtk");
+    fs::write(&project.path, serde_json::to_vec(&manifest)?)?;
+
+    let mut reopened = ProjectService::new();
+    reopened.open(&project.path)?;
+    let attempt = reopened.begin_asset_activation(&record.id)?;
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let outcome = loop {
+        if let Some(outcome) = reopened.drain_asset_activations().into_iter().next() {
+            break outcome;
+        }
+        assert!(std::time::Instant::now() < deadline, "activation timed out");
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    assert_eq!(outcome.attempt, attempt.attempt);
+    assert_eq!(
+        outcome.kind,
+        crate::fsm::open_saved_stl::OutcomeKind::Succeeded
+    );
+    assert_eq!(
+        outcome
+            .mesh
+            .ok_or("missing activated mesh")?
+            .triangles
+            .len(),
+        4
+    );
+    let (volume, _) = reopened
+        .generated_volume_for_import(&record.id)
+        .ok_or("missing volume alias")?;
+    assert_eq!(
+        reopened.read_generated_volume_mesh(&volume)?.tets[0].nodes,
+        [0, 1, 2, 3]
+    );
+    assert_eq!(
+        reopened.read_imported_vtu_display(&record.id, 0)?.range,
+        [125.0; 2]
+    );
+
+    manifest["mesh_assets"][&record.mesh_asset_id]["indexed_import"] = serde_json::Value::Null;
+    fs::write(&project.path, serde_json::to_vec(&manifest)?)?;
+    assert!(matches!(
+        ProjectService::new().open(&project.path),
+        Err(ProjectError::ManifestInvalid(_))
+    ));
+    Ok(())
+}
+
+#[test]
 fn import_failures_map_to_stable_project_diagnostics() {
     let cases = [
         (
@@ -84,12 +179,6 @@ fn import_failures_map_to_stable_project_diagnostics() {
             "project.import_source_changed",
             "conflict",
             "part.stl",
-        ),
-        (
-            ImportError::UnsupportedMeshType("unknown".into()),
-            "project.import_unsupported_mesh_type",
-            "format",
-            "unknown",
         ),
         (
             ImportError::UnsupportedUnits("yards".into()),
@@ -132,7 +221,7 @@ fn async_import_publishes_only_after_atomic_manifest_commit()
     let (release, _) = block_executor(&executor)?;
     service.execution.writes = Arc::clone(&executor);
 
-    let request = service.begin_stl_import(&source, "solid-3d", "millimeters", false)?;
+    let request = service.begin_stl_import(&source, "millimeters", false)?;
     assert_eq!(fs::read(&project.path)?, manifest);
     assert!(service.imports()?.is_empty());
     assert_eq!(service.current()?.revision, 0);
@@ -179,7 +268,7 @@ fn imported_mesh_does_not_depend_on_source_file_after_commit()
     write_triangle(&source)?;
     let mut service = ProjectService::new();
     let project = service.create(&fixture.root, "Portable mesh")?;
-    let record = service.import_stl(&source, "solid-3d", "millimeters", false)?;
+    let record = service.import_stl(&source, "millimeters", false)?;
     let sidecar_path = service
         .current
         .as_ref()
@@ -234,7 +323,7 @@ fn corrupt_mesh_sidecar_fails_activation_without_publishing_a_mesh()
     write_triangle(&source)?;
     let mut service = ProjectService::new();
     let project = service.create(&fixture.root, "Corrupt sidecar")?;
-    let record = service.import_stl(&source, "solid-3d", "millimeters", false)?;
+    let record = service.import_stl(&source, "millimeters", false)?;
     let asset_path = service
         .current
         .as_ref()
@@ -292,7 +381,7 @@ fn queued_async_import_can_be_cancelled_without_asset_or_manifest_changes()
     let (release, _) = block_executor(&executor)?;
     service.execution.writes = Arc::clone(&executor);
 
-    let request = service.begin_stl_import(&source, "solid-3d", "millimeters", false)?;
+    let request = service.begin_stl_import(&source, "millimeters", false)?;
     assert!(service.cancel_stl_import(request));
     assert!(service.finish_stl_import(request).is_err());
     release.send(())?;
@@ -358,14 +447,14 @@ fn rejected_import_admission_restores_preview_for_retry() -> Result<(), Box<dyn 
 
     assert!(
         service
-            .begin_stl_import(&source, "solid-3d", "millimeters", false)
+            .begin_stl_import(&source, "millimeters", false)
             .is_err()
     );
     assert!(service.import_session.has_preview_for(&source));
     release.send(())?;
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     let request = loop {
-        match service.begin_stl_import(&source, "solid-3d", "millimeters", false) {
+        match service.begin_stl_import(&source, "millimeters", false) {
             Ok(request) => break request,
             Err(error) if error.detail().contains("background capacity exhausted") => {
                 assert!(

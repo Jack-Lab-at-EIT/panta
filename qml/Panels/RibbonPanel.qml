@@ -24,6 +24,11 @@ Rectangle {
     signal fillMeshRequested
     signal injectionLocationsRequested
     property var fillModel: null
+    property var meshTypes: []
+    property var meshPlan: ({})
+    property bool meshTypeSelectionAvailable: false
+    property bool meshTypeSelectionPending: false
+    signal analysisMeshTypeRequested(string projectPath, real revision, string importId, string meshType)
 
     implicitHeight: Theme.ribbonHeight
     color: Theme.colorRibbon
@@ -62,6 +67,11 @@ Rectangle {
         id: homeComponent
         HomeRibbon {
             fillModel: panel.fillModel
+            meshTypes: panel.meshTypes
+            meshPlan: panel.meshPlan
+            meshTypeSelectionAvailable: panel.meshTypeSelectionAvailable
+            meshTypeSelectionPending: panel.meshTypeSelectionPending
+            onAnalysisMeshTypeRequested: (projectPath, revision, importId, meshType) => panel.analysisMeshTypeRequested(projectPath, revision, importId, meshType)
             onImportRequested: panel.importRequested()
             onExportRequested: panel.exportRequested(false)
             onResultsRequested: panel.resultsRequested()

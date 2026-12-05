@@ -3,10 +3,13 @@
   if (!new URLSearchParams(location.search).has("file-export")) return;
   const dialog = document.querySelector("[data-file-export]");
   const form = dialog.querySelector("form");
-  const { part, asset, frame, format, destination } = form.elements;
+  const { part, asset, frame, format } = form.elements;
+  const saveDialog = document.querySelector("[data-export-save]");
+  const saveForm = saveDialog.querySelector("form");
+  const { destination } = saveForm.elements;
   const frameRow = dialog.querySelector("[data-export-frames]");
   const note = dialog.querySelector("[data-export-note]");
-  const status = dialog.querySelector("[data-export-status]");
+  const status = saveDialog.querySelector("[data-export-status]");
   const toast = document.querySelector(".file-export-toast");
   const parts = [
     {
@@ -90,11 +93,17 @@
   dialog.querySelectorAll("[data-export-cancel]").forEach(button => {
     button.addEventListener("click", () => dialog.close());
   });
+  saveDialog.querySelector("[data-export-save-cancel]").addEventListener("click", () => saveDialog.close());
   part.addEventListener("change", updatePart);
   asset.addEventListener("change", updateAsset);
   frame.addEventListener("change", updateDestination);
   format.addEventListener("change", updateDestination);
   form.addEventListener("submit", event => {
+    event.preventDefault();
+    updateDestination();
+    saveDialog.showModal();
+  });
+  saveForm.addEventListener("submit", event => {
     event.preventDefault();
     const name = destination.value.trim();
     if (!name.toLowerCase().endsWith(`.${format.value}`)) {
@@ -103,6 +112,7 @@
       return;
     }
     if (name === "existing.vtu" && !window.confirm(`Replace ${name}?`)) return;
+    saveDialog.close();
     dialog.close();
     toast.textContent = `Exported ${name}`;
     toast.hidden = false;

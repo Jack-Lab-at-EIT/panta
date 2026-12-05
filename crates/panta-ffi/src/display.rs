@@ -79,7 +79,6 @@ mod tests {
         let imported = crate::project_service_import_stl(
             &mut service,
             source.display().to_string(),
-            "solid-3d".into(),
             "millimeters".into(),
             false,
         )?;

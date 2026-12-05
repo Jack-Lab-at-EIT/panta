@@ -229,7 +229,7 @@ fn activation_admission_failure_is_mapped_without_recording_an_attempt()
             step_generation: None,
             volume_import: None,
             step_geometry: None,
-            vtu_assets: None,
+            indexed_import: None,
         },
     );
 
@@ -296,7 +296,7 @@ fn workspace_display_ordinals_include_closed_import_records()
             source_modified_unix_ms: None,
             mesh_asset_id: format!("mesh-{id}"),
             format: "stl".to_owned(),
-            mesh_type: super::DEFAULT_MESH_TYPE.to_owned(),
+            mesh_type: super::SOLID_3D_MESH_TYPE.to_owned(),
             units: "millimeters".to_owned(),
             show_import_log: false,
             triangle_count: 0,
@@ -337,7 +337,7 @@ fn opening_saved_import_starts_a_loading_attempt() -> Result<(), Box<dyn std::er
         source_modified_unix_ms: None,
         mesh_asset_id: "mesh-saved-import".to_owned(),
         format: "stl".to_owned(),
-        mesh_type: super::DEFAULT_MESH_TYPE.to_owned(),
+        mesh_type: super::SOLID_3D_MESH_TYPE.to_owned(),
         units: "millimeters".to_owned(),
         show_import_log: false,
         triangle_count: 1,
@@ -357,7 +357,7 @@ fn opening_saved_import_starts_a_loading_attempt() -> Result<(), Box<dyn std::er
             step_generation: None,
             volume_import: None,
             step_geometry: None,
-            vtu_assets: None,
+            indexed_import: None,
         },
     );
 
@@ -397,7 +397,7 @@ fn background_workspace_activation_failure_uses_saved_asset_message()
         source_modified_unix_ms: None,
         mesh_asset_id: "mesh-invalid-saved-import".to_owned(),
         format: "stl".to_owned(),
-        mesh_type: super::DEFAULT_MESH_TYPE.to_owned(),
+        mesh_type: super::SOLID_3D_MESH_TYPE.to_owned(),
         units: "millimeters".to_owned(),
         show_import_log: false,
         triangle_count: 1,
@@ -417,7 +417,7 @@ fn background_workspace_activation_failure_uses_saved_asset_message()
             step_generation: None,
             volume_import: None,
             step_geometry: None,
-            vtu_assets: None,
+            indexed_import: None,
         },
     );
 

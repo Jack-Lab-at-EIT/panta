@@ -202,10 +202,6 @@ cad-geometry-with-mesh:
   src: CAD geometry and surface mesh
   tr: CAD 几何和表面网格
 
-mesh-type:
-  src: Mesh type
-  tr: 网格类型
-
 units:
   src: Units
   tr: 单位
@@ -509,11 +505,6 @@ label:
   src: Add
   tr: 添加
 
-[RibbonActionDualDomain]
-label:
-  src: "Dual\nDomain"
-  tr: 双层面
-
 [RibbonActionMolding]
 label:
   src: "Thermoplastics\nInjection Molding"
@@ -664,6 +655,11 @@ label:
   src: Learn
   tr: 学习
 
+[RibbonGroupFileExchange]
+label:
+  src: File Exchange
+  tr: 文件交换
+
 [RibbonGroupCreate]
 label:
   src: Create
@@ -741,21 +737,49 @@ multi-select:
   tr: 按住 Ctrl 并单击可选择多个实体。
 
 [MeshTool]
+mesh-now:
+  src: Mesh Now
+  tr: 立即划分网格
+
+mesh-tool:
+  src: Mesh Tool
+  tr: 网格工具
+
+operation-help:
+  src: Select an analysis mesh type. Mesh Now generates a volume mesh from supported geometry using the global edge length. Preview shows an existing volume mesh. Cancel stops generation or closes this tool.
+  tr: 选择分析网格类型。“立即划分网格”按全局边长从支持的几何生成体网格。“预览”显示已有体网格。“取消”停止网格生成或关闭此工具。
+
+ribbon-mesh-type:
+  src: Mesh Type
+  tr: 网格类型
+
+unavailable-type:
+  src: %1 (Unavailable)
+  tr: %1（不可用）
+
+analysis-mesh-type:
+  src: Analysis mesh type
+  tr: 分析网格类型
+
+choose-mesh-type:
+  src: Choose a mesh type
+  tr: 选择网格类型
+
+imported-volume-mesh:
+  src: Imported volume mesh · %1 tetrahedra
+  tr: 已导入体网格 · %1 个四面体
+
+source-3d-unavailable:
+  src: 3D analysis unavailable for this source
+  tr: 该来源不支持 3D 分析
+
+not-set:
+  src: Not set
+  tr: 未设置
+
 generate-mesh:
   src: Generate Mesh
   tr: 生成网格
-
-operation:
-  src: Mesh operation
-  tr: 网格操作
-
-more-options:
-  src: More mesh options
-  tr: 更多网格选项
-
-mesh:
-  src: Mesh
-  tr: 网格划分
 
 help:
   src: Help
@@ -809,33 +833,9 @@ assign-volume:
   src: Assigning analysis mesh…
   tr: 正在绑定分析网格…
 
-remesh:
-  src: Remesh already meshed parts of the model
-  tr: 重新划分模型中已有网格的零件
-
-active-layer:
-  src: Place mesh in active layer
-  tr: 将网格放入当前图层
-
-general:
-  src: General
-  tr: 常规
-
-edge-length-help:
-  src: Set curve edge lengths on the Curves tab. Set CAD edge lengths on the CAD tab or in Mesh > Density. The global edge length applies when geometry has no local edge length.
-  tr: 在 Curves 选项卡设置曲线边长；在 CAD 选项卡或 Mesh > Density 中设置 CAD 边长。几何体未设置局部边长时，使用全局边长。
-
 global-edge-length:
   src: Global edge length:
   tr: 全局边长：
-
-match-mesh:
-  src: Match mesh
-  tr: 匹配网格
-
-dual-domain-thickness:
-  src: Calculate thickness for Dual Domain meshes
-  tr: 计算双层面网格厚度
 
 [VolumeMeshRevision]
 catalog-error:
@@ -2236,14 +2236,6 @@ format:
   src: Format
   tr: 格式
 
-cancel:
-  src: Cancel
-  tr: 取消
-
-save:
-  src: Save…
-  tr: 保存…
-
 exporting:
   src: Exporting…
   tr: 正在导出…
@@ -2338,6 +2330,10 @@ no-result:
   tr: 该作业没有可播放的结果。
 
 [FillWorkflow]
+choose-analysis-mesh:
+  src: Choose an analysis mesh type in Mesh.
+  tr: 请在 Mesh 中选择分析网格类型。
+
 entry-5:
   src: Stop analysis
   tr: 停止分析

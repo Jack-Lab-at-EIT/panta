@@ -220,6 +220,14 @@ class ImportProjectionFailureViewModel : public ProjectViewModel {
     }
 };
 
+bool select_solid_mesh(ProjectViewModel& model) {
+    const auto plan = model.planSettings();
+    return finish_project_operation(
+        model, model.setAnalysisMeshType(
+                   model.currentPath(), plan.value(QStringLiteral("revision")).toULongLong(),
+                   plan.value(QStringLiteral("importId")).toString(), QStringLiteral("solid-3d")));
+}
+
 void expect_same_plan_settings(QVariantMap actual, QVariantMap expected) {
     // 创建路径与 QUrl 重开路径在 Windows 可使用不同分隔符；比较同一文件身份。
     const auto canonical = [](const QVariantMap& settings) {
@@ -239,6 +247,50 @@ void expect_same_plan_settings(QVariantMap actual, QVariantMap expected) {
 } // namespace
 
 // 依赖未插桩 Rust/Qt 同步的用例注册到 ExternalSync suite，由 Linux TSan 按 suite 筛选。
+TEST(ProjectViewModelExternalSyncTest, MeshTypeSelectionCommitsPerPartAndReopens) {
+    QTemporaryDir fixture;
+    ASSERT_TRUE(fixture.isValid());
+    const auto source = fixture.filePath(QStringLiteral("part.stl"));
+    ASSERT_TRUE(write_fixture_file(source, "vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n"));
+    ProjectViewModel model;
+    ASSERT_TRUE(finish_project_operation(
+        model, model.createProject(QStringLiteral("Mesh choice"), fixture.path())));
+    ASSERT_TRUE(model.importStl(source, QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(wait_for_active_mesh(model, model.activeDocumentId()));
+    const auto initial = model.planSettings();
+    const auto part = initial.value(QStringLiteral("importId")).toString();
+    EXPECT_TRUE(initial.value(QStringLiteral("meshType")).toString().isEmpty());
+    EXPECT_TRUE(initial.value(QStringLiteral("canSelectSolid3d")).toBool());
+    EXPECT_TRUE(initial.value(QStringLiteral("canGenerateVolumeMesh")).toBool());
+
+    ASSERT_TRUE(model.setAnalysisMeshType(model.currentPath(),
+                                          initial.value(QStringLiteral("revision")).toULongLong(),
+                                          part, QStringLiteral("dual-domain")));
+    QTRY_VERIFY(!model.projectOperationPending());
+    EXPECT_FALSE(model.errorCode().isEmpty());
+    EXPECT_EQ(model.planSettings(), initial);
+    ASSERT_TRUE(select_solid_mesh(model));
+    EXPECT_EQ(model.planSettings().value(QStringLiteral("meshType")).toString(),
+              QStringLiteral("solid-3d"));
+
+    ASSERT_TRUE(model.setAnalysisMeshType(model.currentPath(),
+                                          initial.value(QStringLiteral("revision")).toULongLong(),
+                                          part, QStringLiteral("solid-3d")));
+    QTRY_VERIFY(!model.projectOperationPending());
+    EXPECT_FALSE(model.errorCode().isEmpty());
+    EXPECT_EQ(model.planSettings().value(QStringLiteral("meshType")).toString(),
+              QStringLiteral("solid-3d"));
+    ASSERT_TRUE(model.importStl(source, QStringLiteral("millimeters"), false));
+    EXPECT_TRUE(model.planSettings().value(QStringLiteral("meshType")).toString().isEmpty());
+
+    ProjectViewModel reopened;
+    ASSERT_TRUE(finish_project_operation(reopened, reopened.openProject(model.currentPath())));
+    reopened.openImportRecord(part);
+    ASSERT_TRUE(wait_for_active_mesh(reopened, part));
+    EXPECT_EQ(reopened.planSettings().value(QStringLiteral("meshType")).toString(),
+              QStringLiteral("solid-3d"));
+}
+
 TEST(ProjectViewModelExternalSyncTest, CreatesOpensRenamesAndSavesThroughRustService) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
@@ -389,15 +441,13 @@ TEST(ProjectViewModelExternalSyncTest,
     ASSERT_TRUE(finish_project_operation(
         model, model.createProject(QStringLiteral("Display"), fixture.path())));
     model.holdWork = true;
-    ASSERT_TRUE(model.importStl(sourcePath, QStringLiteral("solid-3d"),
-                                QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(model.importStl(sourcePath, QStringLiteral("millimeters"), false));
     ASSERT_EQ(model.held.size(), 1U);
     EXPECT_EQ(model.mesh_snapshot(), nullptr);
     ASSERT_TRUE(source.open(QIODevice::WriteOnly | QIODevice::Truncate));
     ASSERT_GT(source.write("vertex 0 0 0\nvertex 2 0 0\nvertex 0 1 0\n"), 0);
     source.close();
-    ASSERT_TRUE(model.importStl(sourcePath, QStringLiteral("solid-3d"),
-                                QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(model.importStl(sourcePath, QStringLiteral("millimeters"), false));
     EXPECT_EQ(model.activeDocumentId(), QStringLiteral("import-2"));
     ASSERT_EQ(model.held.size(), 1U);
     model.releaseFirst();
@@ -456,6 +506,7 @@ TEST(ProjectViewModelExternalSyncTest, StepImportReopensAndUsesSavedGeometryForM
     reopened.openImportRecord(QStringLiteral("import-1"));
     ASSERT_TRUE(wait_for_active_mesh(reopened, QStringLiteral("import-1")));
     ASSERT_EQ(reopened.mesh_snapshot()->vertices.size(), 36U);
+    ASSERT_TRUE(select_solid_mesh(reopened));
     reopened.generateVolumeMesh(8.0);
     QTRY_VERIFY_WITH_TIMEOUT(!reopened.volumeMeshBusy(), 20000);
     EXPECT_FALSE(reopened.previewedVolumeMesh().isEmpty())
@@ -473,7 +524,7 @@ TEST(ProjectViewModelExternalSyncTest, StepImportReopensAndUsesSavedGeometryForM
     EXPECT_TRUE(reopened.importPreviewHasEmbeddedMesh());
     ASSERT_TRUE(QFile::remove(surface));
     ASSERT_TRUE(QFile::copy(fixtures + QStringLiteral("/box_mm.step"), surface));
-    ASSERT_TRUE(reopened.beginImportPart(surface, {}, {}, false));
+    ASSERT_TRUE(reopened.beginImportPart(surface, {}, false));
     QTRY_VERIFY(!reopened.importPending());
     EXPECT_EQ(reopened.errorCode(), QStringLiteral("project.import_source_changed"));
     EXPECT_EQ(reopened.importedPartIds(), QStringList{QStringLiteral("import-1")});
@@ -531,6 +582,13 @@ TEST(ProjectViewModelExternalSyncTest, VtuImportRetainsMeshAndBothScalarAssociat
     ASSERT_TRUE(finish_project_operation(reopened, reopened.openProject(model.currentPath())));
     reopened.openImportRecord(QStringLiteral("import-1"));
     ASSERT_TRUE(wait_for_active_mesh(reopened, QStringLiteral("import-1")));
+    const QDir assets(
+        QFileInfo(reopened.currentPath()).absoluteDir().filePath(QStringLiteral("assets")));
+    const QDir meshes(assets.filePath(QStringLiteral("meshes")));
+    EXPECT_EQ(meshes.entryList({QStringLiteral("*.pmesh")}, QDir::Files).size(), 1);
+    EXPECT_FALSE(assets.exists(QStringLiteral("vtu")));
+    const QDir results(assets.filePath(QStringLiteral("results")));
+    EXPECT_EQ(results.entryList({QStringLiteral("*.presult")}, QDir::Files).size(), 1);
     const auto fields = reopened.vtuResultFields();
     ASSERT_EQ(fields.size(), 2);
     EXPECT_TRUE(fields.at(0).toMap().value(QStringLiteral("pointData")).toBool());
@@ -558,8 +616,35 @@ TEST(ProjectViewModelExternalSyncTest, VtuImportRetainsMeshAndBothScalarAssociat
     const auto meshVersions =
         reopened.volumeMeshCatalog().value(QStringLiteral("import-1")).toList();
     ASSERT_EQ(meshVersions.size(), 1);
-    EXPECT_EQ(meshVersions.constFirst().toMap().value(QStringLiteral("tetrahedra")).toULongLong(),
-              1U);
+    const auto originalMesh = meshVersions.constFirst().toMap();
+    EXPECT_EQ(originalMesh.value(QStringLiteral("tetrahedra")).toULongLong(), 1U);
+    EXPECT_FALSE(originalMesh.value(QStringLiteral("analysis")).toBool());
+    EXPECT_TRUE(reopened.planSettings().value(QStringLiteral("meshType")).toString().isEmpty());
+    reopened.toggleVolumeMeshPreview();
+    QTRY_VERIFY_WITH_TIMEOUT(!reopened.volumeMeshBusy(), 20000);
+    EXPECT_EQ(reopened.previewedVolumeMesh(),
+              originalMesh.value(QStringLiteral("asset")).toString());
+    reopened.showSourceGeometry();
+    const auto cancellation = panta::ffi::export_cancellation_new();
+    const auto volumeExport = fixture.filePath(QStringLiteral("imported-volume.vtu"));
+    panta::bridge::run_file_export(
+        reopened.currentPath(),
+        {panta::ffi::ExportKind::Volume, "import-1",
+         originalMesh.value(QStringLiteral("asset")).toString().toStdString(), 0},
+        volumeExport, false, *cancellation);
+    QFile volumeFile(volumeExport);
+    ASSERT_TRUE(volumeFile.open(QIODevice::ReadOnly));
+    const auto analysisGrid = panta::visualization::read_vtu(volumeFile.readAll().toStdString());
+    ASSERT_FALSE(analysisGrid.cells.empty());
+    EXPECT_EQ(analysisGrid.cells.front().nodes, (std::array<std::uint32_t, 4>{0, 1, 2, 3}));
+    ASSERT_TRUE(select_solid_mesh(reopened));
+    QTRY_VERIFY(reopened.volumeMeshCatalog()
+                    .value(QStringLiteral("import-1"))
+                    .toList()
+                    .value(0)
+                    .toMap()
+                    .value(QStringLiteral("analysis"))
+                    .toBool());
     reopened.generateVolumeMesh(8.0);
     QTRY_VERIFY_WITH_TIMEOUT(!reopened.volumeMeshBusy(), 20000);
     QTRY_COMPARE(reopened.volumeMeshCatalog().value(QStringLiteral("import-1")).toList().size(), 2);
@@ -568,7 +653,6 @@ TEST(ProjectViewModelExternalSyncTest, VtuImportRetainsMeshAndBothScalarAssociat
     EXPECT_EQ(reopened.mesh_snapshot()->point_scalars, std::vector<double>(12, 125.0));
 
     const auto exported = fixture.filePath(QStringLiteral("result.vtu"));
-    const auto cancellation = panta::ffi::export_cancellation_new();
     panta::bridge::run_file_export(reopened.currentPath(),
                                    {panta::ffi::ExportKind::ImportedResult, "import-1", "", 0},
                                    exported, false, *cancellation);
@@ -619,11 +703,11 @@ TEST(ProjectViewModelExternalSyncTest, VolumeMeshPublishesAndRefreshesTheActiveP
     };
     ASSERT_TRUE(finish_project_operation(
         model, model.createProject(QStringLiteral("Volume"), fixture.path())));
-    ASSERT_TRUE(model.importStl(sourcePath, QStringLiteral("solid-3d"),
-                                QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(model.importStl(sourcePath, QStringLiteral("millimeters"), false));
     ASSERT_TRUE(QFile::remove(sourcePath));
     const auto part = model.activeDocumentId();
     ASSERT_TRUE(wait_for_active_mesh(model, part));
+    ASSERT_TRUE(select_solid_mesh(model));
     const auto revisionKey = QStringLiteral("revision");
     const auto before = model.planSettings().value(revisionKey).toULongLong();
     model.generateVolumeMesh(2.0);
@@ -658,6 +742,8 @@ TEST(ProjectViewModelExternalSyncTest, VolumeMeshPublishesAndRefreshesTheActiveP
     ASSERT_TRUE(reopened.mesh_snapshot());
     EXPECT_TRUE(reopened.mesh_snapshot()->draw_edges);
 
+    ASSERT_EQ(reopened.planSettings().value(QStringLiteral("meshType")).toString(),
+              QStringLiteral("solid-3d"));
     reopened.generateVolumeMesh(1.5);
     ASSERT_TRUE(reopened.volumeGenerating());
     QTRY_VERIFY_WITH_TIMEOUT(!reopened.volumeMeshBusy(), 20000);
@@ -745,12 +831,12 @@ TEST(ProjectViewModelExternalSyncTest, VolumeMeshPublishesAndRefreshesTheActiveP
                      &panta::bridge::FillController::recordVolumeMeshStart);
     QObject::connect(&reopened, &ProjectViewModel::volumeMeshGenerationFinished, &fill,
                      &panta::bridge::FillController::recordVolumeMeshFinish);
-    ASSERT_TRUE(reopened.importStl(openSurface, QStringLiteral("solid-3d"),
-                                   QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(reopened.importStl(openSurface, QStringLiteral("millimeters"), false));
     const auto openPart = reopened.activeDocumentId();
     ASSERT_NE(openPart, part);
     ASSERT_TRUE(wait_for_active_mesh(reopened, openPart));
     EXPECT_TRUE(reopened.volumeMeshCatalogError().isEmpty());
+    ASSERT_TRUE(select_solid_mesh(reopened));
     reopened.generateVolumeMesh(2.0);
     QTRY_VERIFY(!reopened.volumeMeshBusy());
     ASSERT_EQ(fill.logRuns().size(), 3);
@@ -770,12 +856,12 @@ TEST(ProjectViewModelExternalSyncTest, FillPlanReadKeepsGuiResponsiveAndDropsThe
     ProjectViewModel model;
     ASSERT_TRUE(finish_project_operation(
         model, model.createProject(QStringLiteral("Fill plans"), fixture.path())));
-    ASSERT_TRUE(
-        model.importStl(source, QStringLiteral("solid-3d"), QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(model.importStl(source, QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(select_solid_mesh(model));
     const auto firstPart = model.activeDocumentId();
     const auto firstPlan = model.planSettings();
-    ASSERT_TRUE(
-        model.importStl(source, QStringLiteral("solid-3d"), QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(model.importStl(source, QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(select_solid_mesh(model));
     const auto secondPart = model.activeDocumentId();
     ASSERT_NE(firstPart, secondPart);
     const QDir root(QFileInfo(model.currentPath()).absolutePath());
@@ -848,10 +934,10 @@ TEST(ProjectViewModelExternalSyncTest,
     ProjectViewModel model;
     ASSERT_TRUE(finish_project_operation(
         model, model.createProject(QStringLiteral("Fill"), fixture.path())));
-    ASSERT_TRUE(
-        model.importStl(source, QStringLiteral("solid-3d"), QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(model.importStl(source, QStringLiteral("millimeters"), false));
     const auto part = model.activeDocumentId();
     ASSERT_TRUE(wait_for_active_mesh(model, part));
+    ASSERT_TRUE(select_solid_mesh(model));
     model.generateVolumeMesh(0.75);
     QTRY_VERIFY_WITH_TIMEOUT(!model.volumeMeshBusy(), 20000);
 
@@ -985,6 +1071,7 @@ TEST(ProjectViewModelExternalSyncTest,
     QTRY_COMPARE(fill.gateCandidateCount(), candidateCount);
     QTRY_COMPARE(fill.selectedGateCandidate(), candidateCount - 1);
 
+    ASSERT_TRUE(select_solid_mesh(model));
     model.generateVolumeMesh(1.25);
     QTRY_VERIFY_WITH_TIMEOUT(!model.volumeMeshBusy(), 20000);
     fill.refreshMeshBinding();
@@ -1340,8 +1427,7 @@ TEST(ProjectViewModelExternalSyncTest, GpuSamplingRejectsEmptyFramesAndWaitsForT
     ASSERT_TRUE(finish_project_operation(
         model, model.createProject(QStringLiteral("GpuSampling"), fixture.path())));
     for (int index = 1; index <= 2; ++index) {
-        ASSERT_TRUE(model.importStl(path, QStringLiteral("solid-3d"), QStringLiteral("millimeters"),
-                                    false));
+        ASSERT_TRUE(model.importStl(path, QStringLiteral("millimeters"), false));
         ASSERT_TRUE(wait_for_active_mesh(model, QStringLiteral("import-%1").arg(index)));
     }
 
@@ -1396,8 +1482,7 @@ TEST(ProjectViewModelExternalSyncTest,
     ASSERT_TRUE(finish_project_operation(
         *model, model->createProject(QStringLiteral("Display"), fixture.path())));
     model->holdWork = true;
-    ASSERT_TRUE(model->importStl(sourcePath, QStringLiteral("solid-3d"),
-                                 QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(model->importStl(sourcePath, QStringLiteral("millimeters"), false));
     ASSERT_EQ(model->held.size(), 1U);
     auto work = std::move(model->held.front());
     model.reset();
@@ -1757,8 +1842,7 @@ TEST(ProjectViewModelExternalSyncTest,
     ProjectViewModel model;
     ASSERT_TRUE(finish_project_operation(
         model, model.createProject(QStringLiteral("Demo"), fixture.path())));
-    ASSERT_TRUE(model.importStl(sourcePath, QStringLiteral("solid-3d"),
-                                QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(model.importStl(sourcePath, QStringLiteral("millimeters"), false));
     ASSERT_TRUE(wait_for_active_mesh(model, model.activeDocumentId()));
     const auto mesh = model.mesh_snapshot();
     ASSERT_NE(mesh, nullptr);
@@ -1773,8 +1857,7 @@ TEST(ProjectViewModelExternalSyncTest,
     QSignalSpy imported(&model, &ProjectViewModel::projectImported);
 
     // 参数本身包含冒号及中文，不能通过拼接文案还原诊断字段。
-    EXPECT_FALSE(model.importStl(sourcePath, QStringLiteral("solid-3d"),
-                                 QStringLiteral("unknown:单位"), false));
+    EXPECT_FALSE(model.importStl(sourcePath, QStringLiteral("unknown:单位"), false));
     EXPECT_EQ(model.errorCode(), QStringLiteral("project.import_unsupported_units"));
     EXPECT_EQ(model.errorCategory(), QStringLiteral("format"));
     EXPECT_EQ(model.errorDetail(), QStringLiteral("unknown:单位"));
@@ -1848,8 +1931,7 @@ TEST(ProjectViewModelExternalSyncTest,
     ASSERT_TRUE(assetsBlocker.open(QIODevice::WriteOnly));
     assetsBlocker.write("not a directory");
     assetsBlocker.close();
-    EXPECT_FALSE(model.importStl(sourcePath, QStringLiteral("solid-3d"),
-                                 QStringLiteral("millimeters"), false));
+    EXPECT_FALSE(model.importStl(sourcePath, QStringLiteral("millimeters"), false));
     EXPECT_EQ(model.errorCode(), QStringLiteral("project.import_asset_write_failed"));
     EXPECT_EQ(model.errorCategory(), QStringLiteral("io"));
     EXPECT_EQ(imported.count(), 0);
@@ -1903,8 +1985,7 @@ TEST(ProjectViewModelExternalSyncTest, PreviewsImportsAndPersistsLatestRecord) {
     EXPECT_EQ(view_model.importPreviewDimensions(), QStringLiteral("1.00 × 1.00 × 0.00"));
     EXPECT_EQ(view_model.importPreviewTriangleCount(), 1U);
 
-    ASSERT_TRUE(view_model.importStl(sourcePath, QStringLiteral("dual-domain"),
-                                     QStringLiteral("millimeters"), true));
+    ASSERT_TRUE(view_model.importStl(sourcePath, QStringLiteral("millimeters"), true));
     ASSERT_TRUE(wait_for_active_mesh(view_model, view_model.activeDocumentId()));
     EXPECT_EQ(view_model.importedPartNames(), QStringList{QStringLiteral("sample")});
     const auto mesh = view_model.mesh_snapshot();
@@ -1914,8 +1995,7 @@ TEST(ProjectViewModelExternalSyncTest, PreviewsImportsAndPersistsLatestRecord) {
 
     const auto firstPlan = view_model.planSettings();
     QSignalSpy planChanged(&view_model, &ProjectViewModel::planSettingsChanged);
-    EXPECT_EQ(firstPlan.value(QStringLiteral("meshType")).toString(),
-              QStringLiteral("dual-domain"));
+    EXPECT_EQ(firstPlan.value(QStringLiteral("meshType")).toString(), QString{});
     ASSERT_TRUE(finish_project_operation(
         view_model,
         view_model.setAnalysisSequence(
@@ -1928,25 +2008,21 @@ TEST(ProjectViewModelExternalSyncTest, PreviewsImportsAndPersistsLatestRecord) {
     const QString secondSourcePath =
         QDir(fixture.path()).filePath(QStringLiteral("sample-second.stl"));
     ASSERT_TRUE(QFile::copy(sourcePath, secondSourcePath));
-    ASSERT_TRUE(view_model.importStl(secondSourcePath, QStringLiteral("solid-3d"),
-                                     QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(view_model.importStl(secondSourcePath, QStringLiteral("millimeters"), false));
     ASSERT_TRUE(wait_for_active_mesh(view_model, view_model.activeDocumentId()));
     EXPECT_EQ(view_model.importedPartNames(),
               QStringList({QStringLiteral("sample"), QStringLiteral("sample-second")}));
 
-    EXPECT_EQ(view_model.planSettings().value(QStringLiteral("meshType")).toString(),
-              QStringLiteral("solid-3d"));
+    EXPECT_EQ(view_model.planSettings().value(QStringLiteral("meshType")).toString(), QString{});
     EXPECT_EQ(view_model.planSettings().value(QStringLiteral("sequenceId")).toString(),
               QStringLiteral("fill"));
     view_model.activateDocument(firstPlan.value(QStringLiteral("importId")).toString());
     ASSERT_TRUE(wait_for_active_mesh(view_model, view_model.activeDocumentId()));
-    EXPECT_EQ(view_model.planSettings().value(QStringLiteral("meshType")).toString(),
-              QStringLiteral("dual-domain"));
+    EXPECT_EQ(view_model.planSettings().value(QStringLiteral("meshType")).toString(), QString{});
     EXPECT_EQ(view_model.planSettings().value(QStringLiteral("sequenceId")).toString(),
               QStringLiteral("fill-pack"));
     view_model.activateDocument(QStringLiteral("welcome"));
-    EXPECT_EQ(view_model.planSettings().value(QStringLiteral("meshType")).toString(),
-              QStringLiteral("solid-3d"));
+    EXPECT_EQ(view_model.planSettings().value(QStringLiteral("meshType")).toString(), QString{});
 
     ProjectViewModel reopened;
     ASSERT_TRUE(finish_project_operation(reopened, reopened.openProject(view_model.currentPath())));
@@ -1961,8 +2037,7 @@ TEST(ProjectViewModelExternalSyncTest, PreviewsImportsAndPersistsLatestRecord) {
     ASSERT_GT(source.write("vertex 0 0 0\nvertex 2 0 0\nvertex 0 1 0\n"), 0);
     source.close();
     QSignalSpy mesh_changed(&view_model, &panta::visualization::MeshSource::meshChanged);
-    ASSERT_TRUE(view_model.importStl(sourcePath, QStringLiteral("dual-domain"),
-                                     QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(view_model.importStl(sourcePath, QStringLiteral("millimeters"), false));
     ASSERT_TRUE(wait_for_active_mesh(view_model, view_model.activeDocumentId()));
     EXPECT_EQ(view_model.importedPartNames(),
               QStringList({QStringLiteral("sample"), QStringLiteral("sample-second"),
@@ -2043,8 +2118,7 @@ TEST(ProjectViewModelExternalSyncTest, ConfirmedImportCompletesThroughBackground
     ASSERT_TRUE(model.importPreviewReady());
     QSignalSpy finished(&model, &ProjectViewModel::projectImportFinished);
 
-    ASSERT_TRUE(model.beginImportStl(path, QStringLiteral("solid-3d"),
-                                     QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(model.beginImportStl(path, QStringLiteral("millimeters"), false));
     EXPECT_TRUE(model.importPending() || finished.count() == 1);
     QTRY_COMPARE(finished.count(), 1);
     EXPECT_TRUE(finished.at(0).at(1).toBool());
@@ -2281,8 +2355,7 @@ TEST(ProjectViewModelExternalSyncTest, DocumentTabsFollowWelcomeImportAndClose) 
     EXPECT_EQ(view_model.mesh_snapshot(), nullptr);
 
     // 导入成功：自动新增并激活就绪导入页签，快照复用导入产物。
-    ASSERT_TRUE(view_model.importStl(sourcePath, QStringLiteral("dual-domain"),
-                                     QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(view_model.importStl(sourcePath, QStringLiteral("millimeters"), false));
     ASSERT_TRUE(wait_for_active_mesh(view_model, view_model.activeDocumentId()));
     ASSERT_EQ(view_model.openDocuments().size(), 2);
     const auto imported = view_model.openDocuments()[1].toMap();
@@ -2330,11 +2403,9 @@ TEST(ProjectViewModelExternalSyncTest, ReorderingAndClosingDocumentsPreservesAct
     ProjectViewModel view_model;
     ASSERT_TRUE(finish_project_operation(
         view_model, view_model.createProject(QStringLiteral("Demo"), fixture.path())));
-    ASSERT_TRUE(view_model.importStl(sourcePath, QStringLiteral("solid-3d"),
-                                     QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(view_model.importStl(sourcePath, QStringLiteral("millimeters"), false));
     ASSERT_TRUE(wait_for_active_mesh(view_model, view_model.activeDocumentId()));
-    ASSERT_TRUE(view_model.importStl(sourcePath, QStringLiteral("solid-3d"),
-                                     QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(view_model.importStl(sourcePath, QStringLiteral("millimeters"), false));
     ASSERT_TRUE(wait_for_active_mesh(view_model, view_model.activeDocumentId()));
 
     view_model.activateDocument(QStringLiteral("import-1"));
@@ -2395,8 +2466,7 @@ TEST(ProjectViewModelExternalSyncTest, ReopenLoadsWelcomeOnlyAndActivatesSavedRe
     ProjectViewModel view_model;
     ASSERT_TRUE(finish_project_operation(
         view_model, view_model.createProject(QStringLiteral("Demo"), fixture.path())));
-    ASSERT_TRUE(view_model.importStl(sourcePath, QStringLiteral("solid-3d"),
-                                     QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(view_model.importStl(sourcePath, QStringLiteral("millimeters"), false));
     ASSERT_TRUE(wait_for_active_mesh(view_model, view_model.activeDocumentId()));
     ASSERT_TRUE(finish_project_operation(view_model, view_model.saveProject()));
 
@@ -2450,11 +2520,9 @@ TEST(ProjectViewModelExternalSyncTest,
     ProjectViewModel project;
     ASSERT_TRUE(finish_project_operation(
         project, project.createProject(QStringLiteral("Demo"), fixture.path())));
-    ASSERT_TRUE(project.importStl(sourcePath, QStringLiteral("solid-3d"),
-                                  QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(project.importStl(sourcePath, QStringLiteral("millimeters"), false));
     ASSERT_TRUE(wait_for_active_mesh(project, project.activeDocumentId()));
-    ASSERT_TRUE(project.importStl(sourcePath, QStringLiteral("solid-3d"),
-                                  QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(project.importStl(sourcePath, QStringLiteral("millimeters"), false));
     ASSERT_TRUE(wait_for_active_mesh(project, project.activeDocumentId()));
     ASSERT_TRUE(finish_project_operation(project, project.saveProject()));
 
@@ -2505,15 +2573,13 @@ TEST(ProjectViewModelExternalSyncTest,
     ProjectViewModel view_model;
     ASSERT_TRUE(finish_project_operation(
         view_model, view_model.createProject(QStringLiteral("Demo"), fixture.path())));
-    ASSERT_TRUE(view_model.importStl(sourcePath, QStringLiteral("solid-3d"),
-                                     QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(view_model.importStl(sourcePath, QStringLiteral("millimeters"), false));
     ASSERT_TRUE(wait_for_active_mesh(view_model, view_model.activeDocumentId()));
     const std::weak_ptr<const panta::visualization::SurfaceMeshSnapshot> first_snapshot =
         view_model.mesh_snapshot();
     ASSERT_FALSE(first_snapshot.expired());
 
-    ASSERT_TRUE(view_model.importStl(sourcePath, QStringLiteral("solid-3d"),
-                                     QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(view_model.importStl(sourcePath, QStringLiteral("millimeters"), false));
     ASSERT_TRUE(wait_for_active_mesh(view_model, view_model.activeDocumentId()));
     const std::weak_ptr<const panta::visualization::SurfaceMeshSnapshot> second_snapshot =
         view_model.mesh_snapshot();
@@ -2583,8 +2649,7 @@ TEST(ProjectViewModelExternalSyncTest, FailedLoadRetainsTabAndCloseReleasesActiv
     ProjectViewModel view_model;
     ASSERT_TRUE(finish_project_operation(
         view_model, view_model.createProject(QStringLiteral("Demo"), fixture.path())));
-    ASSERT_TRUE(view_model.importStl(sourcePath, QStringLiteral("solid-3d"),
-                                     QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(view_model.importStl(sourcePath, QStringLiteral("millimeters"), false));
     ASSERT_TRUE(wait_for_active_mesh(view_model, view_model.activeDocumentId()));
     ASSERT_TRUE(finish_project_operation(view_model, view_model.saveProject()));
     const auto assetPath = QDir(QFileInfo(view_model.currentPath()).absolutePath())
@@ -2638,8 +2703,7 @@ TEST(ProjectViewModelExternalSyncTest, FillSettingsConfirmAsynchronouslyAndReope
     ProjectViewModel model;
     ASSERT_TRUE(finish_project_operation(
         model, model.createProject(QStringLiteral("Demo"), fixture.path())));
-    ASSERT_TRUE(model.importStl(sourcePath, QStringLiteral("dual-domain"),
-                                QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(model.importStl(sourcePath, QStringLiteral("millimeters"), false));
     ASSERT_TRUE(wait_for_active_mesh(model, model.activeDocumentId()));
     const auto initial = model.planSettings();
     auto candidate = initial.value(QStringLiteral("fillSettings")).toMap();

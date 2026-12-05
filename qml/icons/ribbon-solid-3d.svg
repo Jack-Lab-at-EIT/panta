@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="26" height="26" viewBox="0 0 26 26" fill="none">
+  <!-- 来源：prototypes/shell/shell.js 的 #i-ribbon-solid-3d；Panta 内部绘制。 -->
+  <path d="M13 3 4 19l9 4Z" fill="#e3f2fb"/>
+  <path d="M13 3v20l9-4Z" fill="#bbdaef"/>
+  <path d="m8.5 11 4.5 2-4.5 8Zm9 0L13 13l4.5 8Z" stroke="#6f9fbe" stroke-width=".9" stroke-linejoin="round"/>
+  <path d="M13 3 4 19l9 4 9-4ZM13 3v20" stroke="#3f698b" stroke-width="1.1" stroke-linejoin="round"/>
+</svg>

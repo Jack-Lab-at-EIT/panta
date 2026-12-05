@@ -320,7 +320,7 @@ impl ProjectService {
             })?;
         if asset_ref.revision == 0
             || asset_ref.format_version != panta_mesh::MESH_ASSET_FORMAT_VERSION
-            || asset_ref.kind != "surface"
+            || !asset_ref.is_part_mesh()
             || asset_ref.source_revision != record.source_digest
         {
             return Err(ProjectError::ManifestInvalid(
@@ -753,7 +753,7 @@ fn source_position(source: &str, offset: usize) -> (usize, usize) {
     (line, column)
 }
 
-pub(super) fn validate_schema_four_mesh_assets(
+pub(super) fn validate_mesh_assets(
     imports: &[ImportRecord],
     mesh_assets: &std::collections::BTreeMap<String, MeshAssetRef>,
 ) -> Result<(), ProjectError> {
@@ -772,10 +772,10 @@ pub(super) fn validate_schema_four_mesh_assets(
                 .is_some_and(|digest| !is_sha256_digest(digest))
             || mesh_assets
                 .get(&import.mesh_asset_id)
-                .is_none_or(|asset| import.format == "vtu" && asset.vtu_assets.is_none())
+                .is_none_or(|asset| !asset.is_part_mesh())
     }) {
         return Err(ProjectError::ManifestInvalid(
-            "schema 4 imports require a mesh asset index entry and display name".to_owned(),
+            "imports require a mesh asset index entry and display name".to_owned(),
         ));
     }
     for (id, asset) in mesh_assets {
@@ -784,12 +784,13 @@ pub(super) fn validate_schema_four_mesh_assets(
             || asset.format_version != panta_mesh::MESH_ASSET_FORMAT_VERSION
             || !is_sha256_digest(&asset.digest)
             || asset.units != "millimeters"
-            || !matches!(asset.kind.as_str(), "surface" | "volume")
-            || asset.vtu_assets.is_some()
-                && (asset.kind != "surface"
-                    || !imports
-                        .iter()
-                        .any(|record| record.mesh_asset_id == asset.id && record.format == "vtu"))
+            || !asset.is_part_mesh() && asset.kind != "volume"
+            || (asset.kind == "indexed") != asset.indexed_import.is_some()
+            || asset.kind == "indexed"
+                && (!asset_ids.contains(asset.id.as_str())
+                    || Path::new(&asset.relative_path)
+                        .extension()
+                        .is_none_or(|extension| extension != "pmesh"))
             || asset.step_geometry.as_ref().is_some_and(|geometry| {
                 asset.kind != "surface"
                     || !imports
@@ -822,12 +823,15 @@ pub(super) fn validate_schema_four_mesh_assets(
                                     origin.matches_source(record, source)
                                         && asset.source_revision.as_ref() == Some(&source.digest)
                                         && origin.matches_revision(asset.revision, source)
+                                        && (!origin.reuses_indexed_source()
+                                            || (asset.relative_path == source.relative_path
+                                                && asset.digest == source.digest))
                                 })
                         })
             })
         {
             return Err(ProjectError::ManifestInvalid(
-                "schema 4 mesh asset index contains an invalid entry".to_owned(),
+                "mesh asset index contains an invalid entry".to_owned(),
             ));
         }
     }

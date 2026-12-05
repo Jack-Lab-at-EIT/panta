@@ -55,8 +55,8 @@ mod project;
 use project::project_service_inspect_stl;
 pub use project::{ProjectService, VariableDocumentCompletion, VariableDocumentRequest};
 use project::{
-    analysis_sequence_catalog, default_material, default_mesh_type, format_project_dimensions,
-    mesh_type_catalog, project_error_message_key, project_service_activate_mesh_document,
+    analysis_sequence_catalog, default_material, format_project_dimensions, mesh_type_catalog,
+    project_error_message_key, project_service_activate_mesh_document,
     project_service_begin_asset_activation, project_service_begin_fill_settings_confirmation,
     project_service_begin_gate_location_settings_confirmation,
     project_service_begin_material_confirmation,
@@ -331,6 +331,8 @@ pub mod bridge {
         revision: u64,
         import_id: String,
         mesh_type: String,
+        can_select_solid_3d: bool,
+        can_generate_volume_mesh: bool,
         sequence_id: String,
         sequence_source_text: String,
         material_id: String,
@@ -349,6 +351,7 @@ pub mod bridge {
         Open,
         Save,
         AnalysisSequence,
+        SetAnalysisMeshType,
     }
     #[derive(Default)]
     struct ProjectOperationInput {
@@ -358,6 +361,7 @@ pub mod bridge {
         revision: u64,
         import_id: String,
         sequence_id: String,
+        mesh_type: String,
     }
 
     /// 源文件尚未复制时供导入弹窗展示的 STL 元数据。
@@ -892,7 +896,6 @@ pub mod bridge {
         fn project_service_import_stl(
             service: &mut ProjectService,
             source: String,
-            mesh_type: String,
             units: String,
             show_import_log: bool,
         ) -> ProjectImportResult;
@@ -917,7 +920,6 @@ pub mod bridge {
         fn format_project_dimensions(size_x: f64, size_y: f64, size_z: f64, unit: &str) -> String;
         fn analysis_sequence_catalog() -> Vec<ChoiceDefinition>;
         fn mesh_type_catalog() -> Vec<ChoiceDefinition>;
-        fn default_mesh_type() -> String;
         #[rust_name = "default_material_response"]
         fn default_material() -> MaterialDefinitionResult;
         #[rust_name = "project_service_begin_material_confirmation_response"]
@@ -1035,7 +1037,6 @@ pub mod bridge {
         fn project_service_begin_stl_import(
             service: &mut ProjectService,
             source: String,
-            mesh_type: String,
             units: String,
             show_import_log: bool,
         ) -> StlPreviewRequestResult;

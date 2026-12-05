@@ -108,15 +108,11 @@ fn import_options_records_and_unit_scaling_are_consistent() -> Result<(), Box<dy
         b"solid part\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 2 0\nendsolid\n",
     )?;
 
-    let millimeters = ImportOptions::new("midplane", "millimeters", false)?;
-    let centimeters = ImportOptions::new("dual-domain", "centimeters", true)?;
-    let inches = ImportOptions::new("solid-3d", "inches", false)?;
+    let millimeters = ImportOptions::new("millimeters", false)?;
+    let centimeters = ImportOptions::new("centimeters", true)?;
+    let inches = ImportOptions::new("inches", false)?;
     assert!(matches!(
-        ImportOptions::new("surface", "millimeters", false),
-        Err(ImportError::UnsupportedMeshType(kind)) if kind == "surface"
-    ));
-    assert!(matches!(
-        ImportOptions::new("solid-3d", "metres", false),
+        ImportOptions::new("metres", false),
         Err(ImportError::UnsupportedUnits(units)) if units == "metres"
     ));
     assert_eq!(
@@ -146,7 +142,7 @@ fn import_options_records_and_unit_scaling_are_consistent() -> Result<(), Box<dy
     assert_eq!(record.mesh_asset_id, "mesh-import-7");
     assert_eq!(record.source_path, source.to_string_lossy());
     assert_eq!(record.source_size_bytes, fs::metadata(&source)?.len());
-    assert_eq!(record.mesh_type, "dual-domain");
+    assert_eq!(record.mesh_type, "solid-3d");
     assert_eq!(record.units, "centimeters");
     assert!(record.show_import_log);
     assert_eq!(record.triangle_count, 1);
@@ -239,12 +235,12 @@ fn load_asset_scales_units_and_reports_coordinate_overflow()
     let fixture = Fixture::new()?;
     let source = fixture.root.join("part.stl");
     fs::write(&source, b"vertex 0 0 0\nvertex 2 0 0\nvertex 0 3 0\n")?;
-    let centimeters = ImportOptions::new("dual-domain", "centimeters", false)?;
+    let centimeters = ImportOptions::new("centimeters", false)?;
     let mut mesh = StlImportSession::default().prepare(&source)?;
     mesh.scale_mesh_mm(centimeters)?;
     assert_eq!(mesh.summary().dimensions, [20.0, 30.0, 0.0]);
     assert!(matches!(
-        ImportOptions::new("dual-domain", "yards", false),
+        ImportOptions::new("yards", false),
         Err(ImportError::UnsupportedUnits(units)) if units == "yards"
     ));
 
@@ -256,7 +252,7 @@ fn load_asset_scales_units_and_reports_coordinate_overflow()
         ),
     )?;
     let mut scaled_mesh = StlImportSession::default().prepare(&source)?;
-    let inches = ImportOptions::new("dual-domain", "inches", false)?;
+    let inches = ImportOptions::new("inches", false)?;
     assert!(matches!(
         scaled_mesh.scale_mesh_mm(inches),
         Err(ImportError::CoordinateOverflow)

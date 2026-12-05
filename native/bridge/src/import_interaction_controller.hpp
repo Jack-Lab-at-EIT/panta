@@ -16,7 +16,6 @@ class ImportInteractionController final : public QObject {
     QML_ANONYMOUS
     Q_PROPERTY(QString stateName READ stateName NOTIFY stateChanged)
     Q_PROPERTY(QString sourcePath READ sourcePath NOTIFY formChanged)
-    Q_PROPERTY(QString meshType READ meshType WRITE setMeshType NOTIFY formChanged)
     Q_PROPERTY(QString units READ units WRITE setUnits NOTIFY formChanged)
     Q_PROPERTY(
         double coordinateScale READ coordinateScale WRITE setCoordinateScale NOTIFY formChanged)
@@ -40,7 +39,6 @@ class ImportInteractionController final : public QObject {
 
     [[nodiscard]] QString stateName() const;
     [[nodiscard]] const QString& sourcePath() const { return m_sourcePath; }
-    [[nodiscard]] const QString& meshType() const { return m_meshType; }
     [[nodiscard]] const QString& units() const { return m_units; }
     [[nodiscard]] double coordinateScale() const { return m_coordinateScale; }
     [[nodiscard]] bool showImportLog() const { return m_showImportLog; }
@@ -48,7 +46,6 @@ class ImportInteractionController final : public QObject {
     [[nodiscard]] bool canSubmit() const;
     [[nodiscard]] State state() const { return m_state; }
 
-    void setMeshType(const QString& value);
     void setUnits(const QString& value);
     void setCoordinateScale(double value);
     void setShowImportLog(bool value);
@@ -94,7 +91,6 @@ class ImportInteractionController final : public QObject {
     State m_state = State::Closed;
     State m_stateBeforeFileSelection = State::Editing;
     QString m_sourcePath;
-    QString m_meshType;
     QString m_units = QStringLiteral("millimeters");
     double m_coordinateScale = 0.0;
     bool m_showImportLog = true;

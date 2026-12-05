@@ -446,6 +446,7 @@ class QmlPerformanceBenchmark final : public QObject {
             QStringLiteral("ribbon-import"),
             QStringLiteral("ribbon-add"),
             QStringLiteral("ribbon-dual-domain"),
+            QStringLiteral("ribbon-solid-3d"),
             QStringLiteral("ribbon-geometry"),
             QStringLiteral("ribbon-mesh"),
             QStringLiteral("ribbon-thermoplastics-injection-molding"),

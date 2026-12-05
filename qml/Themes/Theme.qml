@@ -173,11 +173,11 @@ QtObject {
     readonly property int newProjectDialogMinimumWidth: ThemeViewModel.tokens.newProjectDialogMinimumWidth
     readonly property int newProjectDialogMinimumHeight: ThemeViewModel.tokens.newProjectDialogMinimumHeight
 
-    // 导入窗口尺寸与最小约束（逻辑像素）
-    readonly property int importDialogWidth: ThemeViewModel.tokens.importDialogWidth
-    readonly property int importDialogHeight: ThemeViewModel.tokens.importDialogHeight
-    readonly property int importDialogMinimumWidth: ThemeViewModel.tokens.importDialogMinimumWidth
-    readonly property int importDialogMinimumHeight: ThemeViewModel.tokens.importDialogMinimumHeight
+    // 文件交换弹窗尺寸与最小约束（逻辑像素）
+    readonly property int fileExchangeDialogWidth: ThemeViewModel.tokens.fileExchangeDialogWidth
+    readonly property int fileExchangeDialogHeight: ThemeViewModel.tokens.fileExchangeDialogHeight
+    readonly property int fileExchangeDialogMinimumWidth: ThemeViewModel.tokens.fileExchangeDialogMinimumWidth
+    readonly property int fileExchangeDialogMinimumHeight: ThemeViewModel.tokens.fileExchangeDialogMinimumHeight
 
     // 分析序列窗口尺寸与最小约束（逻辑像素）
     readonly property int analysisSequenceDialogWidth: ThemeViewModel.tokens.analysisSequenceDialogWidth

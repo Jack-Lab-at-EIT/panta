@@ -20,7 +20,7 @@ const USAGE: &str = concat!(
     "project create <父目录> <工程名> | ",
     "stl inspect <文件.stl> | ",
     "stl import <工程文件.panta> <文件.stl> ",
-    "[--mesh-type <id>] [--units <unit>] | ",
+    "[--units <unit>] | ",
     "solver <check|run> <求解器描述.json> <输入文件> <新作业目录> | ",
     "solver bind-mesh <工程文件.panta> <导入ID> <体网格资产ID> | ",
     "solver prepare <工程文件.panta> <网格资产ID> <入口组编号> <输入配置.json> <新输入目录>"

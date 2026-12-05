@@ -22,7 +22,7 @@
 | 通用与窗口操作 | `account`、`cart`、`globe`、`help`、`search`、`right`、`caret`、`close`、`minimize`、`maximize`、`undo`、`redo`、`new`、`open`、`save`、`print`、`preview`、`split` |
 | 工程树与状态 | `project-folder`、`project-file`、`stl-file`、`plan-tasks`、`status-ok`、`layers` |
 | Ribbon：工程与开始 | `ribbon-project`、`ribbon-open-project`、`ribbon-new-features`、`ribbon-start-here`、`ribbon-tutorials`、`ribbon-videos`、`ribbon-help` |
-| Ribbon：CAE 工具 | `ribbon-import`、`ribbon-add`、`ribbon-dual-domain`、`ribbon-geometry`、`ribbon-mesh`、`ribbon-thermoplastics-injection-molding`、`ribbon-analysis-sequence`、`ribbon-select-material`、`ribbon-injection-locations`、`ribbon-process-settings`、`ribbon-optimization`、`ribbon-boundary-conditions`、`ribbon-analyze`、`ribbon-job-manager`、`ribbon-results`、`ribbon-reports`、`ribbon-shared-views`、`ribbon-logs` |
+| Ribbon：CAE 工具 | `ribbon-import`、`ribbon-add`、`ribbon-dual-domain`、`ribbon-solid-3d`、`ribbon-geometry`、`ribbon-mesh`、`ribbon-thermoplastics-injection-molding`、`ribbon-analysis-sequence`、`ribbon-select-material`、`ribbon-injection-locations`、`ribbon-process-settings`、`ribbon-optimization`、`ribbon-boundary-conditions`、`ribbon-analyze`、`ribbon-job-manager`、`ribbon-results`、`ribbon-reports`、`ribbon-shared-views`、`ribbon-logs` |
 | Ribbon：Results | `results-new-plot`、`results-notes`、`results-xy-curve`、`results-plot-properties`、`results-save-defaults`、`results-examine`、`results-min-max`、`results-histogram`、`results-scale`、`results-reset-scale`、`results-scale-range`、`results-warpage`、`results-defect`、`results-export`、`results-mark`、`results-unmark`、`results-cutting-plane`、`results-first`、`results-last`、`results-play`、`results-pause`、`results-stop`、`results-loop`、`results-ping-pong`、`results-tile-horizontal`、`results-tile-vertical`、`results-window-grid`、`results-window-horizontal`、`results-window-vertical`、`results-window-sync`、`results-lock-window`、`results-lock-legend`、`results-lock-mesh`、`results-sync-lock-window`、`results-sync-lock-legend`、`results-sync-lock-mesh`、`results-release-lock-window`、`results-release-lock-legend`、`results-release-lock-mesh` |
 | Ribbon：Tools | `tools-database-search`、`tools-database-new`、`tools-database-edit`、`tools-record`、`tools-stop`、`tools-play`、`tools-command-line`、`tools-specify-macro`、`tools-options`、`tools-key-manager`、`tools-rotary-performance` |
 | Ribbon：View 与视口导航 | `view-solid`、`view-model-display`、`view-perspective`、`view-orthographic`、`view-reset`、`view-interface`、`view-clean-screen`、`view-switch`、`view-tile`、`view-new-window`、`view-split`、`view-close-window`、`view-cascade`、`view-arrange`、`view-lock`、`view-lock-point`、`view-lock-animation`、`view-navigation`、`view-select`、`view-orbit`、`view-previous`、`view-pan`、`view-center`、`view-front`、`view-zoom`、`view-measure`、`view-cube`、`view-edit`、`view-move`、`view-save`、`view-delete` |
@@ -39,7 +39,7 @@
 |---|---|---|
 | 壳层与操作 | `account`、`cart`、`globe`、`help`、`search`、`right`、`caret`、`close`、`minimize`、`maximize`、`undo`、`redo`、`new`、`open`、`save`、`print`、`preview`、`split` | 顶部工具区、对话框、面板关闭、页签与下拉指示 |
 | 页签与工具状态 | `layers` | Layers 工具条与页签 |
-| Ribbon | `ribbon-project`、`ribbon-open-project`、`ribbon-new-features`、`ribbon-start-here`、`ribbon-tutorials`、`ribbon-videos`、`ribbon-help`、`ribbon-import`、`ribbon-add`、`ribbon-dual-domain`、`ribbon-geometry`、`ribbon-mesh`、`ribbon-thermoplastics-injection-molding`、`ribbon-analysis-sequence`、`ribbon-select-material`、`ribbon-injection-locations`、`ribbon-process-settings`、`ribbon-optimization`、`ribbon-boundary-conditions`、`ribbon-analyze`、`ribbon-job-manager`、`ribbon-results`、`ribbon-reports`、`ribbon-shared-views`、`ribbon-logs` | Start & Learn 与 Home Ribbon |
+| Ribbon | `ribbon-project`、`ribbon-open-project`、`ribbon-new-features`、`ribbon-start-here`、`ribbon-tutorials`、`ribbon-videos`、`ribbon-help`、`ribbon-import`、`ribbon-add`、`ribbon-dual-domain`、`ribbon-solid-3d`、`ribbon-geometry`、`ribbon-mesh`、`ribbon-thermoplastics-injection-molding`、`ribbon-analysis-sequence`、`ribbon-select-material`、`ribbon-injection-locations`、`ribbon-process-settings`、`ribbon-optimization`、`ribbon-boundary-conditions`、`ribbon-analyze`、`ribbon-job-manager`、`ribbon-results`、`ribbon-reports`、`ribbon-shared-views`、`ribbon-logs` | Start & Learn 与 Home Ribbon |
 | Results | `results-*`（上表逐项同名） | Results Ribbon 的图文工具、动画控制、布局与锁定按钮 |
 | Tools | `tools-*`（上表逐项同名） | Tools Ribbon 的数据库、宏、选项、密钥管理与性能图标 |
 | View | `view-*`（上表逐项同名） | View Ribbon 的外观、窗口、锁定、导航、剖切平面与视图图标。原生视口悬浮层以 VTK 几何绘制同语义的相机图标。 |
@@ -88,6 +88,8 @@
 | `media-video.svg` | `ribbon-videos` |
 
 工程文件夹、STL、Plan tasks、任务动作与状态在当前 HTML symbol 清单中有专用资源；迁移时一并创建其 QML 文件映射。`ribbon-logs` 与 `ribbon-reports` 按实际功能分别使用，不能把日志和报告合并成一个概念。
+
+Home 的分析网格类型入口在提交 Solid 3D 后使用 `ribbon-solid-3d`。该图标由 Panta 内部绘制，以带网格边的四面体表示体单元。未选择时使用通用 `ribbon-mesh`。
 
 ## 来源与商业使用记录
 

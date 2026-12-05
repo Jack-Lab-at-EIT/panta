@@ -75,12 +75,6 @@ fn activation_diagnostics_preserve_typed_categories_and_context() {
             context,
         ),
         (
-            ImportError::UnsupportedMeshType(context.into()),
-            "project.import_unsupported_mesh_type",
-            "format",
-            context,
-        ),
-        (
             ImportError::CoordinateOverflow,
             "project.asset_coordinate_overflow",
             "format",

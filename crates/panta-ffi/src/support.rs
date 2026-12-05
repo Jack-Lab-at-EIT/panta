@@ -275,7 +275,7 @@ mod tests {
             std::fs::write(&source, b"vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n")?;
             let mut service = panta_core::project::ProjectService::new();
             let project = service.create(&root, "Shutdown")?;
-            let record = service.import_stl(&source, "solid-3d", "millimeters", false)?;
+            let record = service.import_stl(&source, "millimeters", false)?;
             let revision = service.current()?.revision;
             let material = panta_core::project::default_material()?;
             service.begin_material_confirmation(

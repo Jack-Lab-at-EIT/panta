@@ -64,8 +64,7 @@ int main(int argc, char* argv[]) try {
     for (std::uint32_t triangles : {10'000U, 20'000U}) {
         const auto path = directory.filePath(QStringLiteral("triangles_%1.stl").arg(triangles));
         write_stl(path, triangles);
-        if (!project.importStl(path, QStringLiteral("solid-3d"), QStringLiteral("millimeters"),
-                               false)) {
+        if (!project.importStl(path, QStringLiteral("millimeters"), false)) {
             throw std::runtime_error(project.error().toStdString());
         }
     }
@@ -75,8 +74,7 @@ int main(int argc, char* argv[]) try {
             throw std::invalid_argument("Representative STL file does not exist: " +
                                         path.toStdString());
         }
-        if (!project.importStl(path, QStringLiteral("solid-3d"), QStringLiteral("millimeters"),
-                               false)) {
+        if (!project.importStl(path, QStringLiteral("millimeters"), false)) {
             throw std::runtime_error(project.error().toStdString());
         }
     }

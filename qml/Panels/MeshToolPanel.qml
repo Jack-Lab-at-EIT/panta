@@ -10,6 +10,14 @@ ScrollView {
     objectName: "meshToolPanel"
     property bool meshActionsAvailable: false
     property bool meshBusy: false
+    property bool previewAvailable: false
+    property bool canSelectSolid3d: false
+    property bool canGenerateVolumeMesh: false
+    property bool selectionPending: false
+    property string analysisMeshType: ""
+    property var meshTypes: []
+    property string sourceDescription: ""
+    signal analysisMeshTypeRequested(string meshType)
     signal generateRequested(real sizeMm)
     signal previewRequested
     signal cancelRequested
@@ -31,49 +39,15 @@ ScrollView {
         width: meshTool.availableWidth
         spacing: Theme.spacingMedium
 
-        RowLayout {
+        ThemedLabel {
+            objectName: "meshToolTitle"
             Layout.fillWidth: true
             Layout.leftMargin: Theme.spacingMedium
             Layout.rightMargin: Theme.spacingMedium
             Layout.topMargin: Theme.spacingMedium
-            spacing: Theme.spacingSmall
-
-            ThemedComboBox {
-                id: operationSelect
-
-                font.pixelSize: Theme.fontBody
-                objectName: "meshOperationSelect"
-                Layout.fillWidth: true
-
-                model: [qsTranslate("MeshTool", "Generate Mesh")]
-                Accessible.name: qsTranslate("MeshTool", "Mesh operation")
-                rightPadding: Theme.iconSizeSmall + shortcutHint.implicitWidth + 3 * Theme.spacingSmall
-
-                ThemedLabel {
-                    id: shortcutHint
-                    anchors.right: operationSelect.indicator.left
-                    anchors.rightMargin: Theme.spacingSmall
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "F2"
-                    textSize: Theme.fontSmall
-                    textColor: Theme.colorTextMuted
-                    leftPadding: Theme.spacingXSmall
-                    rightPadding: Theme.spacingXSmall
-                    background: Rectangle {
-                        color: Theme.colorChrome
-                        radius: Theme.radiusSmall
-                    }
-                }
-            }
-
-            ThemedButton {
-                contentPadding: Theme.spacingLarge
-                implicitWidth: Math.max(Theme.dialogActionWidth, contentItem.implicitWidth + leftPadding + rightPadding)
-                objectName: "meshMoreOptions"
-                Layout.preferredWidth: Theme.controlHeight + Theme.spacingSmall
-                text: "…"
-                Accessible.name: qsTranslate("MeshTool", "More mesh options")
-            }
+            text: meshTool.canGenerateVolumeMesh ? qsTranslate("MeshTool", "Generate Mesh") : qsTranslate("MeshTool", "Mesh Tool")
+            textSize: Theme.fontBody
+            font.bold: true
         }
 
         GridLayout {
@@ -89,7 +63,7 @@ ScrollView {
                 implicitWidth: Math.max(Theme.dialogActionWidth, contentItem.implicitWidth + leftPadding + rightPadding)
                 objectName: "meshAction"
                 Layout.fillWidth: true
-                text: qsTranslate("MeshTool", "Mesh")
+                text: qsTranslate("MeshTool", "Mesh Now")
                 primaryAction: true
                 enabled: meshTool.meshActionsAvailable && !meshTool.meshBusy
                 onClicked: meshTool.generateRequested(meshTool.requestedSize())
@@ -100,6 +74,8 @@ ScrollView {
                 objectName: "meshHelpAction"
                 Layout.fillWidth: true
                 text: qsTranslate("MeshTool", "Help")
+                checkable: true
+                onClicked: helpText.visible = checked
             }
             ThemedButton {
                 contentPadding: Theme.spacingLarge
@@ -107,7 +83,7 @@ ScrollView {
                 objectName: "meshPreviewAction"
                 Layout.fillWidth: true
                 text: qsTranslate("MeshTool", "Preview")
-                enabled: meshTool.meshActionsAvailable && !meshTool.meshBusy
+                enabled: meshTool.previewAvailable && !meshTool.meshBusy
                 onClicked: meshTool.previewRequested()
             }
             ThemedButton {
@@ -120,21 +96,17 @@ ScrollView {
             }
         }
 
-        ThemedCheckBox {
-
-            wrapText: true
+        ThemedLabel {
+            id: helpText
+            objectName: "meshToolHelpText"
             Layout.fillWidth: true
             Layout.leftMargin: Theme.spacingMedium
             Layout.rightMargin: Theme.spacingMedium
-            text: qsTranslate("MeshTool", "Remesh already meshed parts of the model")
-        }
-        ThemedCheckBox {
-
-            wrapText: true
-            Layout.fillWidth: true
-            Layout.leftMargin: Theme.spacingMedium
-            Layout.rightMargin: Theme.spacingMedium
-            text: qsTranslate("MeshTool", "Place mesh in active layer")
+            visible: false
+            text: qsTranslate("MeshTool", "Select an analysis mesh type. Mesh Now generates a volume mesh from supported geometry using the global edge length. Preview shows an existing volume mesh. Cancel stops generation or closes this tool.")
+            textSize: Theme.fontSmall
+            textColor: Theme.colorTextMuted
+            wrapMode: Text.Wrap
         }
 
         ColumnLayout {
@@ -142,83 +114,78 @@ ScrollView {
             Layout.leftMargin: Theme.spacingMedium
             Layout.rightMargin: Theme.spacingMedium
             Layout.bottomMargin: Theme.spacingMedium
-            spacing: 0
+            spacing: Theme.spacingMedium
 
             ThemedLabel {
-                text: qsTranslate("MeshTool", "General")
-                textSize: Theme.fontSmall
-                leftPadding: Theme.spacingSmall
-                rightPadding: Theme.spacingSmall
-                topPadding: Theme.spacingXSmall
-                bottomPadding: Theme.spacingXSmall
-                background: Rectangle {
-                    color: Theme.colorPanel
-                    border.width: Theme.borderWidth
-                    border.color: Theme.colorPanelLine
-                    radius: Theme.radiusSmall
+                Layout.fillWidth: true
+                text: qsTranslate("MeshTool", "Analysis mesh type")
+                textSize: Theme.fontBody
+            }
+            ThemedComboBox {
+                id: analysisMeshTypeSelect
+                objectName: "analysisMeshTypeSelect"
+                Layout.fillWidth: true
+                enabled: meshTool.canSelectSolid3d && !meshTool.meshBusy && !meshTool.selectionPending
+                model: meshTool.meshTypes.map(entry => {
+                    const label = qsTranslate("MeshType", entry.sourceText);
+                    return entry.id === "solid-3d" ? label : qsTranslate("MeshTool", "%1 (Unavailable)").arg(label);
+                })
+                currentIndex: meshTool.meshTypes.findIndex(entry => entry.id === meshTool.analysisMeshType)
+                displayText: currentIndex < 0 ? qsTranslate("MeshTool", "Choose a mesh type") : currentText
+                Accessible.name: qsTranslate("MeshTool", "Analysis mesh type")
+                delegate: ItemDelegate {
+                    required property int index
+                    required property string modelData
+                    width: analysisMeshTypeSelect.width
+                    text: modelData
+                    enabled: meshTool.meshTypes[index]?.id === "solid-3d"
+                    highlighted: analysisMeshTypeSelect.highlightedIndex === index
+                }
+                onActivated: index => {
+                    currentIndex = meshTool.meshTypes.findIndex(entry => entry.id === meshTool.analysisMeshType);
+                    const choice = meshTool.meshTypes[index]?.id;
+                    if (choice === "solid-3d")
+                        meshTool.analysisMeshTypeRequested(choice);
+                }
+                Connections {
+                    target: meshTool
+                    function onAnalysisMeshTypeChanged() {
+                        analysisMeshTypeSelect.currentIndex = meshTool.meshTypes.findIndex(entry => entry.id === meshTool.analysisMeshType);
+                    }
                 }
             }
-
-            Rectangle {
+            ThemedLabel {
                 Layout.fillWidth: true
-                Layout.preferredHeight: settings.implicitHeight + 2 * Theme.spacingLarge
-                color: Theme.colorPanel
-                border.width: Theme.borderWidth
-                border.color: Theme.colorPanelLine
+                visible: text.length > 0
+                text: meshTool.sourceDescription
+                textSize: Theme.fontSmall
+                textColor: Theme.colorTextMuted
+                wrapMode: Text.Wrap
+            }
 
-                ColumnLayout {
-                    id: settings
-                    anchors.fill: parent
-                    anchors.margins: Theme.spacingLarge
-                    spacing: Theme.spacingLarge
+            RowLayout {
+                visible: meshTool.canGenerateVolumeMesh
+                Layout.fillWidth: true
+                spacing: Theme.spacingSmall
 
-                    ThemedLabel {
-                        Layout.fillWidth: true
-                        text: qsTranslate("MeshTool", "Set curve edge lengths on the Curves tab. Set CAD edge lengths on the CAD tab or in Mesh > Density. The global edge length applies when geometry has no local edge length.")
-                        textSize: Theme.fontSmall
-                        textColor: Theme.colorTextMuted
-                        wrapMode: Text.Wrap
-                    }
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: Theme.spacingSmall
-
-                        ThemedLabel {
-                            Layout.fillWidth: true
-                            text: qsTranslate("MeshTool", "Global edge length:")
-                            textSize: Theme.fontBody
-                        }
-                        ThemedTextField {
-                            id: globalEdgeLength
-                            objectName: "globalEdgeLengthField"
-                            Layout.preferredWidth: Theme.controlHeight * 3
-                            Layout.preferredHeight: Theme.controlHeight
-                            text: Number(1.5).toLocaleString(Qt.locale(), 'f', 2)
-                            enabled: !meshTool.meshBusy
-                            horizontalAlignment: TextInput.AlignRight
-                            Accessible.name: qsTranslate("MeshTool", "Global edge length:")
-                        }
-                        ThemedLabel {
-                            text: "mm"
-                            textSize: Theme.fontBody
-                        }
-                    }
-
-                    ThemedCheckBox {
-
-                        wrapText: true
-                        Layout.fillWidth: true
-                        text: qsTranslate("MeshTool", "Match mesh")
-                        checked: true
-                    }
-                    ThemedCheckBox {
-
-                        wrapText: true
-                        Layout.fillWidth: true
-                        text: qsTranslate("MeshTool", "Calculate thickness for Dual Domain meshes")
-                        checked: true
-                    }
+                ThemedLabel {
+                    Layout.fillWidth: true
+                    text: qsTranslate("MeshTool", "Global edge length:")
+                    textSize: Theme.fontBody
+                }
+                ThemedTextField {
+                    id: globalEdgeLength
+                    objectName: "globalEdgeLengthField"
+                    Layout.preferredWidth: Theme.controlHeight * 3
+                    Layout.preferredHeight: Theme.controlHeight
+                    text: Number(1.5).toLocaleString(Qt.locale(), 'f', 2)
+                    enabled: !meshTool.meshBusy
+                    horizontalAlignment: TextInput.AlignRight
+                    Accessible.name: qsTranslate("MeshTool", "Global edge length:")
+                }
+                ThemedLabel {
+                    text: "mm"
+                    textSize: Theme.fontBody
                 }
             }
         }

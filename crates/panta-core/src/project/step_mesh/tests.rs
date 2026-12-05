@@ -58,7 +58,9 @@ fn import_volume_source(
         &surface,
         b"solid part\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid part\n",
     )?;
-    let part = service.import_stl(&surface, "solid-3d", "inches", false)?;
+    let part = service.import_stl(&surface, "inches", false)?;
+    let current = service.current()?;
+    service.set_analysis_mesh_type(&current.path, current.revision, &part.id, "solid-3d")?;
     fs::remove_file(&surface)?;
     let surface_path = directory
         .join("Cavity")
@@ -301,8 +303,10 @@ fn fill_binding_accepts_only_compatible_volume_assets_in_the_same_project() -> T
     fs::write(&source, b"volume transaction fixture")?;
     let mut service = ProjectService::new();
     let project = service.create(&temp.root, "Cavity")?.path;
-    let part = service.import_stl(&surface, "solid-3d", "millimeters", false)?;
-    let unsupported = service.import_stl(&surface, "dual-domain", "millimeters", false)?;
+    let part = service.import_stl(&surface, "millimeters", false)?;
+    let unsupported = service.import_stl(&surface, "millimeters", false)?;
+    let current = service.current()?;
+    service.set_analysis_mesh_type(&current.path, current.revision, &part.id, "solid-3d")?;
     let pending = save_gate(&service, &part.id, "", [0.2, 0.2, 0.0], Some(0.5), false)?;
     assert_eq!(pending.area_mm2, 0.0);
     let request = service.prepare_step_mesh(&source, 1.0)?;

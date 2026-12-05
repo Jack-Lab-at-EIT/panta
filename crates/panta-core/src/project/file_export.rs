@@ -7,7 +7,7 @@ use panta_file_exchange::export::{
     VtuProvenance, write_binary_stl, write_dataset_vtu, write_tet_vtu,
 };
 use panta_file_exchange::import::read_source_checked;
-use panta_mesh::{MeshAsset, SurfaceMesh, TetMesh};
+use panta_mesh::{SurfaceMesh, TetMesh};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -212,7 +212,7 @@ impl ProjectService {
             };
             if results {
                 if surface
-                    .vtu_assets
+                    .indexed_import
                     .as_ref()
                     .is_some_and(|refs| !refs.fields.is_empty())
                 {
@@ -251,7 +251,7 @@ impl ProjectService {
                 ));
             }
             choices.push(choice(ExportKind::Surface, String::new(), surface.revision));
-            if surface.vtu_assets.is_some() {
+            if surface.indexed_import.is_some() {
                 choices.push(choice(ExportKind::Grid, String::new(), surface.revision));
             }
             let analysis = crate::solver::FillMeshPlan::for_part(self, &part.id)
@@ -331,11 +331,9 @@ impl ProjectService {
                     Input::Geometry(geometry.read(root)?)
                 } else {
                     let path = resolve_asset_path(root, &asset.relative_path)?;
-                    let MeshAsset::Surface(mesh) =
-                        mesh_assets::read_verified_mesh(&path, &asset.digest)?
-                    else {
-                        return Err(invalid("The part has no surface mesh."));
-                    };
+                    let mesh = mesh_assets::read_verified_mesh(&path, &asset.digest)?
+                        .into_surface()
+                        .map_err(|error| invalid(&error.to_string()))?;
                     Input::Surface(mesh)
                 };
                 (asset.revision, input)
@@ -490,9 +488,7 @@ mod tests {
         let project = service.create(&fixture.root, "Synthetic")?;
         let source = fixture.root.join("source.stl");
         fs::write(&source, b"vertex 0 0 0\nvertex 2 0 0\nvertex 0 3 0\n")?;
-        let id = service
-            .import_stl(&source, "dual-domain", "millimeters", false)?
-            .id;
+        let id = service.import_stl(&source, "millimeters", false)?.id;
         let selection = || ExportSelection {
             kind: ExportKind::Surface,
             part: &id,

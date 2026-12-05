@@ -42,6 +42,7 @@ shellTemplate.innerHTML = `
     <symbol id="i-ribbon-import" viewBox="0 0 26 26" fill="none"><path d="M4 4h8l3 3h7v15H4z" fill="#f0d491" stroke="#8a6d2f" stroke-width="1.2"/><path d="M13 8v9m0 0-3-3m3 3 3-3" stroke="#2e7ce0" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-ribbon-add" viewBox="0 0 26 26" fill="none"><rect x="4" y="4" width="18" height="18" rx="2" fill="#dce9f7" stroke="#4a6f9f" stroke-width="1.2"/><path d="M13 8v10M8 13h10" stroke="#2e7ce0" stroke-width="1.7" stroke-linecap="round"/></symbol>
     <symbol id="i-ribbon-dual-domain" viewBox="0 0 26 26" fill="none"><path d="M4 7h8v12H4zM14 7h8v12h-8z" fill="#d9d9d9" stroke="#666" stroke-width="1.1"/><path d="M12 10h2M12 16h2" stroke="#2e7ce0" stroke-width="1.3"/></symbol>
+    <symbol id="i-ribbon-solid-3d" viewBox="0 0 26 26" fill="none"><path d="M13 3 4 19l9 4Z" fill="#e3f2fb"/><path d="M13 3v20l9-4Z" fill="#bbdaef"/><path d="m8.5 11 4.5 2-4.5 8Zm9 0L13 13l4.5 8Z" stroke="#6f9fbe" stroke-width=".9" stroke-linejoin="round"/><path d="M13 3 4 19l9 4 9-4ZM13 3v20" stroke="#3f698b" stroke-width="1.1" stroke-linejoin="round"/></symbol>
     <symbol id="i-ribbon-geometry" viewBox="0 0 26 26" fill="none"><path d="m5 18 8-12 8 12H5z" stroke="#4a4a4a" stroke-width="1.2"/><circle cx="13" cy="6" r="2" fill="#e6a33a"/><circle cx="5" cy="18" r="2" fill="#5b8bb2"/><circle cx="21" cy="18" r="2" fill="#5b8bb2"/></symbol>
     <symbol id="i-ribbon-mesh" viewBox="0 0 26 26" fill="none"><path d="m4 6 9-3 9 3v14l-9 3-9-3z" stroke="#3f698b" stroke-width="1.1"/><path d="m4 6 9 4 9-4M13 10v13M8.5 4.5v14M17.5 4.5v14" stroke="#6f9fbe" stroke-width="1"/></symbol>
     <symbol id="i-ribbon-thermoplastics-injection-molding" viewBox="0 0 26 26" fill="none"><path d="M13 3 22 8v10l-9 5-9-5V8z" fill="#cbe6da" stroke="#2e4d3a" stroke-width="1.2"/><path d="m8 10 5 3 5-3M13 13v6" stroke="#2e4d3a" stroke-width="1.2"/></symbol>
@@ -510,9 +511,7 @@ const activateDocument = (documentId) => {
   if (part) updateInspector(part);
   const caption = document.querySelector("[data-viewport-caption]");
   if (caption && part) {
-    const type = new URLSearchParams(location.search).get("mesh");
-    const label = type === "dual-domain" ? "Dual Domain" : type === "midplane" ? "Midplane" : "Solid 3D";
-    caption.textContent = `${part.dataset.sourceName} · ${label} · Millimeters`;
+    caption.textContent = `${part.dataset.sourceName} · Millimeters`;
   }
   notifyDocumentActivation(part);
 };

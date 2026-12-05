@@ -3,7 +3,6 @@ const importTrigger = document.querySelector('[data-dialog="import"]');
 const importForm = document.querySelector("[data-import-form]");
 const importPicker = document.querySelector("[data-import-picker]");
 const importSource = document.querySelector("#import-source");
-const importMeshChoice = document.querySelector("#mesh-type");
 const importAsset = document.querySelector("#import-asset");
 const importSourceUnits = document.querySelector("#import-source-units");
 const vtuMesh = document.querySelector("#import-vtu-mesh");
@@ -19,11 +18,13 @@ const stepPreview = document.querySelectorAll("[data-step-preview]");
 const vtuPreview = document.querySelectorAll("[data-vtu-preview]");
 const query = new URLSearchParams(location.search);
 const importExamples = new Map([
+  ["stl", { name: "cover.stl", dimensions: "100 × 60 × 20 mm" }],
   ["step", { name: "example-block.step", asset: "CAD geometry", units: "Metres", dimensions: "100 × 60 × 20 mm" }],
   ["faceted", { name: "example-faceted.stp", asset: "Surface mesh", units: "Millimetres", dimensions: "45 × 25 × 12 mm" }],
   ["combined", { name: "example-combined.step", asset: "CAD geometry and surface mesh", units: "Millimetres", dimensions: "80 × 45 × 15 mm" }],
   ["vtu", { name: "example-results.vtu", mesh: "48 tetrahedra", fields: "Temperature (point), Pressure (cell)", extents: [40, 25, 10] }],
   ["vtu-mesh", { name: "example-mesh.vtu", mesh: "48 tetrahedra", fields: "None", vtuUnits: "mm", extents: [40, 25, 10] }],
+  ["vtu-surface", { name: "example-surface.vtu", mesh: "32 triangles", fields: "None", vtuUnits: "mm", extents: [40, 25, 10] }],
 ]);
 let example;
 
@@ -32,7 +33,6 @@ function updateImportForm() {
   const stlSelected = /\.stl$/i.test(name);
   const stepSelected = /\.(step|stp)$/i.test(name);
   const vtuSelected = /\.vtu$/i.test(name);
-  const meshTypeSupported = !stlSelected || importMeshChoice.value === "solid-3d";
   const supportedFile = stlSelected || stepSelected || vtuSelected;
   importSource.value = name;
   stlOptions.forEach((element) => { element.hidden = stepSelected || vtuSelected; });
@@ -49,14 +49,17 @@ function updateImportForm() {
     ? `${example.extents.map(value => value * scale).join(" × ")} mm`
     : undefined;
   importDimensions.textContent = example?.dimensions ?? vtuDimensions ?? (supportedFile ? "—" : "Select a file");
-  importMessage.textContent = !meshTypeSupported
-    ? "This mesh type is not supported for Fill. Select Solid 3D."
-    : name && !supportedFile ? "Choose a STEP, STP, STL, or VTU file." : "";
+  importMessage.textContent = name && !supportedFile ? "Choose a STEP, STP, STL, or VTU file." : "";
   importMessage.hidden = !importMessage.textContent;
-  importConfirm.disabled = !meshTypeSupported || !supportedFile || (vtuSelected && !scale);
-  importForm.action = vtuSelected && example?.fields !== "None"
-    ? "../imported-project/imported-project.html?external-result"
-    : "../imported-project/imported-project.html";
+  importConfirm.disabled = !supportedFile || (vtuSelected && !scale);
+  const destination = new URL("../imported-project/imported-project.html", location.href);
+  if (stlSelected) destination.searchParams.set("source", "stl");
+  if (stepSelected) destination.searchParams.set("source", example?.asset === "Surface mesh" ? "cad-surface" : "cad");
+  if (vtuSelected) {
+    destination.searchParams.set("source", example?.mesh === "32 triangles" ? "surface" : "volume");
+    if (example?.fields !== "None") destination.searchParams.set("external-result", "");
+  }
+  importForm.action = destination.href;
 }
 
 document.querySelector("[data-import-browse]").addEventListener("click", () => importPicker.click());
@@ -65,7 +68,6 @@ importPicker.addEventListener("change", () => {
   vtuUnits.value = "";
   updateImportForm();
 });
-importMeshChoice.addEventListener("change", updateImportForm);
 vtuUnits.addEventListener("change", updateImportForm);
 importHelp.addEventListener("click", () => {
   importHelpText.hidden = !importHelpText.hidden;

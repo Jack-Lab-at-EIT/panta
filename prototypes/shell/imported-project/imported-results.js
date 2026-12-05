@@ -7,7 +7,6 @@
   const source = find(".stl-model");
   const model = find("[data-imported-result-model]");
   const legend = find("[data-imported-result-legend]");
-  const mesh = find("[data-section-mesh-description]");
   const colors = {
     temperature: { label: "Temperature", unit: "K", range: [295, 375], gradient: "#233778, #21a5a1, #eece5a, #bc3b34" },
     pressure: { label: "Pressure", unit: "Pa", range: [12000, 86000], gradient: "#22174d, #5b3a85, #bc6688, #f6b276" },
@@ -19,8 +18,6 @@
     fields.hidden = !active;
     model.hidden = legend.hidden = !field;
     source.hidden = Boolean(field);
-    mesh.closest("button").disabled = active;
-    if (active) mesh.textContent = "Imported mesh · 48 tetrahedra";
     if (!field) return;
     legend.querySelector("strong").textContent = field.label;
     legend.querySelector("header span").textContent = field.unit;
@@ -35,6 +32,11 @@
   part.querySelector("span").textContent = part.dataset.studyName;
   fields.addEventListener("change", renderField);
   document.addEventListener("panta-document-activated", renderField);
+  document.addEventListener("panta-show-source-geometry", () => {
+    if (fields.hidden) return;
+    fields.querySelector('[value="mesh"]').checked = true;
+    renderField();
+  });
   part.click();
   renderField();
 })();

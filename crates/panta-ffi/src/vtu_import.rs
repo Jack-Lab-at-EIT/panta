@@ -72,7 +72,7 @@ pub(super) fn vtu_import_prepare(
         .map(|preview| Box::new(PreparedVtuImport(preview)))
 }
 
-fn field_item(field: project::ImportedVtuField) -> bridge::VtuFieldItem {
+fn field_item(field: project::MeshResultField) -> bridge::VtuFieldItem {
     bridge::VtuFieldItem {
         name: field.name,
         units: field.units,

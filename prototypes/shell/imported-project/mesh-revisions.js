@@ -1,7 +1,6 @@
 // 合成工程资产的树、预览与分析绑定交互。
 if (new URLSearchParams(location.search).has("mesh-revisions")) {
   const part = document.querySelector("[data-import-id='import-1']");
-  const meshTask = document.querySelector("[data-section-mesh-description]");
   const bind = document.querySelector("[data-bind-preview]");
   const canvas = document.querySelector("[data-mesh-revision-preview]");
   const source = canvas.parentElement.querySelector(".stl-model");
@@ -43,7 +42,6 @@ if (new URLSearchParams(location.search).has("mesh-revisions")) {
     source.hidden = showing;
     canvas.hidden = !showing;
     if (showing) draw();
-    meshTask.textContent = active ? `Mesh (Solid 3D) · ${counts.get(bound).toLocaleString("en-US")} tetrahedra` : "Mesh (Solid 3D)";
     bind.hidden = !showing || preview === bound;
     bind.textContent = `Use r${preview} for analysis`;
     const meshRow = revision => {
