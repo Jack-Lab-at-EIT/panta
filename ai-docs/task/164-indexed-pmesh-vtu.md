@@ -5,7 +5,7 @@
 - 依赖：[088](088-mesh-asset-sidecar-storage.md)、[157](157-mesh-quality-and-asset-performance.md)、[161](161-mesh-and-result-import.md)、[163](163-geometry-mesh-and-result-export.md)
 - 优先级：P1
 - 负责人：待分配
-- 创建 / 更新：2026-12-05 / 2026-12-05
+- 创建 / 更新：2026-12-05 / 2026-12-06
 
 ## 目标与范围
 
@@ -21,6 +21,7 @@
 - native VTU reader 负责外部文件解码。`panta-file-exchange` 提供 VTU 数据集与 writer，`panta-core` 负责归一化、版本与身份校验、结果读取和原子发布。VTU 导出从已提交的索引网格及所选结果读取，导出的节点、单元与字段顺序和来源一致。
 - 工程索引对已导入的索引网格关联通用结果资产。`.presult` 的绑定、校验与数值读取由 `mesh_results` 持有，与外部适配器分开。旧版 `.vtk` 的适配范围由 [165](165-legacy-vtk-exchange.md) 记录。
 - 独立评审跟进：从索引网格派生分析体网格时复用同一次外边界提取。工程清单以资产类别验证索引载荷及结果引用，导入来源格式用于解析分流和追溯。
+- 最终评审跟进：VTU 导入提交为显示表面和分析体网格复用一次边界提取，分别保留显示绕序与分析外向绕序。网格校验、资产版本和操作入口保持原有契约。
 
 ## 版本与清理
 
@@ -63,3 +64,6 @@ macOS arm64 Apple M4、Rust 1.99.0。基线 `bc79e53` 与任务分支在相同�
 - `cargo test --offline --locked -p panta-mesh -p panta-file-exchange -p panta-core --lib` 通过 206 项。新增断言覆盖混合单元外边界的顺序、外向绕序、标签、缺面和重复面，以及移走来源后按资产类别重开、激活、读分析网格和读取结果。
 - macOS arm64 下 `cargo verify-changed` 全部通过，含格式、Clippy、分层、native 静态检查、QML lint、Rust 和 native/QML 测试，CTest 104/104。重建后聚焦复跑 STEP、VTU 和网格 CLI，CTest 3/3。
 - 独立复审验证了边界派生、索引资产及其分析引用，并发现普通页签激活遗漏 `indexed` 资产类别。统一清单和激活入口的准入规则后，复审确认此路径已修复。
+- 2026-12-06：macOS arm64、Rust 1.99.0 Release 构建，在同一进程中用字段基准的 93,750 个 Tet4 网格对照分别派生和联合派生。预热四轮后交替测量 15 轮。隐式边界的中位数从 41.29 ms 降到 22.04 ms，另附 7,500 个反序且反绕序的显式三角面时从 41.82 ms 降到 22.40 ms。两条路径的表面与分析网格逐项相同。耗时只覆盖派生与拓扑校验。
+- 独立复审核对了纯表面、隐式四面体外边界和显式三角面的三条路径，确认保留原顺序、绕序、区域、边界标签和缺面诊断。
+- 在 macOS arm64 按本轮 6 个变更路径运行 `cargo verify-changed`。受影响 Rust 检查通过，原生和 QML 测试 105/105，包含 VTU 撤源重开、读取点场与单元场及导出回归。

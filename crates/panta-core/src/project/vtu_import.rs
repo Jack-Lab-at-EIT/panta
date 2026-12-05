@@ -106,15 +106,10 @@ impl PreparedVtuImport {
             .data
             .normalize_coordinates(requested_scale)
             .map_err(ProjectError::ImportUnsupportedUnits)?;
-        let volume = self
+        let (mesh, volume) = self
             .data
             .topology
-            .volume()
-            .map_err(ProjectError::ImportParseFailed)?;
-        let mesh = self
-            .data
-            .topology
-            .surface()
+            .surface_and_volume()
             .map_err(ProjectError::ImportParseFailed)?;
         let summary = mesh.summary();
         let mesh_type = if volume.as_ref().is_some_and(|mesh| mesh.region_count == 1) {

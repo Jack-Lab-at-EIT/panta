@@ -15,12 +15,13 @@
 - VTU 显示已导入的单元。具备当前求解要求的四面体网格可在选择 `Solid 3D` 后直接供分析使用，结果仍关联原始网格。仅含表面单元的 VTU 可查看，按当前能力禁用 3D 充填。
 - 目前只开放 `Solid 3D`。`Dual Domain` 和 `Midplane` 作为不可用选项展示，其网格生成与求解实现在本次范围之外。
 - 持久化的分析目标与资产真实网格类型分开。应用重开恢复已保存的显式选择。导入流程去掉目标类型请求、默认值和对应的求解能力检查。保留原有网格修订和历史结果关联，按实际工程格式标注支持范围，不新增旧工程迁移代码。
+- 最终评审跟进：命令层说明同步现有 STL 导入参数，任务验收记录保留经过确认的原型和分支实现状态。
 
 ## 实施与验收
 
 - [x] 在 [Import](../../prototypes/shell/open-project/open-project.html?import&example=stl) 与 [Mesh Tool](../../prototypes/shell/imported-project/imported-project.html?mesh-tool) 原型演示导入、选择、生成和切换零件。
 - [x] 在 [已有四面体网格](../../prototypes/shell/imported-project/imported-project.html?mesh-tool&source=volume) 与 [导入表面网格](../../prototypes/shell/imported-project/imported-project.html?mesh-tool&source=surface) 原型检查能力差异。
-- [x] 用户确认原型，已随 164 合并至 `main`。本任务分支迁移已确认的界面和流程。
+- [x] 用户已确认原型。本分支已迁移确认后的界面和流程。
 - [x] 迁移到 QML 与领域层。Rust 负责按零件持久化与能力校验，CXX 映射类型，QML 展示选项及可用性。
 - [x] 在 macOS 桌面验证 STL、STEP、VTU 导入，体网格生成和预览，以及重开后的分析类型与 VTU 字段。
 - [x] 完成求解准入、网格修订、历史结果和界面交互的回归检查，记录独立评审及受影响检查。
@@ -55,3 +56,4 @@
 - 代码复审发现选择 Solid 3D 后工程树仍使用旧目录。修复后，`ProjectViewModelExternalSyncTest.VtuImportRetainsMeshAndBothScalarAssociationsAfterReopen` 验证 VTU 的分析标记随选择提交从 `false` 更新为 `true`。独立复审批量查询的来源隔离、同修订排序、手动绑定和局部诊断。
 - 在 macOS arm64 用相同 Rust debug 构建对照评审修复前后。工程样本分别包含 300 和 1,200 个已选 Solid 3D 的 VTU 零件，每个零件有一个四面体及独立的资产引用。预热 3 次后取 15 次中位数，并验证每个零件的分析标记和单元计数。300 零件的工程重开从 31.8 ms 降至 24.9 ms，目录从 52.5 ms 降至 24.5 ms。1,200 零件的重开从 212.0 ms 降至 102.8 ms，目录从 538.4 ms 降至 99.5 ms。测量覆盖领域查询及其文件访问。
 - 评审优化后的代码在 macOS arm64 运行 `cargo verify-changed` 通过。Rust 测试及原生和 QML 的 105 项测试全部通过，包含分析标记刷新回归。
+- 最终评审修正文档后，用 CLI 将 STL 导入临时工程，确认 `--units millimeters` 生效且工程未预设分析类型。独立复审确认命令文档与任务验收说明准确。

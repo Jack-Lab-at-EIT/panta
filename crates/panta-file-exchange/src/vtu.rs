@@ -86,7 +86,9 @@ mod tests {
         data.validate()?;
         assert!(data.normalize_coordinates(None).is_err());
         assert_eq!(data.normalize_coordinates(Some(10.0))?, 10.0);
-        let volume = data.topology.volume()?.ok_or("no volume")?;
+        let (surface, volume) = data.topology.surface_and_volume()?;
+        assert_eq!(surface, data.topology.surface()?);
+        let volume = volume.ok_or("no volume")?;
         assert_eq!(volume.tets[0].nodes, [0, 1, 2, 3]);
         assert_eq!(volume.boundary.len(), 4);
         assert_eq!(validate_tet_mesh(&volume).volume_mm3, 1000.0);
@@ -111,6 +113,9 @@ mod tests {
         };
         topology.validate()?;
         let (surface, points) = topology.surface_and_values(&point)?;
+        let (combined_surface, volume) = topology.surface_and_volume()?;
+        assert_eq!(combined_surface, surface);
+        assert!(volume.is_none());
         assert_eq!(
             surface.triangles,
             vec![

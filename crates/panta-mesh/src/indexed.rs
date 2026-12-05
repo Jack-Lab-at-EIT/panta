@@ -202,10 +202,13 @@ impl IndexedMesh {
 
     /// 从已通过结构校验的网格提取显示表面，保留显式边界的单元顺序。
     pub fn surface(&self) -> Result<SurfaceMesh, String> {
-        self.materialize_surface(&self.display_faces()?)
+        self.materialize_surface(self.display_faces()?.into_iter().map(|face| face.nodes))
     }
 
-    fn materialize_surface(&self, faces: &[DisplayFace]) -> Result<SurfaceMesh, String> {
+    fn materialize_surface(
+        &self,
+        faces: impl Iterator<Item = [u32; 3]>,
+    ) -> Result<SurfaceMesh, String> {
         let point = |index: u32| {
             self.points
                 .get(index as usize)
@@ -213,11 +216,7 @@ impl IndexedMesh {
                 .ok_or_else(|| format!("Display face refers to unknown node {index}"))
         };
         let triangles = faces
-            .iter()
-            .map(|face| {
-                let [a, b, c] = face.nodes;
-                Ok([point(a)?, point(b)?, point(c)?])
-            })
+            .map(|[a, b, c]| Ok([point(a)?, point(b)?, point(c)?]))
             .collect::<Result<_, String>>()?;
         Ok(SurfaceMesh { triangles })
     }
@@ -229,7 +228,7 @@ impl IndexedMesh {
     ) -> Result<(SurfaceMesh, Vec<f64>), String> {
         self.validate_fields(std::slice::from_ref(field))?;
         let faces = self.display_faces()?;
-        let surface = self.materialize_surface(&faces)?;
+        let surface = self.materialize_surface(faces.iter().map(|face| face.nodes))?;
         let values = faces
             .iter()
             .flat_map(|face| {
@@ -295,6 +294,19 @@ impl IndexedMesh {
         Ok(Some(mesh))
     }
 
+    /// 一起派生显示表面和分析体网格，共用已提取的外边界并保留显式表面的原始绕序。
+    pub fn surface_and_volume(&self) -> Result<(SurfaceMesh, Option<TetMesh>), String> {
+        let volume = self.volume()?;
+        let mut supplied = self.supplied_faces().peekable();
+        let surface = match &volume {
+            Some(volume) if supplied.peek().is_none() => {
+                self.materialize_surface(volume.boundary.iter().map(|face| face.nodes))?
+            }
+            _ => self.materialize_surface(supplied.map(|face| face.nodes))?,
+        };
+        Ok((surface, volume))
+    }
+
     fn cell_label(&self, name: &str) -> Option<&ScalarField> {
         self.labels
             .iter()
@@ -347,7 +359,8 @@ mod tests {
             }],
         };
         mesh.validate()?;
-        let surface = mesh.surface()?;
+        let (surface, volume) = mesh.surface_and_volume()?;
+        assert_eq!(surface, mesh.surface()?);
         assert_eq!(
             surface.triangles[0],
             [0, 1, 2].map(|node| mesh.points[node])
@@ -357,7 +370,8 @@ mod tests {
             [0, 3, 1].map(|node| mesh.points[node])
         );
 
-        let volume = mesh.volume()?.ok_or("missing volume")?;
+        assert_eq!(volume, mesh.volume()?);
+        let volume = volume.ok_or("missing volume")?;
         let boundary: Vec<_> = volume
             .boundary
             .iter()
@@ -375,7 +389,9 @@ mod tests {
 
         mesh.cells.pop();
         mesh.labels[0].values.pop();
-        assert!(matches!(mesh.volume(), Err(error) if error.contains("cover the outside faces")));
+        assert!(
+            matches!(mesh.surface_and_volume(), Err(error) if error.contains("cover the outside faces"))
+        );
         mesh.cells.push(IndexedCell::Triangle([0, 2, 1]));
         mesh.labels[0].values.push(None);
         assert!(matches!(mesh.volume(), Err(error) if error.contains("not a unique outside face")));
