@@ -27,3 +27,5 @@ CLI 参数 → Rust CLI adapter ─────┘
 CLI 工程检查使用隔离的 `ProjectService` 实例读取 `.panta` 文件并输出工程摘要；GUI 打开则进入带请求身份和后台执行的活动工程流程。两条路径复用清单读取与 schema 校验。工程创建共用 `ProjectService::create` 的名称、路径和冲突规则。STL 导入先运行 `inspect_stl`；超过 2 GiB 时仅显示非阻断提醒，再由同步 CLI `import_stl` 复核源字节并复用已解析 Mesh 提交，GUI 使用后台 begin/finish 入口。两端共享 Rust 导入事务实现。导入只将 Mesh sidecar 与来源快照写入工程；之后可删除或移动来源 STL。参数错误返回非零退出码，领域错误保留稳定 `ProjectError` code。
 
 开发时可运行 `cargo run -p panta-cli -- project inspect <工程文件.panta>` 检查工程及资产、`cargo run -p panta-cli -- project create <父目录> <工程名>` 创建工程、`cargo run -p panta-cli -- stl inspect <文件.stl>` 查看只读预检摘要，或 `cargo run -p panta-cli -- stl import <工程文件.panta> <文件.stl> [--mesh-type <id>] [--units <unit>]` 导入 STL。默认网格类型来自 Rust 领域常量，单位为毫米；STL 预检不推断单位，也不评估网格质量。新增跨 GUI/CLI 的用户操作时，先定义 Qt 无关输入/输出和错误，再由 FFI 与 CLI 各自做薄适配。
+
+现有无窗口 `mesh export-vtu` 和 `mesh section-vtu` 经 launcher 调用 Rust 工程服务，读取指定的 STEP 网格资产并写出文件。规划中的通用导出让 GUI 与 CLI 共用 Rust 入口，按资产身份和修订选择数据。结果导出进一步指定结果或历史作业及帧。格式写出与输出发布的职责见[导出任务 163](../task/163-geometry-mesh-and-result-export.md)。
