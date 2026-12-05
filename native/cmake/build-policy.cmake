@@ -142,6 +142,14 @@ if(MSVC)
   set(CMAKE_MAP_IMPORTED_CONFIG_DEBUG "Release;RelWithDebInfo;")
 endif()
 
+# Windows 的测试 EXE 与应用共享运行库目录。等 CTest 启动后再枚举用例，
+# 避免 Windows 加载器与应用的并行 DLL 部署争用文件。
+if(WIN32)
+  set(CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_MODE PRE_TEST)
+else()
+  set(CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_MODE POST_BUILD)
+endif()
+
 # 告警仅应用到自有代码；生成代码和第三方只继承上面的 ABI 策略。
 function(panta_native_defaults target)
   target_compile_features(${target} PUBLIC cxx_std_20)
