@@ -34,7 +34,7 @@ STL 导入保存三角面外壳。Solid 3D 充填交接使用单型腔 `TetMesh`
 
 VTU 的 `PointData` / `CellData` 可以同时或分别出现，也可以只有几何和单元。读取内容后再确定可展示字段。对不支持的单元或数组报告具体项，已支持的结果字段与原网格顺序保持一致。只有在独立验证节点和单元映射后才能跨数据表示重排字段。 [VTK 9.7.0 XML 格式](https://docs.vtk.org/en/v9.7.0/vtk_file_formats/vtkxml_file_format.html#unstructuredgrid)
 
-任务 161 的 `.pgrid` v1 保存毫米坐标、原始节点和单元顺序，以及适用的区域与边界标签。`.presult` v1 保存标量、点或单元关联、文件声明的单位与时间，并绑定 `.pgrid` 摘要、显示 `.pmesh` 摘要和修订。三种资产在同一次清单事务发布。单型腔 Tet4 还发布可直接用于分析的 `.pmesh` 体网格。重新网格化按显式操作另存体网格修订，导入场继续在原始网格上显示。
+VTU 的 `.pmesh` v3 保存毫米坐标、原始节点和单元顺序及适用的区域与边界标签。`.presult` v2 按字段保存标量，记录点或单元关联、单位与时间，并绑定网格 ID、修订和摘要。单型腔 Tet4 的分析引用与导出、显示共用拓扑。重新划分时另存体网格修订，导入场继续在原始网格上显示。[网格与结果资产格式](mesh-file-format.md)
 
 ## 从 STL 到显示和计算的路线
 
@@ -57,7 +57,7 @@ Rust 拥有资产身份、来源 revision、转换 / 网格任务策略、领域
 
 STEP 路径复用任务 126 的运行期 shape 仓库。任务 135 冻结 STEP 内容和生成参数，geometry adapter 从同一份字节导入一次。Netgen 通过 `ShapeRef` 生成四面体，Rust 校验唯一体区域、完整外边界和边界组映射，并提交 `TetMesh`。工程持久化边界组到来源面序号的映射，关联来源 SHA-256 与生成修订。每次重导入重新建立面映射，`ShapeRef` 由当前进程释放。
 
-Mesh IR 的旁置持久化和页签按需读取由 [088](../task/088-mesh-asset-sidecar-storage.md) 实施：schema 4 的 `.panta` 保存 `mesh_assets` 索引，Mesh payload 以工程内相对路径引用，打开工程不把网格读入内存。`panta-mesh` 定义与 VTK / Netgen 无关的 sidecar v2 编解码，显式写入 Mesh 类型、毫米单位、元素数量、f64 坐标 / 连接字段、Zstandard codec 和压缩 payload SHA-256；损坏、未知版本 / codec、摘要错误或越出工程根的引用会失败。SurfaceMesh sidecar 保留当前三角面 IR 的完整 f64 顶点语义；解码流式构造领域 Mesh，不分配完整的未压缩 payload 副本。展开数据约 72 字节 / 面，文件压缩率随输入而变。Mesh 格式版本与索引不一致时拒绝作为当前资产使用。当前开发阶段不读取或迁移旧 schema；新导入不复制来源 STL。
+工程 schema 5 的 `.panta` 保存 `mesh_assets` 索引，载荷通过工程内相对路径引用。打开工程读取索引，激活页签时加载网格。`.pmesh` v3 的表面载荷共享坐标位模式相同的节点，保留每个三角形的顺序与绕序。当前显示投影按面展开，仍约为 72 字节/面。读取按[网格与结果资产格式](mesh-file-format.md)校验版本、摘要与载荷。新导入不复制来源 STL。
 
 ## 生成流程
 

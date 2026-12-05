@@ -1,7 +1,7 @@
 //! Panta 应用核心（见 architecture/application-and-storage.md）：Rust 拥有
 //! 工程、命令与作业的领域模型。任务 023 提供跨平台路径/逻辑资源引用；
 //! 任务 057 增加了 `.panta` 主文件，
-//! 当前工程清单契约为 schema 4，撤销 / 重做仍按后续任务接入。
+//! 当前工程清单契约为 schema 5，撤销 / 重做仍按后续任务接入。
 
 mod execution;
 mod fsm;

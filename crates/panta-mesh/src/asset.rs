@@ -1,22 +1,29 @@
 //! 面向工程旁置文件的版本化 Mesh 编解码；不依赖 VTK / Netgen 内存布局。
 
-use crate::{SurfaceMesh, TetMesh, validate_tet_mesh};
+use crate::{IndexedMesh, SurfaceMesh, TetMesh, validate_tet_mesh};
 use sha2::{Digest, Sha256};
 use std::fmt::{Display, Formatter};
 use std::io::{self, BufReader, Read, Write};
 use zstd::stream::{Decoder, Encoder};
 
+mod indexed_payload;
+use indexed_payload::{
+    IndexedPayloadCounts, decode_indexed, decode_surface, encode_indexed_asset,
+    encode_surface_asset,
+};
+
 const MAGIC: &[u8; 8] = b"PNTMESH\0";
-pub const MESH_ASSET_FORMAT_VERSION: u32 = 2;
+pub const MESH_ASSET_FORMAT_VERSION: u32 = 3;
 const HEADER_SIZE: usize = 56;
 const SURFACE_COUNT_BYTES: usize = size_of::<u64>();
 const SURFACE_TRIANGLE_BYTES: usize = 3 * 3 * size_of::<f64>();
 const SURFACE_KIND: u8 = 1;
 const TET_KIND: u8 = 2;
+const INDEXED_KIND: u8 = 3;
 const ZSTD_CODEC: u8 = 1;
 
-/// 未压缩表面 Mesh 资产的布局字节数，包含文件头与面数，不估算进程总内存。
-/// 超出 `u64` 时饱和，供资源提醒使用；不据此分配或限制网格规模。
+/// 估算表面展开为三角顶点后的字节数，含固定开销，用于预览资源提醒。
+/// 此估算独立于索引文件的节点共享率和压缩率，超出 `u64` 时饱和。
 pub fn surface_mesh_expanded_bytes(triangle_count: u64) -> u64 {
     triangle_count
         .saturating_mul(SURFACE_TRIANGLE_BYTES as u64)
@@ -27,11 +34,26 @@ pub fn surface_mesh_expanded_bytes(triangle_count: u64) -> u64 {
 pub enum MeshAsset {
     Surface(SurfaceMesh),
     Volume(TetMesh),
+    Indexed(IndexedMesh),
 }
 
+impl MeshAsset {
+    /// 消费表面资产或从已校验的索引网格提取显示表面。
+    /// 选中的体网格修订由其专用显示入口处理。
+    pub fn into_surface(self) -> Result<SurfaceMesh, MeshAssetError> {
+        match self {
+            Self::Surface(mesh) => Ok(mesh),
+            Self::Indexed(mesh) => mesh.surface().map_err(|_| MeshAssetError::InvalidMesh),
+            Self::Volume(_) => Err(MeshAssetError::UnsupportedKind(TET_KIND)),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 pub enum MeshAssetRef<'a> {
     Surface(&'a SurfaceMesh),
     Volume(&'a TetMesh),
+    Indexed(&'a IndexedMesh),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,16 +88,18 @@ impl std::error::Error for MeshAssetError {}
 
 /// 编码固定小端 IEEE-754 / u32 字段，并以 Zstandard 压缩 payload。
 pub fn encode_mesh_asset(mesh: &MeshAsset) -> Result<(Vec<u8>, String), MeshAssetError> {
-    match mesh {
-        MeshAsset::Surface(mesh) => encode_surface_asset(mesh),
-        MeshAsset::Volume(mesh) => encode_volume_asset(mesh),
-    }
+    encode_mesh_asset_ref(match mesh {
+        MeshAsset::Surface(mesh) => MeshAssetRef::Surface(mesh),
+        MeshAsset::Volume(mesh) => MeshAssetRef::Volume(mesh),
+        MeshAsset::Indexed(mesh) => MeshAssetRef::Indexed(mesh),
+    })
 }
 
 pub fn encode_mesh_asset_ref(mesh: MeshAssetRef<'_>) -> Result<(Vec<u8>, String), MeshAssetError> {
     match mesh {
         MeshAssetRef::Surface(mesh) => encode_surface_asset(mesh),
         MeshAssetRef::Volume(mesh) => encode_volume_asset(mesh),
+        MeshAssetRef::Indexed(mesh) => encode_indexed_asset(mesh),
     }
 }
 
@@ -154,8 +178,15 @@ pub fn decode_mesh_asset_with_digest(bytes: &[u8]) -> Result<(MeshAsset, String)
         return Err(MeshAssetError::ChecksumMismatch);
     }
     let mesh = match bytes[12] {
-        SURFACE_KIND => decode_payload(payload, decode_surface).map(MeshAsset::Surface),
+        SURFACE_KIND => decode_payload(payload, |reader| {
+            decode_surface(reader, maximum_decoded_size(payload.len() as u64))
+        })
+        .map(MeshAsset::Surface),
         TET_KIND => decode_payload(payload, decode_volume).map(MeshAsset::Volume),
+        INDEXED_KIND => decode_payload(payload, |reader| {
+            decode_indexed(reader, maximum_decoded_size(payload.len() as u64))
+        })
+        .map(MeshAsset::Indexed),
         other => Err(MeshAssetError::UnsupportedKind(other)),
     }?;
     Ok((mesh, format!("sha256:{digest:x}")))
@@ -174,7 +205,7 @@ pub fn mesh_asset_encoded_len(header: &[u8]) -> Result<usize, MeshAssetError> {
     if version != MESH_ASSET_FORMAT_VERSION {
         return Err(MeshAssetError::UnsupportedVersion(version));
     }
-    if !matches!(header[12], SURFACE_KIND | TET_KIND) {
+    if !matches!(header[12], SURFACE_KIND | TET_KIND | INDEXED_KIND) {
         return Err(MeshAssetError::UnsupportedKind(header[12]));
     }
     if header[13] != 1 {
@@ -201,35 +232,15 @@ pub fn mesh_asset_encoded_len(header: &[u8]) -> Result<usize, MeshAssetError> {
 /// 核对已提交资产的固定头，只读取体网格计数所需的压缩前缀。
 /// 头内摘要与清单对照，连接关系及完整载荷摘要留给正式的资产读取。
 pub fn read_volume_asset_metadata(
-    mut reader: impl Read,
+    reader: impl Read,
     file_length: u64,
     expected_digest: &str,
 ) -> Result<VolumeAssetMetadata, MeshAssetError> {
-    let mut header = [0; HEADER_SIZE];
-    read_exact(&mut reader, &mut header)?;
-    if mesh_asset_encoded_len(&header)? as u64 != file_length {
-        return Err(MeshAssetError::InvalidLength);
-    }
-    if header[12] != TET_KIND {
-        return Err(MeshAssetError::UnsupportedKind(header[12]));
-    }
-    if !header_digest_matches(&header[24..], expected_digest) {
-        return Err(MeshAssetError::ChecksumMismatch);
-    }
-
-    let block_size = u64::from(zstd::zstd_safe::BLOCKSIZE_MAX);
-    let payload_length = file_length - HEADER_SIZE as u64;
-    // v2 编码的首个 Zstd 块含计数前缀。两块长度留出帧头和块头空间，且可
-    // 限制畸形载荷对元数据读取所需的 I/O；没有足够前缀时不返回估计值。
-    let prefix = reader.take(payload_length.min(block_size * 2));
-    let mut decoder = Decoder::new(prefix)
-        .map_err(map_codec_error)?
-        .single_frame();
+    let (mut decoder, maximum_decoded) =
+        read_asset_prefix(reader, file_length, expected_digest, TET_KIND)?;
     let counts = VolumePayloadCounts::read(&mut decoder)?;
     let tet_count = counts.tet_count as u64;
-    // 每个有效 Zstd 块至少占用一个载荷字节，展开最多一个块长度。
-    let expansion_limit = payload_length.saturating_mul(block_size);
-    if counts.decoded_size()? as u64 > expansion_limit
+    if counts.decoded_size()? as u64 > maximum_decoded
         || !(4..=u64::from(u32::MAX) + 1).contains(&(counts.node_count as u64))
         || tet_count == 0
         || counts.boundary_count > counts.tet_count.saturating_mul(4)
@@ -246,6 +257,50 @@ pub fn read_volume_asset_metadata(
     })
 }
 
+/// 从索引网格的有界压缩前缀读取四面体数量，仅检查头与计数。
+/// 完整载荷的摘要和连接关系由正式解码校验。
+pub fn read_indexed_mesh_tet_count(
+    reader: impl Read,
+    file_length: u64,
+    expected_digest: &str,
+) -> Result<u64, MeshAssetError> {
+    let (mut decoder, maximum_decoded) =
+        read_asset_prefix(reader, file_length, expected_digest, INDEXED_KIND)?;
+    let counts = IndexedPayloadCounts::read(&mut decoder, maximum_decoded)?;
+    Ok(counts.tet_count as u64)
+}
+
+fn read_asset_prefix(
+    mut reader: impl Read,
+    file_length: u64,
+    expected_digest: &str,
+    kind: u8,
+) -> Result<(impl Read, u64), MeshAssetError> {
+    let mut header = [0; HEADER_SIZE];
+    read_exact(&mut reader, &mut header)?;
+    if mesh_asset_encoded_len(&header)? as u64 != file_length {
+        return Err(MeshAssetError::InvalidLength);
+    }
+    if header[12] != kind {
+        return Err(MeshAssetError::UnsupportedKind(header[12]));
+    }
+    if !header_digest_matches(&header[24..], expected_digest) {
+        return Err(MeshAssetError::ChecksumMismatch);
+    }
+    let payload_length = file_length - HEADER_SIZE as u64;
+    // 第一块含计数，两块长度为帧头和块头预留空间并限制读取量。
+    let prefix = reader.take(payload_length.min(u64::from(zstd::zstd_safe::BLOCKSIZE_MAX) * 2));
+    let decoder = Decoder::new(prefix)
+        .map_err(map_codec_error)?
+        .single_frame();
+    Ok((decoder, maximum_decoded_size(payload_length)))
+}
+
+fn maximum_decoded_size(payload_length: u64) -> u64 {
+    // 每个有效 Zstd 块至少占一个载荷字节，并至多展开一个块。
+    payload_length.saturating_mul(u64::from(zstd::zstd_safe::BLOCKSIZE_MAX))
+}
+
 fn header_digest_matches(header_digest: &[u8], expected: &str) -> bool {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let Some(text) = expected.strip_prefix("sha256:") else {
@@ -257,36 +312,6 @@ fn header_digest_matches(header_digest: &[u8], expected: &str) -> bool {
         && header_digest.iter().zip(digits).all(|(&byte, &pair)| {
             pair == [HEX[usize::from(byte >> 4)], HEX[usize::from(byte & 0x0f)]]
         })
-}
-
-fn encode_surface_asset(mesh: &SurfaceMesh) -> Result<(Vec<u8>, String), MeshAssetError> {
-    if mesh.triangles.is_empty()
-        || mesh
-            .triangles
-            .iter()
-            .flatten()
-            .flatten()
-            .any(|coordinate| !coordinate.is_finite())
-    {
-        return Err(MeshAssetError::InvalidMesh);
-    }
-    let count = u64::try_from(mesh.triangles.len()).map_err(|_| MeshAssetError::SizeOverflow)?;
-    encode_payload(SURFACE_KIND, |encoder| {
-        encoder
-            .write_all(&count.to_le_bytes())
-            .map_err(map_codec_error)?;
-        for triangle in &mesh.triangles {
-            let mut encoded_triangle = [0; SURFACE_TRIANGLE_BYTES];
-            for (index, coordinate) in triangle.iter().flatten().enumerate() {
-                let offset = index * 8;
-                encoded_triangle[offset..offset + 8].copy_from_slice(&coordinate.to_le_bytes());
-            }
-            encoder
-                .write_all(&encoded_triangle)
-                .map_err(map_codec_error)?;
-        }
-        Ok(())
-    })
 }
 
 struct DecodeStream<R> {
@@ -323,41 +348,6 @@ fn decode_payload<T>(
     } else {
         result
     }
-}
-
-fn decode_surface(reader: &mut dyn Read) -> Result<SurfaceMesh, MeshAssetError> {
-    let count = usize::try_from(read_u64(reader)?).map_err(|_| MeshAssetError::InvalidLength)?;
-    if count == 0
-        || count
-            .checked_mul(SURFACE_TRIANGLE_BYTES)
-            .and_then(|size| size.checked_add(SURFACE_COUNT_BYTES))
-            .is_none()
-    {
-        return Err(MeshAssetError::InvalidLength);
-    }
-    let mut triangles = Vec::new();
-    triangles
-        .try_reserve_exact(count)
-        .map_err(|_| MeshAssetError::AllocationFailed)?;
-    for _ in 0..count {
-        let mut encoded_triangle = [0; SURFACE_TRIANGLE_BYTES];
-        read_exact(reader, &mut encoded_triangle)?;
-        let mut triangle = [[0.0; 3]; 3];
-        for (index, coordinate) in triangle.iter_mut().flatten().enumerate() {
-            let offset = index * 8;
-            *coordinate = f64::from_le_bytes(
-                encoded_triangle[offset..offset + 8]
-                    .try_into()
-                    .map_err(|_| MeshAssetError::InvalidLength)?,
-            );
-            if !coordinate.is_finite() {
-                return Err(MeshAssetError::InvalidMesh);
-            }
-        }
-        triangles.push(triangle);
-    }
-    ensure_decompressed_eof(reader)?;
-    Ok(SurfaceMesh { triangles })
 }
 
 fn encode_volume_asset(mesh: &TetMesh) -> Result<(Vec<u8>, String), MeshAssetError> {
@@ -597,25 +587,35 @@ fn ensure_decompressed_eof(reader: &mut (impl Read + ?Sized)) -> Result<(), Mesh
 mod tests {
     use super::{
         HEADER_SIZE, MeshAsset, MeshAssetError, VolumeAssetMetadata, decode_mesh_asset,
-        encode_mesh_asset, mesh_asset_encoded_len, read_volume_asset_metadata,
-        surface_mesh_expanded_bytes,
+        encode_mesh_asset, mesh_asset_encoded_len, read_indexed_mesh_tet_count,
+        read_volume_asset_metadata, surface_mesh_expanded_bytes,
     };
-    use crate::{SurfaceMesh, SurfaceTriangle, TetMesh, Tetrahedron};
+    use crate::{
+        FieldAssociation, IndexedCell, IndexedMesh, ScalarField, SurfaceMesh, SurfaceTriangle,
+        TetMesh, Tetrahedron,
+    };
     use sha2::{Digest, Sha256};
     use std::io::{Read, Write};
 
     #[test]
-    fn expanded_surface_size_matches_the_encoded_layout() -> Result<(), Box<dyn std::error::Error>>
-    {
+    fn surface_encoding_shares_nodes_preserving_triangle_order()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let a = [0.0, 0.0, 0.0];
+        let b = [1.0, 0.0, 0.0];
+        let c = [0.0, 1.0, 0.0];
+        let d = [-0.0, 0.0, 0.0];
         let mesh = MeshAsset::Surface(SurfaceMesh {
-            triangles: vec![[[1.0, 2.0, 3.0]; 3]; 2],
+            triangles: vec![[a, b, c], [d, c, b]],
         });
         let (bytes, _) = encode_mesh_asset(&mesh)?;
         let raw_payload = zstd::stream::decode_all(&bytes[HEADER_SIZE..])?;
-        assert_eq!(
-            surface_mesh_expanded_bytes(2),
-            (HEADER_SIZE + raw_payload.len()) as u64
-        );
+        assert_eq!(&raw_payload[..8], &4_u64.to_le_bytes());
+        assert_eq!(&raw_payload[8..16], &2_u64.to_le_bytes());
+        assert_eq!(raw_payload.len(), 16 + 4 * 24 + 2 * 12);
+        let decoded = decode_mesh_asset(&bytes)?.into_surface()?;
+        assert_eq!(decoded.triangles, vec![[a, b, c], [d, c, b]]);
+        assert!(decoded.triangles[1][0][0].is_sign_negative());
+        assert_eq!(surface_mesh_expanded_bytes(2), 64 + 2 * 72);
         assert_eq!(surface_mesh_expanded_bytes(0), 64);
         assert_eq!(surface_mesh_expanded_bytes(u64::MAX), u64::MAX);
         Ok(())
@@ -738,10 +738,72 @@ mod tests {
         let (mut bytes, _) = encode_mesh_asset(&MeshAsset::Surface(SurfaceMesh {
             triangles: vec![[[0.0; 3]; 3]],
         }))?;
-        bytes[8..12].copy_from_slice(&99_u32.to_le_bytes());
+        for version in [2_u32, 99] {
+            bytes[8..12].copy_from_slice(&version.to_le_bytes());
+            assert_eq!(
+                decode_mesh_asset(&bytes),
+                Err(MeshAssetError::UnsupportedVersion(version))
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn indexed_mesh_preserves_mixed_connectivity_and_cell_labels()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mesh = MeshAsset::Indexed(IndexedMesh {
+            points: vec![
+                [0.0; 3],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [0.0; 3],
+            ],
+            cells: vec![
+                IndexedCell::Triangle([4, 2, 1]),
+                IndexedCell::Tetrahedron([0, 1, 2, 3]),
+            ],
+            labels: vec![
+                ScalarField {
+                    association: FieldAssociation::Cell,
+                    name: "region_id".to_owned(),
+                    units: String::new(),
+                    values: vec![None, Some(7.0)],
+                },
+                ScalarField {
+                    association: FieldAssociation::Cell,
+                    name: "source_face_id".to_owned(),
+                    units: "标识".to_owned(),
+                    values: vec![Some(-1.0), Some(0.0)],
+                },
+            ],
+        });
+        let (bytes, digest) = encode_mesh_asset(&mesh)?;
+        assert_eq!(decode_mesh_asset(&bytes)?, mesh);
         assert_eq!(
-            decode_mesh_asset(&bytes),
-            Err(MeshAssetError::UnsupportedVersion(99))
+            read_indexed_mesh_tet_count(&bytes[..], bytes.len() as u64, &digest)?,
+            1
+        );
+        assert_eq!(
+            read_indexed_mesh_tet_count(&bytes[..], bytes.len() as u64, "unknown"),
+            Err(MeshAssetError::ChecksumMismatch)
+        );
+
+        let mut raw = zstd::stream::decode_all(&bytes[HEADER_SIZE..])?;
+        raw[16..24].copy_from_slice(&0_u64.to_le_bytes());
+        let wrong_count = sidecar_with_repacked_payload(&bytes, &raw)?;
+        assert_eq!(
+            decode_mesh_asset(&wrong_count),
+            Err(MeshAssetError::InvalidMesh)
+        );
+
+        raw[16..24].copy_from_slice(&1_u64.to_le_bytes());
+        let first_index = 28 + 5 * 24 + 1;
+        raw[first_index..first_index + 4].copy_from_slice(&5_u32.to_le_bytes());
+        let wrong_index = sidecar_with_repacked_payload(&bytes, &raw)?;
+        assert_eq!(
+            decode_mesh_asset(&wrong_index),
+            Err(MeshAssetError::InvalidMesh)
         );
         Ok(())
     }
@@ -802,7 +864,7 @@ mod tests {
             (0.0, MeshAssetError::CodecFailed),
             (f64::NAN, MeshAssetError::InvalidMesh),
         ] {
-            raw[8..16].copy_from_slice(&coordinate.to_le_bytes());
+            raw[16..24].copy_from_slice(&coordinate.to_le_bytes());
             let mut encoder = zstd::stream::Encoder::new(Vec::new(), 3)?;
             encoder.include_checksum(true)?;
             encoder.write_all(&raw)?;
@@ -824,7 +886,7 @@ mod tests {
         let mut decoder = zstd::stream::read::Decoder::new(&original[56..])?;
         let mut raw_payload = Vec::new();
         decoder.read_to_end(&mut raw_payload)?;
-        raw_payload[..8].copy_from_slice(&2_u64.to_le_bytes());
+        raw_payload[8..16].copy_from_slice(&2_u64.to_le_bytes());
         let bytes = sidecar_with_repacked_payload(&original, &raw_payload)?;
 
         assert_eq!(

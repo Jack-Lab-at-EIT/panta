@@ -531,6 +531,13 @@ TEST(ProjectViewModelExternalSyncTest, VtuImportRetainsMeshAndBothScalarAssociat
     ASSERT_TRUE(finish_project_operation(reopened, reopened.openProject(model.currentPath())));
     reopened.openImportRecord(QStringLiteral("import-1"));
     ASSERT_TRUE(wait_for_active_mesh(reopened, QStringLiteral("import-1")));
+    const QDir assets(
+        QFileInfo(reopened.currentPath()).absoluteDir().filePath(QStringLiteral("assets")));
+    const QDir meshes(assets.filePath(QStringLiteral("meshes")));
+    EXPECT_EQ(meshes.entryList({QStringLiteral("*.pmesh")}, QDir::Files).size(), 1);
+    EXPECT_FALSE(assets.exists(QStringLiteral("vtu")));
+    const QDir results(assets.filePath(QStringLiteral("results")));
+    EXPECT_EQ(results.entryList({QStringLiteral("*.presult")}, QDir::Files).size(), 1);
     const auto fields = reopened.vtuResultFields();
     ASSERT_EQ(fields.size(), 2);
     EXPECT_TRUE(fields.at(0).toMap().value(QStringLiteral("pointData")).toBool());
@@ -558,8 +565,20 @@ TEST(ProjectViewModelExternalSyncTest, VtuImportRetainsMeshAndBothScalarAssociat
     const auto meshVersions =
         reopened.volumeMeshCatalog().value(QStringLiteral("import-1")).toList();
     ASSERT_EQ(meshVersions.size(), 1);
-    EXPECT_EQ(meshVersions.constFirst().toMap().value(QStringLiteral("tetrahedra")).toULongLong(),
-              1U);
+    const auto originalMesh = meshVersions.constFirst().toMap();
+    EXPECT_EQ(originalMesh.value(QStringLiteral("tetrahedra")).toULongLong(), 1U);
+    const auto cancellation = panta::ffi::export_cancellation_new();
+    const auto volumeExport = fixture.filePath(QStringLiteral("imported-volume.vtu"));
+    panta::bridge::run_file_export(
+        reopened.currentPath(),
+        {panta::ffi::ExportKind::Volume, "import-1",
+         originalMesh.value(QStringLiteral("asset")).toString().toStdString(), 0},
+        volumeExport, false, *cancellation);
+    QFile volumeFile(volumeExport);
+    ASSERT_TRUE(volumeFile.open(QIODevice::ReadOnly));
+    const auto analysisGrid = panta::visualization::read_vtu(volumeFile.readAll().toStdString());
+    ASSERT_FALSE(analysisGrid.cells.empty());
+    EXPECT_EQ(analysisGrid.cells.front().nodes, (std::array<std::uint32_t, 4>{0, 1, 2, 3}));
     reopened.generateVolumeMesh(8.0);
     QTRY_VERIFY_WITH_TIMEOUT(!reopened.volumeMeshBusy(), 20000);
     QTRY_COMPARE(reopened.volumeMeshCatalog().value(QStringLiteral("import-1")).toList().size(), 2);
@@ -568,7 +587,6 @@ TEST(ProjectViewModelExternalSyncTest, VtuImportRetainsMeshAndBothScalarAssociat
     EXPECT_EQ(reopened.mesh_snapshot()->point_scalars, std::vector<double>(12, 125.0));
 
     const auto exported = fixture.filePath(QStringLiteral("result.vtu"));
-    const auto cancellation = panta::ffi::export_cancellation_new();
     panta::bridge::run_file_export(reopened.currentPath(),
                                    {panta::ffi::ExportKind::ImportedResult, "import-1", "", 0},
                                    exported, false, *cancellation);

@@ -1,7 +1,7 @@
 //! 后台工程命令只准备拥有式结果，服务线程校验请求身份后发布。
 
 use super::model::validate_name;
-use super::service::{resolve_asset_path, validate_schema_four_mesh_assets};
+use super::service::{resolve_asset_path, validate_mesh_assets};
 use super::storage::write_manifest;
 use super::{
     PROJECT_FILE_EXTENSION, PROJECT_SCHEMA_VERSION, ProjectError, ProjectManifest, ProjectService,
@@ -286,7 +286,7 @@ pub(super) fn prepare_open(path: &Path) -> Result<PreparedReplacement, ProjectEr
     }
     let manifest: ProjectManifest = serde_json::from_slice(&bytes)
         .map_err(|error| ProjectError::ManifestInvalid(format!("{}: {error}", path.display())))?;
-    validate_schema_four_mesh_assets(&manifest.imports, &manifest.mesh_assets)?;
+    validate_mesh_assets(&manifest.imports, &manifest.mesh_assets)?;
     validate_name(&manifest.name)?;
     analysis_sequence::validate_sequences(&manifest)?;
     material::validate_materials(&manifest)?;
@@ -300,8 +300,8 @@ pub(super) fn prepare_open(path: &Path) -> Result<PreparedReplacement, ProjectEr
         if let Some(geometry) = &asset.step_geometry {
             resolve_asset_path(project_root, &geometry.relative_path)?;
         }
-        if let Some(vtu) = &asset.vtu_assets {
-            vtu.validate(project_root)?;
+        if let Some(indexed) = &asset.indexed_import {
+            indexed.validate(project_root)?;
         }
     }
     let state = ProjectState {

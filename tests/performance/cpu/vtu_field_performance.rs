@@ -1,0 +1,181 @@
+//! 手动测量已有网格重新打开后，由工程服务加载并投影单个结果字段的耗时。
+use panta_core::project::{
+    NativeImportSource, ProjectService, VtuAssociation, VtuCell, VtuDataset, VtuField, VtuTopology,
+};
+use std::error::Error;
+use std::fs;
+use std::hint::black_box;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+#[path = "../../support/rust/temp_directory.rs"]
+mod temp_directory;
+
+const SAMPLES: usize = 7;
+
+fn synthetic_mesh(volume: bool) -> VtuTopology {
+    let mut points = Vec::new();
+    let mut cells = Vec::new();
+    let side: u32 = if volume { 25 } else { 500 };
+    let width = side + 1;
+    let layers = if volume { width } else { 1 };
+    for z in 0..layers {
+        for y in 0..width {
+            for x in 0..width {
+                points.push([f64::from(x), f64::from(y), f64::from(z)]);
+            }
+        }
+    }
+    let index = |x, y, z| (z * width + y) * width + x;
+    if volume {
+        for z in 0..side {
+            for y in 0..side {
+                for x in 0..side {
+                    let a = index(x, y, z);
+                    let b = index(x + 1, y, z);
+                    let c = index(x, y + 1, z);
+                    let d = index(x + 1, y + 1, z);
+                    let e = index(x, y, z + 1);
+                    let f = index(x + 1, y, z + 1);
+                    let g = index(x, y + 1, z + 1);
+                    let h = index(x + 1, y + 1, z + 1);
+                    // 相邻立方体使用相同的面剖分，每个四面体保持正绕序。
+                    for tet in [
+                        [a, b, d, h],
+                        [a, f, b, h],
+                        [a, d, c, h],
+                        [a, c, g, h],
+                        [a, e, f, h],
+                        [a, g, e, h],
+                    ] {
+                        cells.push(VtuCell::Tetrahedron(tet));
+                    }
+                }
+            }
+        }
+    } else {
+        for y in 0..side {
+            for x in 0..side {
+                let a = index(x, y, 0);
+                let b = index(x + 1, y, 0);
+                let c = index(x, y + 1, 0);
+                let d = index(x + 1, y + 1, 0);
+                cells.push(VtuCell::Triangle([a, b, d]));
+                cells.push(VtuCell::Triangle([a, d, c]));
+            }
+        }
+    }
+    VtuTopology {
+        points,
+        cells,
+        labels: Vec::new(),
+    }
+}
+
+fn asset_bytes(directory: &Path, extension: &str) -> std::io::Result<u64> {
+    let mut total = 0;
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            total += asset_bytes(&entry.path(), extension)?;
+        } else if kind.is_file()
+            && entry
+                .path()
+                .extension()
+                .is_some_and(|item| item == extension)
+        {
+            total += entry.metadata()?.len();
+        }
+    }
+    Ok(total)
+}
+
+fn measure(root: &Path, volume: bool, field_count: usize) -> Result<(), Box<dyn Error>> {
+    let kind = if volume { "Tet4" } else { "Tri3" };
+    let mut service = ProjectService::default();
+    let project = service.create(root, &format!("{kind}-{field_count}"))?;
+    let directory = project.path.parent().ok_or("missing project directory")?;
+    let source_path = directory.join("synthetic.vtu");
+    // 夹具直接提供已解码的数据。这个文件仅供工程导入入口建立来源快照。
+    fs::write(&source_path, b"synthetic decoded test data")?;
+    let topology = synthetic_mesh(volume);
+    let points = topology.points.len();
+    let cells = topology.cells.len();
+    let fields = (0..field_count)
+        .map(|field| VtuField {
+            association: VtuAssociation::Cell,
+            name: format!("scalar_{field}"),
+            units: String::new(),
+            values: (0..cells)
+                .map(|cell| Some(((cell as f64 + field as f64) * 0.00067).sin() * 100.0))
+                .collect(),
+        })
+        .collect();
+    let dataset = VtuDataset {
+        topology,
+        fields,
+        skipped_arrays: Vec::new(),
+        time: None,
+        millimetres_per_unit: Some(1.0),
+    };
+    let source = NativeImportSource::read(service.native_import_scope()?, &source_path)?;
+    let request = service.begin_vtu_import(source.prepare_vtu(dataset)?, false, None)?;
+    let wait = Instant::now();
+    let record = loop {
+        if let Some(record) = service.finish_stl_import(request)? {
+            break record;
+        }
+        if wait.elapsed() > Duration::from_secs(60) {
+            return Err("VTU benchmark import did not complete".into());
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    drop(service);
+    fs::remove_file(source_path)?;
+
+    let mut reopen_samples = Vec::with_capacity(SAMPLES);
+    let mut field_samples = Vec::with_capacity(SAMPLES);
+    for round in 0..=SAMPLES {
+        let start = Instant::now();
+        let mut reopened = ProjectService::default();
+        reopened.open(&project.path)?;
+        let reopen = start.elapsed();
+        let start = Instant::now();
+        let display = reopened.read_imported_vtu_display(&record.id, round % field_count)?;
+        let field = start.elapsed();
+        if display.point_values.len() != 3 * display.mesh.triangles.len() {
+            return Err("VTU benchmark display has an incorrect scalar count".into());
+        }
+        black_box(&display);
+        if round > 0 {
+            reopen_samples.push(reopen);
+            field_samples.push(field);
+        }
+    }
+    reopen_samples.sort_unstable();
+    field_samples.sort_unstable();
+    println!(
+        "{kind},{points},{cells},{field_count},{SAMPLES},{},{},{},{:.3},{:.3}",
+        asset_bytes(directory, "pmesh")?,
+        asset_bytes(directory, "pgrid")?,
+        asset_bytes(directory, "presult")?,
+        reopen_samples[SAMPLES / 2].as_secs_f64() * 1000.0,
+        field_samples[SAMPLES / 2].as_secs_f64() * 1000.0,
+    );
+    Ok(())
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let fixture = temp_directory::Fixture::new()?;
+    // pgrid_bytes 单列用于与仍存 JSON 拓扑的基线比较。
+    println!(
+        "mesh,points,cells,fields,samples,pmesh_bytes,pgrid_bytes,presult_bytes,reopen_p50_ms,field_p50_ms"
+    );
+    for volume in [false, true] {
+        for fields in [1, 8] {
+            measure(&fixture.root, volume, fields)?;
+        }
+    }
+    Ok(())
+}

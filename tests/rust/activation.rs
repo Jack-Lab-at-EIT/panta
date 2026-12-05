@@ -255,7 +255,7 @@ fn manifest_asset_traversal_is_rejected_at_activation_admission()
     let manifest_path = fixture.root.join("Demo/Demo.panta");
     drop(service);
 
-    // schema 4 的 mesh index 路径必须保持在工程包内。
+    // mesh index 路径必须保持在工程包内。
     for evil in ["../../evil.pmesh", "/absolutely/external.pmesh"] {
         let mut manifest: serde_json::Value = serde_json::from_slice(&fs::read(&manifest_path)?)?;
         manifest["mesh_assets"][&record.mesh_asset_id]["relative_path"] =

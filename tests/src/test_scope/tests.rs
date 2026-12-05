@@ -235,7 +235,7 @@ fn cli_changes_select_the_cli_package_and_core_changes_select_cli_consumer()
 }
 
 #[test]
-fn criterion_benches_select_their_registered_cargo_packages() -> Result<(), Box<dyn Error>> {
+fn rust_performance_sources_select_their_registered_cargo_packages() -> Result<(), Box<dyn Error>> {
     let root = repository_root()?;
     for (path, package) in [
         (
@@ -244,6 +244,10 @@ fn criterion_benches_select_their_registered_cargo_packages() -> Result<(), Box<
         ),
         (
             "tests/performance/cpu/core_workspace_criterion.rs",
+            "panta-core",
+        ),
+        (
+            "tests/performance/cpu/vtu_field_performance.rs",
             "panta-core",
         ),
     ] {

@@ -76,7 +76,13 @@ pub(super) struct MeshAssetRef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) step_geometry: Option<super::step_import::StepGeometry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) vtu_assets: Option<super::vtu_import::VtuAssetRefs>,
+    pub(super) indexed_import: Option<super::mesh_results::IndexedImport>,
+}
+
+impl MeshAssetRef {
+    pub(super) fn is_part_mesh(&self) -> bool {
+        matches!(self.kind.as_str(), "surface" | "indexed")
+    }
 }
 
 pub(super) fn validate_name(name: &str) -> Result<(), ProjectError> {

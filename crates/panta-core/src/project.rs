@@ -60,8 +60,10 @@ pub use native_import::{NativeImportCancellation, NativeImportScope, NativeImpor
 mod step_import;
 pub use step_import::{PreparedStepImport, StepImportInput};
 mod vtu_import;
-pub use vtu_import::{ImportedVtuField, PreparedVtuImport};
+pub use vtu_import::PreparedVtuImport;
+mod mesh_results;
 mod step_mesh;
+pub use mesh_results::MeshResultField;
 pub use step_mesh::section::StepMeshSectionCompletion;
 pub use step_mesh::{GeneratedStepMesh, PreparedStepMesh};
 mod preview;
@@ -70,7 +72,7 @@ mod storage;
 pub use crate::fsm::open_saved_stl::{ActivationAttempt, Outcome, OutcomeKind};
 
 /// 当前范例工程清单的 schema 版本。
-pub const PROJECT_SCHEMA_VERSION: u32 = 4;
+pub const PROJECT_SCHEMA_VERSION: u32 = 5;
 const PROJECT_FILE_EXTENSION: &str = "panta";
 
 #[cfg(test)]

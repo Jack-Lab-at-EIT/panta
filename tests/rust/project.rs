@@ -425,7 +425,7 @@ fn rejects_legacy_schemas_without_mutating_project_or_assets()
     for schema in 1..PROJECT_SCHEMA_VERSION {
         let mut manifest = current_manifest.clone();
         manifest["schema"] = serde_json::json!(schema);
-        // 旧版记录可能缺少当前 schema 4 的必填字段；版本应先于记录解析被拒绝。
+        // 旧版记录可能缺少当前必填字段。先检查版本，再按当前契约解析。
         manifest["imports"][0]
             .as_object_mut()
             .ok_or("import record was not an object")?

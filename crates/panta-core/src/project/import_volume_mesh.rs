@@ -24,7 +24,7 @@ pub(super) struct VolumeImport {
 }
 
 impl VolumeImport {
-    pub(super) fn imported_vtu(record: &ImportRecord, surface: &MeshAssetRef) -> Self {
+    pub(super) fn from_indexed_source(record: &ImportRecord, surface: &MeshAssetRef) -> Self {
         Self {
             import_id: record.id.clone(),
             surface_asset_id: surface.id.clone(),
@@ -34,27 +34,32 @@ impl VolumeImport {
         }
     }
 
+    pub(super) fn reuses_indexed_source(&self) -> bool {
+        self.max_size_mm.is_none()
+    }
+
     pub(super) fn matches_source(&self, record: &ImportRecord, surface: &MeshAssetRef) -> bool {
         record.id == self.import_id
             && record.mesh_type == "solid-3d"
             && match (
-                record.format.as_str(),
+                surface.kind.as_str(),
                 &self.geometry_digest,
                 &surface.step_geometry,
             ) {
-                ("stl", None, None) => self.valid_generation_size(),
-                ("step", Some(digest), Some(geometry)) => {
-                    digest == &geometry.digest && self.valid_generation_size()
+                ("surface", None, None) => record.format == "stl" && self.valid_generation_size(),
+                ("surface", Some(digest), Some(geometry)) => {
+                    record.format == "step"
+                        && digest == &geometry.digest
+                        && self.valid_generation_size()
                 }
-                ("vtu", None, None) => {
-                    surface.vtu_assets.is_some()
-                        && (self.max_size_mm.is_none() || self.valid_generation_size())
+                ("indexed", None, None) => {
+                    surface.indexed_import.is_some()
+                        && (self.reuses_indexed_source() || self.valid_generation_size())
                 }
                 _ => false,
             }
             && self.surface_asset_id == record.mesh_asset_id
             && surface.id == record.mesh_asset_id
-            && surface.kind == "surface"
             && surface.revision == self.surface_revision
             && surface.source_revision == record.source_digest
     }
@@ -111,12 +116,9 @@ impl PreparedImportVolumeMesh {
             mesh_assets::project_root(&self.candidate)?,
             &source.relative_path,
         )?;
-        let MeshAsset::Surface(mesh) = mesh_assets::read_verified_mesh(&path, &source.digest)?
-        else {
-            return Err(ProjectError::ManifestInvalid(
-                "import asset is not a surface".to_owned(),
-            ));
-        };
+        let mesh = mesh_assets::read_verified_mesh(&path, &source.digest)?
+            .into_surface()
+            .map_err(|error| ProjectError::ManifestInvalid(error.to_string()))?;
         check_cancelled(&self.cancelled)?;
         Ok(mesh)
     }
@@ -263,6 +265,13 @@ impl ProjectService {
     pub fn generated_volume_tet_count(&self, id: &str) -> Result<u64, ProjectError> {
         let (state, asset) = self.generated_volume_asset(id)?;
         let path = resolve_asset_path(mesh_assets::project_root(state)?, &asset.relative_path)?;
+        if asset
+            .volume_import
+            .as_ref()
+            .is_some_and(VolumeImport::reuses_indexed_source)
+        {
+            return mesh_assets::read_imported_tet_count(&path, &asset.digest);
+        }
         let counts = mesh_assets::read_volume_metadata(&path, &asset.digest)?;
         if counts.region_count != 1
             || counts.boundary_group_count == 0
@@ -283,11 +292,21 @@ impl ProjectService {
             return self.read_generated_step_mesh(id).map(|(_, mesh)| mesh);
         }
         let path = resolve_asset_path(mesh_assets::project_root(state)?, &asset.relative_path)?;
-        let MeshAsset::Volume(mesh) = mesh_assets::read_verified_mesh(&path, &asset.digest)? else {
-            return Err(ProjectError::ManifestInvalid(
-                "generated mesh asset is not a volume".to_owned(),
-            ));
-        };
+        let imported = asset
+            .volume_import
+            .as_ref()
+            .is_some_and(VolumeImport::reuses_indexed_source);
+        let mesh = match (
+            imported,
+            mesh_assets::read_verified_mesh(&path, &asset.digest)?,
+        ) {
+            (false, MeshAsset::Volume(mesh)) => Some(mesh),
+            (true, MeshAsset::Indexed(mesh)) => {
+                mesh.volume().map_err(ProjectError::ManifestInvalid)?
+            }
+            _ => None,
+        }
+        .ok_or_else(|| ProjectError::ManifestInvalid("mesh asset is not a volume".to_owned()))?;
         if mesh.region_count != 1 || mesh.boundary_group_count == 0 {
             return Err(ProjectError::ManifestInvalid(
                 "generated mesh asset requires one bounded volume region".to_owned(),
