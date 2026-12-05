@@ -2097,6 +2097,103 @@ language-apply-failed:
   src: The selected language could not be applied. Your current language is unchanged.
   tr: The selected language could not be applied. Your current language is unchanged.
 
+[FileExport]
+export:
+  src: Export
+  tr: Export
+
+export-results:
+  src: Export Results
+  tr: Export Results
+
+geometry:
+  src: B-rep geometry
+  tr: B-rep geometry
+
+surface:
+  src: Surface mesh
+  tr: Surface mesh
+
+volume:
+  src: Volume mesh · r%1
+  tr: Volume mesh · r%1
+
+analysis:
+  src: Volume mesh · r%1 · Analysis
+  tr: Volume mesh · r%1 · Analysis
+
+grid:
+  src: Imported grid
+  tr: Imported grid
+
+results:
+  src: Imported results
+  tr: Imported results
+
+fill:
+  src: Fill · %1 · Mesh r%2
+  tr: Fill · %1 · Mesh r%2
+
+part:
+  src: Part
+  tr: Part
+
+asset:
+  src: Asset
+  tr: Asset
+
+frame:
+  src: Frame
+  tr: Frame
+
+frame-time:
+  src: %1 s
+  tr: %1 s
+
+format:
+  src: Format
+  tr: Format
+
+cancel:
+  src: Cancel
+  tr: Cancel
+
+save:
+  src: Save…
+  tr: Save…
+
+exporting:
+  src: Exporting…
+  tr: Exporting…
+
+loading:
+  src: Loading assets…
+  tr: Loading assets…
+
+empty:
+  src: There are no assets of this kind to export.
+  tr: There are no assets of this kind to export.
+
+complete:
+  src: Exported %1
+  tr: Exported %1
+
+stl-info:
+  src: Binary STL writes triangles in millimetres at float32 precision. STL carries no units or result fields.
+  tr: Binary STL writes triangles in millimetres at float32 precision. STL carries no units or result fields.
+
+step-info:
+  src: STEP writes the stored B-rep geometry in millimetres.
+  tr: STEP writes the stored B-rep geometry in millimetres.
+
+result-info:
+  src: VTU includes the grid paired with these fields and this frame.
+  tr: VTU includes the grid paired with these fields and this frame.
+
+mesh-info:
+  src: VTU writes the selected grid, its units and available mesh attributes.
+  tr: VTU writes the selected grid, its units and available mesh attributes.
+
 [FillHistory]
 history:
   src: Result history

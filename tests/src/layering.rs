@@ -15,11 +15,16 @@ const ALLOWED_RUST_EDGES: &[(&str, &[&str])] = &[
     ("panta-build", &[]),
     ("panta-dsl-core", &[]),
     ("panta-mesh", &[]),
-    ("panta-import", &["panta-mesh"]),
+    ("panta-file-exchange", &["panta-mesh"]),
     ("panta-dslc", &["panta-dsl-core"]),
     (
         "panta-core",
-        &["panta-import", "panta-mesh", "panta-dsl-core"],
+        &[
+            "panta-file-exchange",
+            "panta-mesh",
+            "panta-dsl-core",
+            "panta-foundation",
+        ],
     ),
     (
         "panta-ffi",

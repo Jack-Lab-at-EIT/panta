@@ -64,6 +64,7 @@ set(PANTA_SHELL_QML_FILES
     Panels/PlaceholderPanel.qml
     Dialogs/NewProjectDialog.qml
     Dialogs/ImportDialog.qml
+    Dialogs/FileExportDialog.qml
     Dialogs/AnalysisSequenceDialog.qml
     Dialogs/MaterialSelectionDialog.qml
     Dialogs/SettingsDialog.qml
@@ -80,7 +81,7 @@ if(NOT PANTA_ENABLE_BRIDGE_MODULE)
   # 提供无 Bridge 的最小 Shell，避免关闭可选模块后残留 Panta.Bridge import；
   # ViewportPane 依赖 Panta.Visualization（CaeViewport），一并剔除。
   list(REMOVE_ITEM PANTA_SHELL_QML_FILES App.qml Panels/ViewportPane.qml
-       Dialogs/NewProjectDialog.qml)
+       Dialogs/NewProjectDialog.qml Dialogs/FileExportDialog.qml)
   list(APPEND PANTA_SHELL_QML_FILES AppNoBridge.qml)
 endif()
 

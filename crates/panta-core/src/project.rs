@@ -3,7 +3,7 @@
 //! 工程目录由宿主选择，工程模型和清单事务由 Rust 持有。Qt/QML 只通过
 //! CXX adapter 传递 UTF-8 路径、名称和命令，不直接读写清单文件。
 
-use panta_import::StlImportSession;
+use panta_file_exchange::import::StlImportSession;
 mod activation_result;
 mod error;
 pub use activation_result::CompletedActivation;
@@ -17,11 +17,11 @@ pub use error::ProjectError;
 use mesh_cache::SurfaceMeshCache;
 pub use model::{ProjectCommand, ProjectSnapshot};
 use model::{ProjectManifest, ProjectState};
-pub use panta_import::vtu::{VtuAssociation, VtuCell, VtuDataset, VtuField, VtuTopology};
-pub use panta_import::{
+pub use panta_file_exchange::import::{
     DEFAULT_MESH_TYPE, IMPORT_RECORD_VERSION, ImportRecord, MESH_TYPES, STL_IMPORT_PARSER_VERSION,
     StlImportPreview, default_display_name,
 };
+pub use panta_file_exchange::vtu::{VtuAssociation, VtuCell, VtuDataset, VtuField, VtuTopology};
 pub(crate) use service::resolve_asset_path;
 pub use service::{ProjectService, VariableDocumentError};
 pub use variable_document::{VariableDocumentCompletion, VariableDocumentRequest};
@@ -49,7 +49,9 @@ mod gate_location;
 pub use gate_location::{GateLocationSettings, GateLocatorAlgorithm, NUMBER_OF_GATES_CONSTRAINT};
 mod material;
 pub use material::{MaterialDefinition, MaterialProperty, default_material};
+mod file_export;
 mod import;
+pub use file_export::{ExportChoice, ExportDestination, ExportJob, ExportKind, ExportSelection};
 mod import_volume_mesh;
 pub use import_volume_mesh::PreparedImportVolumeMesh;
 mod mesh_assets;

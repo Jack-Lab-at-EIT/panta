@@ -217,6 +217,23 @@ pub(super) fn publish_file(
     write_content: impl FnOnce(&mut std::io::BufWriter<&mut File>) -> std::io::Result<()>,
     before_replace: impl FnOnce() -> Result<(), ProjectError>,
 ) -> Result<(), ProjectError> {
+    publish_file_with_replace(target, write_content, before_replace, true)
+}
+
+pub(super) fn publish_new_file(
+    target: &Path,
+    write_content: impl FnOnce(&mut std::io::BufWriter<&mut File>) -> std::io::Result<()>,
+    before_replace: impl FnOnce() -> Result<(), ProjectError>,
+) -> Result<(), ProjectError> {
+    publish_file_with_replace(target, write_content, before_replace, false)
+}
+
+fn publish_file_with_replace(
+    target: &Path,
+    write_content: impl FnOnce(&mut std::io::BufWriter<&mut File>) -> std::io::Result<()>,
+    before_replace: impl FnOnce() -> Result<(), ProjectError>,
+    replace: bool,
+) -> Result<(), ProjectError> {
     let (path, file) = create_temporary(target)?;
     let mut guard = TemporaryAsset {
         path,
@@ -237,8 +254,13 @@ pub(super) fn publish_file(
     file.sync_all().map_err(error)?;
     drop(guard.file.take());
     before_replace()?;
-    fs::rename(&guard.path, target).map_err(error)?;
-    guard.committed = true;
+    if replace {
+        fs::rename(&guard.path, target).map_err(error)?;
+        guard.committed = true;
+    } else {
+        panta_foundation::file_publication::publish_without_replace(&guard.path, target)
+            .map_err(error)?;
+    }
     Ok(())
 }
 

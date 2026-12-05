@@ -368,7 +368,7 @@ fn generated_mesh_reopens_from_frozen_step_and_exports_older_revisions() -> Test
     let mut service = ProjectService::new();
     let path = service.create(&temp.root, "Cavity")?.path;
     let first = service.prepare_step_mesh(&source, 0.8)?;
-    let expected = panta_import::source_digest(first.source());
+    let expected = panta_file_exchange::import::source_digest(first.source());
     fs::write(&source, b"changed after the request was created")?;
     let first = commit(&mut service, first, || false)?;
     let mut competing_service = ProjectService::new();

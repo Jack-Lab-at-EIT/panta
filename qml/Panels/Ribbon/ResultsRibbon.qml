@@ -7,6 +7,8 @@ import QtQuick.Controls
 Row {
     id: ribbon
     property var fillModel: null
+    property bool projectOpen: false
+    signal exportRequested
     component CompactAction: ThemedToolButton {
         controlHeight: Theme.ribbonCompactHeight
         contentPadding: Theme.spacingTiny
@@ -282,9 +284,11 @@ Row {
             enabled: false
         }
         RibbonTile {
+            objectName: "ribbon-export-results"
             iconName: "results-export"
             text: qsTr("Export\nResults")
-            enabled: false
+            enabled: ribbon.projectOpen
+            onClicked: ribbon.exportRequested()
         }
         ActionStack {
             actions: [

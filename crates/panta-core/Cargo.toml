@@ -12,8 +12,9 @@ fs4.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 panta-mesh.workspace = true
-panta-import.workspace = true
+panta-file-exchange.workspace = true
 panta-dsl-core.workspace = true
+panta-foundation.workspace = true
 
 [build-dependencies]
 panta-dsl-core.workspace = true

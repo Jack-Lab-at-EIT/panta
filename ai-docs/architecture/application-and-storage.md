@@ -26,7 +26,7 @@ Bridge `Settings` 通过 Rust 设置服务管理应用偏好，并由 Qt adapter
 
 命令表示可验证的用户操作。未来若引入任务模型描述后台执行、作业描述求解运行，应在开始时固定输入快照，避免执行期间读取到不断变化的工程。
 
-FSM 只在构建期声明结构，Rust 实现业务行为。导入准备归 `panta-import`，工程事务与资产激活由 `panta-core` 协调；准备完成不等于提交成功，工程发布成功后才能进入 `Committed`。取消 / 提交裁决、迟到结果与关闭后失效由 Rust 处理，Qt 仅消费展示快照。工程 I/O 由私有 `ProjectExecution` 有界调度，具体操作状态由领域服务维护；容量、取消和退出收尾见[任务 109](../task/109-bounded-background-execution.md)。当前没有通用 TaskManager 或共享任务 / 作业 API。
+FSM 只在构建期声明结构，Rust 实现业务行为。导入准备归 `panta-file-exchange`，工程事务与资产激活由 `panta-core` 协调；准备完成不等于提交成功，工程发布成功后才能进入 `Committed`。取消 / 提交裁决、迟到结果与关闭后失效由 Rust 处理，Qt 仅消费展示快照。工程 I/O 由私有 `ProjectExecution` 有界调度，具体操作状态由领域服务维护；容量、取消和退出收尾见[任务 109](../task/109-bounded-background-execution.md)。当前没有通用 TaskManager 或共享任务 / 作业 API。
 
 撤销/重做适合工程模型变更。大型资产可以保存引用或修订，避免每步复制整个网格。外部求解进程已执行的计算不能靠撤销命令“倒退”；撤销只能调整本地配置或引用，取消作业是独立操作。
 

@@ -50,7 +50,7 @@ const RUST_NATIVE_LABELS: &[(&str, &[&str])] = &[
         &["mesh", "ffi", "bridge", "app", "mesh-cli", "qml"],
     ),
     (
-        "panta-import",
+        "panta-file-exchange",
         &["mesh", "ffi", "bridge", "app", "mesh-cli", "qml"],
     ),
     (
@@ -892,6 +892,7 @@ fn native_header_affects_qml_typeinfo(path: &str) -> bool {
             | "native/app/window_chrome_metrics.hpp"
             | "native/bridge/src/project_view_model.hpp"
             | "native/bridge/src/fill_controller.hpp"
+            | "native/bridge/src/file_export_controller.hpp"
             | "native/bridge/src/settings.hpp"
             | "native/bridge/src/import_interaction_controller.hpp"
             | "native/visualization/include/panta/visualization/cae_viewport.hpp"
@@ -905,7 +906,7 @@ fn package_requires_native_tests(package: &str) -> bool {
             | "panta-foundation"
             | "panta-mesh"
             | "panta-ffi"
-            | "panta-import"
+            | "panta-file-exchange"
             | "panta-core"
             | "panta-build"
             | "panta-launcher"

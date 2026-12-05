@@ -919,7 +919,7 @@ class ShellModuleLoadTest final : public QObject {
         QVERIFY(project->createProject(QStringLiteral("Navigation"), fixture.path()));
         QTRY_VERIFY(!project->projectOperationPending());
         QVERIFY(project->errorCode().isEmpty());
-        verify_ribbon_tab(window, "home", 18);
+        verify_ribbon_tab(window, "home", 19);
         activate_menu(window, "tools", keyboard);
         verify_ribbon_tab(window, "tools", 11);
         auto* databaseSearch = visual_item(ribbon, QStringLiteral("ribbon-database-search"));
@@ -957,7 +957,7 @@ class ShellModuleLoadTest final : public QObject {
                  projectItem.data());
         QCOMPARE(window->findChild<QQuickItem*>(QStringLiteral("caeViewport")), viewport.data());
         activate_menu(window, "home", keyboard);
-        verify_ribbon_tab(window, "home", 18);
+        verify_ribbon_tab(window, "home", 19);
         QVERIFY(project->renameProject(QStringLiteral("Unsaved navigation project")));
         const QString path = project->currentPath();
         const QString name = project->currentName();
@@ -970,7 +970,7 @@ class ShellModuleLoadTest final : public QObject {
             for (const char* tab : {"start-learn", "home"}) {
                 activate_menu(window, tab, keyboard);
                 verify_ribbon_tab(window, tab,
-                                  QString::fromLatin1(tab) == QStringLiteral("home") ? 18 : 7);
+                                  QString::fromLatin1(tab) == QStringLiteral("home") ? 19 : 7);
                 activate_menu(window, tab, keyboard);
                 QCOMPARE(project->currentPath(), path);
                 QCOMPARE(project->currentName(), name);
@@ -1035,12 +1035,12 @@ class ShellModuleLoadTest final : public QObject {
         QVERIFY(project->openProject(path));
         QTRY_VERIFY(!project->projectOperationPending());
         QVERIFY(project->errorCode().isEmpty());
-        verify_ribbon_tab(window, "home", 18);
+        verify_ribbon_tab(window, "home", 19);
         activate_menu(window, "start-learn", keyboard);
         QVERIFY(project->createProject(QStringLiteral("Second"), fixture.path()));
         QTRY_VERIFY(!project->projectOperationPending());
         QVERIFY(project->errorCode().isEmpty());
-        verify_ribbon_tab(window, "home", 18);
+        verify_ribbon_tab(window, "home", 19);
     }
 
     void analysis_sequence_submission_keeps_window_until_completion() {
@@ -1333,7 +1333,7 @@ class ShellModuleLoadTest final : public QObject {
         }
         QTRY_COMPARE(ribbon->property("activeRibbonTab").toString(), QStringLiteral("home"));
         QTRY_VERIFY(projectItem->isVisible());
-        QTRY_COMPARE(visual_items(ribbon, QStringLiteral("ribbonTileContent")).size(), 18);
+        QTRY_COMPARE(visual_items(ribbon, QStringLiteral("ribbonTileContent")).size(), 19);
         QCOMPARE(projectItem->property("iconName").toString(), QStringLiteral("project-file"));
         QCOMPARE(projectItem->property("text").toString(),
                  QStringLiteral("Project '%1'").arg(project->currentName()));

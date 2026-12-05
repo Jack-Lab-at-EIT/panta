@@ -84,7 +84,7 @@ class RibbonPanelTest final : public QObject {
         QTest::addColumn<int>("groupCount");
         QTest::addColumn<int>("toolCount");
         QTest::addColumn<QString>("firstKey");
-        QTest::newRow("home") << QStringLiteral("HomeRibbon") << 6 << 18
+        QTest::newRow("home") << QStringLiteral("HomeRibbon") << 6 << 19
                               << QStringLiteral("import");
         QTest::newRow("start-learn")
             << QStringLiteral("StartLearnRibbon") << 3 << 7 << QStringLiteral("new-project");
@@ -133,7 +133,8 @@ class RibbonPanelTest final : public QObject {
         window.show();
         QSignalSpy newRequested(ribbon, SIGNAL(newProjectRequested()));
         QSignalSpy openRequested(ribbon, SIGNAL(openProjectRequested()));
-        QVERIFY(newRequested.isValid() && openRequested.isValid());
+        QSignalSpy exportRequested(ribbon, SIGNAL(exportRequested(bool)));
+        QVERIFY(newRequested.isValid() && openRequested.isValid() && exportRequested.isValid());
         auto* ribbonItem = qobject_cast<QQuickItem*>(ribbon);
         auto* loader = visual_item(ribbonItem, QStringLiteral("ribbonLoader"));
         QVERIFY(loader != nullptr);
@@ -162,6 +163,11 @@ class RibbonPanelTest final : public QObject {
         auto* importButton = visual_item(ribbonItem, QStringLiteral("ribbon-import"));
         QVERIFY(importButton != nullptr);
         QVERIFY(QMetaObject::invokeMethod(importButton, "clicked"));
+        auto* exportButton = visual_item(ribbonItem, QStringLiteral("ribbon-export"));
+        QVERIFY(exportButton != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(exportButton, "clicked"));
+        QCOMPARE(exportRequested.count(), 1);
+        QCOMPARE(exportRequested.constFirst().constFirst().toBool(), false);
         QCOMPARE(newRequested.count(), 1);
         QCOMPARE(openRequested.count(), 1);
         ribbon->setProperty("activeRibbonTab", QStringLiteral("start-learn"));

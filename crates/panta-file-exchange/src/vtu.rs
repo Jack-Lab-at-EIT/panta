@@ -12,7 +12,7 @@ pub enum VtuCell {
 }
 
 impl VtuCell {
-    fn nodes(&self) -> &[u32] {
+    pub(crate) fn nodes(&self) -> &[u32] {
         match self {
             Self::Triangle(nodes) => nodes,
             Self::Tetrahedron(nodes) => nodes,

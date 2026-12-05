@@ -33,4 +33,12 @@ struct VtuImportData {
 
 VtuImportData read_vtu(std::string_view bytes);
 
+struct FillVtuMetadata {
+    double time_s = 0;
+    std::uint64_t revision = 0;
+};
+
+/// 封装 Fill 归档的原始拓扑和数据数组，补充其工程修订、米制坐标和帧时间。
+std::string write_fill_vtu(std::string_view bytes, FillVtuMetadata frame);
+
 } // namespace panta::visualization

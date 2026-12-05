@@ -184,6 +184,37 @@ fn repository_crate_change_selects_direct_package_and_consumers() -> Result<(), 
 }
 
 #[test]
+fn file_exchange_rename_selects_consumers_and_retired_paths_fall_back() -> Result<(), Box<dyn Error>>
+{
+    let root = repository_root()?;
+    let new = make_plan(&["crates/panta-file-exchange/src/export.rs".into()], &root)?;
+    assert!(!new.full);
+    assert_eq!(
+        new.packages_l1,
+        BTreeSet::from(["panta-file-exchange".into()])
+    );
+    assert_eq!(new.rust_format_packages, new.packages_l1);
+    for name in ["panta-core", "panta-ffi", "panta-launcher", "panta-cli"] {
+        assert!(new.packages_l2.contains(name), "{name}");
+        assert!(new.rust_lint_packages.contains(name), "{name}");
+    }
+    for label in ["bridge", "mesh-cli", "qml"] {
+        assert!(new.native_labels.contains(label), "{label}");
+    }
+    let deleted = make_plan(&["crates/panta-import/src/lib.rs".into()], &root)?;
+    assert!(deleted.full);
+    assert_eq!(deleted.native_labels, all_native_labels());
+
+    let ui = make_plan(
+        &["native/bridge/src/file_export_controller.hpp".into()],
+        &root,
+    )?;
+    assert!(ui.qml_lint);
+    assert!(ui.native_labels.contains("qml"));
+    Ok(())
+}
+
+#[test]
 fn cli_changes_select_the_cli_package_and_core_changes_select_cli_consumer()
 -> Result<(), Box<dyn Error>> {
     let root = repository_root()?;

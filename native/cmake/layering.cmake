@@ -209,9 +209,10 @@ function(panta_verify_layering)
           panta_mesh
           panta_ffi
           panta_visualization
+          panta_bridge
           panta_bridgeplugin
           panta_visualizationplugin)
-      set(_allowed_aliases panta::foundation panta::shell panta::i18n panta::mesh)
+      set(_allowed_aliases panta::foundation panta::shell panta::i18n panta::mesh panta::bridge)
     endif()
 
     set(_links)

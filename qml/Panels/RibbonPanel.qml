@@ -10,12 +10,14 @@ Rectangle {
     property string activeRibbonTab: "start-learn"
     property bool cameraNavigationAvailable: false
     property bool perspectiveProjection: true
+    property bool projectOpen: false
     signal perspectiveRequested(bool enabled)
     signal zoomAllRequested
     signal resetViewRequested
     signal newProjectRequested
     signal openProjectRequested
     signal importRequested
+    signal exportRequested(bool results)
     signal resultsRequested
     signal logsRequested
     signal analyzeRequested
@@ -61,6 +63,7 @@ Rectangle {
         HomeRibbon {
             fillModel: panel.fillModel
             onImportRequested: panel.importRequested()
+            onExportRequested: panel.exportRequested(false)
             onResultsRequested: panel.resultsRequested()
             onLogsRequested: panel.logsRequested()
             onAnalyzeRequested: panel.analyzeRequested()
@@ -73,6 +76,8 @@ Rectangle {
         id: resultsComponent
         ResultsRibbon {
             fillModel: panel.fillModel
+            projectOpen: panel.projectOpen
+            onExportRequested: panel.exportRequested(true)
         }
     }
 

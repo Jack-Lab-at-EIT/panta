@@ -12,9 +12,13 @@
 #include <filesystem>
 #include <iosfwd>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace panta::geometry {
+
+/// 将已提交的 BinTools 形状转为毫米 STEP 文本。
+std::string write_step_from_brep(std::string_view brep);
 
 /// 进程内 shape 句柄；不作为工程资产身份或持久化拓扑 ID。
 using ShapeId = std::uint64_t;

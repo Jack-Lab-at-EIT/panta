@@ -1,5 +1,6 @@
 /// ProjectViewModel 回归：工程命令、错误映射及任务 080 的视口文档生命周期。
 
+#include "file_export_controller.hpp"
 #include "fill_controller.hpp"
 #include "mesh_frame_tracker.hpp"
 #include "panta/visualization/mesh_source.hpp"
@@ -32,11 +33,18 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <future>
 #include <gtest/gtest.h>
 #include <memory>
+#include <panta/geometry/step_import.hpp>
+#include <panta/visualization/vtu_import.hpp>
+#include <rust/cxx.h>
+#include <sstream>
+#include <string>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -80,7 +88,7 @@ int simulate_fill_process(const QStringList& arguments) {
                    ? 0
                    : 1;
     }
-    const QByteArray vtu =
+    QByteArray vtu =
         R"(<VTKFile type="UnstructuredGrid" version="0.1" byte_order="LittleEndian">
 <UnstructuredGrid><Piece NumberOfPoints="4" NumberOfCells="1">
 <CellData>
@@ -94,6 +102,8 @@ int simulate_fill_process(const QStringList& arguments) {
 <DataArray type="Int32" Name="offsets" format="ascii">4</DataArray>
 <DataArray type="UInt8" Name="types" format="ascii">10</DataArray>
 </Cells></Piece></UnstructuredGrid></VTKFile>)";
+    if (testCase.contains("iteration-limit"))
+        vtu.replace("0.01", "0.02");
     const auto frame = testCase.contains("invalid-frame") ? QByteArray("invalid VTU") : vtu;
     auto summaryText = QByteArray(
         R"({"schema":"example.result.v1","status":"completed","completed":true,"all_accepted_steps_converged":true,"final":{"time_s":1.5,"geometric_fill_fraction":0.75}})");
@@ -428,6 +438,21 @@ TEST(ProjectViewModelExternalSyncTest, StepImportReopensAndUsesSavedGeometryForM
 
     ProjectViewModel reopened;
     ASSERT_TRUE(finish_project_operation(reopened, reopened.openProject(model.currentPath())));
+    const auto exported = fixture.filePath(QStringLiteral("exact.stp"));
+    const auto cancellation = panta::ffi::export_cancellation_new();
+    panta::bridge::run_file_export(reopened.currentPath(),
+                                   {panta::ffi::ExportKind::Geometry, "import-1", "", 0}, exported,
+                                   false, *cancellation);
+    QFile file(exported);
+    ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+    std::istringstream step(file.readAll().toStdString());
+    const auto solid = panta::geometry::import_step_solid(step);
+    ASSERT_EQ(solid.status, panta::geometry::StepImportStatus::kNone) << solid.detail;
+    EXPECT_EQ(solid.summary.source_unit, panta::geometry::LengthUnit::kMillimetre);
+    EXPECT_EQ(solid.summary.solids, 1U);
+    EXPECT_EQ(solid.summary.faces, 6U);
+    EXPECT_NEAR(solid.summary.bbox_max[0] - solid.summary.bbox_min[0], 10.0, 1e-5);
+    panta::geometry::release_shape(solid.shape);
     reopened.openImportRecord(QStringLiteral("import-1"));
     ASSERT_TRUE(wait_for_active_mesh(reopened, QStringLiteral("import-1")));
     ASSERT_EQ(reopened.mesh_snapshot()->vertices.size(), 36U);
@@ -461,7 +486,8 @@ TEST(ProjectViewModelExternalSyncTest, VtuImportRetainsMeshAndBothScalarAssociat
     ASSERT_TRUE(write_fixture_file(source, R"xml(<?xml version="1.0"?>
 <VTKFile type="UnstructuredGrid" version="1.0" byte_order="LittleEndian">
 <UnstructuredGrid><Piece NumberOfPoints="4" NumberOfCells="1">
-<PointData><DataArray type="Float64" Name="temperature" format="ascii">290 300 310 320</DataArray></PointData>
+<PointData><DataArray type="Float64" Name="temperature" format="ascii">NaN 300 310 320
+<InformationKey name="UNITS_LABEL" location="vtkDataArray">K</InformationKey></DataArray></PointData>
 <CellData><DataArray type="Float64" Name="pressure" format="ascii">125</DataArray></CellData>
 <Points><DataArray type="Float64" NumberOfComponents="3" format="ascii">0 0 0 10 0 0 0 20 0 0 0 30</DataArray></Points>
 <Cells>
@@ -480,7 +506,7 @@ TEST(ProjectViewModelExternalSyncTest, VtuImportRetainsMeshAndBothScalarAssociat
     ASSERT_TRUE(original.open(QIODevice::ReadOnly));
     auto oversized = original.readAll();
     original.close();
-    oversized.replace("290 300 310 320", "290 300 310 320 330");
+    oversized.replace("NaN 300 310 320", "NaN 300 310 320 330");
     const auto invalid = fixture.filePath(QStringLiteral("invalid-tuples.vtu"));
     ASSERT_TRUE(write_fixture_file(invalid, oversized));
     ASSERT_TRUE(interaction->previewFile(invalid));
@@ -518,7 +544,10 @@ TEST(ProjectViewModelExternalSyncTest, VtuImportRetainsMeshAndBothScalarAssociat
     for (std::size_t index = 0; index < points->vertices.size(); ++index) {
         const auto& position = points->vertices[index];
         const double expected = 290.0 + position[0] + position[1] + position[2];
-        EXPECT_DOUBLE_EQ(points->point_scalars[index], expected);
+        if (expected == 290.0)
+            EXPECT_TRUE(std::isnan(points->point_scalars[index]));
+        else
+            EXPECT_DOUBLE_EQ(points->point_scalars[index], expected);
     }
     reopened.showVtuResult(1);
     QTRY_COMPARE(reopened.selectedVtuField(), 1);
@@ -537,6 +566,26 @@ TEST(ProjectViewModelExternalSyncTest, VtuImportRetainsMeshAndBothScalarAssociat
     reopened.showVtuResult(1);
     QTRY_COMPARE(reopened.selectedVtuField(), 1);
     EXPECT_EQ(reopened.mesh_snapshot()->point_scalars, std::vector<double>(12, 125.0));
+
+    const auto exported = fixture.filePath(QStringLiteral("result.vtu"));
+    const auto cancellation = panta::ffi::export_cancellation_new();
+    panta::bridge::run_file_export(reopened.currentPath(),
+                                   {panta::ffi::ExportKind::ImportedResult, "import-1", "", 0},
+                                   exported, false, *cancellation);
+    QFile file(exported);
+    ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+    const auto grid = panta::visualization::read_vtu(file.readAll().toStdString());
+    ASSERT_EQ(grid.points.size(), 4U);
+    ASSERT_EQ(grid.cells.size(), 1U);
+    EXPECT_EQ(grid.cells.front().nodes, (std::array<std::uint32_t, 4>{0, 1, 2, 3}));
+    EXPECT_EQ(grid.millimetres_per_unit, 1.0);
+    ASSERT_EQ(grid.fields.size(), 2U);
+    EXPECT_TRUE(grid.fields[0].point_data);
+    EXPECT_EQ(grid.fields[0].units, "K");
+    EXPECT_TRUE(std::isnan(grid.fields[0].values[0]));
+    EXPECT_EQ(grid.fields[0].values[3], 320);
+    EXPECT_FALSE(grid.fields[1].point_data);
+    EXPECT_EQ(grid.fields[1].values, (std::vector<double>{125.0}));
 }
 
 TEST(ProjectViewModelExternalSyncTest, VolumeMeshPublishesAndRefreshesTheActivePartRevision) {
@@ -973,6 +1022,37 @@ TEST(ProjectViewModelExternalSyncTest,
     ASSERT_TRUE(firstFrame.open(QIODevice::ReadOnly));
     EXPECT_EQ(firstFrame.readAll(), firstFrameBytes);
     firstFrame.close();
+
+    struct ExpectedFrame {
+        double size_m;
+        double time_s;
+        double pressure_pa;
+    };
+    const auto export_history_frame = [&](const QString& run, std::size_t index,
+                                          const QString& output, ExpectedFrame expected) {
+        const auto cancellation = panta::ffi::export_cancellation_new();
+        panta::bridge::run_file_export(model.currentPath(),
+                                       {panta::ffi::ExportKind::FillFrame, part.toStdString(),
+                                        QFileInfo(run).fileName().toStdString(), index},
+                                       output, false, *cancellation);
+        QFile exportFile(output);
+        ASSERT_TRUE(exportFile.open(QIODevice::ReadOnly));
+        const auto data = panta::visualization::read_vtu(exportFile.readAll().toStdString());
+        ASSERT_EQ(data.points.size(), 4U);
+        EXPECT_EQ(data.points[1][0], expected.size_m);
+        ASSERT_EQ(data.cells.size(), 1U);
+        EXPECT_TRUE(data.cells.front().tetrahedron);
+        EXPECT_EQ(data.millimetres_per_unit, 1000.0);
+        EXPECT_EQ(data.time, expected.time_s);
+        ASSERT_EQ(data.fields.size(), 3U);
+        EXPECT_EQ(data.fields[1].name, "pressure_gauge_Pa");
+        EXPECT_EQ(data.fields[1].units, "Pa");
+        EXPECT_FALSE(data.fields[1].point_data);
+        EXPECT_EQ(data.fields[1].values, (std::vector<double>{expected.pressure_pa}));
+    };
+    export_history_frame(files, 0, fixture.filePath(QStringLiteral("old.vtu")), {0.01, 1.5, 5e6});
+    export_history_frame(warningRun, 1, fixture.filePath(QStringLiteral("new.vtu")),
+                         {0.02, 0.75, 2e6});
 
     ASSERT_TRUE(write_fixture_file(
         input,

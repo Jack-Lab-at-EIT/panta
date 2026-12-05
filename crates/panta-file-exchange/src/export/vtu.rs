@@ -1,5 +1,6 @@
 //! 实际四面体及边界三角形的 VTU 检查输出。
-use crate::{TetMesh, TetSection};
+use crate::vtu::{VtuAssociation, VtuCell, VtuDataset, VtuField};
+use panta_mesh::{TetMesh, TetSection};
 use std::io::{self, Write};
 
 pub struct VtuProvenance<'a> {
@@ -14,10 +15,11 @@ pub fn write_tet_vtu(
     mesh: &TetMesh,
     provenance: &VtuProvenance<'_>,
 ) -> io::Result<()> {
-    if mesh
-        .boundary
-        .iter()
-        .any(|triangle| triangle.group as usize >= provenance.boundary_group_face_ids.len())
+    if !provenance.boundary_group_face_ids.is_empty()
+        && mesh
+            .boundary
+            .iter()
+            .any(|triangle| triangle.group as usize >= provenance.boundary_group_face_ids.len())
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -49,17 +51,19 @@ pub fn write_tet_vtu(
             .clone()
             .chain(mesh.boundary.iter().map(|tri| i64::from(tri.group))),
     )?;
-    array(
-        writer,
-        "Int64",
-        "source_face_id",
-        None,
-        no_volume.chain(
-            mesh.boundary
-                .iter()
-                .map(|tri| i64::from(provenance.boundary_group_face_ids[tri.group as usize])),
-        ),
-    )?;
+    if !provenance.boundary_group_face_ids.is_empty() {
+        array(
+            writer,
+            "Int64",
+            "source_face_id",
+            None,
+            no_volume.chain(
+                mesh.boundary
+                    .iter()
+                    .map(|tri| i64::from(provenance.boundary_group_face_ids[tri.group as usize])),
+            ),
+        )?;
+    }
     writeln!(writer, "</CellData>")?;
     write_points(writer, &mesh.nodes)?;
     writeln!(writer, "<Cells>")?;
@@ -162,13 +166,116 @@ pub fn write_section_vtu(
     writeln!(writer, "</Cells></Piece></UnstructuredGrid></VTKFile>")
 }
 
-fn begin_field_data(writer: &mut impl Write, provenance: &VtuProvenance<'_>) -> io::Result<()> {
+/// 保留已索引的原始 VTU 单元顺序，以及已验证的节点场、单元场和时间。
+pub fn write_dataset_vtu(
+    writer: &mut impl Write,
+    dataset: &VtuDataset,
+    mesh_revision: u64,
+) -> io::Result<()> {
+    dataset
+        .validate()
+        .map_err(|detail| io::Error::new(io::ErrorKind::InvalidData, detail))?;
+    let units = dataset.millimetres_per_unit.ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "VTU length unit is required")
+    })?;
+    start_grid(writer)?;
+    array(
+        writer,
+        "UInt64",
+        "panta_mesh_revision",
+        Some(1),
+        [mesh_revision],
+    )?;
+    array(writer, "Float64", "panta_mm_per_unit", Some(1), [units])?;
+    if let Some(time) = dataset.time {
+        array(writer, "Float64", "TimeValue", Some(1), [time])?;
+    }
+    let topology = &dataset.topology;
+    begin_piece(writer, topology.points.len(), topology.cells.len())?;
+    for (association, label) in [
+        (VtuAssociation::Point, "PointData"),
+        (VtuAssociation::Cell, "CellData"),
+    ] {
+        writeln!(writer, "<{label}>")?;
+        for field in topology
+            .labels
+            .iter()
+            .chain(&dataset.fields)
+            .filter(|field| field.association == association)
+        {
+            write_field(writer, field)?;
+        }
+        writeln!(writer, "</{label}>")?;
+    }
+    write_points(writer, &topology.points)?;
+    writeln!(writer, "<Cells>")?;
+    array(
+        writer,
+        "Int64",
+        "connectivity",
+        None,
+        topology.cells.iter().flat_map(VtuCell::nodes),
+    )?;
+    array(
+        writer,
+        "Int64",
+        "offsets",
+        None,
+        topology.cells.iter().scan(0_u64, |offset, cell| {
+            *offset += cell.nodes().len() as u64;
+            Some(*offset)
+        }),
+    )?;
+    array(
+        writer,
+        "UInt8",
+        "types",
+        None,
+        topology.cells.iter().map(|cell| match cell {
+            VtuCell::Triangle(_) => 5,
+            VtuCell::Tetrahedron(_) => 10,
+        }),
+    )?;
+    writeln!(writer, "</Cells></Piece></UnstructuredGrid></VTKFile>")
+}
+
+fn write_field(writer: &mut impl Write, field: &VtuField) -> io::Result<()> {
+    let name = escaped_xml(&field.name);
+    writeln!(
+        writer,
+        r#"<DataArray type="Float64" Name="{name}" format="ascii">"#
+    )?;
+    for value in &field.values {
+        writeln!(writer, "{}", value.unwrap_or(f64::NAN))?;
+    }
+    if !field.units.is_empty() {
+        let units = escaped_xml(&field.units);
+        writeln!(
+            writer,
+            r#"<InformationKey name="UNITS_LABEL" location="vtkDataArray">{units}</InformationKey>"#
+        )?;
+    }
+    writeln!(writer, "</DataArray>")
+}
+
+fn escaped_xml(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn start_grid(writer: &mut impl Write) -> io::Result<()> {
     writeln!(writer, r#"<?xml version="1.0"?>"#)?;
     writeln!(
         writer,
         r#"<VTKFile type="UnstructuredGrid" version="1.0" byte_order="LittleEndian">"#
     )?;
-    writeln!(writer, "<UnstructuredGrid><FieldData>")?;
+    writeln!(writer, "<UnstructuredGrid><FieldData>")
+}
+
+fn begin_field_data(writer: &mut impl Write, provenance: &VtuProvenance<'_>) -> io::Result<()> {
+    start_grid(writer)?;
     array(
         writer,
         "UInt64",

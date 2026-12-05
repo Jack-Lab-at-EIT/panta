@@ -4,8 +4,8 @@ use super::mesh_assets::{self, MeshAssetPublication};
 use super::model::MeshAssetRef;
 use super::native_import::NativeImportSource;
 use super::{ImportRecord, ProjectError, ProjectService, import, resolve_asset_path};
-use panta_import::vtu::{VtuAssociation, VtuCell, VtuDataset, VtuField, VtuTopology};
-use panta_import::{ImportFormat, source_digest};
+use panta_file_exchange::import::{ImportFormat, source_digest};
+use panta_file_exchange::vtu::{VtuAssociation, VtuCell, VtuDataset, VtuField, VtuTopology};
 use panta_mesh::{SurfaceMesh, SurfaceSummary, TetMesh};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{fs, path::Path};
@@ -39,7 +39,7 @@ impl From<&VtuField> for ImportedVtuField {
 pub(super) struct VtuAssetRefs {
     grid: PayloadRef,
     results: Option<PayloadRef>,
-    fields: Vec<ImportedVtuField>,
+    pub(super) fields: Vec<ImportedVtuField>,
     coordinate_scale_mm: f64,
 }
 
@@ -173,10 +173,13 @@ impl PreparedVtuImport {
             "surface-3d"
         };
         let record = ImportRecord {
-            record_version: panta_import::IMPORT_RECORD_VERSION,
+            record_version: panta_file_exchange::import::IMPORT_RECORD_VERSION,
             parser_version: FORMAT_VERSION,
             id: format!("import-{import_number}"),
-            display_name: panta_import::default_display_name(&source.source_name, "vtu"),
+            display_name: panta_file_exchange::import::default_display_name(
+                &source.source_name,
+                "vtu",
+            ),
             source_name: source.source_name,
             source_path: source.path.to_string_lossy().into_owned(),
             source_digest: Some(source_digest(&source.bytes)),
@@ -390,37 +393,12 @@ impl ProjectService {
         part: &str,
         field: usize,
     ) -> Result<ImportedVtuDisplay, ProjectError> {
-        let (root, mesh, assets) = self.vtu_part(part)?;
-        let grid: GridArchive = assets.grid.read(root)?;
-        let results: ResultsArchive = assets
-            .results
-            .as_ref()
-            .ok_or_else(|| invalid("no VTU results"))?
-            .read(root)?;
-        if grid.version != FORMAT_VERSION
-            || results.version != FORMAT_VERSION
-            || results.mesh != mesh.id
-            || results.revision != mesh.revision
-            || results.surface_digest != mesh.digest
-            || results.grid_digest != assets.grid.digest
-            || !results
-                .fields
-                .iter()
-                .map(ImportedVtuField::from)
-                .eq(assets.fields.iter().cloned())
-        {
-            return Err(invalid(
-                "VTU result is bound to a different mesh or field catalog",
-            ));
-        }
-        grid.topology
-            .validate()
-            .map_err(ProjectError::ManifestInvalid)?;
-        let field = results
+        let (revision, dataset) = self.read_imported_vtu_dataset(part, true)?;
+        let field = dataset
             .fields
             .get(field)
             .ok_or_else(|| invalid("unknown VTU scalar field"))?;
-        let point_values = grid
+        let point_values = dataset
             .topology
             .surface_values(field)
             .map_err(ProjectError::ManifestInvalid)?;
@@ -438,14 +416,60 @@ impl ProjectService {
             ));
         }
         Ok(ImportedVtuDisplay {
-            mesh: grid
+            mesh: dataset
                 .topology
                 .surface()
                 .map_err(ProjectError::ManifestInvalid)?,
             point_values,
             range: [minimum, maximum],
-            revision: mesh.revision,
+            revision,
         })
+    }
+
+    pub(super) fn read_imported_vtu_dataset(
+        &self,
+        part: &str,
+        include_results: bool,
+    ) -> Result<(u64, VtuDataset), ProjectError> {
+        let (root, mesh, assets) = self.vtu_part(part)?;
+        let grid: GridArchive = assets.grid.read(root)?;
+        if grid.version != FORMAT_VERSION {
+            return Err(invalid("unsupported VTU grid version"));
+        }
+        let (fields, skipped_arrays, time) = if include_results {
+            let results: ResultsArchive = assets
+                .results
+                .as_ref()
+                .ok_or_else(|| invalid("no VTU results"))?
+                .read(root)?;
+            if results.version != FORMAT_VERSION
+                || results.mesh != mesh.id
+                || results.revision != mesh.revision
+                || results.surface_digest != mesh.digest
+                || results.grid_digest != assets.grid.digest
+                || !results
+                    .fields
+                    .iter()
+                    .map(ImportedVtuField::from)
+                    .eq(assets.fields.iter().cloned())
+            {
+                return Err(invalid(
+                    "VTU result is bound to a different mesh or field catalog",
+                ));
+            }
+            (results.fields, results.skipped_arrays, results.time)
+        } else {
+            (Vec::new(), Vec::new(), None)
+        };
+        let dataset = VtuDataset {
+            topology: grid.topology,
+            fields,
+            skipped_arrays,
+            time,
+            millimetres_per_unit: Some(1.0),
+        };
+        dataset.validate().map_err(ProjectError::ManifestInvalid)?;
+        Ok((mesh.revision, dataset))
     }
 
     fn vtu_part(&self, part: &str) -> Result<(&Path, &MeshAssetRef, &VtuAssetRefs), ProjectError> {

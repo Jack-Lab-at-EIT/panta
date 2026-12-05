@@ -201,6 +201,17 @@ class MeshCommandsTest final : public QObject {
         QVERIFY2(exported.exit_code == 0, exported.errors.constData());
         QCOMPARE(read(path), committed_manifest);
 
+        const auto generic = temporary.filePath(QStringLiteral("mesh.vtu"));
+        const QStringList command{QStringLiteral("export"), QStringLiteral("mesh"), path, asset_id,
+                                  generic};
+        const auto first = run(command);
+        QVERIFY2(first.exit_code == 0, first.errors.constData());
+        QCOMPARE(read(generic), read(output));
+        QCOMPARE(run(command).exit_code, 2);
+        QCOMPARE(run(command + QStringList{QStringLiteral("--overwrite")}).exit_code, 0);
+        QCOMPARE(read(generic), read(output));
+        QCOMPARE(read(path), committed_manifest);
+
         vtkNew<vtkXMLUnstructuredGridReader> reader;
         reader->SetFileName(QFile::encodeName(output).constData());
         reader->Update();

@@ -5,6 +5,7 @@
 /// qWarning 输出全部错误，本入口以 69（EX_UNAVAILABLE）退出，不静默降级。
 /// 窗口生命周期归 QML（ApplicationWindow visible: true），退出走关闭事件。
 
+#include "file_export_commands.hpp"
 #include "mesh_commands.hpp"
 #include "panta_ffi.h"
 #include <QCoreApplication>
@@ -97,6 +98,12 @@ int main(int argc, char* argv[]) {
         diagnostic.push_back('\n');
         write_stderr_utf8(diagnostic);
     }
+#if defined(PANTA_ENABLE_BRIDGE_MODULE)
+    if (argc > 1 && std::string_view(argv[1]) == "export") {
+        const QCoreApplication command_app(argc, argv);
+        return panta::run_export_commands(QCoreApplication::arguments());
+    }
+#endif
     if (argc > 1 && std::string_view(argv[1]) == "mesh") {
         const QCoreApplication command_app(argc, argv);
         return panta::run_mesh_commands(QCoreApplication::arguments());

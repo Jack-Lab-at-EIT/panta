@@ -14,6 +14,8 @@
 #include <IFSelect_ReturnStatus.hxx>
 #include <NCollection_Sequence.hxx>
 #include <STEPControl_Reader.hxx>
+#include <STEPControl_StepModelType.hxx>
+#include <STEPControl_Writer.hxx>
 #include <Standard_Failure.hxx>
 #include <TCollection_AsciiString.hxx>
 #include <TopAbs_Orientation.hxx>
@@ -34,6 +36,8 @@
 #include <mutex>
 #include <panta/geometry/step_import.hpp>
 #include <sstream>
+#include <stdexcept>
+#include <string>
 #include <string_view>
 #include <unordered_map>
 #include <utility>
@@ -419,6 +423,27 @@ StepProjectAsset prepare_step_asset(std::istream& source) {
         result.detail = "unknown exception while preparing a STEP asset";
     }
     return result;
+}
+
+std::string write_step_from_brep(std::string_view brep) {
+    const std::lock_guard<std::mutex> lock(occt_repository_mutex());
+    try {
+        std::istringstream source{std::string(brep)};
+        TopoDS_Shape shape;
+        BinTools::Read(shape, source);
+        if (shape.IsNull() || !source)
+            throw std::runtime_error("Invalid stored B-rep geometry");
+        STEPControl_Writer writer;
+        const DESTEP_Parameters parameters;
+        if (writer.Transfer(shape, STEPControl_AsIs, parameters) != IFSelect_RetDone)
+            throw std::runtime_error("OCCT could not translate the B-rep to STEP");
+        std::ostringstream output;
+        if (writer.WriteStream(output) != IFSelect_RetDone || !output)
+            throw std::runtime_error("OCCT could not write the STEP model");
+        return std::move(output).str();
+    } catch (const Standard_Failure& error) {
+        throw std::runtime_error(error.what());
+    }
 }
 
 StepImportResult restore_brep(std::istream& source) {
