@@ -41,6 +41,7 @@ htmlcov/
 /.local/
 /artifacts/
 /coverage/
+/research/
 
 # Machine-local environment overrides; keep documented examples.
 .env

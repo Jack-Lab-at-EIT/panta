@@ -6,6 +6,7 @@ use super::{
 };
 use panta_file_exchange::import::{CheckedReadError, StlImportSession};
 use panta_file_exchange::import::{ImportError, ImportOptions};
+use panta_mesh::MeshAssetRef as Payload;
 use std::path::Path;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -141,7 +142,6 @@ impl ProjectService {
     pub fn begin_stl_import(
         &mut self,
         source: &Path,
-        mesh_type: &str,
         units: &str,
         show_import_log: bool,
     ) -> Result<u64, ProjectError> {
@@ -163,8 +163,7 @@ impl ProjectService {
             .import_request
             .checked_add(1)
             .ok_or_else(|| ProjectError::CommandInvalid("import request exhausted".to_owned()))?;
-        let options =
-            ImportOptions::new(mesh_type, units, show_import_log).map_err(map_import_error)?;
+        let options = ImportOptions::new(units, show_import_log).map_err(map_import_error)?;
         let import_number = self
             .current
             .as_ref()
@@ -309,8 +308,12 @@ fn commit_surface_import(
         .path
         .parent()
         .ok_or_else(|| ProjectError::Io("project has no package directory".to_owned()))?;
+    let payload = match &attachment {
+        Some(ImportAttachment::Vtu(vtu)) => Payload::Indexed(vtu.topology()),
+        _ => Payload::Surface(&mesh),
+    };
     let (mut asset_reference, asset_path, created) =
-        write_import_mesh_asset(project_root, &mut record, &mesh, Some(phase))?;
+        write_import_mesh_asset(project_root, &mut record, payload, Some(phase))?;
     let mut asset = mesh_assets::MeshAssetPublication {
         path: asset_path,
         created,
@@ -364,7 +367,7 @@ fn commit_surface_import(
 fn write_import_mesh_asset(
     project_root: &Path,
     record: &mut ImportRecord,
-    mesh: &panta_mesh::SurfaceMesh,
+    mesh: Payload<'_>,
     phase: Option<&AtomicU8>,
 ) -> Result<(MeshAssetRef, std::path::PathBuf, bool), ProjectError> {
     let base_id = record.mesh_asset_id.clone();
@@ -378,15 +381,12 @@ fn write_import_mesh_asset(
             format!("{base_id}-recovery-{attempt}")
         };
         record.mesh_asset_id = asset_id;
-        let mut asset_reference = new_surface_asset_ref(record, "millimeters");
+        let mut asset_reference = new_import_asset_ref(record, mesh);
         let asset_path =
             super::service::resolve_asset_path(project_root, &asset_reference.relative_path)
                 .map_err(|error| ProjectError::ImportAssetWriteFailed(error.to_string()))?;
-        let write_result = mesh_assets::write_mesh_asset_or_reuse(
-            &asset_path,
-            panta_mesh::MeshAssetRef::Surface(mesh),
-        )
-        .map_err(|error| ProjectError::ImportAssetWriteFailed(error.to_string()))?;
+        let write_result = mesh_assets::write_mesh_asset_or_reuse(&asset_path, mesh)
+            .map_err(|error| ProjectError::ImportAssetWriteFailed(error.to_string()))?;
         if let Some((digest, created)) = write_result {
             asset_reference.digest = digest;
             return Ok((asset_reference, asset_path, created));
@@ -416,7 +416,6 @@ impl ProjectService {
     pub fn import_stl(
         &mut self,
         source: &Path,
-        mesh_type: &str,
         units: &str,
         show_import_log: bool,
     ) -> Result<ImportRecord, ProjectError> {
@@ -429,8 +428,7 @@ impl ProjectService {
         if self.current.is_none() {
             return Err(ProjectError::NoProject);
         }
-        let options =
-            ImportOptions::new(mesh_type, units, show_import_log).map_err(map_import_error)?;
+        let options = ImportOptions::new(units, show_import_log).map_err(map_import_error)?;
         let import_number = self
             .current
             .as_ref()
@@ -474,20 +472,25 @@ impl ProjectService {
     }
 }
 
-fn new_surface_asset_ref(record: &ImportRecord, units: &str) -> MeshAssetRef {
+fn new_import_asset_ref(record: &ImportRecord, mesh: Payload<'_>) -> MeshAssetRef {
     MeshAssetRef {
         id: record.mesh_asset_id.clone(),
         revision: 1,
         format_version: panta_mesh::MESH_ASSET_FORMAT_VERSION,
-        kind: "surface".to_owned(),
+        kind: match mesh {
+            Payload::Surface(_) => "surface",
+            Payload::Indexed(_) => "indexed",
+            Payload::Volume(_) => "volume",
+        }
+        .to_owned(),
         relative_path: format!("assets/meshes/{}-r1.pmesh", record.mesh_asset_id),
         digest: String::new(),
-        units: units.to_owned(),
+        units: "millimeters".to_owned(),
         source_revision: record.source_digest.clone(),
         step_generation: None,
         volume_import: None,
         step_geometry: None,
-        vtu_assets: None,
+        indexed_import: None,
     }
 }
 
@@ -498,7 +501,6 @@ pub(super) fn map_import_error(error: ImportError) -> ProjectError {
         ImportError::Read(detail) => ProjectError::ImportParseFailed(detail),
         ImportError::Parse(detail) => ProjectError::ImportParseFailed(detail.to_string()),
         ImportError::SourceChanged(path) => ProjectError::ImportSourceChanged(path),
-        ImportError::UnsupportedMeshType(kind) => ProjectError::ImportUnsupportedMeshType(kind),
         ImportError::UnsupportedUnits(units) => ProjectError::ImportUnsupportedUnits(units),
         ImportError::CoordinateOverflow => {
             ProjectError::ImportParseFailed("millimeter coordinate overflow".to_owned())

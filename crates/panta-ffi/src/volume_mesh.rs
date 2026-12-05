@@ -144,7 +144,6 @@ mod tests {
         let part = project_service_import_stl(
             &mut service,
             source.display().to_string(),
-            "solid-3d".into(),
             "millimeters".into(),
             false,
         )?;
@@ -156,6 +155,18 @@ mod tests {
             volume_mesh_begin(&mut service, "unknown part", 2.0),
             Err(ProjectError::ImportRecordMissing(id)) if id == "unknown part"
         ));
+
+        assert!(matches!(
+            volume_mesh_begin(&mut service, &part.id, 2.0),
+            Err(ProjectError::CommandInvalid(_))
+        ));
+        let current = service.service.current()?;
+        service.service.set_analysis_mesh_type(
+            &current.path,
+            current.revision,
+            &part.id,
+            "solid-3d",
+        )?;
 
         let request = volume_mesh_begin(&mut service, &part.id, 2.0)?;
         assert_eq!(

@@ -102,11 +102,10 @@ pub(super) fn project_service_set_analysis_sequence_response(
 pub(super) fn project_service_import_stl_response(
     service: &mut ProjectService,
     source: String,
-    mesh_type: String,
     units: String,
     show_import_log: bool,
 ) -> bridge::ProjectImportResult {
-    crate::project_service_import_stl(service, source, mesh_type, units, show_import_log).into()
+    crate::project_service_import_stl(service, source, units, show_import_log).into()
 }
 
 pub(super) fn project_service_imports_response(
@@ -153,11 +152,10 @@ pub(super) fn project_service_cancel_stl_preview(
 pub(super) fn project_service_begin_stl_import_response(
     service: &mut ProjectService,
     source: String,
-    mesh_type: String,
     units: String,
     show_import_log: bool,
 ) -> bridge::StlPreviewRequestResult {
-    crate::begin_stl_import(service, source, mesh_type, units, show_import_log).into()
+    crate::begin_stl_import(service, source, units, show_import_log).into()
 }
 
 pub(super) fn project_service_finish_stl_import_response(

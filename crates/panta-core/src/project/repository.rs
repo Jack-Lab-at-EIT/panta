@@ -91,6 +91,7 @@ impl WriteLease {
             imports: state.imports.clone(),
             mesh_assets: state.mesh_assets.clone(),
             analysis_sequences: state.analysis_sequences.clone(),
+            analysis_mesh_types: state.analysis_mesh_types.clone(),
             materials: state.materials.clone(),
             fill_settings: state.fill_settings.clone(),
             gate_location_settings: state.gate_location_settings.clone(),

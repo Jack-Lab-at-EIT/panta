@@ -1065,8 +1065,7 @@ class ShellModuleLoadTest final : public QObject {
         const QByteArray stl("vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n");
         QCOMPARE(source.write(stl), stl.size());
         source.close();
-        QVERIFY(project->importStl(sourcePath, QStringLiteral("dual-domain"),
-                                   QStringLiteral("millimeters"), false));
+        QVERIFY(project->importStl(sourcePath, QStringLiteral("millimeters"), false));
         QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
         QVERIFY(dialog->isVisible());
         auto* panel = dialog->findChild<QObject*>(QStringLiteral("analysisSequencePanel"));
@@ -1133,8 +1132,7 @@ class ShellModuleLoadTest final : public QObject {
         const QByteArray stl("vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n");
         QCOMPARE(source.write(stl), stl.size());
         source.close();
-        QVERIFY(project->importStl(sourcePath, QStringLiteral("dual-domain"),
-                                   QStringLiteral("millimeters"), false));
+        QVERIFY(project->importStl(sourcePath, QStringLiteral("millimeters"), false));
         QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
         QVERIFY(dialog->property("visible").toBool());
         const auto initial = project->planSettings();
@@ -1653,8 +1651,7 @@ class ShellModuleLoadTest final : public QObject {
         firstStl.close();
         QVERIFY(project->inspectStl(firstStlPath));
         QTRY_VERIFY(project->importPreviewReady());
-        QVERIFY(project->importStl(firstStlPath, QStringLiteral("dual-domain"),
-                                   QStringLiteral("millimeters"), false));
+        QVERIFY(project->importStl(firstStlPath, QStringLiteral("millimeters"), false));
         QTRY_VERIFY(tabRow->isVisible());
         QTRY_VERIFY(sidebarPanel->isVisible());
         QTRY_COMPARE(visual_items(sidebarPanel, QStringLiteral("importedPartEntry")).size(), 1);
@@ -1663,8 +1660,7 @@ class ShellModuleLoadTest final : public QObject {
         QVERIFY(QFile::copy(firstStlPath, secondStlPath));
         QVERIFY(project->inspectStl(secondStlPath));
         QTRY_VERIFY(project->importPreviewReady());
-        QVERIFY(project->importStl(secondStlPath, QStringLiteral("dual-domain"),
-                                   QStringLiteral("millimeters"), false));
+        QVERIFY(project->importStl(secondStlPath, QStringLiteral("millimeters"), false));
         QTRY_COMPARE(visual_items(sidebarPanel, QStringLiteral("importedPartEntry")).size(), 2);
         QVERIFY(tabRow->isVisible());
         QVERIFY(sidebarPanel->isVisible());

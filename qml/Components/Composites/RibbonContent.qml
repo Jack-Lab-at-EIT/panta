@@ -8,6 +8,7 @@ Row {
 
     required property var groups
     signal actionRequested(string key)
+    signal menuRequested(string key, Item anchor)
 
     Repeater {
         model: content.groups
@@ -20,13 +21,19 @@ Row {
             Repeater {
                 model: group.modelData.tools
                 delegate: RibbonTile {
+                    id: tool
                     required property var modelData
                     objectName: "ribbon-" + modelData.key
                     text: modelData.label
                     iconName: modelData.icon
                     showCaret: modelData.caret === true
                     enabled: modelData.enabled !== false
-                    onClicked: content.actionRequested(modelData.key)
+                    onClicked: {
+                        if (modelData.menu === true)
+                            content.menuRequested(modelData.key, tool);
+                        else
+                            content.actionRequested(modelData.key);
+                    }
                 }
             }
         }

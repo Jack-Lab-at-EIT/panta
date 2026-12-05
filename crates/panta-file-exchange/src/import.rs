@@ -23,7 +23,6 @@ pub enum ImportError {
     Read(String),
     Parse(StlError),
     SourceChanged(String),
-    UnsupportedMeshType(String),
     UnsupportedUnits(String),
     CoordinateOverflow,
 }
@@ -95,32 +94,8 @@ impl StlImportPreview {
     }
 }
 
-/// 可用网格类型的稳定 ID 和英文源文案；Qt 仅负责翻译和展示。
-#[derive(Debug, Clone, Copy)]
-pub struct MeshTypeDefinition {
-    pub id: &'static str,
-    pub source_text: &'static str,
-}
-
-pub const DEFAULT_MESH_TYPE: &str = "solid-3d";
-pub const MESH_TYPES: &[MeshTypeDefinition] = &[
-    MeshTypeDefinition {
-        id: "midplane",
-        source_text: "Midplane",
-    },
-    MeshTypeDefinition {
-        id: "dual-domain",
-        source_text: "Dual Domain",
-    },
-    MeshTypeDefinition {
-        id: "solid-3d",
-        source_text: "Solid 3D",
-    },
-];
-
 #[derive(Debug, Clone, Copy)]
 pub struct ImportOptions {
-    mesh_type: &'static str,
     units: LengthUnit,
     show_import_log: bool,
 }
@@ -160,14 +135,8 @@ impl LengthUnit {
 }
 
 impl ImportOptions {
-    pub fn new(mesh_type: &str, units: &str, show_import_log: bool) -> Result<Self, ImportError> {
-        let mesh_type = MESH_TYPES
-            .iter()
-            .find(|entry| entry.id == mesh_type)
-            .map(|entry| entry.id)
-            .ok_or_else(|| ImportError::UnsupportedMeshType(mesh_type.to_owned()))?;
+    pub fn new(units: &str, show_import_log: bool) -> Result<Self, ImportError> {
         Ok(Self {
-            mesh_type,
             units: LengthUnit::parse(units)?,
             show_import_log,
         })
@@ -356,7 +325,7 @@ impl PreparedStl {
             source_modified_unix_ms: self.modified_unix_ms,
             mesh_asset_id: format!("mesh-import-{import_number}"),
             format: "stl".to_owned(),
-            mesh_type: options.mesh_type.to_owned(),
+            mesh_type: "solid-3d".to_owned(),
             units: options.units.label().to_owned(),
             show_import_log: options.show_import_log,
             triangle_count: summary.triangle_count,

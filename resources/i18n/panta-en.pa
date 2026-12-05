@@ -202,10 +202,6 @@ cad-geometry-with-mesh:
   src: CAD geometry and surface mesh
   tr: CAD geometry and surface mesh
 
-mesh-type:
-  src: Mesh type
-  tr: Mesh type
-
 units:
   src: Units
   tr: Units
@@ -509,11 +505,6 @@ label:
   src: Add
   tr: Add
 
-[RibbonActionDualDomain]
-label:
-  src: "Dual\nDomain"
-  tr: "Dual\nDomain"
-
 [RibbonActionMolding]
 label:
   src: "Thermoplastics\nInjection Molding"
@@ -664,6 +655,11 @@ label:
   src: Learn
   tr: Learn
 
+[RibbonGroupFileExchange]
+label:
+  src: File Exchange
+  tr: File Exchange
+
 [RibbonGroupCreate]
 label:
   src: Create
@@ -741,21 +737,49 @@ multi-select:
   tr: Hold Ctrl while clicking to select multiple entities.
 
 [MeshTool]
+mesh-now:
+  src: Mesh Now
+  tr: Mesh Now
+
+mesh-tool:
+  src: Mesh Tool
+  tr: Mesh Tool
+
+operation-help:
+  src: Select an analysis mesh type. Mesh Now generates a volume mesh from supported geometry using the global edge length. Preview shows an existing volume mesh. Cancel stops generation or closes this tool.
+  tr: Select an analysis mesh type. Mesh Now generates a volume mesh from supported geometry using the global edge length. Preview shows an existing volume mesh. Cancel stops generation or closes this tool.
+
+ribbon-mesh-type:
+  src: Mesh Type
+  tr: Mesh Type
+
+unavailable-type:
+  src: %1 (Unavailable)
+  tr: %1 (Unavailable)
+
+analysis-mesh-type:
+  src: Analysis mesh type
+  tr: Analysis mesh type
+
+choose-mesh-type:
+  src: Choose a mesh type
+  tr: Choose a mesh type
+
+imported-volume-mesh:
+  src: Imported volume mesh · %1 tetrahedra
+  tr: Imported volume mesh · %1 tetrahedra
+
+source-3d-unavailable:
+  src: 3D analysis unavailable for this source
+  tr: 3D analysis unavailable for this source
+
+not-set:
+  src: Not set
+  tr: Not set
+
 generate-mesh:
   src: Generate Mesh
   tr: Generate Mesh
-
-operation:
-  src: Mesh operation
-  tr: Mesh operation
-
-more-options:
-  src: More mesh options
-  tr: More mesh options
-
-mesh:
-  src: Mesh
-  tr: Mesh
 
 help:
   src: Help
@@ -809,33 +833,9 @@ assign-volume:
   src: Assigning analysis mesh…
   tr: Assigning analysis mesh…
 
-remesh:
-  src: Remesh already meshed parts of the model
-  tr: Remesh already meshed parts of the model
-
-active-layer:
-  src: Place mesh in active layer
-  tr: Place mesh in active layer
-
-general:
-  src: General
-  tr: General
-
-edge-length-help:
-  src: Set curve edge lengths on the Curves tab. Set CAD edge lengths on the CAD tab or in Mesh > Density. The global edge length applies when geometry has no local edge length.
-  tr: Set curve edge lengths on the Curves tab. Set CAD edge lengths on the CAD tab or in Mesh > Density. The global edge length applies when geometry has no local edge length.
-
 global-edge-length:
   src: Global edge length:
   tr: Global edge length:
-
-match-mesh:
-  src: Match mesh
-  tr: Match mesh
-
-dual-domain-thickness:
-  src: Calculate thickness for Dual Domain meshes
-  tr: Calculate thickness for Dual Domain meshes
 
 [VolumeMeshRevision]
 catalog-error:
@@ -2154,14 +2154,6 @@ format:
   src: Format
   tr: Format
 
-cancel:
-  src: Cancel
-  tr: Cancel
-
-save:
-  src: Save…
-  tr: Save…
-
 exporting:
   src: Exporting…
   tr: Exporting…
@@ -2256,6 +2248,10 @@ no-result:
   tr: This job has no playable result.
 
 [FillWorkflow]
+choose-analysis-mesh:
+  src: Choose an analysis mesh type in Mesh.
+  tr: Choose an analysis mesh type in Mesh.
+
 entry-5:
   src: Stop analysis
   tr: Stop analysis

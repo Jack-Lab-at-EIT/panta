@@ -102,14 +102,7 @@ pub(super) fn prepare_sequence(
     import_id: &str,
     sequence_id: &str,
 ) -> Result<super::ProjectState, ProjectError> {
-    if state.path != expected_path || state.revision != expected_revision {
-        return Err(ProjectError::CommandInvalid(
-            "plan settings changed".to_owned(),
-        ));
-    }
-    if !state.imports.iter().any(|record| record.id == import_id) {
-        return Err(ProjectError::ImportRecordMissing(import_id.to_owned()));
-    }
+    super::plan_settings::validate_plan_target(state, expected_path, expected_revision, import_id)?;
     if definition(sequence_id).is_none() {
         return Err(ProjectError::CommandInvalid(
             "unknown analysis sequence".to_owned(),

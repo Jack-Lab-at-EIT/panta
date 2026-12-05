@@ -246,34 +246,24 @@ pub(super) fn project_service_current(
 pub(super) fn project_service_import_stl(
     service: &mut ProjectService,
     source: String,
-    mesh_type: String,
     units: String,
     show_import_log: bool,
 ) -> Result<bridge::ProjectImport, panta_core::project::ProjectError> {
     service
         .service
-        .import_stl(
-            std::path::Path::new(&source),
-            &mesh_type,
-            &units,
-            show_import_log,
-        )
+        .import_stl(std::path::Path::new(&source), &units, show_import_log)
         .and_then(|import| project_import(&service.service, import))
 }
 
 pub(super) fn project_service_begin_stl_import(
     service: &mut ProjectService,
     source: String,
-    mesh_type: String,
     units: String,
     show_import_log: bool,
 ) -> Result<u64, panta_core::project::ProjectError> {
-    service.service.begin_stl_import(
-        std::path::Path::new(&source),
-        &mesh_type,
-        &units,
-        show_import_log,
-    )
+    service
+        .service
+        .begin_stl_import(std::path::Path::new(&source), &units, show_import_log)
 }
 
 pub(super) fn project_service_finish_stl_import(
@@ -391,10 +381,6 @@ pub(super) fn mesh_type_catalog() -> Vec<bridge::ChoiceDefinition> {
         .collect()
 }
 
-pub(super) fn default_mesh_type() -> String {
-    panta_core::project::DEFAULT_MESH_TYPE.to_owned()
-}
-
 pub(super) fn analysis_sequence_catalog() -> Vec<bridge::ChoiceDefinition> {
     panta_core::project::ANALYSIS_SEQUENCES
         .iter()
@@ -433,6 +419,8 @@ pub(super) fn project_service_plan_settings(
             revision: settings.revision,
             import_id: settings.import_id,
             mesh_type: settings.mesh_type,
+            can_select_solid_3d: settings.can_select_solid_3d,
+            can_generate_volume_mesh: settings.can_generate_volume_mesh,
             sequence_id: settings.sequence_id,
             sequence_source_text: settings.sequence_source_text,
             material_id: settings.material_id,
@@ -448,6 +436,8 @@ pub(super) fn project_service_plan_settings(
             revision: 0,
             import_id: String::new(),
             mesh_type: String::new(),
+            can_select_solid_3d: false,
+            can_generate_volume_mesh: false,
             sequence_id: String::new(),
             sequence_source_text: String::new(),
             material_id: String::new(),

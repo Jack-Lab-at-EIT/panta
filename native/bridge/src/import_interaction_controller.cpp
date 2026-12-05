@@ -92,7 +92,7 @@ ImportInteractionController::ImportInteractionController(ProjectViewModel* proje
     connect(readyState, &QState::entered, this, [this] { finishStateEntry(State::Ready); });
     connect(submittingState, &QState::entered, this, [this] {
         finishStateEntry(State::Submitting);
-        if (!m_project->beginImportPart(m_sourcePath, m_meshType, m_units, m_showImportLog,
+        if (!m_project->beginImportPart(m_sourcePath, m_units, m_showImportLog,
                                         m_coordinateScale)) {
             emit submitRejected();
             return;
@@ -146,14 +146,6 @@ bool ImportInteractionController::canSubmit() const {
             m_coordinateScale > 0.0);
 }
 
-void ImportInteractionController::setMeshType(const QString& value) {
-    if (!canEdit() || m_meshType == value) {
-        return;
-    }
-    m_meshType = value;
-    emit formChanged();
-}
-
 void ImportInteractionController::setUnits(const QString& value) {
     if (!canEdit() || m_units == value) {
         return;
@@ -194,7 +186,6 @@ bool ImportInteractionController::open() {
     if (!m_project->importPending()) {
         m_project->clearError();
         m_sourcePath.clear();
-        m_meshType = m_project->defaultMeshType();
         m_units = QStringLiteral("millimeters");
         m_coordinateScale = 0.0;
         m_showImportLog = true;

@@ -1,7 +1,7 @@
 //! 工程树的体网格查询，只读取分析修订的计数前缀，历史载荷在预览时读取。
 
 use super::FillMeshPlan;
-use crate::project::{ProjectError, ProjectService};
+use crate::project::{ProjectError, ProjectService, SOLID_3D_MESH_TYPE};
 use std::io;
 
 /// 一个 Solid 3D 零件的修订。绑定或计数失败时仍可浏览已知历史。
@@ -25,12 +25,14 @@ pub fn volume_mesh_catalog(
     project: &ProjectService,
 ) -> Result<Vec<PartVolumeMeshes>, ProjectError> {
     let mut catalog = Vec::new();
-    for part in project.imports()? {
-        if part.mesh_type != "solid-3d" {
-            continue;
-        }
-        let mut versions = project.volume_mesh_versions_for_import(&part.id);
-        let (bound, mut diagnostic) = match FillMeshPlan::for_part(project, &part.id) {
+    for entry in project.part_volume_revisions()? {
+        let part = entry.part;
+        let mut versions = entry.versions;
+        let (bound, mut diagnostic) = match FillMeshPlan::available_with_generated(
+            project,
+            part,
+            versions.first().cloned(),
+        ) {
             Ok(plan) => (plan.map(|plan| plan.asset), None),
             Err(error) => (None, Some(error)),
         };
@@ -44,11 +46,12 @@ pub fn volume_mesh_catalog(
                 diagnostic = Some(io::Error::other("The volume mesh revision is missing."));
             }
         }
+        let solid = project.analysis_mesh_type(part) == Some(SOLID_3D_MESH_TYPE);
         let mut rows = Vec::with_capacity(versions.len());
         for (asset, revision) in versions {
-            let analysis = bound.as_ref() == Some(&asset);
+            let is_bound = bound.as_ref() == Some(&asset);
             let available = project.require_generated_volume_mesh_file(&asset).is_ok();
-            let tetrahedra = if analysis && available {
+            let tetrahedra = if is_bound && available {
                 match project.generated_volume_tet_count(&asset) {
                     Ok(count) => Some(count),
                     Err(error) => {
@@ -62,13 +65,13 @@ pub fn volume_mesh_catalog(
             rows.push(VolumeMeshVersion {
                 asset,
                 revision,
-                analysis,
+                analysis: solid && is_bound,
                 available,
                 tetrahedra,
             });
         }
         catalog.push(PartVolumeMeshes {
-            part: part.id,
+            part: part.to_owned(),
             versions: rows,
             diagnostic,
         });
@@ -76,7 +79,7 @@ pub fn volume_mesh_catalog(
     Ok(catalog)
 }
 
-/// 空选择使用当前分析绑定。显式修订须来自本零件，或是其手动绑定的资产。
+/// 空选择使用可用的体网格绑定。显式修订须来自本零件，或是其手动绑定的资产。
 pub fn resolve_volume_mesh(
     project: &ProjectService,
     part: &str,
@@ -90,7 +93,7 @@ pub fn resolve_volume_mesh(
     {
         return Ok(version);
     }
-    let binding = FillMeshPlan::for_part(project, part)?
+    let binding = FillMeshPlan::available_for_part(project, part)?
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Generate a volume mesh first."))?;
     if !selected.is_empty() && selected != binding.asset {
         return Err(io::Error::other(

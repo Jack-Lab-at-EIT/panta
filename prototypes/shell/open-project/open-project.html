@@ -33,7 +33,7 @@
           <span class="label">Import</span>
         </button>
       </div>
-      <span class="ribbon-label">Import</span>
+      <span class="ribbon-label">File Exchange</span>
     </div>
     <div class="ribbon-group">
       <div class="ribbon-tools">
@@ -41,9 +41,9 @@
           <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-add"/></svg>
           <span class="label">Add</span>
         </button>
-        <button type="button" class="ribbon-button" aria-label="Dual Domain">
-          <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-dual-domain"/></svg>
-          <span class="label">Dual<br>Domain</span>
+        <button type="button" class="ribbon-button" aria-label="Analysis mesh type in Home" disabled>
+          <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-mesh"/></svg>
+          <span class="label">Mesh Type</span>
           <svg class="icon caret" aria-hidden="true" focusable="false"><use href="#i-caret"/></svg>
         </button>
         <button type="button" class="ribbon-button" aria-label="Geometry">
@@ -140,7 +140,7 @@
 <template id="page-layers"></template>
 <template id="page-dialog">
   <div class="modal-backdrop" data-dialog-panel="import" hidden>
-    <section class="dialog import-dialog" role="dialog" aria-modal="true" aria-labelledby="import-title">
+    <section class="dialog file-dialog import-dialog" role="dialog" aria-modal="true" aria-labelledby="import-title">
       <header class="dialog-titlebar">
         <h2 id="import-title">Import</h2>
         <button type="button" class="dialog-close" data-dialog-close aria-label="Close dialog" title="Close dialog"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-close"/></svg></button>
@@ -153,12 +153,6 @@
             <input id="import-source" type="text" placeholder="Choose a STEP, STP, STL, or VTU file" readonly>
             <button type="button" class="dialog-secondary" data-import-browse>Browse</button>
           </div>
-          <label for="mesh-type" data-stl-option>Mesh type</label>
-          <select id="mesh-type" data-stl-option aria-describedby="import-message">
-            <option value="midplane">Midplane</option>
-            <option value="dual-domain">Dual Domain</option>
-            <option value="solid-3d" selected>Solid 3D</option>
-          </select>
           <label for="mesh-units" data-stl-option>Units</label>
           <select id="mesh-units" data-stl-option>
             <option selected>Millimeters</option>
@@ -186,7 +180,7 @@
         <label class="checkbox-row"><input type="checkbox" checked><span>Show import log</span></label>
         <p class="dialog-note" id="import-help-text" hidden>The project saves the imported assets. VTU result fields keep their original mesh and can be viewed in the part's Imported Results.</p>
         <p class="import-warning" id="import-message" role="status" hidden></p>
-        <div class="dialog-actions">
+        <div class="dialog-actions file-dialog-actions">
           <button type="button" class="dialog-secondary" data-import-help aria-expanded="false" aria-controls="import-help-text">Help</button>
           <button type="submit" class="dialog-primary" data-import-confirm disabled>OK</button>
           <button type="button" class="dialog-secondary" data-dialog-close>Cancel</button>

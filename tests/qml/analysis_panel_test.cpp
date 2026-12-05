@@ -428,17 +428,97 @@ class AnalysisPanelTest final : public QObject {
         QVERIFY(planTask->property("visible").toBool());
         QVERIFY(logsTask->property("visible").toBool());
     }
-    void mesh_tool_scrolls_in_narrow_dock() {
+    void mesh_type_selection_waits_for_committed_plan_and_rejects_unavailable_types() {
         QQmlEngine engine;
         panta::install_icon_provider(engine);
         QObject owner;
-        auto* mesh_tool = create_component(
+        auto* panel = create_component(
             engine, QStringLiteral("qrc:/qt/qml/Panta/Shell/Panels/MeshToolPanel.qml"), owner);
-        QVERIFY(mesh_tool != nullptr);
-        mesh_tool->setProperty("width", 320);
-        mesh_tool->setProperty("height", 240);
-        QCoreApplication::processEvents();
-        QVERIFY(mesh_tool->property("contentHeight").toReal() > 240);
+        QVERIFY(panel);
+        panel->setProperty("canSelectSolid3d", true);
+        panel->setProperty(
+            "meshTypes",
+            QVariantList{QVariantMap{{QStringLiteral("id"), QStringLiteral("solid-3d")},
+                                     {QStringLiteral("sourceText"), QStringLiteral("Solid 3D")}},
+                         QVariantMap{{QStringLiteral("id"), QStringLiteral("dual-domain")},
+                                     {QStringLiteral("sourceText"), QStringLiteral("Dual Domain")}},
+                         QVariantMap{{QStringLiteral("id"), QStringLiteral("midplane")},
+                                     {QStringLiteral("sourceText"), QStringLiteral("Midplane")}}});
+        auto* choice = panel->findChild<QObject*>(QStringLiteral("analysisMeshTypeSelect"));
+        auto* generate = panel->findChild<QObject*>(QStringLiteral("meshAction"));
+        auto* preview = panel->findChild<QObject*>(QStringLiteral("meshPreviewAction"));
+        QVERIFY(choice && generate && preview);
+        QCOMPARE(choice->property("currentIndex").toInt(), -1);
+        QVERIFY(!generate->property("enabled").toBool());
+        QSignalSpy requested(panel, SIGNAL(analysisMeshTypeRequested(QString)));
+        QVERIFY(requested.isValid());
+        QVERIFY(QMetaObject::invokeMethod(choice, "activated", Q_ARG(int, 1)));
+        QCOMPARE(requested.count(), 0);
+        QVERIFY(QMetaObject::invokeMethod(choice, "activated", Q_ARG(int, 0)));
+        QCOMPARE(requested.count(), 1);
+        QCOMPARE(requested.at(0).at(0).toString(), QStringLiteral("solid-3d"));
+        QCOMPARE(choice->property("currentIndex").toInt(), -1);
+        panel->setProperty("analysisMeshType", QStringLiteral("solid-3d"));
+        QCOMPARE(choice->property("currentIndex").toInt(), 0);
+        panel->setProperty("selectionPending", true);
+        QVERIFY(!choice->property("enabled").toBool());
+        panel->setProperty("previewAvailable", true);
+        QVERIFY(preview->property("enabled").toBool());
+    }
+
+    void mesh_tool_actions_follow_source_capabilities_and_help_opens() {
+        QQmlEngine engine;
+        panta::install_icon_provider(engine);
+        QObject owner;
+        auto* panel = create_component(
+            engine, QStringLiteral("qrc:/qt/qml/Panta/Shell/Panels/MeshToolPanel.qml"), owner);
+        QVERIFY(panel);
+        auto* title = panel->findChild<QObject*>(QStringLiteral("meshToolTitle"));
+        auto* generate = panel->findChild<QObject*>(QStringLiteral("meshAction"));
+        auto* preview = panel->findChild<QObject*>(QStringLiteral("meshPreviewAction"));
+        auto* help = panel->findChild<QObject*>(QStringLiteral("meshHelpAction"));
+        auto* helpText = panel->findChild<QObject*>(QStringLiteral("meshToolHelpText"));
+        auto* cancel = panel->findChild<QObject*>(QStringLiteral("meshCancelAction"));
+        QVERIFY(title && generate && preview && help && helpText && cancel);
+        QCOMPARE(title->property("text").toString(), QStringLiteral("Mesh Tool"));
+        QCOMPARE(generate->property("text").toString(), QStringLiteral("Mesh Now"));
+        QVERIFY(!generate->property("enabled").toBool());
+        panel->setProperty("previewAvailable", true);
+        QVERIFY(preview->property("enabled").toBool());
+        QVERIFY(!helpText->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(help, "toggle"));
+        QVERIFY(QMetaObject::invokeMethod(help, "clicked"));
+        QVERIFY(helpText->property("visible").toBool());
+        QVERIFY(!helpText->property("text").toString().isEmpty());
+        QSignalSpy previewRequested(panel, SIGNAL(previewRequested()));
+        QSignalSpy cancelRequested(panel, SIGNAL(cancelRequested()));
+        QVERIFY(QMetaObject::invokeMethod(preview, "clicked"));
+        QVERIFY(QMetaObject::invokeMethod(cancel, "clicked"));
+        QCOMPARE(previewRequested.count(), 1);
+        QCOMPARE(cancelRequested.count(), 1);
+        panel->setProperty("canGenerateVolumeMesh", true);
+        panel->setProperty("meshActionsAvailable", true);
+        QCOMPARE(title->property("text").toString(), QStringLiteral("Generate Mesh"));
+        QVERIFY(generate->property("enabled").toBool());
+        panel->setProperty("meshBusy", true);
+        QVERIFY(!generate->property("enabled").toBool());
+        QVERIFY(!preview->property("enabled").toBool());
+    }
+
+    void mesh_tool_scrolls_in_narrow_dock() {
+        QQmlEngine engine;
+        panta::install_icon_provider(engine);
+        QQuickWindow window;
+        window.resize(320, 120);
+        QObject owner;
+        auto* mesh_tool = qobject_cast<QQuickItem*>(create_component(
+            engine, QStringLiteral("qrc:/qt/qml/Panta/Shell/Panels/MeshToolPanel.qml"), owner));
+        QVERIFY(mesh_tool);
+        mesh_tool->setParentItem(window.contentItem());
+        mesh_tool->setProperty("canGenerateVolumeMesh", true);
+        mesh_tool->setSize(window.size());
+        window.show();
+        QTRY_VERIFY(mesh_tool->property("contentHeight").toReal() > mesh_tool->height());
     }
 };
 

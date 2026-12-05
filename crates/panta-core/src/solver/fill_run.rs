@@ -6,7 +6,7 @@ use super::{
     SolverJob, SolverResult, SolverStatus, at_path, finalized_result, invalid, publish_metadata,
     read_metadata, read_result_summary,
 };
-use crate::project::{ProjectCommand, ProjectService};
+use crate::project::{ProjectCommand, ProjectService, SOLID_3D_MESH_TYPE};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
@@ -39,14 +39,7 @@ pub struct FillMeshPlan {
 
 impl FillMeshPlan {
     pub fn bind(project: &ProjectService, part: &str, asset: &str) -> io::Result<PathBuf> {
-        if !project
-            .imports()
-            .map_err(io::Error::other)?
-            .iter()
-            .any(|record| record.id == part && record.mesh_type == "solid-3d")
-        {
-            return Err(invalid("选择当前工程中的 Solid 3D 零件"));
-        }
+        Self::require_solid_3d(project, part)?;
         if project
             .volume_asset_import_id(asset)
             .is_some_and(|owner| owner != part)
@@ -66,8 +59,26 @@ impl FillMeshPlan {
         Ok(directory.join("mesh-plan.json"))
     }
 
-    /// 手动绑定可覆盖已生成资产。桌面再次生成时，以新的项目修订为准。
+    /// 只有显式选择 Solid 3D 的方案可使用体网格开始分析。
     pub fn for_part(project: &ProjectService, part: &str) -> io::Result<Option<Self>> {
+        if project.analysis_mesh_type(part) != Some(SOLID_3D_MESH_TYPE) {
+            return Ok(None);
+        }
+        Self::available_for_part(project, part)
+    }
+
+    /// 查询既有体网格，供预览、导出和历史浏览使用。
+    /// 手动绑定可覆盖已生成资产。桌面再次生成时，以新的工程修订为准。
+    pub fn available_for_part(project: &ProjectService, part: &str) -> io::Result<Option<Self>> {
+        let generated = project.generated_volume_for_import(part);
+        Self::available_with_generated(project, part, generated)
+    }
+
+    pub(super) fn available_with_generated(
+        project: &ProjectService,
+        part: &str,
+        generated: Option<(String, u64)>,
+    ) -> io::Result<Option<Self>> {
         let directory = fill_directory(project, part)?;
         let manual = Self::load(&directory)?;
         if manual.as_ref().is_some_and(|plan| {
@@ -77,7 +88,7 @@ impl FillMeshPlan {
         }) {
             return Err(invalid("The volume mesh belongs to a different part."));
         }
-        let Some((asset, revision)) = project.generated_volume_for_import(part) else {
+        let Some((asset, revision)) = generated else {
             return Ok(manual);
         };
         let manual_revision = manual.as_ref().and_then(|plan| {
@@ -92,6 +103,15 @@ impl FillMeshPlan {
             asset,
             project_revision: Some(revision),
         }))
+    }
+
+    pub(super) fn require_solid_3d(project: &ProjectService, part: &str) -> io::Result<()> {
+        if project.analysis_mesh_type(part) != Some(SOLID_3D_MESH_TYPE) {
+            return Err(invalid(
+                "Choose Solid 3D in Mesh before starting an analysis.",
+            ));
+        }
+        Ok(())
     }
 
     fn load(directory: &Path) -> io::Result<Option<Self>> {
@@ -231,7 +251,7 @@ impl FillHistoryRun {
             .imports()
             .map_err(io::Error::other)?
             .iter()
-            .any(|record| record.id == part && record.mesh_type == "solid-3d")
+            .any(|record| record.id == part)
         {
             return Ok(Vec::new());
         }
@@ -583,6 +603,7 @@ fn run_fill(
         process,
     } = request;
     let project = open_project(&mesh_project)?;
+    FillMeshPlan::require_solid_3d(&project, &part)?;
     if !FillMeshPlan::for_part(&project, &part)?.is_some_and(|binding| binding.asset == mesh_id) {
         return Err(invalid(
             "The volume mesh binding changed. Start analysis again.",
@@ -881,6 +902,124 @@ fn invalid_frame(error: serde_json::Error) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::project::{NativeImportSource, VtuCell, VtuDataset, VtuTopology, temp_directory};
+
+    #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "publishes compressed mesh assets and starts a background worker"
+    )]
+    fn imported_volume_is_browsable_before_explicit_analysis_selection()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = temp_directory::Fixture::new()?;
+        let mut project = ProjectService::new();
+        let created = project.create(&fixture.root, "Mesh selection")?;
+        let source = fixture.root.join("mesh.vtu");
+        fs::write(&source, b"native reader supplies the decoded fixture")?;
+        let prepared = NativeImportSource::read(project.native_import_scope()?, &source)?
+            .prepare_vtu(VtuDataset {
+                topology: VtuTopology {
+                    points: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                    cells: vec![VtuCell::Tetrahedron([0, 1, 2, 3])],
+                    labels: Vec::new(),
+                },
+                fields: Vec::new(),
+                skipped_arrays: Vec::new(),
+                time: None,
+                millimetres_per_unit: Some(1.0),
+            })?;
+        let request = project.begin_vtu_import(prepared, false, None)?;
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        let imported = loop {
+            if let Some(imported) = project.finish_stl_import(request)? {
+                break imported;
+            }
+            assert!(std::time::Instant::now() < deadline, "VTU import timed out");
+            thread::sleep(Duration::from_millis(1));
+        };
+        fs::remove_file(source)?;
+        assert!(FillMeshPlan::for_part(&project, &imported.id)?.is_none());
+        let available = FillMeshPlan::available_for_part(&project, &imported.id)?
+            .ok_or("imported volume is missing")?;
+        assert_eq!(
+            super::super::resolve_volume_mesh(&project, &imported.id, "")?.0,
+            available.asset
+        );
+        let catalog = super::super::volume_mesh_catalog(&project)?;
+        assert_eq!(catalog[0].versions[0].tetrahedra, Some(1));
+        assert!(!catalog[0].versions[0].analysis);
+        let choices = project.export_choices(false)?;
+        assert!(
+            choices
+                .iter()
+                .any(|row| row.key == available.asset && !row.analysis)
+        );
+        assert!(FillMeshPlan::bind(&project, &imported.id, &available.asset).is_err());
+        assert!(
+            super::super::save_gate(&project, &imported.id, "", [0.0; 3], None, false).is_err()
+        );
+        assert!(
+            super::super::find_gate_candidates(&project, &imported.id, &available.asset).is_err()
+        );
+
+        let run = FillRun::start(
+            fixture.root.join("solver.json"),
+            created.path.clone(),
+            imported.id.clone(),
+            available.asset.clone(),
+            None,
+        )?;
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        let rejected = loop {
+            let update = run.snapshot();
+            if update.stage.is_terminal() {
+                break update;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "analysis rejection timed out"
+            );
+            thread::sleep(Duration::from_millis(1));
+        };
+        assert_eq!(rejected.stage, FillStage::Failed);
+        assert!(
+            rejected.detail.contains("Choose Solid 3D"),
+            "{}",
+            rejected.detail
+        );
+        assert!(rejected.directory.is_none());
+        drop(run);
+
+        let current = project.current()?;
+        project.set_analysis_mesh_type(
+            &current.path,
+            current.revision,
+            &imported.id,
+            "solid-3d",
+        )?;
+        assert_eq!(
+            FillMeshPlan::for_part(&project, &imported.id)?
+                .ok_or("missing analysis mesh")?
+                .asset,
+            available.asset
+        );
+        assert!(super::super::volume_mesh_catalog(&project)?[0].versions[0].analysis);
+        let choices = project.export_choices(false)?;
+        assert!(
+            choices
+                .iter()
+                .any(|row| row.key == available.asset && row.analysis)
+        );
+        let mut reopened = ProjectService::new();
+        reopened.open(&created.path)?;
+        assert_eq!(
+            FillMeshPlan::for_part(&reopened, &imported.id)?
+                .ok_or("missing reopened analysis mesh")?
+                .asset,
+            available.asset
+        );
+        Ok(())
+    }
 
     #[test]
     fn dropping_fill_requests_cancellation_and_waits_for_worker() {

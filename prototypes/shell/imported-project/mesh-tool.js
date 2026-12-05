@@ -3,11 +3,14 @@
   const panel = document.querySelector(".mesh-tool-page");
   const size = panel.querySelector("#global-edge-length");
   const scene = document.querySelector('[data-document-view="part"]');
-  const revisions = new Set();
   const fixture = new URLSearchParams(location.search);
-  if (["mesh-ready", "pick-gate", "fill-colorbar", "mesh-revisions"].some(key => fixture.has(key))) {
-    revisions.add("import-1");
-  }
+  const sourceFiles = {
+    stl: "cover.stl",
+    cad: "example-block.step",
+    "cad-surface": "example-faceted.stp",
+    volume: "example-mesh.vtu",
+    surface: "example-surface.vtu",
+  };
 
   function currentPartId() {
     return document.querySelector('.document-tab-select[aria-selected="true"]')?.dataset.documentId;
@@ -23,6 +26,11 @@
   document.querySelectorAll("[data-mesh-open]").forEach(button => {
     button.addEventListener("click", openMeshTool);
   });
+  const help = panel.querySelector("#mesh-tool-help");
+  panel.querySelector("[data-mesh-help]").addEventListener("click", event => {
+    help.hidden = !help.hidden;
+    event.currentTarget.setAttribute("aria-expanded", String(!help.hidden));
+  });
   panel.querySelector("[data-mesh-generate]").addEventListener("click", () => {
     if (!size.reportValidity()) return;
     const sizeMm = size.valueAsNumber || 1.5;
@@ -30,7 +38,6 @@
     document.dispatchEvent(new CustomEvent("panta-volume-mesh-generated", {detail: {sizeMm}}));
   });
   panel.querySelector("[data-mesh-preview]").addEventListener("click", () => {
-    if (!revisions.has(currentPartId())) return;
     const preview = scene.classList.toggle("is-volume-preview");
     document.dispatchEvent(new Event("panta-show-source-geometry"));
     statusBar.textContent = preview ? "Volume mesh preview" : "Ready";
@@ -39,15 +46,17 @@
   document.addEventListener("panta-document-activated", () => scene.classList.remove("is-volume-preview"));
   document.addEventListener("panta-fill-mesh-revision", event => {
     const id = event.detail.partId ?? currentPartId();
-    revisions.add(id);
     if (id === currentPartId()) {
       scene.classList.add("is-volume-preview");
       document.dispatchEvent(new Event("panta-show-source-geometry"));
     }
   });
 
-  if (fixture.has("mesh-tool")) {
-    document.querySelector('[data-import-id="import-1"]').click();
-    openMeshTool();
+  const source = sourceFiles[fixture.get("source")];
+  if (source || fixture.has("mesh-tool")) {
+    const part = document.querySelector('[data-import-id="import-1"]');
+    if (source) part.dataset.sourceName = source;
+    part.click();
   }
+  if (fixture.has("mesh-tool")) openMeshTool();
 })();

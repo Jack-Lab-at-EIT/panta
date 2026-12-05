@@ -32,6 +32,14 @@ pub(super) fn project_service_begin_operation(
                 sequence_id: input.sequence_id,
             })
         }
+        bridge::ProjectOperationKind::SetAnalysisMeshType => {
+            Ok(ProjectOperation::SetAnalysisMeshType {
+                expected_path: PathBuf::from(input.path),
+                expected_revision: input.revision,
+                import_id: input.import_id,
+                mesh_type: input.mesh_type,
+            })
+        }
         _ => Err(ProjectError::CommandInvalid(
             "unknown project operation".into(),
         )),

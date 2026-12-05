@@ -40,7 +40,7 @@ Cargo 按锁定清单将 LLVM、CMake、Ninja、Qt 和 native SDK 安装到 `.to
 | `cargo run --locked -p panta-cli -- project inspect <工程文件.panta>` | 读取工程清单并输出名称、路径、修订号及已导入资产 ID、显示名和来源摘要；与 GUI 共用 Rust 打开工程命令。 |
 | `cargo run --locked -p panta-cli -- project create <父目录> <工程名>` | 创建 `<父目录>/<工程名>/<工程名>.panta`；复用 GUI 工程服务的名称校验和冲突保护。 |
 | `cargo run --locked -p panta-cli -- stl inspect <文件.stl>` | 只读预检 STL 并输出来源名、面片数和尺寸；解析规则与 GUI 导入预检共用，尺寸沿用来源坐标（STL 不记录单位），不评估网格质量。 |
-| `cargo run --locked -p panta-cli -- stl import <工程文件.panta> <文件.stl> [--mesh-type <id>] [--units <unit>]` | 将 STL 导入现有工程，默认网格类型沿用领域设置、单位为毫米；来源 STL 不复制进工程，展开 Mesh 估算超过 2 GiB 时提醒但仍允许导入。 |
+| `cargo run --locked -p panta-cli -- stl import <工程文件.panta> <文件.stl> [--units <unit>]` | 将 STL 导入现有工程，默认单位为毫米。展开网格估算超过 2 GiB 时提醒。分析类型在桌面的 Mesh Tool 里设置。 |
 | `cargo run --locked -p panta-cli -- solver <check\|run> <求解器描述.json> <输入文件> <新作业目录>` | 预检或运行准备好的本地输入，保留作业日志与结果文件。配置见[本地求解器](ai-docs/architecture/solver-integration.md)。 |
 | `cargo run --locked -- mesh generate <工程文件.panta> <文件.step> <最大尺寸-mm>` | 将一个闭合 STEP 实体划分为线性四面体，提交工程网格修订并输出资产 ID。 |
 | `cargo run --locked -- mesh list <工程文件.panta>` | 列出已提交的 STEP 网格资产 ID、修订号和来源摘要。 |
@@ -66,7 +66,7 @@ Cargo 按锁定清单将 LLVM、CMake、Ninja、Qt 和 native SDK 安装到 `.to
 | `cargo run --locked --package panta-tests -- toolchain` | 检查 Cargo 托管的编译、格式和构建工具。 |
 | `cargo run -p panta-dslc -- check resources/i18n/panta-cn.pa` | 校验 `.pa` 语言字典；`format --check` 检查格式。 |
 
-桌面可从 Home 的 Export 选择几何或网格，从 Results 的 Export Results 选择导入结果或历史作业帧。二进制 STL 使用毫米和 float32 坐标。CLI 导出已有目标时需显式加入 `--overwrite`。
+桌面 Home 的 File Exchange 分组提供 Import 和 Export。使用 `Home → Export` 导出几何或网格，或使用 `Results → Export Results` 导出导入结果或历史作业帧。选择资产和格式后点 `OK`，在保存窗口选择输出位置。二进制 STL 使用毫米和 float32 坐标。CLI 导出已有目标时需显式加入 `--overwrite`。
 
 本地 Debug、Release、Windows 内部包和 GitHub Actions 公共交付统一见 [桌面打包与交付](package.md)。
 

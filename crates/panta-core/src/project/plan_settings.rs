@@ -1,7 +1,8 @@
 //! 当前零件方案快照及配置命令的目标校验。
+use super::analysis_mesh_type::{self, MeshSource};
 use super::analysis_sequence::{DEFAULT_SEQUENCE_ID, definition};
 use super::{
-    FillSettings, GateLocationSettings, ProjectError, ProjectService, ProjectState,
+    FillSettings, GateLocationSettings, ImportRecord, ProjectError, ProjectService, ProjectState,
     default_material,
 };
 use std::path::{Path, PathBuf};
@@ -13,6 +14,8 @@ pub struct PlanSettings {
     pub revision: u64,
     pub import_id: String,
     pub mesh_type: String,
+    pub can_select_solid_3d: bool,
+    pub can_generate_volume_mesh: bool,
     pub sequence_id: String,
     pub sequence_source_text: String,
     pub material_id: String,
@@ -37,11 +40,21 @@ impl ProjectService {
             .get(&record.id)
             .map_or(DEFAULT_SEQUENCE_ID, String::as_str);
         let sequence = definition(sequence_id)?;
+        let source = analysis_mesh_type::mesh_source(
+            record,
+            state.mesh_assets.get(&record.mesh_asset_id),
+            state.mesh_assets.values(),
+        );
         Some(PlanSettings {
             project_path: state.path.clone(),
             revision: state.revision,
             import_id: record.id.clone(),
-            mesh_type: record.mesh_type.clone(),
+            mesh_type: self
+                .analysis_mesh_type(&record.id)
+                .unwrap_or_default()
+                .to_owned(),
+            can_select_solid_3d: source != MeshSource::DisplayOnly,
+            can_generate_volume_mesh: source == MeshSource::Generatable,
             sequence_id: sequence.id.to_owned(),
             sequence_source_text: sequence.source_text.to_owned(),
             fill_settings: state
@@ -73,14 +86,25 @@ impl ProjectService {
     ) -> Result<&ProjectState, ProjectError> {
         self.ensure_project_writable()?;
         let state = self.current.as_ref().ok_or(ProjectError::NoProject)?;
-        if state.path != expected_path || state.revision != expected_revision {
-            return Err(ProjectError::CommandInvalid(
-                "plan settings changed".to_owned(),
-            ));
-        }
-        if !state.imports.iter().any(|record| record.id == import_id) {
-            return Err(ProjectError::ImportRecordMissing(import_id.to_owned()));
-        }
+        validate_plan_target(state, expected_path, expected_revision, import_id)?;
         Ok(state)
     }
+}
+
+pub(super) fn validate_plan_target<'a>(
+    state: &'a ProjectState,
+    expected_path: &Path,
+    expected_revision: u64,
+    import_id: &str,
+) -> Result<&'a ImportRecord, ProjectError> {
+    if state.path != expected_path || state.revision != expected_revision {
+        return Err(ProjectError::CommandInvalid(
+            "plan settings changed".to_owned(),
+        ));
+    }
+    state
+        .imports
+        .iter()
+        .find(|record| record.id == import_id)
+        .ok_or_else(|| ProjectError::ImportRecordMissing(import_id.to_owned()))
 }

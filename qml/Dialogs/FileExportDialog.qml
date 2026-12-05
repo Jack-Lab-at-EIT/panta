@@ -13,28 +13,39 @@ DialogWindow {
     property bool results: false
     property string preferredPart: ""
     property bool waitingForCatalog: false
-    readonly property var choices: exporter.choices
-    readonly property var parts: {
-        const seen = new Set();
-        return choices.filter(row => {
-            if (seen.has(row.part))
-                return false;
-            seen.add(row.part);
-            return true;
-        });
-    }
-    readonly property var rows: choices.map((choice, index) => ({
+    readonly property var catalog: {
+        const parts = [];
+        const rowsByPart = new Map();
+        const choices = exporter.choices;
+        for (let index = 0; index < choices.length; ++index) {
+            const choice = choices[index];
+            let rows = rowsByPart.get(choice.part);
+            if (rows === undefined) {
+                rows = [];
+                rowsByPart.set(choice.part, rows);
+                parts.push(choice);
+            }
+            rows.push({
                 choice,
                 index
-            })).filter(row => row.choice.part === partChoice.currentValue)
+            });
+        }
+        return {
+            parts,
+            rowsByPart
+        };
+    }
+    readonly property var rows: catalog.rowsByPart.get(partChoice.currentValue) ?? []
     readonly property var selectedRow: rows[assetChoice.currentIndex]
     readonly property var selected: selectedRow?.choice
     readonly property var suffixes: selected?.geometry ? ["step", "stp"] : selected?.surface ? ["stl"] : ["vtu"]
     readonly property string suffix: suffixes[formatChoice.currentIndex] ?? suffixes[0]
     signal exported(string file)
 
-    width: Theme.newProjectDialogWidth
-    height: Theme.newProjectDialogHeight
+    width: Theme.fileExchangeDialogWidth
+    height: Theme.fileExchangeDialogHeight
+    minimumWidth: Theme.fileExchangeDialogMinimumWidth
+    minimumHeight: Theme.fileExchangeDialogMinimumHeight
     title: results ? qsTranslate("FileExport", "Export Results") : qsTranslate("FileExport", "Export")
     escapeEnabled: !exporter.writing
     onClosing: event => {
@@ -67,7 +78,7 @@ DialogWindow {
         onChanged: {
             if (dialog.waitingForCatalog && !busy) {
                 dialog.waitingForCatalog = false;
-                const preferred = dialog.parts.findIndex(row => row.part === dialog.preferredPart);
+                const preferred = dialog.catalog.parts.findIndex(row => row.part === dialog.preferredPart);
                 partChoice.currentIndex = preferred >= 0 ? preferred : Math.min(0, partChoice.count - 1);
             }
         }
@@ -98,12 +109,15 @@ DialogWindow {
         ColumnLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.margins: Theme.spacingMedium
-            spacing: Theme.spacingSmall
+            Layout.leftMargin: Theme.spacingLarge
+            Layout.rightMargin: Theme.spacingLarge
+            Layout.topMargin: Theme.spacingMedium
+            Layout.bottomMargin: Theme.spacingMedium
+            spacing: Theme.spacingMedium
 
             ThemedLabel {
                 Layout.fillWidth: true
-                visible: exporter.busy || exporter.error.length > 0 || dialog.parts.length === 0
+                visible: exporter.busy || exporter.error.length > 0 || dialog.catalog.parts.length === 0
                 text: exporter.error || (exporter.writing ? qsTranslate("FileExport", "Exporting…") : exporter.busy ? qsTranslate("FileExport", "Loading assets…") : qsTranslate("FileExport", "There are no assets of this kind to export."))
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
@@ -111,7 +125,9 @@ DialogWindow {
             GridLayout {
                 Layout.fillWidth: true
                 columns: 2
-                visible: dialog.parts.length > 0
+                columnSpacing: Theme.spacingMedium
+                rowSpacing: Theme.spacingMedium
+                visible: dialog.catalog.parts.length > 0
                 enabled: !exporter.busy
 
                 ThemedLabel {
@@ -121,7 +137,7 @@ DialogWindow {
                     id: partChoice
                     objectName: "fileExportPart"
                     Layout.fillWidth: true
-                    model: dialog.parts
+                    model: dialog.catalog.parts
                     textRole: "partName"
                     valueRole: "part"
                     Accessible.name: qsTranslate("FileExport", "Part")
@@ -180,16 +196,21 @@ DialogWindow {
             }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
-                ThemedToolButton {
-                    text: qsTranslate("FileExport", "Cancel")
-                    onClicked: exporter.writing ? exporter.cancel() : dialog.close()
-                }
-                ThemedToolButton {
-                    objectName: "fileExportSave"
+                spacing: Theme.spacingSmall
+
+                ThemedButton {
+                    objectName: "fileExportAccept"
                     primaryAction: true
-                    text: qsTranslate("FileExport", "Save…")
+                    text: qsTranslate("DialogAction", "OK")
                     enabled: !exporter.busy && dialog.selectedRow !== undefined
+                    hoverColor: Theme.colorHover
                     onClicked: dialog.chooseOutput()
+                }
+                ThemedButton {
+                    objectName: "fileExportCancel"
+                    text: qsTranslate("DialogAction", "Cancel")
+                    hoverColor: Theme.colorHover
+                    onClicked: exporter.writing ? exporter.cancel() : dialog.close()
                 }
             }
         }

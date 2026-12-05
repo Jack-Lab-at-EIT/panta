@@ -303,7 +303,7 @@ fn stl_import_persists_asset_metadata_and_inspect_works_after_source_removal()
         .args(["stl", "import"])
         .arg(&project.path)
         .arg(&source)
-        .args(["--mesh-type", "midplane", "--units", "centimeters"])
+        .args(["--units", "centimeters"])
         .output()?;
 
     assert_eq!(imported.status.code(), Some(0), "{imported:?}");
@@ -321,7 +321,14 @@ fn stl_import_persists_asset_metadata_and_inspect_works_after_source_removal()
     let records = reopened.imports()?;
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].display_name, "cover sample");
-    assert_eq!(records[0].mesh_type, "midplane");
+    assert_eq!(records[0].mesh_type, "solid-3d");
+    assert_eq!(
+        reopened
+            .plan_settings(&records[0].id)
+            .ok_or("missing plan")?
+            .mesh_type,
+        ""
+    );
     assert_eq!(records[0].units, "centimeters");
     assert_eq!(records[0].source_size_bytes, original.len() as u64);
     let mesh_path = reopened.mesh_asset_path_for_import(&records[0].id)?;
@@ -387,10 +394,7 @@ fn stl_import_rejects_invalid_options_without_changing_the_project()
         Some(2),
         "{unsupported_type:?}"
     );
-    assert!(
-        String::from_utf8_lossy(&unsupported_type.stderr)
-            .contains("project.import_unsupported_mesh_type")
-    );
+    assert!(String::from_utf8_lossy(&unsupported_type.stderr).contains("未知或重复的导入选项"));
     assert!(unsupported_type.stdout.is_empty());
 
     let unsupported_units = panta_cli()

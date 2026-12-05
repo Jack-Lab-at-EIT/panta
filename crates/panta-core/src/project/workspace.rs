@@ -401,9 +401,7 @@ pub fn project_error_message_key(code: &str) -> &'static str {
         "project.command_invalid" => "The project change is not valid.",
         "project.import_file_missing" => "The selected file does not exist.",
         "project.import_invalid_file" => "Choose a STEP, STP, STL, or VTU file.",
-        "project.import_unsupported_mesh_type" | "project.import_unsupported_units" => {
-            "Choose valid STL import options."
-        }
+        "project.import_unsupported_units" => "Choose valid STL import options.",
         "project.import_source_changed" => "The file changed after preview. Select it again.",
         "project.import_parse_failed" => "The selected file could not be read.",
         "project.import_asset_write_failed" => "The asset could not be saved into the project.",

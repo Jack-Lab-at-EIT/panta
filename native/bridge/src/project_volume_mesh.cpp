@@ -138,7 +138,9 @@ void ProjectViewModel::generateVolumeMesh(double sizeMm) {
 }
 
 void ProjectViewModel::toggleVolumeMeshPreview() {
-    if (!hasActiveSolidPart() || m_volumeWork.valid()) {
+    if (m_activeDocumentId.isEmpty() ||
+        m_planSettings.value(QStringLiteral("importId")).toString() != m_activeDocumentId ||
+        m_volumeWork.valid()) {
         return;
     }
     m_pendingVolumePreview.reset();
@@ -158,7 +160,7 @@ void ProjectViewModel::previewVolumeMesh(const QString& part, const QString& ass
     if (m_activeDocumentId != part) {
         openImportRecord(part);
     }
-    if (m_activeDocumentId == part && hasActiveSolidPart()) {
+    if (m_activeDocumentId == part) {
         clearError();
         loadVolumeMeshPreview(asset);
     } else {
@@ -172,7 +174,7 @@ void ProjectViewModel::resumeVolumeMeshPreview() {
         return;
     }
     const auto& target = *m_pendingVolumePreview;
-    if (m_activeDocumentId == target.part && hasActiveSolidPart()) {
+    if (m_activeDocumentId == target.part) {
         const auto asset = target.asset;
         m_pendingVolumePreview.reset();
         clearError();

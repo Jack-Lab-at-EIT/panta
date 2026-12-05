@@ -71,6 +71,7 @@ pub fn save_gate(
     diameter_mm: Option<f64>,
     generated: bool,
 ) -> io::Result<GateDefinition> {
+    FillMeshPlan::require_solid_3d(project, part)?;
     if !valid_gate(center_mm, diameter_mm) {
         return Err(invalid("The injection location is invalid."));
     }
@@ -120,6 +121,7 @@ pub fn find_gate_candidates(
     part: &str,
     asset: &str,
 ) -> io::Result<Vec<GatePatch>> {
+    FillMeshPlan::require_solid_3d(project, part)?;
     source_digest(project, part)?;
     if !FillMeshPlan::for_part(project, part)?.is_some_and(|state| state.asset == asset) {
         return Err(invalid(
@@ -146,7 +148,7 @@ fn source_digest(project: &ProjectService, part: &str) -> io::Result<String> {
         .imports()
         .map_err(io::Error::other)?
         .into_iter()
-        .find(|record| record.id == part && record.mesh_type == "solid-3d")
+        .find(|record| record.id == part)
         .and_then(|record| record.source_digest)
         .ok_or_else(|| invalid("The selected Solid 3D part has no source revision."))
 }

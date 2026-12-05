@@ -19,7 +19,6 @@ pub enum ProjectError {
     VolumeMeshCancelled,
     ImportFileMissing(String),
     ImportInvalidFile(String),
-    ImportUnsupportedMeshType(String),
     ImportUnsupportedUnits(String),
     ImportParseFailed(String),
     ImportSourceChanged(String),
@@ -47,7 +46,6 @@ impl ProjectError {
             Self::VolumeMeshCancelled => "project.volume_mesh_cancelled",
             Self::ImportFileMissing(_) => "project.import_file_missing",
             Self::ImportInvalidFile(_) => "project.import_invalid_file",
-            Self::ImportUnsupportedMeshType(_) => "project.import_unsupported_mesh_type",
             Self::ImportUnsupportedUnits(_) => "project.import_unsupported_units",
             Self::ImportParseFailed(_) => "project.import_parse_failed",
             Self::ImportSourceChanged(_) => "project.import_source_changed",
@@ -74,7 +72,6 @@ impl ProjectError {
             | Self::ManifestInvalid(_)
             | Self::UnsupportedSchema(_)
             | Self::ImportInvalidFile(_)
-            | Self::ImportUnsupportedMeshType(_)
             | Self::ImportUnsupportedUnits(_)
             | Self::ImportParseFailed(_) => "format",
             Self::LocationCreateFailed(_) | Self::ImportAssetWriteFailed(_) | Self::Io(_) => "io",
@@ -97,7 +94,6 @@ impl ProjectError {
             | Self::CommandInvalid(name)
             | Self::ImportFileMissing(name)
             | Self::ImportInvalidFile(name)
-            | Self::ImportUnsupportedMeshType(name)
             | Self::ImportUnsupportedUnits(name)
             | Self::ImportParseFailed(name)
             | Self::ImportSourceChanged(name)

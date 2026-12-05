@@ -274,7 +274,6 @@ ProjectViewModel::ProjectViewModel(QObject* parent)
     : MeshSource(parent), m_defaultLocation(default_project_location()),
       m_analysisSequences(choice_catalog(panta::ffi::analysis_sequence_catalog())),
       m_meshTypes(choice_catalog(panta::ffi::mesh_type_catalog())),
-      m_defaultMeshType(QString::fromUtf8(panta::ffi::default_mesh_type())),
       m_service(panta::ffi::project_service_new()) {
     const auto material = panta::ffi::default_material();
     if (material.error.code.empty()) {
@@ -447,8 +446,6 @@ const QStringList& ProjectViewModel::importedPartNames() const { return m_import
 
 QVariantList ProjectViewModel::meshTypes() const { return m_meshTypes; }
 
-QString ProjectViewModel::defaultMeshType() const { return m_defaultMeshType; }
-
 QVariantMap ProjectViewModel::defaultMaterial() const { return m_defaultMaterial; }
 
 bool ProjectViewModel::fillSettingsConfirmationPending() const {
@@ -509,6 +506,8 @@ void ProjectViewModel::refreshPlanSettings() {
         {QStringLiteral("revision"), QVariant::fromValue(settings.revision)},
         {QStringLiteral("importId"), QString::fromUtf8(settings.import_id)},
         {QStringLiteral("meshType"), QString::fromUtf8(settings.mesh_type)},
+        {QStringLiteral("canSelectSolid3d"), settings.can_select_solid_3d},
+        {QStringLiteral("canGenerateVolumeMesh"), settings.can_generate_volume_mesh},
         {QStringLiteral("sequenceId"), QString::fromUtf8(settings.sequence_id)},
         {QStringLiteral("sequenceSourceText"), QString::fromUtf8(settings.sequence_source_text)},
         {QStringLiteral("fillSettings"), fillSettings},
@@ -525,6 +524,22 @@ void ProjectViewModel::refreshPlanSettings() {
     }
 }
 
+bool ProjectViewModel::setAnalysisMeshType(const QString& projectPath, quint64 revision,
+                                           const QString& importId, const QString& meshType) {
+    std::string path;
+    std::string id;
+    std::string choice;
+    QString conversionError;
+    if (!toBoundaryText(projectPath, &path, &conversionError) ||
+        !toBoundaryText(importId, &id, &conversionError) ||
+        !toBoundaryText(meshType, &choice, &conversionError)) {
+        return fail(conversionError);
+    }
+    return beginProjectOperation(
+        {panta::ffi::ProjectOperationKind::SetAnalysisMeshType, path, {}, revision, id, {}, choice},
+        QStringLiteral("analysis-mesh-type"));
+}
+
 bool ProjectViewModel::setAnalysisSequence(const QString& projectPath, quint64 revision,
                                            const QString& importId, const QString& sequenceId) {
     std::string path;
@@ -537,7 +552,7 @@ bool ProjectViewModel::setAnalysisSequence(const QString& projectPath, quint64 r
         return fail(conversionError);
     }
     return beginProjectOperation(
-        {panta::ffi::ProjectOperationKind::AnalysisSequence, path, {}, revision, id, sequence},
+        {panta::ffi::ProjectOperationKind::AnalysisSequence, path, {}, revision, id, sequence, {}},
         QStringLiteral("analysis-sequence"));
 }
 
@@ -808,7 +823,7 @@ bool ProjectViewModel::createProject(const QString& rawName, const QString& rawL
         return fail(conversionError);
     }
     return beginProjectOperation(
-        {panta::ffi::ProjectOperationKind::Create, location, name, 0, {}, {}},
+        {panta::ffi::ProjectOperationKind::Create, location, name, 0, {}, {}, {}},
         QStringLiteral("create"));
 }
 
@@ -845,7 +860,7 @@ bool ProjectViewModel::openProject(const QString& path) {
         return fail(conversionError);
     }
     return beginProjectOperation(
-        {panta::ffi::ProjectOperationKind::Open, boundaryPath, {}, 0, {}, {}},
+        {panta::ffi::ProjectOperationKind::Open, boundaryPath, {}, 0, {}, {}, {}},
         QStringLiteral("open"));
 }
 
@@ -860,7 +875,7 @@ QString ProjectViewModel::localPath(const QUrl& url) const {
 
 bool ProjectViewModel::saveProject() {
     clearError();
-    return beginProjectOperation({panta::ffi::ProjectOperationKind::Save, {}, {}, 0, {}, {}},
+    return beginProjectOperation({panta::ffi::ProjectOperationKind::Save, {}, {}, 0, {}, {}, {}},
                                  QStringLiteral("save"));
 }
 
@@ -966,7 +981,8 @@ bool ProjectViewModel::beginProjectOperation(panta::ffi::ProjectOperationInput i
     connect(watcher.get(), &Watcher::finished, watcher.get(), &QObject::deleteLater);
     connect(
         watcher.get(), &Watcher::finished, this,
-        [this, future = output->get_future(), operation]() mutable {
+        [this, future = output->get_future(), operation,
+         requestedRevision = input.revision]() mutable {
             auto completion = future.get();
             if (!completion)
                 return;
@@ -981,6 +997,10 @@ bool ProjectViewModel::beginProjectOperation(panta::ffi::ProjectOperationInput i
                 reset_documents();
             } else if (succeeded) {
                 refreshPlanSettings();
+                if (operation == QStringLiteral("analysis-mesh-type") &&
+                    snapshot.value.revision != requestedRevision) {
+                    refreshVolumeMeshCatalog();
+                }
             }
             // 先完成本次错误投影，再允许 pendingChanged 接收者准入下一命令。
             if (succeeded)
@@ -1131,47 +1151,43 @@ bool ProjectViewModel::renameProject(const QString& name) {
     return applySnapshot(snapshot);
 }
 
-bool ProjectViewModel::importStl(const QString& rawPath, const QString& rawMeshType,
-                                 const QString& rawUnits, bool showImportLog) {
+bool ProjectViewModel::importStl(const QString& rawPath, const QString& rawUnits,
+                                 bool showImportLog) {
     clearError();
     std::string path;
-    std::string meshType;
     std::string units;
     QString conversionError;
     if (!toBoundaryText(QDir::cleanPath(QDir::fromNativeSeparators(rawPath.trimmed())), &path,
                         &conversionError) ||
-        !toBoundaryText(rawMeshType.trimmed(), &meshType, &conversionError) ||
         !toBoundaryText(rawUnits.trimmed(), &units, &conversionError)) {
         return fail(conversionError);
     }
     const auto result =
-        panta::ffi::project_service_import_stl(*m_service, path, meshType, units, showImportLog);
+        panta::ffi::project_service_import_stl(*m_service, path, units, showImportLog);
     if (!result.error.code.empty()) {
         return fail(result.error);
     }
     return publish_import(result.value);
 }
 
-bool ProjectViewModel::beginImportStl(const QString& rawPath, const QString& rawMeshType,
-                                      const QString& rawUnits, bool showImportLog) {
+bool ProjectViewModel::beginImportStl(const QString& rawPath, const QString& rawUnits,
+                                      bool showImportLog) {
     clearError();
     std::string path;
-    std::string meshType;
     std::string units;
     QString conversionError;
     if (!toBoundaryText(QDir::cleanPath(QDir::fromNativeSeparators(rawPath.trimmed())), &path,
                         &conversionError) ||
-        !toBoundaryText(rawMeshType.trimmed(), &meshType, &conversionError) ||
         !toBoundaryText(rawUnits.trimmed(), &units, &conversionError)) {
         return fail(conversionError);
     }
-    const auto result = panta::ffi::project_service_begin_stl_import(*m_service, path, meshType,
-                                                                     units, showImportLog);
+    const auto result =
+        panta::ffi::project_service_begin_stl_import(*m_service, path, units, showImportLog);
     return accept_import_request(result);
 }
 
-bool ProjectViewModel::beginImportPart(const QString& path, const QString& meshType,
-                                       const QString& units, bool showImportLog, double scale) {
+bool ProjectViewModel::beginImportPart(const QString& path, const QString& units,
+                                       bool showImportLog, double scale) {
     if (is_vtu_path(path.trimmed())) {
         clearError();
         if (!m_vtuPreview)
@@ -1183,7 +1199,7 @@ bool ProjectViewModel::beginImportPart(const QString& path, const QString& meshT
             *m_service, std::move(preview), showImportLog, scale));
     }
     if (!is_step_path(path.trimmed()))
-        return beginImportStl(path, meshType, units, showImportLog);
+        return beginImportStl(path, units, showImportLog);
     clearError();
     if (!m_stepPreview)
         return fail(QStringLiteral("project.import_parse_failed"), QStringLiteral("validation"),

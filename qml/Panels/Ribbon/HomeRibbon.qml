@@ -1,5 +1,8 @@
 // Home 页签的工程工具定义；Import 发语义信号，业务操作由 App 注入的 ViewModel 承接。
+pragma ComponentBehavior: Bound
+
 import QtQuick
+import QtQuick.Controls
 
 RibbonContent {
     id: homeRibbon
@@ -12,10 +15,70 @@ RibbonContent {
     signal fillMeshRequested
     signal injectionLocationsRequested
     property var fillModel: null
+    property var meshTypes: []
+    property var meshPlan: ({})
+    property bool meshTypeSelectionAvailable: false
+    property bool meshTypeSelectionPending: false
+    signal analysisMeshTypeRequested(string projectPath, real revision, string importId, string meshType)
+
+    readonly property string meshTypeLabel: {
+        const selected = meshTypes.find(entry => entry.id === meshPlan.meshType);
+        return selected ? qsTranslate("MeshType", selected.sourceText) : qsTranslate("MeshTool", "Mesh Type");
+    }
+
+    onMeshPlanChanged: meshTypeMenu.close()
+    onMeshTypeSelectionAvailableChanged: meshTypeMenu.close()
+    onMeshTypeSelectionPendingChanged: meshTypeMenu.close()
+
+    onMenuRequested: (key, anchor) => {
+        if (key !== "mesh-type" || !meshTypeSelectionAvailable || meshTypeSelectionPending)
+            return;
+        meshTypeMenu.targetPlan = {
+            projectPath: meshPlan.projectPath,
+            revision: meshPlan.revision,
+            importId: meshPlan.importId
+        };
+        meshTypeMenu.popup(anchor, 0, anchor.height);
+    }
+
+    Menu {
+        id: meshTypeMenu
+        objectName: "analysisMeshTypeMenu"
+        property var targetPlan: ({})
+
+        Instantiator {
+            model: homeRibbon.meshTypes
+            delegate: MenuItem {
+                id: meshOption
+                required property var modelData
+                objectName: "analysisMeshTypeMenu_" + modelData.id
+                text: qsTranslate("MeshType", modelData.sourceText)
+                checkable: true
+                checked: homeRibbon.meshPlan.meshType === modelData.id
+                enabled: modelData.id === "solid-3d" && homeRibbon.meshTypeSelectionAvailable && !homeRibbon.meshTypeSelectionPending
+                onTriggered: {
+                    checked = homeRibbon.meshPlan.meshType === modelData.id;
+                    const captured = meshTypeMenu.targetPlan;
+                    const current = homeRibbon.meshPlan;
+                    if (!enabled || captured.projectPath !== current.projectPath || captured.revision !== current.revision || captured.importId !== current.importId)
+                        return;
+                    homeRibbon.analysisMeshTypeRequested(captured.projectPath, captured.revision, captured.importId, modelData.id);
+                }
+                Connections {
+                    target: homeRibbon
+                    function onMeshPlanChanged() {
+                        meshOption.checked = homeRibbon.meshPlan.meshType === meshOption.modelData.id;
+                    }
+                }
+            }
+            onObjectAdded: (index, item) => meshTypeMenu.insertItem(index, item)
+            onObjectRemoved: (index, item) => meshTypeMenu.removeItem(item)
+        }
+    }
 
     groups: [
         {
-            title: qsTranslate("UiCommon", "Import"),
+            title: qsTranslate("RibbonGroupFileExchange", "File Exchange"),
             caret: false,
             tools: [
                 {
@@ -40,10 +103,12 @@ RibbonContent {
                     icon: "ribbon-add"
                 },
                 {
-                    key: "dual-domain",
-                    label: qsTranslate("RibbonActionDualDomain", "Dual\nDomain"),
-                    icon: "ribbon-dual-domain",
-                    caret: true
+                    key: "mesh-type",
+                    label: homeRibbon.meshTypeLabel,
+                    icon: homeRibbon.meshPlan.meshType === "solid-3d" ? "ribbon-solid-3d" : "ribbon-mesh",
+                    caret: true,
+                    menu: true,
+                    enabled: homeRibbon.meshTypeSelectionAvailable && !homeRibbon.meshTypeSelectionPending
                 },
                 {
                     key: "geometry",

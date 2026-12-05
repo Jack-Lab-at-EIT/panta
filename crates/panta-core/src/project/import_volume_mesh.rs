@@ -1,5 +1,6 @@
 //! 从工程内的导入表面生成四面体资产，并保持来源和修订的关联。
 
+use super::analysis_mesh_type::{MeshSource, mesh_source};
 use super::command_job::PendingProjectOperation;
 use super::mesh_assets::{self, VolumeOrigin};
 use super::model::{MeshAssetRef, next_revision};
@@ -9,6 +10,7 @@ use super::{
 };
 use panta_mesh::{MeshAsset, SurfaceMesh, TetMesh};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -24,7 +26,7 @@ pub(super) struct VolumeImport {
 }
 
 impl VolumeImport {
-    pub(super) fn imported_vtu(record: &ImportRecord, surface: &MeshAssetRef) -> Self {
+    pub(super) fn from_indexed_source(record: &ImportRecord, surface: &MeshAssetRef) -> Self {
         Self {
             import_id: record.id.clone(),
             surface_asset_id: surface.id.clone(),
@@ -34,27 +36,33 @@ impl VolumeImport {
         }
     }
 
+    pub(super) fn reuses_indexed_source(&self) -> bool {
+        self.max_size_mm.is_none()
+    }
+
     pub(super) fn matches_source(&self, record: &ImportRecord, surface: &MeshAssetRef) -> bool {
         record.id == self.import_id
-            && record.mesh_type == "solid-3d"
             && match (
-                record.format.as_str(),
+                surface.kind.as_str(),
                 &self.geometry_digest,
                 &surface.step_geometry,
             ) {
-                ("stl", None, None) => self.valid_generation_size(),
-                ("step", Some(digest), Some(geometry)) => {
-                    digest == &geometry.digest && self.valid_generation_size()
+                ("surface", None, None) => record.format == "stl" && self.valid_generation_size(),
+                ("surface", Some(digest), Some(geometry)) => {
+                    record.format == "step"
+                        && record.mesh_type == super::SOLID_3D_MESH_TYPE
+                        && digest == &geometry.digest
+                        && self.valid_generation_size()
                 }
-                ("vtu", None, None) => {
-                    surface.vtu_assets.is_some()
-                        && (self.max_size_mm.is_none() || self.valid_generation_size())
+                ("indexed", None, None) => {
+                    record.mesh_type == super::SOLID_3D_MESH_TYPE
+                        && surface.indexed_import.is_some()
+                        && (self.reuses_indexed_source() || self.valid_generation_size())
                 }
                 _ => false,
             }
             && self.surface_asset_id == record.mesh_asset_id
             && surface.id == record.mesh_asset_id
-            && surface.kind == "surface"
             && surface.revision == self.surface_revision
             && surface.source_revision == record.source_digest
     }
@@ -71,6 +79,48 @@ impl VolumeImport {
             revision >= surface.revision
         }
     }
+}
+
+pub(super) fn volume_assets_by_import(
+    assets: &BTreeMap<String, MeshAssetRef>,
+) -> BTreeMap<&str, Vec<&MeshAssetRef>> {
+    let mut by_import = BTreeMap::<_, Vec<_>>::new();
+    for asset in assets.values() {
+        if let Some(origin) = &asset.volume_import {
+            by_import
+                .entry(origin.import_id.as_str())
+                .or_default()
+                .push(asset);
+        }
+    }
+    by_import
+}
+
+fn volume_matches_source(
+    asset: &MeshAssetRef,
+    record: &ImportRecord,
+    surface: &MeshAssetRef,
+) -> bool {
+    asset
+        .volume_import
+        .as_ref()
+        .is_some_and(|origin| origin.matches_source(record, surface))
+        && asset.source_revision.as_ref() == Some(&surface.digest)
+}
+
+fn ordered_versions<'a>(assets: impl Iterator<Item = &'a MeshAssetRef>) -> Vec<(String, u64)> {
+    let mut versions: Vec<_> = assets
+        .map(|asset| (asset.id.clone(), asset.revision))
+        .collect();
+    versions.sort_unstable_by(|first, second| {
+        second.1.cmp(&first.1).then_with(|| second.0.cmp(&first.0))
+    });
+    versions
+}
+
+pub(crate) struct PartVolumeRevisions<'a> {
+    pub(crate) part: &'a str,
+    pub(crate) versions: Vec<(String, u64)>,
 }
 
 /// 后台网格任务的拥有式输入。来源读写由 worker 完成，服务只准入及消费终态。
@@ -111,12 +161,9 @@ impl PreparedImportVolumeMesh {
             mesh_assets::project_root(&self.candidate)?,
             &source.relative_path,
         )?;
-        let MeshAsset::Surface(mesh) = mesh_assets::read_verified_mesh(&path, &source.digest)?
-        else {
-            return Err(ProjectError::ManifestInvalid(
-                "import asset is not a surface".to_owned(),
-            ));
-        };
+        let mesh = mesh_assets::read_verified_mesh(&path, &source.digest)?
+            .into_surface()
+            .map_err(|error| ProjectError::ManifestInvalid(error.to_string()))?;
         check_cancelled(&self.cancelled)?;
         Ok(mesh)
     }
@@ -162,6 +209,11 @@ impl ProjectService {
             .iter()
             .find(|record| record.id == part)
             .ok_or_else(|| ProjectError::ImportRecordMissing(part.to_owned()))?;
+        if self.analysis_mesh_type(part) != Some(super::SOLID_3D_MESH_TYPE) {
+            return Err(ProjectError::CommandInvalid(
+                "select Solid 3D before generating a volume mesh".to_owned(),
+            ));
+        }
         let surface = state
             .mesh_assets
             .get(&record.mesh_asset_id)
@@ -207,14 +259,32 @@ impl ProjectService {
 
     /// 列出同一导入表面的已提交体网格修订，从新到旧，不读取载荷。
     pub fn volume_mesh_versions_for_import(&self, part: &str) -> Vec<(String, u64)> {
-        let mut versions: Vec<_> = self
-            .volume_mesh_refs_for_import(part)
-            .map(|asset| (asset.id.clone(), asset.revision))
-            .collect();
-        versions.sort_unstable_by(|first, second| {
-            second.1.cmp(&first.1).then_with(|| second.0.cmp(&first.0))
-        });
-        versions
+        ordered_versions(self.volume_mesh_refs_for_import(part))
+    }
+
+    /// 批量查询目录时按来源分组，每个旁置资产仅进入所属零件的候选集。
+    pub(crate) fn part_volume_revisions(
+        &self,
+    ) -> Result<impl Iterator<Item = PartVolumeRevisions<'_>>, ProjectError> {
+        let state = self.current.as_ref().ok_or(ProjectError::NoProject)?;
+        let volumes = volume_assets_by_import(&state.mesh_assets);
+        Ok(state.imports.iter().filter_map(move |record| {
+            let surface = state.mesh_assets.get(&record.mesh_asset_id)?;
+            let candidates = volumes
+                .get(record.id.as_str())
+                .into_iter()
+                .flatten()
+                .copied();
+            if mesh_source(record, Some(surface), candidates.clone()) == MeshSource::DisplayOnly {
+                return None;
+            }
+            Some(PartVolumeRevisions {
+                part: &record.id,
+                versions: ordered_versions(
+                    candidates.filter(|asset| volume_matches_source(asset, record, surface)),
+                ),
+            })
+        }))
     }
 
     fn volume_mesh_refs_for_import(&self, part: &str) -> impl Iterator<Item = &MeshAssetRef> {
@@ -224,13 +294,10 @@ impl ProjectService {
             Some((state, record, surface))
         });
         source.into_iter().flat_map(|(state, record, surface)| {
-            state.mesh_assets.values().filter(move |asset| {
-                asset
-                    .volume_import
-                    .as_ref()
-                    .is_some_and(|origin| origin.matches_source(record, surface))
-                    && asset.source_revision.as_ref() == Some(&surface.digest)
-            })
+            state
+                .mesh_assets
+                .values()
+                .filter(move |asset| volume_matches_source(asset, record, surface))
         })
     }
 
@@ -263,6 +330,13 @@ impl ProjectService {
     pub fn generated_volume_tet_count(&self, id: &str) -> Result<u64, ProjectError> {
         let (state, asset) = self.generated_volume_asset(id)?;
         let path = resolve_asset_path(mesh_assets::project_root(state)?, &asset.relative_path)?;
+        if asset
+            .volume_import
+            .as_ref()
+            .is_some_and(VolumeImport::reuses_indexed_source)
+        {
+            return mesh_assets::read_imported_tet_count(&path, &asset.digest);
+        }
         let counts = mesh_assets::read_volume_metadata(&path, &asset.digest)?;
         if counts.region_count != 1
             || counts.boundary_group_count == 0
@@ -283,11 +357,21 @@ impl ProjectService {
             return self.read_generated_step_mesh(id).map(|(_, mesh)| mesh);
         }
         let path = resolve_asset_path(mesh_assets::project_root(state)?, &asset.relative_path)?;
-        let MeshAsset::Volume(mesh) = mesh_assets::read_verified_mesh(&path, &asset.digest)? else {
-            return Err(ProjectError::ManifestInvalid(
-                "generated mesh asset is not a volume".to_owned(),
-            ));
-        };
+        let imported = asset
+            .volume_import
+            .as_ref()
+            .is_some_and(VolumeImport::reuses_indexed_source);
+        let mesh = match (
+            imported,
+            mesh_assets::read_verified_mesh(&path, &asset.digest)?,
+        ) {
+            (false, MeshAsset::Volume(mesh)) => Some(mesh),
+            (true, MeshAsset::Indexed(mesh)) => {
+                mesh.volume().map_err(ProjectError::ManifestInvalid)?
+            }
+            _ => None,
+        }
+        .ok_or_else(|| ProjectError::ManifestInvalid("mesh asset is not a volume".to_owned()))?;
         if mesh.region_count != 1 || mesh.boundary_group_count == 0 {
             return Err(ProjectError::ManifestInvalid(
                 "generated mesh asset requires one bounded volume region".to_owned(),

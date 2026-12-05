@@ -7,6 +7,13 @@ PanelSurface {
     property bool meshToolOpen: false
     property alias meshActionsAvailable: toolsPage.meshActionsAvailable
     property alias meshBusy: toolsPage.meshBusy
+    property alias meshPreviewAvailable: toolsPage.previewAvailable
+    property alias canSelectSolid3d: toolsPage.canSelectSolid3d
+    property alias canGenerateVolumeMesh: toolsPage.canGenerateVolumeMesh
+    property alias meshSelectionPending: toolsPage.selectionPending
+    property alias analysisMeshType: toolsPage.analysisMeshType
+    property alias meshSourceDescription: toolsPage.sourceDescription
+    signal analysisMeshTypeRequested(string meshType)
     property alias projectOpen: tasksPage.projectOpen
     property alias projectName: tasksPage.projectName
     property alias importedPartNames: tasksPage.importedPartNames
@@ -102,6 +109,8 @@ PanelSurface {
             ToolsPage {
                 id: toolsPage
                 meshToolOpen: panel.meshToolOpen
+                meshTypes: panel.meshTypes
+                onAnalysisMeshTypeRequested: meshType => panel.analysisMeshTypeRequested(meshType)
                 onGenerateRequested: sizeMm => panel.meshGenerateRequested(sizeMm)
                 onPreviewRequested: panel.meshPreviewRequested()
                 onCancelRequested: panel.meshCancelRequested()

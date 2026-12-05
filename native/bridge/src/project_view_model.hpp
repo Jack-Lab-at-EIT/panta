@@ -46,7 +46,6 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     Q_PROPERTY(QStringList importedPartNames READ importedPartNames NOTIFY importsChanged)
     Q_PROPERTY(QStringList importedPartIds READ importedPartIds NOTIFY importsChanged)
     Q_PROPERTY(QVariantList meshTypes READ meshTypes CONSTANT)
-    Q_PROPERTY(QString defaultMeshType READ defaultMeshType CONSTANT)
     Q_PROPERTY(QVariantMap defaultMaterial READ defaultMaterial CONSTANT)
     Q_PROPERTY(bool materialConfirmationPending READ materialConfirmationPending NOTIFY
                    materialConfirmationPendingChanged)
@@ -174,7 +173,6 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     }
 
     [[nodiscard]] QVariantList meshTypes() const;
-    [[nodiscard]] QString defaultMeshType() const;
     [[nodiscard]] QVariantMap defaultMaterial() const;
     [[nodiscard]] bool materialConfirmationPending() const;
     [[nodiscard]] bool fillSettingsConfirmationPending() const;
@@ -226,13 +224,11 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     Q_INVOKABLE bool renameProject(const QString& name);
 
     /// 同步 STL 导入供非 GUI 调用与行为测试使用。
-    bool importStl(const QString& path, const QString& meshType, const QString& units,
-                   bool showImportLog);
+    bool importStl(const QString& path, const QString& units, bool showImportLog);
     /// 启动 Rust 后台确认导入；完成由 projectImportFinished 通知。
-    Q_INVOKABLE bool beginImportStl(const QString& path, const QString& meshType,
-                                    const QString& units, bool showImportLog);
-    bool beginImportPart(const QString& path, const QString& meshType, const QString& units,
-                         bool showImportLog, double scale = 0.0);
+    Q_INVOKABLE bool beginImportStl(const QString& path, const QString& units, bool showImportLog);
+    bool beginImportPart(const QString& path, const QString& units, bool showImportLog,
+                         double scale = 0.0);
     /// 请求取消导入；manifest 替换阶段开始后返回 false，完成回执仍由 ViewModel 消费。
     Q_INVOKABLE bool cancelImport();
 
@@ -245,6 +241,9 @@ class ProjectViewModel : public panta::visualization::MeshSource {
 
     /// 确认打开弹窗时的方案选择；Rust 校验工程身份与修订并事务保存。
     /// 失败保留已确认值，错误由 error/errorCode 提供。
+    Q_INVOKABLE bool setAnalysisMeshType(const QString& projectPath, quint64 revision,
+                                         const QString& importId, const QString& meshType);
+
     Q_INVOKABLE bool setAnalysisSequence(const QString& projectPath, quint64 revision,
                                          const QString& importId, const QString& sequenceId);
 
@@ -312,7 +311,8 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     void volumeMeshGenerationFinished(const QString& message);
     void errorChanged();
     void projectOperationPendingChanged();
-    /// operation 为 create/open/save/analysis-sequence；成功表示已提交并发布快照。
+    /// operation 为
+    /// create/open/save/analysis-sequence/analysis-mesh-type；成功表示已提交并发布快照。
     void projectOperationFinished(const QString& operation, bool succeeded);
     void projectChanged();
     void projectCreated(const QString& path);
@@ -405,7 +405,6 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     QString m_defaultLocation;
     const QVariantList m_analysisSequences;
     const QVariantList m_meshTypes;
-    const QString m_defaultMeshType;
     QVariantMap m_defaultMaterial;
     QString m_error;
     QString m_errorCode;
