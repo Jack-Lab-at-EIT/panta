@@ -72,9 +72,8 @@ pub fn prepend_path(
     Ok(environment)
 }
 
-/// 为 native 测试子进程补齐托管运行库的搜索路径；消费方包括 ctest/测试
-/// 运行器，以及构建脚本自身——Windows 下 POST_BUILD gtest discovery 在
-/// 链接后立即启动测试可执行文件，构建子进程必须能解析这些 DLL。
+/// 为 native 构建与 CTest 补齐托管运行库的搜索路径。Windows 的 CTest
+/// 在读取测试清单时也会启动 GoogleTest 程序，枚举与执行使用同一环境。
 ///
 /// Windows 的 PATH 组成：托管 Qt runtime 与 SDK 运行库 bin（含嵌套布局，
 /// 如 VTK 的 `bin/`、OCCT 8 的 `win64/vc14/bin/`；macOS/Linux 经构建 rpath

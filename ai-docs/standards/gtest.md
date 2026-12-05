@@ -8,7 +8,7 @@
 
 GoogleTest 的断言在失败时输出表达式与两侧值；`EXPECT_*` 失败后继续执行，`ASSERT_*` 失败立即终止当前用例。[Primer](https://google.github.io/googletest/primer.html)
 
-`gtest_discover_tests` 在构建后枚举用例，使每个用例成为独立 CTest 测试，比 `add_test` 整体注册提供更细粒度的结果与过滤。[gtest_discover_tests](https://google.github.io/googletest/advanced.html)
+`gtest_discover_tests` 将每个用例注册为独立 CTest 测试。macOS 和 Linux 在目标链接后枚举用例。Windows 在 CTest 读取测试清单时枚举，避免测试进程与并行构建中的应用 DLL 部署争用文件。读取清单和执行测试都使用 Cargo 入口提供的托管运行库环境。[gtest_discover_tests](https://cmake.org/cmake/help/latest/module/GoogleTest.html)
 
 ## 项目规则
 

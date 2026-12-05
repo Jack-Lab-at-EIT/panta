@@ -38,8 +38,7 @@ if(BUILD_TESTING)
   panta_native_defaults(panta_qt_adapter_standard_paths_test)
   target_link_libraries(panta_qt_adapter_standard_paths_test PRIVATE panta::qt_adapter
                                                                      GTest::gtest_main)
-  gtest_discover_tests(panta_qt_adapter_standard_paths_test DISCOVERY_MODE POST_BUILD
-                       PROPERTIES LABELS qt-adapter)
+  gtest_discover_tests(panta_qt_adapter_standard_paths_test PROPERTIES LABELS qt-adapter)
 
   add_executable(panta_qt_adapter_translation_test
                  ../../tests/cpp/qt-adapter/translation_catalog_test.cpp)
