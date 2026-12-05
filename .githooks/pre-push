@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+import subprocess
+import sys
+
+
+main_ref = b"refs/heads/main"
+for update in sys.stdin.buffer:
+    local_ref, _, remote_ref, _ = update.split()
+    if local_ref == b"HEAD":
+        # Git 把 HEAD:目标分支的来源交给 hook 时保留为 HEAD。
+        head = subprocess.run(
+            ["git", "symbolic-ref", "--quiet", "HEAD"],
+            stdout=subprocess.PIPE,
+            check=False,
+        )
+        if head.returncode not in (0, 1):
+            raise SystemExit(head.returncode)
+        local_ref = head.stdout.strip()
+    if main_ref in (local_ref, remote_ref):
+        print("[pre-push] 禁止推送本地 main 或更新远端 main，请使用 PR。", file=sys.stderr)
+        raise SystemExit(1)
+
+raise SystemExit(subprocess.run(["cargo", "format", "--check"], check=False).returncode)
