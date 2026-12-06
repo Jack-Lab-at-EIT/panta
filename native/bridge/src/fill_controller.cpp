@@ -20,7 +20,6 @@
 #include <QVariantMap>
 #include <QtCore/qcontainerfwd.h>
 #include <QtCore/qlogging.h>
-#include <QtCore/qnamespace.h>
 #include <QtCore/qtmetamacros.h>
 #include <QtEnvironmentVariables>
 #include <algorithm>

@@ -91,9 +91,8 @@ if(BUILD_TESTING)
   target_compile_definitions(
     panta_bridge_project_view_model_test
     PRIVATE PANTA_BRIDGE_GEOMETRY_FIXTURES=${_panta_bridge_geometry_fixtures})
-  target_link_libraries(
-    panta_bridge_project_view_model_test PRIVATE panta_bridge_native_test_support panta::vtk_io
-                                                 GTest::gtest Qt6::Test)
+  target_link_libraries(panta_bridge_project_view_model_test
+                        PRIVATE panta_bridge_native_test_support GTest::gtest Qt6::Test)
   gtest_discover_tests(panta_bridge_project_view_model_test DISCOVERY_TIMEOUT 120 PROPERTIES LABELS
                                                                                              bridge)
 
