@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -31,7 +32,9 @@ inline std::vector<std::array<double, 3>> mesh_points(const rust::Vec<double>& c
 inline std::shared_ptr<const visualization::SurfaceMeshGeometry>
 indexed_mesh_geometry(rust::Slice<const double> points,
                       rust::Slice<const std::uint32_t> triangles) {
+    static std::atomic<std::uint64_t> next_id{1ULL << 62};
     auto geometry = std::make_shared<visualization::SurfaceMeshGeometry>();
+    geometry->geometry_id = next_id.fetch_add(1, std::memory_order_relaxed);
     geometry->points = mesh_triples(points);
     geometry->triangles = mesh_triples(triangles);
     return geometry;

@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <panta/visualization/result_surface.hpp>
+#include <panta/visualization/result_colormap.hpp>
 #include <span>
 
 namespace panta::visualization {

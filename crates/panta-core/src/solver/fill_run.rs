@@ -1,12 +1,18 @@
 //! 充填任务的后台准备、进程轮询与结果目录。
 
+mod history;
+mod plan;
+
+pub use history::FillHistoryRun;
+pub use plan::{FillMeshPlan, FillPlanSnapshot};
+
 use super::gate::{fill_directory, load_gate};
 use super::{
-    FillInputProfile, FillProcessOverrides, FillRunParameters, GateDefinition, SolverAdapter,
-    SolverJob, SolverResult, SolverStatus, at_path, finalized_result, invalid, publish_metadata,
-    read_metadata, read_result_summary,
+    FillInputProfile, FillProcessOverrides, FillRunParameters, SolverAdapter, SolverJob,
+    SolverResult, SolverStatus, at_path, invalid, publish_metadata,
 };
-use crate::project::{ProjectCommand, ProjectService, SOLID_3D_MESH_TYPE};
+use crate::project::{ProjectCommand, ProjectService};
+use history::result_progress;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
@@ -25,148 +31,6 @@ const RECENT_STEP_COUNT: usize = 5;
 pub struct ResultFrame {
     pub path: PathBuf,
     pub time_s: f64,
-}
-
-/// 当前工程内绑定到零件的不可变体网格资产及其入口。
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FillMeshPlan {
-    version: u32,
-    pub asset: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    project_revision: Option<u64>,
-}
-
-impl FillMeshPlan {
-    pub fn bind(project: &ProjectService, part: &str, asset: &str) -> io::Result<PathBuf> {
-        Self::require_solid_3d(project, part)?;
-        if project
-            .volume_asset_import_id(asset)
-            .is_some_and(|owner| owner != part)
-        {
-            return Err(invalid("The volume mesh belongs to a different part."));
-        }
-        project
-            .read_generated_volume_mesh(asset)
-            .map_err(io::Error::other)?;
-        let directory = fill_directory(project, part)?;
-        let plan = Self {
-            version: 2,
-            asset: asset.to_owned(),
-            project_revision: Some(project.current().map_err(io::Error::other)?.revision),
-        };
-        let path = directory.join("mesh-plan.json");
-        project.publish_project_sidecar(|| publish_metadata(&path, &plan))?;
-        Ok(path)
-    }
-
-    /// 只有显式选择 Solid 3D 的方案可使用体网格开始分析。
-    pub fn for_part(project: &ProjectService, part: &str) -> io::Result<Option<Self>> {
-        if project.analysis_mesh_type(part) != Some(SOLID_3D_MESH_TYPE) {
-            return Ok(None);
-        }
-        Self::available_for_part(project, part)
-    }
-
-    /// 查询既有体网格，供预览、导出和历史浏览使用。
-    /// 手动绑定可覆盖已生成资产。桌面再次生成时，以新的工程修订为准。
-    pub fn available_for_part(project: &ProjectService, part: &str) -> io::Result<Option<Self>> {
-        let generated = project.generated_volume_for_import(part);
-        Self::available_with_generated(project, part, generated)
-    }
-
-    pub(super) fn available_with_generated(
-        project: &ProjectService,
-        part: &str,
-        generated: Option<(String, u64)>,
-    ) -> io::Result<Option<Self>> {
-        let directory = fill_directory(project, part)?;
-        let manual = Self::load(&directory)?;
-        if manual.as_ref().is_some_and(|plan| {
-            project
-                .volume_asset_import_id(&plan.asset)
-                .is_some_and(|owner| owner != part)
-        }) {
-            return Err(invalid("The volume mesh belongs to a different part."));
-        }
-        let Some((asset, revision)) = generated else {
-            return Ok(manual);
-        };
-        let manual_revision = manual.as_ref().and_then(|plan| {
-            plan.project_revision
-                .or_else(|| project.volume_asset_revision(&plan.asset))
-        });
-        if manual_revision.is_some_and(|manual| manual >= revision) {
-            return Ok(manual);
-        }
-        Ok(Some(Self {
-            version: 2,
-            asset,
-            project_revision: Some(revision),
-        }))
-    }
-
-    pub(super) fn require_solid_3d(project: &ProjectService, part: &str) -> io::Result<()> {
-        if project.analysis_mesh_type(part) != Some(SOLID_3D_MESH_TYPE) {
-            return Err(invalid(
-                "Choose Solid 3D in Mesh before starting an analysis.",
-            ));
-        }
-        Ok(())
-    }
-
-    fn load(directory: &Path) -> io::Result<Option<Self>> {
-        let path = directory.join("mesh-plan.json");
-        let state: Self = match super::read_metadata(&path, 64 * 1024) {
-            Ok(state) => state,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error),
-        };
-        state.validate()?;
-        Ok(Some(state))
-    }
-
-    fn validate(&self) -> io::Result<()> {
-        if self.version != 2 || self.asset.is_empty() {
-            return Err(invalid("充填网格计划无效"));
-        }
-        Ok(())
-    }
-}
-
-/// 从磁盘取得当前零件的方案投影。调用方负责在后台读取并拒绝过期请求。
-pub struct FillPlanSnapshot {
-    pub asset: String,
-    pub mesh_revision: Option<u64>,
-    pub mesh_available: bool,
-    pub gate: Option<GateDefinition>,
-    pub gate_ready: bool,
-    pub runtime_available: bool,
-}
-
-impl FillPlanSnapshot {
-    /// 读取已提交的工程、绑定与浇口信息。运行配置的完整校验在作业准备时执行。
-    pub fn load(project_path: &Path, part: &str, solver: &Path) -> io::Result<Self> {
-        let project = open_project(project_path)?;
-        let asset = FillMeshPlan::for_part(&project, part)?
-            .map_or_else(String::new, |binding| binding.asset);
-        let mesh_available =
-            !asset.is_empty() && project.require_generated_volume_mesh_file(&asset).is_ok();
-        let mesh_revision = project.volume_asset_revision(&asset);
-        let gate = load_gate(&fill_directory(&project, part)?)?;
-        let gate_ready = mesh_available
-            && gate
-                .as_ref()
-                .is_some_and(|gate| gate.matches_mesh(&project, part, &asset));
-        Ok(Self {
-            asset,
-            mesh_revision,
-            mesh_available,
-            gate,
-            gate_ready,
-            runtime_available: solver.is_file() && solver.with_file_name(INPUT_PROFILE).is_file(),
-        })
-    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -217,233 +81,25 @@ pub struct FillUpdate {
     pub frames: Vec<ResultFrame>,
 }
 
-/// 从工程运行目录恢复的 Fill 结果及日志。
-pub struct FillHistoryRun {
-    pub started_ms: i64,
-    pub finished_ms: i64,
-    pub mesh_revision: Option<u64>,
-    pub unavailable_reason: Option<String>,
-    pub update: FillUpdate,
-}
-
 #[derive(Deserialize)]
-struct MeshProvenance {
-    asset_id: String,
-    mesh_revision: u64,
-    source_digest: String,
+pub(super) struct MeshProvenance {
+    pub(super) asset_id: String,
+    pub(super) mesh_revision: u64,
+    pub(super) source_digest: String,
     #[serde(default)]
-    requires_terminal_state: bool,
+    pub(super) requires_terminal_state: bool,
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct JobState {
-    stage: FillStage,
-    detail: String,
-    finished_ms: i64,
-}
-
-impl FillHistoryRun {
-    /// 从工程包读取指定零件的已结束作业。此操作访问磁盘，桌面应在后台调用。
-    /// 工程或历史根目录不可读时返回错误，损坏的单项保留诊断且不发布帧。
-    pub fn load(project_path: &Path, part: &str) -> io::Result<Vec<Self>> {
-        let project = open_project(project_path)?;
-        let Some(record) = project
-            .imported_parts()
-            .map_err(io::Error::other)?
-            .iter()
-            .find(|record| record.id == part)
-        else {
-            return Ok(Vec::new());
-        };
-        Self::load_from_project(&project, record)
-    }
-
-    /// 使用调用方已打开的工程校验已归档作业的来源修订。
-    pub(crate) fn load_from_project(
-        project: &ProjectService,
-        part: &crate::project::ImportRecord,
-    ) -> io::Result<Vec<Self>> {
-        let part = part.id.as_str();
-        let root = fill_directory(project, part)?;
-        for parent in root.ancestors().take(3) {
-            match fs::symlink_metadata(parent) {
-                Ok(metadata) if metadata.is_dir() => {}
-                Ok(_) => return Err(invalid("充填历史目录无效")),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-                Err(error) => return Err(error),
-            }
-        }
-        let mut runs: Vec<_> = fs::read_dir(root)?
-            .filter_map(Result::ok)
-            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-            .filter_map(|entry| Self::read(project, part, entry.path()))
-            .collect();
-        runs.sort_by(|left, right| {
-            (left.started_ms, &left.update.directory)
-                .cmp(&(right.started_ms, &right.update.directory))
-        });
-        Ok(runs)
-    }
-
-    fn read(project: &ProjectService, part: &str, directory: PathBuf) -> Option<Self> {
-        let name = directory
-            .file_name()
-            .and_then(|name| name.to_str())
-            .and_then(|name| name.strip_prefix("run-"))?;
-        let provenance =
-            read_metadata::<MeshProvenance>(&directory.join("mesh-provenance.json"), 64 * 1024);
-        let mesh_revision = provenance.as_ref().ok().map(|value| value.mesh_revision);
-        let job = directory.join("run");
-        let state = read_metadata::<JobState>(&directory.join(JOB_STATE), 64 * 1024);
-        let terminal = state
-            .as_ref()
-            .ok()
-            .filter(|state| state.stage.is_terminal());
-        let detail = terminal.map_or_else(String::new, |state| state.detail.clone());
-        let mut stage = terminal.map_or(FillStage::Failed, |state| state.stage);
-        let mut finished = terminal.map(|state| state.finished_ms);
-        let result = (|| {
-            let provenance = provenance?;
-            if project
-                .volume_asset_import_id(&provenance.asset_id)
-                .is_some_and(|owner| owner != part)
-                || project.generated_volume_provenance(&provenance.asset_id)
-                    != Some((provenance.mesh_revision, provenance.source_digest))
-            {
-                return Err(invalid(
-                    "The archived job does not match this part's mesh provenance.",
-                ));
-            }
-            match state {
-                Ok(state) if matches!(state.stage, FillStage::Failed | FillStage::Cancelled) => {
-                    return Ok((Vec::new(), None));
-                }
-                Ok(state) if state.stage.is_terminal() => {}
-                Ok(_) => return Err(invalid("The archived job has an invalid terminal state.")),
-                // COMPAT(task 146; remove-task 148): 旧目录只有求解摘要，继续恢复可验证的终场。
-                Err(error)
-                    if error.kind() == io::ErrorKind::NotFound
-                        && !provenance.requires_terminal_state => {}
-                Err(_) => return Err(invalid("The archived job has no readable terminal state.")),
-            }
-            let (result_stage, result) = archived_result(&job).map_err(|error| {
-                if error.kind() == io::ErrorKind::NotFound {
-                    invalid("The archived job is missing its result summary or final frame.")
-                } else {
-                    error
-                }
-            })?;
-            if finished.is_some() && result_stage != stage {
-                return Err(invalid(
-                    "The archived job state does not match the solver summary.",
-                ));
-            }
-            stage = result_stage;
-            if finished.is_none() {
-                finished = fs::metadata(job.join("results/run-summary.json"))?
-                    .modified()
-                    .ok()
-                    .and_then(unix_millis);
-            }
-            project
-                .require_generated_volume_mesh_file(&provenance.asset_id)
-                .map_err(|_| invalid("The archived job's volume mesh is unavailable."))?;
-            let frames = result_frames(&result).map_err(|error| {
-                if error.kind() == io::ErrorKind::NotFound {
-                    invalid("The archived job is missing an indexed result frame.")
-                } else {
-                    error
-                }
-            })?;
-            if frames.is_empty() {
-                return Err(invalid("The archived job has no readable result frames."));
-            }
-            Ok((frames, result_progress(&result)))
-        })();
-        let (frames, final_progress, unavailable_reason) = match result {
-            Ok((frames, progress)) => (frames, progress, None),
-            Err(error) => (Vec::new(), None, Some(error.to_string())),
-        };
-        let started_ms = name
-            .split('-')
-            .nth(1)
-            .and_then(|stamp| stamp.parse::<u128>().ok())
-            .and_then(|stamp| i64::try_from(stamp / 1_000_000).ok())
-            .or_else(|| {
-                fs::metadata(&directory)
-                    .ok()?
-                    .created()
-                    .ok()
-                    .and_then(unix_millis)
-            })
-            .or(finished)
-            .unwrap_or_default();
-        let finished_ms = finished.unwrap_or(started_ms).max(started_ms);
-        let (recent_progress, diagnostics, last_step) = [job, directory.join("check")]
-            .into_iter()
-            .find(|path| fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir()))
-            .map_or_default(|path| run_activity(&path));
-        let input = directory.join("input");
-        let parameters = if fs::symlink_metadata(&input).is_ok_and(|metadata| metadata.is_dir()) {
-            read_metadata(&input.join("case.json"), 4 * 1024 * 1024)
-                .map(|case| FillRunParameters::from_case(&case))
-                .unwrap_or_default()
-        } else {
-            FillRunParameters::default()
-        };
-        Some(Self {
-            started_ms,
-            finished_ms,
-            mesh_revision,
-            unavailable_reason,
-            update: FillUpdate {
-                stage,
-                archived: true,
-                detail,
-                progress: final_progress.or(last_step),
-                parameters,
-                recent_progress,
-                diagnostics,
-                directory: Some(directory),
-                frames,
-            },
-        })
-    }
-}
-
-fn archived_result(job: &Path) -> io::Result<(FillStage, SolverResult)> {
-    if !fs::symlink_metadata(job)?.is_dir() {
-        return Err(invalid("充填作业结果目录无效"));
-    }
-    let (output, summary) = read_result_summary(job)?;
-    let status = summary
-        .run_status()
-        .filter(|_| {
-            summary
-                .schema
-                .as_ref()
-                .is_some_and(|schema| !schema.is_empty())
-        })
-        .ok_or_else(|| invalid("充填作业没有有效的终态摘要"))?;
-    Ok((
-        terminal_stage(&status)?,
-        finalized_result(job, &output, &summary, status)?,
-    ))
+pub(super) struct JobState {
+    pub(super) stage: FillStage,
+    pub(super) detail: String,
+    pub(super) finished_ms: i64,
 }
 
 fn unix_millis(time: SystemTime) -> Option<i64> {
     i64::try_from(time.duration_since(UNIX_EPOCH).ok()?.as_millis()).ok()
-}
-
-fn result_progress(result: &SolverResult) -> Option<FillProgress> {
-    result
-        .final_time_s
-        .zip(result.fill_fraction)
-        .map(|(time_s, fill_fraction)| FillProgress {
-            time_s,
-            fill_fraction,
-        })
 }
 
 /// 上一个已接受步或终场的模拟时间与几何填充比。

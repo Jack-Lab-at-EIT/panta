@@ -3,7 +3,7 @@
 use crate::{IndexedMesh, SurfaceMesh, TetMesh, validate_tet_mesh};
 use sha2::{Digest, Sha256};
 use std::fmt::{Display, Formatter};
-use std::io::{self, BufReader, Read, Write};
+use std::io::{self, BufReader, BufWriter, Read, Write};
 use zstd::stream::{Decoder, Encoder};
 
 mod indexed_payload;
@@ -103,17 +103,25 @@ pub fn encode_mesh_asset_ref(mesh: MeshAssetRef<'_>) -> Result<(Vec<u8>, String)
     }
 }
 
+const ENCODE_BUFFER_BYTES: usize = 64 * 1024;
+
 fn encode_payload(
     kind: u8,
-    write_payload: impl FnOnce(&mut Encoder<'static, FallibleVecWriter>) -> Result<(), MeshAssetError>,
+    write_payload: impl FnOnce(
+        &mut BufWriter<Encoder<'static, FallibleVecWriter>>,
+    ) -> Result<(), MeshAssetError>,
 ) -> Result<(Vec<u8>, String), MeshAssetError> {
     let mut output = Vec::new();
     output
         .try_reserve_exact(HEADER_SIZE)
         .map_err(|_| MeshAssetError::AllocationFailed)?;
     output.resize(HEADER_SIZE, 0);
-    let mut encoder = Encoder::new(FallibleVecWriter(output), 3).map_err(map_codec_error)?;
-    write_payload(&mut encoder)?;
+    let encoder = Encoder::new(FallibleVecWriter(output), 3).map_err(map_codec_error)?;
+    let mut writer = BufWriter::with_capacity(ENCODE_BUFFER_BYTES, encoder);
+    write_payload(&mut writer)?;
+    let encoder = writer
+        .into_inner()
+        .map_err(|error| map_codec_error(error.into_error()))?;
     let mut bytes = encoder.finish().map_err(map_codec_error)?.into_inner();
     let payload_len =
         u64::try_from(bytes.len() - HEADER_SIZE).map_err(|_| MeshAssetError::SizeOverflow)?;

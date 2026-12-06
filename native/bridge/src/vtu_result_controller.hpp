@@ -21,7 +21,7 @@ struct VtuDisplayInput;
 
 namespace panta::bridge {
 
-class ProjectViewModel;
+class ProjectSessionHost;
 
 class VtuResultController final : public QObject {
     Q_OBJECT
@@ -31,7 +31,7 @@ class VtuResultController final : public QObject {
     Q_PROPERTY(QVariantMap scale READ scale NOTIFY changed)
 
   public:
-    explicit VtuResultController(ProjectViewModel* project, QObject* parent = nullptr);
+    explicit VtuResultController(ProjectSessionHost* host, QObject* parent = nullptr);
     ~VtuResultController() override;
 
     [[nodiscard]] QVariantList fields() const;
@@ -72,7 +72,7 @@ class VtuResultController final : public QObject {
     void start_work(Request request);
     void finish_work();
 
-    ProjectViewModel* m_project = nullptr;
+    ProjectSessionHost* m_host = nullptr;
     std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> m_mesh;
     std::shared_ptr<std::atomic_bool> m_cancelled;
     std::future<WorkResult> m_work;

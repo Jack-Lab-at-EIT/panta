@@ -3,6 +3,7 @@
 #include "background_worker_pool.hpp"
 #include "ffi_string_convert.hpp"
 #include "fill_controller_state.hpp"
+#include "fill_log_formatter.hpp"
 #include "panta_export_ffi.h"
 #include "panta_fill_ffi.h"
 #include <QByteArray>
@@ -19,19 +20,21 @@
 #include <QVariantMap>
 #include <QtCore/qcontainerfwd.h>
 #include <QtCore/qlogging.h>
-#include <QtCore/qnamespace.h>
 #include <QtCore/qtmetamacros.h>
 #include <QtEnvironmentVariables>
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <exception>
+#include <filesystem>
 #include <functional>
 #include <future>
 #include <memory>
 #include <optional>
 #include <panta/visualization/mesh_source.hpp>
-#include <panta/visualization/result_surface.hpp>
+#include <panta/visualization/result_colormap.hpp>
+#include <panta/vtk_io/result_surface.hpp>
 #include <rust/cxx.h>
 #include <stop_token>
 #include <utility>
@@ -45,90 +48,42 @@ BackgroundWorkerPool& fill_worker_pool() {
     return pool;
 }
 
-QString fill_text(const char* source) {
-    return QCoreApplication::translate("FillWorkflow", source);
-}
+QString fill_text(const char* source) { return fill_workflow_text(source); }
 
-QString fill_log(const ffi::FillPoll& update) {
-    QStringList sections;
-    const auto detail = from_rust(update.detail);
-    if (!detail.isEmpty()) {
-        sections.push_back(fill_text(detail.toUtf8().constData()));
-    }
-    QStringList parameters;
-    if (update.melt_temperature_k > 0.0) {
-        parameters.push_back(fill_text("Melt %1 °C")
-                                 .arg(QString::number(update.melt_temperature_k - 273.15, 'g', 6)));
-    }
-    if (update.mold_temperature_k > 0.0) {
-        parameters.push_back(fill_text("Mold %1 °C")
-                                 .arg(QString::number(update.mold_temperature_k - 273.15, 'g', 6)));
-    }
-    if (update.flow_m3_s > 0.0) {
-        parameters.push_back(
-            fill_text("Flow %1 cm³/s").arg(QString::number(update.flow_m3_s * 1e6, 'g', 6)));
-    } else if (update.nominal_fill_time_s > 0.0) {
-        parameters.push_back(fill_text("Nominal fill time %1 s")
-                                 .arg(QString::number(update.nominal_fill_time_s, 'g', 7)));
-    }
-    if (update.target_fill > 0.0) {
-        parameters.push_back(
-            fill_text("Fill target %1%").arg(QString::number(update.target_fill * 100.0, 'g', 6)));
-    }
-    if (update.injection_limit_pa > 0.0) {
-        parameters.push_back(fill_text("Injection pressure limit %1 MPa")
-                                 .arg(QString::number(update.injection_limit_pa / 1e6, 'g', 6)));
-    }
-    if (update.wall_heat_transfer_w_m2k > 0.0) {
-        parameters.push_back(fill_text("Wall heat transfer %1 W/(m²·K)")
-                                 .arg(QString::number(update.wall_heat_transfer_w_m2k, 'g', 6)));
-    }
-    if (!parameters.isEmpty()) {
-        sections.push_back(fill_text("Run parameters") + '\n' +
-                           parameters.join(QStringLiteral(" · ")));
-    }
-    const auto progress = from_rust(update.progress_text);
-    if (!progress.isEmpty()) {
-        QString current = fill_text("Simulation time and fill · %1").arg(progress);
-        if (update.target_fill > 0.0) {
-            const double reached = std::clamp(update.fill_fraction / update.target_fill, 0.0, 1.0);
-            current += '\n' + fill_text("Fill progress · %1% of the %2% target")
-                                  .arg(QString::number(reached * 100.0, 'f', 1),
-                                       QString::number(update.target_fill * 100.0, 'g', 6));
-        }
-        sections.push_back(std::move(current));
-    }
-    if (update.stage == ffi::FillStage::CompletedWithWarnings) {
-        sections.push_back(fill_text("Some accepted steps reached the solver iteration limit."));
-    }
-    auto recent = from_rust(update.recent_progress).split('\n', Qt::SkipEmptyParts);
-    if (!recent.isEmpty() && recent.back() == progress) {
-        recent.removeLast();
-    }
-    if (!recent.isEmpty()) {
-        sections.push_back(fill_text("Recent accepted steps") + '\n' + recent.join('\n'));
-    }
-    const auto diagnostics = from_rust(update.diagnostics).trimmed();
-    if (!diagnostics.isEmpty()) {
-        sections.push_back(fill_text("Solver diagnostics") + '\n' + diagnostics);
-    }
-    return sections.join(QStringLiteral("\n\n"));
-}
+QString fill_log(const ffi::FillPoll& update) { return format_fill_log(update); }
 
 struct ResultField {
     const char* id;
     const char* preference;
     const char* title;
     const char* unit;
-    visualization::FillField field;
+    vtk_io::FillField field;
 };
 
 constexpr std::array kResultFields{
-    ResultField{"fill", "fraction", "Fill fraction", "%", visualization::FillField::Fraction},
-    ResultField{"pressure", "pressure", "Pressure", "MPa", visualization::FillField::Pressure},
-    ResultField{"temperature", "temperature", "Temperature", "°C",
-                visualization::FillField::Temperature},
+    ResultField{"fill", "fraction", "Fill fraction", "%", vtk_io::FillField::Fraction},
+    ResultField{"pressure", "pressure", "Pressure", "MPa", vtk_io::FillField::Pressure},
+    ResultField{"temperature", "temperature", "Temperature", "°C", vtk_io::FillField::Temperature},
 };
+
+std::filesystem::path to_fs_path(const QString& path) {
+    const auto utf8 = path.toUtf8();
+    return std::filesystem::path(std::u8string_view(
+        reinterpret_cast<const char8_t*>(utf8.constData()), static_cast<std::size_t>(utf8.size())));
+}
+
+std::shared_ptr<const visualization::SurfaceMeshSnapshot>
+to_mesh_snapshot(vtk_io::FillResultSurface&& surface) {
+    auto geometry = std::make_shared<visualization::SurfaceMeshGeometry>();
+    geometry->geometry_id = surface.geometry_id;
+    geometry->points = std::move(surface.points);
+    geometry->triangles = std::move(surface.triangles);
+    auto snapshot = std::make_shared<visualization::SurfaceMeshSnapshot>();
+    snapshot->geometry = std::move(geometry);
+    snapshot->point_scalars = std::move(surface.point_scalars);
+    snapshot->scalar_range = surface.scalar_range;
+    return snapshot;
+}
 
 const ResultField* result_field(const QString& id) {
     const auto entry = std::ranges::find_if(kResultFields, [&id](const ResultField& field) {
@@ -331,8 +286,8 @@ void FillController::startHistoryRead() {
                         }
                         if (!history.update.frames.empty()) {
                             try {
-                                visualization::validate_result_surface(
-                                    from_rust(history.update.frames.back().path),
+                                vtk_io::validate_result_surface(
+                                    to_fs_path(from_rust(history.update.frames.back().path)),
                                     ffi::vtu_source_byte_limit());
                             } catch (const std::exception& error) {
                                 run.historyError =
@@ -501,33 +456,7 @@ bool FillController::analyze() {
     return true;
 }
 
-QString FillController::statusText(ffi::FillStage stage) {
-    switch (stage) {
-    case ffi::FillStage::Preparing:
-        return fill_text("Preparing");
-    case ffi::FillStage::Checking:
-        return fill_text("Checking input");
-    case ffi::FillStage::Running:
-        return fill_text("Running");
-    case ffi::FillStage::Validating:
-        return fill_text("Validating results");
-    case ffi::FillStage::Finalizing:
-        return fill_text("Saving run status");
-    case ffi::FillStage::Stopping:
-        return fill_text("Stopping");
-    case ffi::FillStage::Cancelled:
-        return fill_text("Stopped");
-    case ffi::FillStage::Completed:
-        return fill_text("Completed");
-    case ffi::FillStage::CompletedWithWarnings:
-        return fill_text("Completed with warnings");
-    case ffi::FillStage::Incomplete:
-        return fill_text("Incomplete");
-    case ffi::FillStage::Failed:
-        return fill_text("Failed");
-    }
-    return {};
-}
+QString FillController::statusText(ffi::FillStage stage) { return format_fill_status(stage); }
 
 void FillController::pollRun() {
     if (!m_ffi->run) {
@@ -543,7 +472,7 @@ void FillController::pollRun() {
         try {
             auto validate = [path = from_rust(update.frames.back().path)] {
                 try {
-                    visualization::validate_result_surface(path, ffi::vtu_source_byte_limit());
+                    vtk_io::validate_result_surface(to_fs_path(path), ffi::vtu_source_byte_limit());
                     return QString{};
                 } catch (const std::exception& error) {
                     return QString::fromUtf8(error.what());
@@ -797,10 +726,10 @@ void FillController::startFrameRead() {
     m_startedFrameRequest = m_frameRequest;
     auto read = [path, field, id = m_field] {
         try {
-            auto mesh =
-                visualization::read_result_surface(path, field, ffi::vtu_source_byte_limit());
-            return FrameRead{std::move(mesh), id, {}};
-        } catch (const visualization::FillFieldError& error) {
+            auto surface =
+                vtk_io::read_result_surface(to_fs_path(path), field, ffi::vtu_source_byte_limit());
+            return FrameRead{to_mesh_snapshot(std::move(surface)), id, {}};
+        } catch (const vtk_io::FillFieldError& error) {
             return FrameRead{nullptr, {}, QString::fromUtf8(error.what())};
         } catch (const std::exception& error) {
             return FrameRead{nullptr, {}, QString::fromUtf8(error.what()), true};

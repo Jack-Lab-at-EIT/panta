@@ -14,11 +14,14 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <limits>
 #include <memory>
 #include <panta/visualization/mesh_source.hpp>
-#include <panta/visualization/result_surface.hpp>
+#include <panta/visualization/result_colormap.hpp>
+#include <panta/vtk_io/result_surface.hpp>
 #include <stdexcept>
+#include <utility>
 #include <vtkAbstractMapper.h>
 #include <vtkActor.h>
 #include <vtkCamera.h>
@@ -190,7 +193,24 @@ class PrimitiveSceneTest final : public QObject {
         const auto contents = fill_frame();
         QCOMPARE(frame.write(contents), contents.size());
         frame.close();
-        using panta::visualization::FillField;
+        auto fs_path = [](const QString& path) {
+            const auto utf8 = path.toUtf8();
+            return std::filesystem::path(
+                std::u8string_view(reinterpret_cast<const char8_t*>(utf8.constData()),
+                                   static_cast<std::size_t>(utf8.size())));
+        };
+        auto to_snapshot = [](panta::vtk_io::FillResultSurface&& surface) {
+            auto geometry = std::make_shared<panta::visualization::SurfaceMeshGeometry>();
+            geometry->geometry_id = surface.geometry_id;
+            geometry->points = std::move(surface.points);
+            geometry->triangles = std::move(surface.triangles);
+            auto snapshot = std::make_shared<panta::visualization::SurfaceMeshSnapshot>();
+            snapshot->geometry = std::move(geometry);
+            snapshot->point_scalars = std::move(surface.point_scalars);
+            snapshot->scalar_range = surface.scalar_range;
+            return snapshot;
+        };
+        using panta::vtk_io::FillField;
         struct Field {
             FillField name;
             QString colormap;
@@ -205,10 +225,17 @@ class PrimitiveSceneTest final : public QObject {
             {FillField::Temperature, QStringLiteral("inferno"), 20.0, 60.0, 40.0, {20.0, 60.0}},
         };
         vtkNew<vtkActor> actor;
+        std::uint64_t cached_geometry_id = 0;
         for (const auto& field : fields) {
-            const auto mesh = panta::visualization::read_result_surface(
-                frame.fileName(), field.name, fixture_source_limit);
+            const auto mesh = to_snapshot(panta::vtk_io::read_result_surface(
+                fs_path(frame.fileName()), field.name, fixture_source_limit));
             QVERIFY(mesh->geometry != nullptr);
+            QVERIFY(mesh->geometry->geometry_id != 0);
+            if (cached_geometry_id == 0) {
+                cached_geometry_id = mesh->geometry->geometry_id;
+            } else {
+                QCOMPARE(mesh->geometry->geometry_id, cached_geometry_id);
+            }
             QCOMPARE(mesh->geometry->triangles.size(), std::size_t{6});
             QCOMPARE(mesh->geometry->points.size(), std::size_t{5});
             QCOMPARE(mesh->point_scalars.size(), mesh->geometry->points.size());
@@ -255,8 +282,10 @@ class PrimitiveSceneTest final : public QObject {
         QCOMPARE(frame.write(partially_filled), partially_filled.size());
         frame.close();
         for (const auto& field : fields) {
-            const auto mesh = panta::visualization::read_result_surface(
-                frame.fileName(), field.name, fixture_source_limit);
+            const auto mesh = to_snapshot(panta::vtk_io::read_result_surface(
+                fs_path(frame.fileName()), field.name, fixture_source_limit));
+            QVERIFY(mesh->geometry != nullptr);
+            QVERIFY(mesh->geometry->geometry_id != cached_geometry_id);
             if (field.name != FillField::Fraction) {
                 QCOMPARE(mesh->scalar_range, (std::array{field.lower, field.lower}));
             }
@@ -278,10 +307,16 @@ class PrimitiveSceneTest final : public QObject {
         }
     }
     void distinguishes_unavailable_fields_from_invalid_fill_frames() {
-        using panta::visualization::FillField;
-        using panta::visualization::FillFieldError;
-        using panta::visualization::read_result_surface;
-        using panta::visualization::validate_result_surface;
+        using panta::vtk_io::FillField;
+        using panta::vtk_io::FillFieldError;
+        using panta::vtk_io::read_result_surface;
+        using panta::vtk_io::validate_result_surface;
+        auto fs_path = [](const QString& path) {
+            const auto utf8 = path.toUtf8();
+            return std::filesystem::path(
+                std::u8string_view(reinterpret_cast<const char8_t*>(utf8.constData()),
+                                   static_cast<std::size_t>(utf8.size())));
+        };
 
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
@@ -292,32 +327,33 @@ class PrimitiveSceneTest final : public QObject {
         QCOMPARE(frame.write(contents), contents.size());
         frame.close();
 
-        validate_result_surface(frame.fileName(), fixture_source_limit);
+        validate_result_surface(fs_path(frame.fileName()), fixture_source_limit);
         try {
-            validate_result_surface(frame.fileName(), 1);
+            validate_result_surface(fs_path(frame.fileName()), 1);
             QFAIL("Frame larger than the supplied limit was accepted.");
         } catch (const std::runtime_error& error) {
             QCOMPARE(QString::fromUtf8(error.what()),
                      QStringLiteral("The result frame cannot be opened."));
         }
         try {
-            static_cast<void>(
-                read_result_surface(frame.fileName(), FillField::Pressure, fixture_source_limit));
+            static_cast<void>(read_result_surface(fs_path(frame.fileName()), FillField::Pressure,
+                                                  fixture_source_limit));
             QFAIL("Missing pressure field was accepted.");
         } catch (const FillFieldError& error) {
             QCOMPARE(QString::fromUtf8(error.what()),
                      QStringLiteral("The selected result field is unavailable."));
         }
-        QVERIFY(read_result_surface(frame.fileName(), FillField::Temperature, fixture_source_limit)
-                    ->geometry);
+        QVERIFY(!read_result_surface(fs_path(frame.fileName()), FillField::Temperature,
+                                     fixture_source_limit)
+                     .points.empty());
 
         contents.replace("Name=\"fill_fraction\"", "Name=\"unused_fraction\"");
         QVERIFY(frame.open(QIODevice::WriteOnly | QIODevice::Truncate));
         QCOMPARE(frame.write(contents), contents.size());
         frame.close();
         try {
-            static_cast<void>(
-                read_result_surface(frame.fileName(), FillField::Pressure, fixture_source_limit));
+            static_cast<void>(read_result_surface(fs_path(frame.fileName()), FillField::Pressure,
+                                                  fixture_source_limit));
             QFAIL("Missing fill fraction was accepted.");
         } catch (const FillFieldError&) {
             QFAIL("Missing fill fraction was classified as an optional field error.");
@@ -336,8 +372,12 @@ class PrimitiveSceneTest final : public QObject {
         QCOMPARE(frame.write(contents), contents.size());
         frame.close();
 
+        const auto utf8 = frame.fileName().toUtf8();
+        const std::filesystem::path frame_path(
+            std::u8string_view(reinterpret_cast<const char8_t*>(utf8.constData()),
+                               static_cast<std::size_t>(utf8.size())));
         try {
-            panta::visualization::validate_result_surface(frame.fileName(), fixture_source_limit);
+            panta::vtk_io::validate_result_surface(frame_path, fixture_source_limit);
             QFAIL("Coordinates overflowing during conversion to millimetres were accepted.");
         } catch (const std::runtime_error& error) {
             QCOMPARE(QString::fromUtf8(error.what()),

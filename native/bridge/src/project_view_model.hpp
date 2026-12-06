@@ -5,6 +5,7 @@
 #pragma once
 
 #include "import_interaction_controller.hpp"
+#include "project_session_host.hpp"
 #include "vtu_result_controller.hpp"
 #include <QMap>
 #include <QStringList>
@@ -39,7 +40,7 @@ struct VolumeMeshCancellation;
 
 namespace panta::bridge {
 
-class ProjectViewModel : public panta::visualization::MeshSource {
+class ProjectViewModel : public panta::visualization::MeshSource, private ProjectSessionHost {
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(QString defaultLocation READ defaultLocation CONSTANT)
@@ -357,7 +358,21 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     virtual bool refresh_committed_import_projection(const panta::ffi::ProjectImport& imported);
 
   private:
-    friend class VtuResultController;
+    [[nodiscard]] const panta::ffi::ProjectService& projectService() const override {
+        return *m_service;
+    }
+    [[nodiscard]] QString sessionActiveDocumentId() const override { return m_activeDocumentId; }
+    [[nodiscard]] quint64 sessionMeshSelection() const override { return m_meshSelection; }
+    [[nodiscard]] QString sessionResultColormapId() const override { return result_colormap_id(); }
+    void clearSessionError() override { clearError(); }
+    void reportSessionError(const QString& code, const QString& category,
+                            const QString& detail) override {
+        fail(code, category, detail);
+    }
+    void notifySessionMeshChanged() override { emit meshChanged(); }
+    void enqueueVtuResultWork(std::function<void()> work) override {
+        startVtuResultWork(std::move(work));
+    }
     struct VolumeMeshWork {
         std::optional<rust::Box<panta::ffi::ProjectOperationCompletion>> completion;
         std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> preview;

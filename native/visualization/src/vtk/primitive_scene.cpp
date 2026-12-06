@@ -8,7 +8,7 @@
 #include <cmath>
 #include <cstddef>
 #include <memory>
-#include <panta/visualization/result_surface.hpp>
+#include <panta/visualization/result_colormap.hpp>
 #include <vtkActor.h>
 #include <vtkCamera.h>
 #include <vtkCellData.h>
