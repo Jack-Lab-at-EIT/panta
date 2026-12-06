@@ -45,7 +45,7 @@
 | 041 | [构建产物归一与第三方缓存共享](task/041-build-artifact-consolidation.md) | 验证基础 | 004, 020 | done |
 | 079 | [清理 Netgen mesh 销毁 workaround](task/079-remove-netgen-mesh-cleanup-workaround.md) | CAE 接入基础维护 | 010, 038 | planned |
 | 130 | [工具链目录与 PR CI 收敛](task/130-toolchain-root-and-pr-ci.md) | 验证基础 | 012, 020, 041, 120 | done |
-| 180 | [升级到 Rust 1.100.1](task/180-rust-1-100-1.md) | 验证基础 | 001, 018 | in-progress |
+| 180 | [升级到 Rust 1.100.1](task/180-rust-1-100-1.md) | 验证基础 | 001, 018 | done |
 
 ## 应用平台扩展队列
 
