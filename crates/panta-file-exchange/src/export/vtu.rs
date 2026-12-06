@@ -1,6 +1,7 @@
 //! 实际四面体及边界三角形的 VTU 检查输出。
 use super::VtuOutput;
-use crate::parser::vtu::{VtuAssociation, VtuCell, VtuDataset, VtuField};
+use crate::parser::grid::GridDataset;
+use crate::parser::vtu::{VtuAssociation, VtuCell, VtuField};
 use panta_mesh::{TetMesh, TetSection};
 use std::fmt::NumBuffer;
 use std::io::{self, Write};
@@ -172,7 +173,7 @@ fn write_section_vtu(
 /// 保留已索引的原始 VTU 单元顺序，以及已验证的节点场、单元场和时间。
 fn write_dataset_vtu(
     writer: &mut impl Write,
-    dataset: &VtuDataset,
+    dataset: &GridDataset,
     mesh_revision: u64,
 ) -> io::Result<()> {
     dataset

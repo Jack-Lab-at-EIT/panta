@@ -1,6 +1,6 @@
 //! 工程导入记录、来源快照与格式分派。STEP 与 VTU 的解码由原生适配器执行。
 
-use crate::parser::{self, stl::StlError, vtu::MAX_SOURCE_BYTES as MAX_VTU_SOURCE_BYTES};
+use crate::parser::{self, grid::GridDataset, stl::StlError, vtu::MAX_SOURCE_BYTES};
 use panta_mesh::{SurfaceMesh, SurfaceSummary};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -82,6 +82,7 @@ impl SourceSnapshot {
 pub enum ImportFormat {
     Stl,
     Vtu,
+    Vtk,
     Step,
     Iges,
 }
@@ -95,6 +96,7 @@ impl ImportFormat {
         [
             ("stl", Self::Stl),
             ("vtu", Self::Vtu),
+            ("vtk", Self::Vtk),
             ("step", Self::Step),
             ("stp", Self::Step),
             ("iges", Self::Iges),
@@ -110,12 +112,14 @@ impl ImportFormat {
 pub enum ImportInput<'a> {
     Stl,
     Step(&'a parser::step::StepImportInput),
-    Vtu(&'a parser::vtu::VtuDataset),
+    Vtu(&'a GridDataset),
+    Vtk,
 }
 
 pub enum ParsedImport {
     Stl(SurfaceMesh),
     Native(SurfaceSummary),
+    Vtk(GridDataset, SurfaceSummary),
 }
 
 /// 按来源的格式解析，不接受与来源不匹配的输入。
@@ -130,6 +134,11 @@ pub fn parse(source: &SourceSnapshot, input: ImportInput<'_>) -> Result<ParsedIm
         (ImportFormat::Vtu, ImportInput::Vtu(data)) => parser::vtu::validate(data)
             .map(ParsedImport::Native)
             .map_err(ImportError::Decode),
+        (ImportFormat::Vtk, ImportInput::Vtk) => {
+            let dataset = parser::vtk::read(&source.bytes).map_err(ImportError::Decode)?;
+            let summary = parser::grid::validate(&dataset).map_err(ImportError::Decode)?;
+            Ok(ParsedImport::Vtk(dataset, summary))
+        }
         _ => Err(ImportError::UnsupportedFormat(
             source.path.display().to_string(),
         )),
@@ -170,13 +179,16 @@ pub fn read_source_checked(
     read_snapshot(path, format, is_cancelled)
 }
 
-/// 读取交给原生适配器的 STEP 或 VTU 来源，在分配缓冲前核对格式和 VTU 上限。
+/// 读取后台网格或几何导入的来源，在分配缓冲前核对格式和大小上限。
 pub fn read_native_source_checked(
     path: &Path,
     is_cancelled: impl Fn() -> bool,
 ) -> Result<SourceSnapshot, CheckedReadError> {
     let format = ImportFormat::detect(path).map_err(CheckedReadError::Failed)?;
-    if !matches!(format, ImportFormat::Step | ImportFormat::Vtu) {
+    if !matches!(
+        format,
+        ImportFormat::Step | ImportFormat::Vtu | ImportFormat::Vtk
+    ) {
         return Err(CheckedReadError::Failed(ImportError::UnsupportedFormat(
             path.display().to_string(),
         )));
@@ -231,7 +243,8 @@ fn read_snapshot(
 ) -> Result<SourceSnapshot, CheckedReadError> {
     let source_name = source_name(path).map_err(CheckedReadError::Failed)?;
     let (mut file, metadata) = open_source(path)?;
-    let max_bytes = (format == ImportFormat::Vtu).then_some(MAX_VTU_SOURCE_BYTES);
+    let max_bytes =
+        matches!(format, ImportFormat::Vtu | ImportFormat::Vtk).then_some(MAX_SOURCE_BYTES);
     let bytes = read_snapshot_bytes(path, &mut file, metadata.len(), max_bytes, is_cancelled)?;
     Ok(SourceSnapshot {
         path: path.to_path_buf(),
@@ -297,7 +310,7 @@ fn modified_unix_ms(metadata: &fs::Metadata) -> Option<u64> {
 fn check_size(bytes: u64, max_bytes: Option<u64>) -> Result<(), CheckedReadError> {
     if max_bytes.is_some_and(|limit| bytes > limit) {
         return Err(CheckedReadError::Failed(ImportError::Decode(
-            "VTU source exceeds the import limit".to_owned(),
+            "Grid source exceeds the import limit".to_owned(),
         )));
     }
     Ok(())

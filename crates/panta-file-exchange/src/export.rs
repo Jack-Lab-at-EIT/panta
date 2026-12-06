@@ -1,9 +1,10 @@
 //! 将已验证的几何、网格与结果数据分派到相应的外部格式写出器。
 
 mod stl;
+mod vtk;
 mod vtu;
 
-use crate::parser::vtu::VtuDataset;
+use crate::parser::grid::GridDataset;
 use panta_mesh::{SurfaceMesh, TetMesh, TetSection};
 use std::io::{self, Write};
 pub use vtu::VtuProvenance;
@@ -13,6 +14,7 @@ pub enum Output<'a> {
     Stl(&'a SurfaceMesh),
     Step(&'a [u8]),
     Vtu(VtuOutput<'a>),
+    Vtk(VtkOutput<'a>),
     FillFrame {
         source: &'a [u8],
         time_s: f64,
@@ -23,7 +25,13 @@ pub enum Output<'a> {
 pub enum VtuOutput<'a> {
     Tetrahedral(&'a TetMesh, VtuProvenance<'a>),
     Section(&'a TetSection, VtuProvenance<'a>),
-    Indexed(&'a VtuDataset, u64),
+    Indexed(&'a GridDataset, u64),
+}
+
+/// Legacy VTK 写出的索引网格或已校验体网格，后者可附边界组到来源面的映射。
+pub enum VtkOutput<'a> {
+    Indexed(&'a GridDataset),
+    Tetrahedral(&'a TetMesh, &'a [u32]),
 }
 
 /// 由调用方提供同步原生编码。结果拥有编码后的字节，输入只在调用期间借用。
@@ -50,6 +58,7 @@ pub fn write(
         Output::Stl(mesh) => stl::write(writer, mesh),
         Output::Step(brep) => write_converted(writer, encoder.encode_step(brep)?.as_ref()),
         Output::Vtu(vtu) => write_vtu(writer, vtu),
+        Output::Vtk(vtk) => vtk::write(writer, vtk),
         Output::FillFrame {
             source,
             time_s,

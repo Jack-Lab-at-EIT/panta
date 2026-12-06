@@ -95,7 +95,7 @@ Gate Location 使用 Rust 的 `GateLocationSettings` 与 `GateLocatorAlgorithm`�
 
 ## 几何、网格与结果导入
 
-Rust 工作区由 `panta-file-exchange` 承担统一的**导入服务契约**。请求记录格式、来源资产、用户确认的长度单位策略和工程修订。候选结果包含可提交的数据类别、来源与诊断。`panta-file-exchange` 负责格式识别、来源快照、预览和导入准备。`panta-core` 负责工程修订、失败保留旧资产和持久化。`panta-file-exchange` 的 `src/parser/` 解析 STL 字节，提供 STEP 和 VTU 解码数据的校验与共享契约。VTU 写出使用同一数据契约。支持的格式与实现位置见 [File Exchange 文件交换](file-exchange.md)。
+Rust 工作区由 `panta-file-exchange` 承担统一的**导入服务契约**。请求记录格式、来源资产、用户确认的长度单位策略和工程修订。候选结果包含可提交的数据类别、来源与诊断。`panta-file-exchange` 负责格式识别、来源快照、预览和导入准备。`panta-core` 负责工程修订、失败保留旧资产和持久化。`panta-file-exchange` 的 `src/parser/` 解析 STL 与 Legacy VTK 字节，并校验 STEP 和 VTU 的原生解码结果。VTU 与 Legacy VTK 读写使用共享的索引网格数据契约。支持的格式与实现位置见 [File Exchange 文件交换](file-exchange.md)。
 
 | 输入 | Rust 领域归属 | 实际读取 / 算法 | 输出契约 |
 |---|---|---|---|
@@ -103,6 +103,7 @@ Rust 工作区由 `panta-file-exchange` 承担统一的**导入服务契约**。
 | STEP / STP | `panta-file-exchange` 识别格式并读取来源快照，`panta-core` 提交 `.pbrep` 几何和 `.pmesh` 表面 | C++ OCCT STEP reader / translator；当前保留精确几何与附着面片 | 按内容返回 B-rep 几何、表面网格或两者，附单位、来源与诊断。纯三角化数据按表面网格保存。 |
 | IGES | `panta-file-exchange` 分发，`panta-geom`（规划）持有几何 | C++ OCCT IGES reader / translator；实测后再确定修复与实体支持范围 | 与 STEP 同一几何领域契约，但保留格式特有诊断 |
 | VTU | `panta-file-exchange` 校验来源网格与字段，`panta-core` 发布网格、结果和绑定 | C++ VTK IOXML 解码；Fill reader 继续负责作业帧显示 | 保留 Tet4、Tri3 及适用的边界，点和单元标量绑定原网格。入口、限制与验证见 [161](../task/161-mesh-and-result-import.md) |
+| Legacy VTK | `panta-file-exchange` 按格式读写，`panta-core` 发布网格与结果 | Rust `vtkio` Legacy codec | 保留原点、原单元、点与单元标量及适用网格标签。 |
 
 跨格式共享导入编排和工程资产元数据。STEP/IGES 的 B-rep 由 C++ adapter 的 native shape 所有者管理并释放，Rust 保存稳定领域 ID、修订、来源和持久化引用。跨 FFI 通过 ID 寻址，修订不匹配则拒绝操作。可视化三角化是派生数据，精确几何有独立载荷。STL 作为表面网格直接显示，也可由独立的 Netgen 任务生成体网格。
 
@@ -141,7 +142,7 @@ Rust 工作区由 `panta-file-exchange` 承担统一的**导入服务契约**。
 
 | crate | 拥有的内容 | 领域依赖上限 | 创建触发条件 |
 |---|---|---|---|
-| `panta-file-exchange`（067、178） | 外部格式的来源识别、解码或解码验证和导出 | `panta-mesh` | 已接入 STL 字节解析、STEP 和 VTU 的原生解码结果验证及 STL/VTU 写出。工程资产由 `panta-core` 持有 |
+| `panta-file-exchange`（067、178） | 外部格式的来源识别、解码或解码验证和导出 | `panta-mesh` | 已接入 STL 字节解析、STEP 和 VTU 的原生解码结果验证及 STL、VTU、Legacy VTK 写出。工程资产由 `panta-core` 持有 |
 | `panta-geom`（规划） | Shape/Face/Edge ID、几何修订、单位、导入请求与摘要、拓扑引用有效性、后端操作契约 | 无 | 实现 STEP 导入到工程资产的完整通路；不存 `TopoDS_Shape` |
 | `panta-mesh`（067） | 表面 / 体 Mesh IR、连接关系、分组、来源几何修订、体网格校验与总体积摘要 | `panta-geom`，仅当实际需要来源几何契约时 | 提供 STL 导入后的网格模型及显示数据，并承接 Netgen DTO 校验 |
 | `panta-material`（规划） | 材料定义、属性及单位、来源版本、表格数据和校验 | 无 | 首次材料编辑 / 持久化功能；不实现外部求解器的本构计算 |

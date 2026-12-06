@@ -5,7 +5,7 @@
 - 依赖：[018](018-cross-platform-ci.md)、[020](020-toolchain-provisioning.md)
 - 优先级：P2
 - 负责人：Yuki
-- 创建 / 更新：2026-09-18 / 2026-12-01
+- 创建 / 更新：2026-09-18 / 2026-12-06
 
 ## 目标
 
@@ -55,7 +55,7 @@ TSan 不支持 Windows，clang-cl 的 UBSan 能力不满足本仓库完整矩阵
 - [x] 同一 main commit 的 nightly sanitizer job 通过仓库已登记的平台/组合。
 - [x] 按验收结果更新本任务与索引；没有触发需要扩展范围的平台构建或 ABI 失败。
 - [ ] 复核 Windows LLVM 冷缓存可完整解包，机器上已有 LLVM 时仍可运行 `cargo panta-run`，且现有安装及注册表不变。
-- [ ] 在 Windows nightly 复核 release 运行器启动 debug workspace 测试并跑完整套测试。
+- [x] 在 Windows nightly 复核 release 运行器启动 debug workspace 测试并跑完整套测试。
 - [ ] 在此前触发 `LNK1104` 的 Windows 终端用仓库配置验证启动和 Release 打包。
 
 不再要求单独穷举 clean/incremental × Debug/Release 矩阵，也不以 SDK 生产链、覆盖率阈值或未接入的第三方库组合阻塞本任务。
@@ -79,6 +79,8 @@ TSan 不支持 Windows，clang-cl 的 UBSan 能力不满足本仓库完整矩阵
 | 2026-12-01：Windows LLVM 供给修复的本地验证 | macOS arm64 上 `cargo test --locked -p panta-build` 26 项通过，`cargo clippy --locked -p panta-build --all-targets -- -D warnings` 通过。核对 7-Zip x64 官方文件 SHA256，并用同系 libarchive 的 bsdtar 提取 x64 7z.exe、7z.dll 和许可证。核对 455,582,838 字节的 LLVM 22.1.7 Windows 官方文件 SHA256，以同版本 7-Zip 按实际参数解到含空格和中文的目录，耗时约 14 秒。确认 clang 系编译器、lld-link、质量工具、内建头和 ASan DLL 存在，安装器插件和卸载器未提取。尚未在 Windows 实机冷缓存上运行。 |
 | 2026-12-01：Windows nightly EXE 占用修复 | 使用 `gh api` 核实失败为正在执行的 `target/debug/panta-tests.exe` 无法替换。macOS arm64 用 `cargo run --quiet --locked --release -p panta-tests -- with-cargo test --locked -p panta-tests --bin panta-tests` 验证两个 profile 的调用，43 项通过，3 项既有性能检查忽略。nightly workflow 通过 actionlint。独立静态复审确认外层 release、内层 debug 及 CTest 路径分离，同时检查归档校验、解包参数与缓存锁。Windows 冷缓存和远端 nightly 复验待运行。 |
 | 2026-12-01：Windows 链接临时目录 | 维护者在 Windows 确认会话内将 `TMP`、`TEMP` 指向仓库下的可写目录后恢复构建。macOS arm64 上的干净 Cargo 夹具及独立评审验证了外层编译、命令参数、子目录、嵌套 Cargo 环境和普通 Cargo 行为。`cargo panta-run --locked -- --version` 输出应用版本。`cargo test-scope l1` 回退到完整范围，Rust 测试及 96 项 CTest 在沙箱内通过，余下的 `QtAdapter.UserSettingsStore` 需要写入用户偏好目录，在沙箱外定向复跑通过。PowerShell 生成本地求解器运行包，CMake 脚本验证 Windows 安装布局。新配置仍需在 Windows 复跑完整链接和打包。 |
+| 2026-12-06 复核：commit `5e735f9` 的 [Windows nightly](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/47187239199/job/144542510460) | 仓库根目录运行 `cargo run --quiet --locked --release -p panta-tests -- with-cargo test --locked --workspace`，Rust 测试和 94 项 native/QML CTest 通过，随后工具链路径核验通过。此运行恢复了已有工具缓存。 |
+| 2026-12-06 复核：commit `e63dd54` 的 [Windows Release 打包](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/47632560836/job/146028226392) | 托管 Windows runner 的 Release 构建、安装树、清单和归档成功。此前出现 `LNK1104` 的 Windows 终端仍待用仓库配置复跑 `cargo panta-run` 和 `cargo panta-package`。 |
 
 ## 决策
 
@@ -92,4 +94,4 @@ TSan 不支持 Windows，clang-cl 的 UBSan 能力不满足本仓库完整矩阵
 
 ## 完成摘要
 
-三平台统一 LLVM 22.1.7 的供给、CMake/Cargo CXX 编译器选择和 LLVM 质量工具闭环已完成。迁移至 `.toolchain/` 后，main nightly 的三平台完整测试、实际工具链核验和登记的 sanitizer 矩阵全部通过。
+三平台统一 LLVM 22.1.7 的供给、CMake/Cargo CXX 编译器选择和 LLVM 质量工具闭环已完成。迁移至 `.toolchain/` 后，main nightly 的三平台完整测试、实际工具链核验和登记的 sanitizer 矩阵全部通过。Windows nightly 的双 profile 测试入口已复验。Windows 实机仍待验证 LLVM 冷缓存解包及现有安装和注册表，以及曾触发 `LNK1104` 的环境中的启动和 Release 打包。

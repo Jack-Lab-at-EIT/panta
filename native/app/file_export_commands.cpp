@@ -44,13 +44,14 @@ std::optional<ffi::ExportKind> export_kind(const QString& action) {
 }
 
 int export_usage() {
-    std::fputs("Usage: panta export list <project.panta> [--results]\n"
-               "       panta export <step|stl|grid|result> <project.panta> <part-id> <output> "
-               "[--overwrite]\n"
-               "       panta export mesh <project.panta> <mesh-id> <output.vtu> [--overwrite]\n"
-               "       panta export fill <project.panta> <part-id> <run-id> <frame-number>"
-               " <output.vtu> [--overwrite]\n",
-               stderr);
+    std::fputs(
+        "Usage: panta export list <project.panta> [--results]\n"
+        "       panta export <step|stl|grid|result> <project.panta> <part-id> <output> "
+        "[--overwrite]\n"
+        "       panta export mesh <project.panta> <mesh-id> <output.vtu|output.vtk> [--overwrite]\n"
+        "       panta export fill <project.panta> <part-id> <run-id> <frame-number>"
+        " <output.vtu> [--overwrite]\n",
+        stderr);
     return 64;
 }
 

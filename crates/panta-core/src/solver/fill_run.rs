@@ -912,7 +912,7 @@ fn invalid_frame(error: serde_json::Error) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::project::{NativeImportSource, VtuCell, VtuDataset, VtuTopology, temp_directory};
+    use crate::project::{GridDataset, NativeImportSource, VtuCell, VtuTopology, temp_directory};
 
     #[test]
     fn log_tail_replaces_utf8_fragments_at_the_read_boundary()
@@ -938,7 +938,7 @@ mod tests {
         let source = fixture.root.join("mesh.vtu");
         fs::write(&source, b"native reader supplies the decoded fixture")?;
         let prepared = NativeImportSource::read(project.native_import_scope()?, &source)?
-            .prepare_vtu(VtuDataset {
+            .prepare_vtu(GridDataset {
                 topology: VtuTopology {
                     points: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
                     cells: vec![VtuCell::Tetrahedron([0, 1, 2, 3])],

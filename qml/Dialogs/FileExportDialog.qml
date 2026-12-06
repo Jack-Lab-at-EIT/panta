@@ -38,8 +38,8 @@ DialogWindow {
     readonly property var rows: catalog.rowsByPart.get(partChoice.currentValue) ?? []
     readonly property var selectedRow: rows[assetChoice.currentIndex]
     readonly property var selected: selectedRow?.choice
-    readonly property var suffixes: selected?.geometry ? ["step", "stp"] : selected?.surface ? ["stl"] : ["vtu"]
-    readonly property string suffix: suffixes[formatChoice.currentIndex] ?? suffixes[0]
+    readonly property var suffixes: selected?.extensions ?? []
+    readonly property string suffix: suffixes[formatChoice.currentIndex] ?? suffixes[0] ?? ""
     signal exported(string file)
 
     width: Theme.fileExchangeDialogWidth
@@ -186,7 +186,11 @@ DialogWindow {
                         return qsTranslate("FileExport", "Binary STL writes triangles in millimetres at float32 precision. STL carries no units or result fields.");
                     if (dialog.selected?.geometry)
                         return qsTranslate("FileExport", "STEP writes the stored B-rep geometry in millimetres.");
-                    return dialog.results ? qsTranslate("FileExport", "VTU includes the grid paired with these fields and this frame.") : qsTranslate("FileExport", "VTU writes the selected grid, its units and available mesh attributes.");
+                    if (dialog.suffix === "vtk")
+                        return dialog.results ? qsTranslate("FileExport", "Binary VTK 4.2 writes the source grid and its point and cell fields.") : qsTranslate("FileExport", "Binary VTK 4.2 writes the selected grid in millimetres and preserves available mesh labels.");
+                    if (!dialog.results)
+                        return qsTranslate("FileExport", "VTU writes the selected grid, its units and available mesh attributes.");
+                    return frameChoice.visible ? qsTranslate("FileExport", "VTU includes the grid paired with these fields and this frame.") : qsTranslate("FileExport", "VTU writes the source grid and its point and cell fields.");
                 }
                 wrapMode: Text.Wrap
                 textColor: Theme.colorTextMuted
