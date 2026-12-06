@@ -17,6 +17,7 @@
 | [Windows ASan](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/47634420187/job/146034122593) | `Visualization.PrimitiveScene` 完成插值测试后，在 Fill 无效数据的测试中以 `0xc0000409` 退出。日志没有 ASan 堆栈。 |
 | [macOS TSan](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/47634420187/job/146034122614) | Fill 关闭回归的归档读取在显式释放前完成。夹具的 5 秒等待到期后会自动继续，作业在插桩并发下可能晚于这个时限。 |
 | [Ubuntu TSan](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/47634420187/job/146034122639) | `App.MeshCommands` 的两个 CLI 场景通过，TSan 在创建临时工程的未插桩 Rust 通道上报缺少同步。 |
+| [Windows workspace 复验](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/47640722474/job/146054261948) | Cargo 制品回归通过。后续 Fill 桥接回归将归档帧路径作为字符串比较，预期夹具里有 `/`，实际序列化路径使用 `\`。改用路径等值比较。 |
 
 同时对照 [前次运行](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/47586338158) 的 Rust 覆盖率及 Miri 失败。本任务沿用现有测试命令与应用布局。
 
@@ -26,7 +27,7 @@
 
 ## 验收标准
 
-- [ ] Windows Cargo 制品查找回归同时覆盖缺失、歧义和正确路径。
+- [ ] Windows Cargo 制品查找回归同时覆盖缺失、歧义和正确路径，Fill 桥接回归核对同一帧路径、内容与来源。
 - [ ] Fill 关闭回归用测试显式控制后台释放，提前退出时也能清理，macOS TSan 通过。
 - [ ] Ubuntu TSan 继续执行 Mesh CLI 两个场景，避免由创建夹具引起的未插桩同步报告。
 - [ ] Windows ASan 对现有 Fill 数据校验场景通过，仍验证缺失字段和损坏数据的错误语义。
@@ -40,3 +41,5 @@
 - 网格 CLI 测试改为复制空工程清单，测试进程从链接图移除 Rust FFI，继续调用真实 `panta mesh`/`export` 命令并独立回读。Rust 通道仍由工程相关测试覆盖。 [Rust TSan 文档](https://doc.rust-lang.org/unstable-book/compiler-flags/sanitizer.html#threadsanitizer)
 - Fill 阻塞夹具的释放信号由测试持有，后台只持有等待端和状态。正常显式释放，提前退出析构 promise 时也会唤醒后台。
 - macOS arm64 本地 `cargo test-plan` 因 CMake 和测试夹具变更选择完整范围。`cargo verify-changed` 通过，107 项 native/QML CTest 全通过。独立评审复核了错误分类、夹具释放和提前退出、Windows 路径诊断及 CLI 测试覆盖，通过。
+- 本地 macOS `CTEST_PARALLEL_LEVEL=3 cargo run --quiet --locked -p panta-tests -- with-cargo sanitize tsan` 通过 107 项，包括 Fill 关闭和 Mesh CLI。首轮远端 Windows ASan 通过 93 项，包含 `Visualization.PrimitiveScene`。Ubuntu TSan 同样通过。
+- 首轮 Windows workspace 通过 `panta-build` 制品用例后，在 Fill 归档帧路径断言失败。修正后本地 `cargo test --locked -p panta-ffi --lib` 44 项通过，`cargo clippy --locked -p panta-ffi --all-targets -- -D warnings` 与独立复核通过。

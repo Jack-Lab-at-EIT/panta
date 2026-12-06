@@ -311,7 +311,7 @@ mod tests {
         assert_eq!(entry.update.detail, "Iteration limit");
         assert_eq!(entry.update.fill_fraction, 0.75);
         assert_eq!(entry.update.progress_text, "0.500 s · 75.0%");
-        assert_eq!(entry.update.frames[0].path, final_frame.to_string_lossy());
+        assert_eq!(Path::new(&entry.update.frames[0].path), final_frame);
 
         let catalog = export_catalog(project_path, true)?;
         let choice = &catalog[0];
