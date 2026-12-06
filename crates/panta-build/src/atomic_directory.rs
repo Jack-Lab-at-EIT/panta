@@ -23,7 +23,7 @@ pub fn replace_directory_with_files(
 
     let parent = target
         .parent()
-        .filter(|path| !path.as_os_str().is_empty())
+        .filter(|path| !path.is_empty())
         .unwrap_or_else(|| Path::new("."));
     let directory_name = target
         .file_name()

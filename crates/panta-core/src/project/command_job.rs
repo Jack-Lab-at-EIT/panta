@@ -221,7 +221,7 @@ pub(super) fn prepare_create(
     name: &str,
 ) -> Result<PreparedReplacement, ProjectError> {
     validate_name(name)?;
-    if location.as_os_str().is_empty() {
+    if location.is_empty() {
         return Err(ProjectError::LocationEmpty);
     }
     if !location.is_absolute() {

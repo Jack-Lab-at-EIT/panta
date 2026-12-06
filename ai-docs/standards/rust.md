@@ -1,6 +1,6 @@
 # Rust 编码与工具链
 
-更新日期：2026-10-28。状态：workspace Clippy 已启用 warning-as-error；FFI、native 依赖接入仍按对应 task 验证。
+更新日期：2026-12-06。状态：workspace Clippy 已启用 warning-as-error；FFI、native 依赖接入仍按对应 task 验证。
 
 适用于 `crates/`、launcher 和 Rust 构建辅助代码。stable 表示工具链渠道；可复现构建仍需固定实际版本。
 
@@ -12,7 +12,7 @@ Rust 2024 edition 随 Rust 1.85.0 发布；这只是 edition 的起点，不代�
 
 ## 项目规则
 
-- 采用 edition 2024。固定编译器和组件见根 [rust-toolchain.toml](../../rust-toolchain.toml)，MSRV 见 [Cargo.toml](../../Cargo.toml) 的 `workspace.package.rust-version`；当前下限由 `Atomic::try_update` 的稳定版本决定，升级证据见任务 [001](../task/001-cargo-config.md)。编译器与依赖分别评估，不以浮动 stable 代替验证。
+- 采用 edition 2024。固定编译器和组件见根 [rust-toolchain.toml](../../rust-toolchain.toml)，MSRV 见 [Cargo.toml](../../Cargo.toml) 的 `workspace.package.rust-version`，选用新版 API 的依据与验证见 [Rust 工具链升级](../task/180-rust-1-100-1.md)。编译器与依赖分别评估，不以浮动 stable 代替验证。
 - crate 名使用 `panta-` 前缀，模块/函数 `snake_case`、类型 `PascalCase`。格式与 Clippy 入口见下文，warning 直接失败。第三方源码不纳入本项目 lint。
 - 领域库用结构化 `Result`，在应用边界补充上下文；不在正常输入、文件读写和协议处理路径使用 `unwrap`/`expect` 代替错误处理。
 - ID 使用 newtype；持久化 DTO 和内存领域对象分离。文件路径采用 `Path`/`PathBuf`，不假定操作系统路径一定能无损转成 UTF-8 字符串。

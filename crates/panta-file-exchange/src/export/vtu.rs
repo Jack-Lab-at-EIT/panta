@@ -2,6 +2,7 @@
 use super::VtuOutput;
 use crate::parser::vtu::{VtuAssociation, VtuCell, VtuDataset, VtuField};
 use panta_mesh::{TetMesh, TetSection};
+use std::fmt::NumBuffer;
 use std::io::{self, Write};
 
 pub struct VtuProvenance<'a> {
@@ -76,11 +77,10 @@ fn write_tet_vtu(
     writeln!(writer, "</CellData>")?;
     write_points(writer, &mesh.nodes)?;
     writeln!(writer, "<Cells>")?;
-    array(
+    unsigned_array(
         writer,
         "Int64",
         "connectivity",
-        None,
         mesh.tets
             .iter()
             .flat_map(|tet| tet.nodes)
@@ -89,20 +89,19 @@ fn write_tet_vtu(
     let volume_offsets = (1..=mesh.tets.len() as u64).map(|row| row * 4);
     let boundary_start = mesh.tets.len() as u64 * 4;
     let boundary_offsets = (1..=mesh.boundary.len() as u64).map(|row| boundary_start + row * 3);
-    array(
+    unsigned_array(
         writer,
         "Int64",
         "offsets",
-        None,
         volume_offsets.chain(boundary_offsets),
     )?;
     // VTK_TETRA = 10，VTK_TRIANGLE = 5。
-    array(
+    unsigned_array(
         writer,
         "UInt8",
         "types",
-        None,
-        std::iter::repeat_n(10, mesh.tets.len()).chain(std::iter::repeat_n(5, mesh.boundary.len())),
+        std::iter::repeat_n(10_u8, mesh.tets.len())
+            .chain(std::iter::repeat_n(5_u8, mesh.boundary.len())),
     )?;
     writeln!(writer, "</Cells></Piece></UnstructuredGrid></VTKFile>")
 }
@@ -151,27 +150,22 @@ fn write_section_vtu(
     writeln!(writer, "</CellData>")?;
     write_points(writer, &section.points)?;
     writeln!(writer, "<Cells>")?;
-    array(
+    unsigned_array(
         writer,
         "Int64",
         "connectivity",
-        None,
-        section.triangles.iter().flat_map(|triangle| triangle.nodes),
+        section
+            .triangles
+            .iter()
+            .flat_map(|triangle| triangle.nodes.map(|node| node as u64)),
     )?;
-    array(
+    unsigned_array(
         writer,
         "Int64",
         "offsets",
-        None,
         (1..=count as u64).map(|row| row * 3),
     )?;
-    array(
-        writer,
-        "UInt8",
-        "types",
-        None,
-        std::iter::repeat_n(5, count),
-    )?;
+    unsigned_array(writer, "UInt8", "types", std::iter::repeat_n(5_u8, count))?;
     writeln!(writer, "</Cells></Piece></UnstructuredGrid></VTKFile>")
 }
 
@@ -218,31 +212,28 @@ fn write_dataset_vtu(
     }
     write_points(writer, &topology.points)?;
     writeln!(writer, "<Cells>")?;
-    array(
+    unsigned_array(
         writer,
         "Int64",
         "connectivity",
-        None,
-        topology.cells.iter().flat_map(VtuCell::nodes),
+        topology.cells.iter().flat_map(VtuCell::nodes).copied(),
     )?;
-    array(
+    unsigned_array(
         writer,
         "Int64",
         "offsets",
-        None,
         topology.cells.iter().scan(0_u64, |offset, cell| {
             *offset += cell.nodes().len() as u64;
             Some(*offset)
         }),
     )?;
-    array(
+    unsigned_array(
         writer,
         "UInt8",
         "types",
-        None,
         topology.cells.iter().map(|cell| match cell {
-            VtuCell::Triangle(_) => 5,
-            VtuCell::Tetrahedron(_) => 10,
+            VtuCell::Triangle(_) => 5_u8,
+            VtuCell::Tetrahedron(_) => 10_u8,
         }),
     )?;
     writeln!(writer, "</Cells></Piece></UnstructuredGrid></VTKFile>")
@@ -328,6 +319,35 @@ fn array(
     tuples: Option<u32>,
     values: impl IntoIterator<Item = impl std::fmt::Display>,
 ) -> io::Result<()> {
+    start_array(writer, kind, name, tuples)?;
+    for value in values {
+        writeln!(writer, "{value}")?;
+    }
+    writeln!(writer, "</DataArray>")
+}
+
+fn unsigned_array(
+    writer: &mut impl Write,
+    kind: &str,
+    name: &str,
+    values: impl IntoIterator<Item = impl Into<u64>>,
+) -> io::Result<()> {
+    start_array(writer, kind, name, None)?;
+    // 单元索引占据大网格的主要整数输出，复用十进制缓冲以跳过通用格式化开销。
+    let mut decimal = NumBuffer::new();
+    for value in values {
+        writer.write_all(value.into().format_into(&mut decimal).as_bytes())?;
+        writer.write_all(b"\n")?;
+    }
+    writeln!(writer, "</DataArray>")
+}
+
+fn start_array(
+    writer: &mut impl Write,
+    kind: &str,
+    name: &str,
+    tuples: Option<u32>,
+) -> io::Result<()> {
     write!(
         writer,
         r#"<DataArray type="{kind}" Name="{name}" format="ascii""#
@@ -335,9 +355,5 @@ fn array(
     if let Some(tuples) = tuples {
         write!(writer, r#" NumberOfTuples="{tuples}""#)?;
     }
-    writeln!(writer, ">")?;
-    for value in values {
-        writeln!(writer, "{value}")?;
-    }
-    writeln!(writer, "</DataArray>")
+    writeln!(writer, ">")
 }

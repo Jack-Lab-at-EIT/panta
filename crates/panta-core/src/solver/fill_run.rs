@@ -383,7 +383,7 @@ impl FillHistoryRun {
         let (recent_progress, diagnostics, last_step) = [job, directory.join("check")]
             .into_iter()
             .find(|path| fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir()))
-            .map_or_else(Default::default, |path| run_activity(&path));
+            .map_or_default(|path| run_activity(&path));
         let input = directory.join("input");
         let parameters = if fs::symlink_metadata(&input).is_ok_and(|metadata| metadata.is_dir()) {
             read_metadata(&input.join("case.json"), 4 * 1024 * 1024)
@@ -822,7 +822,7 @@ fn read_tail(path: &Path, limit: u64) -> String {
         file.seek(SeekFrom::Start(start))?;
         let mut bytes = Vec::new();
         file.take(limit).read_to_end(&mut bytes)?;
-        Ok(String::from_utf8_lossy(&bytes).into_owned())
+        Ok(String::from_utf8_lossy_owned(bytes))
     })();
     result.unwrap_or_default()
 }
@@ -913,6 +913,17 @@ fn invalid_frame(error: serde_json::Error) -> io::Error {
 mod tests {
     use super::*;
     use crate::project::{NativeImportSource, VtuCell, VtuDataset, VtuTopology, temp_directory};
+
+    #[test]
+    fn log_tail_replaces_utf8_fragments_at_the_read_boundary()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = temp_directory::Fixture::new()?;
+        let log = fixture.root.join("solver.log");
+        fs::write(&log, "skip界\nok")?;
+        assert_eq!(read_tail(&log, 10), "skip界\nok");
+        assert_eq!(read_tail(&log, 5), "��\nok");
+        Ok(())
+    }
 
     #[test]
     #[cfg_attr(

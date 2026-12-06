@@ -2,7 +2,7 @@
 
 [架构总览](README.md) · [常用命令](../../README.md#常用命令) · [依赖获取](../standards/dependency-acquisition.md)
 
-更新日期：2026-12-02。本页说明构建职责与产物；产品能力和实施状态以 README、任务索引为准。
+更新日期：2026-12-06。本页说明构建职责与产物；产品能力和实施状态以 README、任务索引为准。
 
 ## 构建职责与产物
 
@@ -16,7 +16,7 @@
 | 固定工具与 SDK | 工具位于 `.toolchain/tools/`，Qt 与 native SDK 位于 `.toolchain/deps/`；版本与摘要见[依赖规范](../standards/dependency-acquisition.md)。 |
 | 增量重建 | 跟踪 native 源码/配置、QML、正式资源及测试使用的原型输入；`prototypes/shell/shell.js` 是图标 symbol 来源，不能因位于原型目录而跳过。 |
 
-launcher 根据 Cargo 1.99 的构建脚本指纹记录定位所用的 `panta-ffi` 归档。Release workspace 构建中，多个 Rust 编译单元可以共用生成桥接头的 `OUT_DIR`。归档按实际构建依赖指纹选择，缺少该归档或匹配有歧义时，构建会报出具体路径。升级 Cargo 时复查 Debug、Release 和显式主机 `--target` 构建，确认指纹格式与归档路径仍匹配。
+launcher 根据本次构建脚本的指纹定位所用的 `panta-ffi` 归档。Cargo 在 `<profile>/build/<package>/<unit>` 下为每个编译单元保存指纹和产物。Release workspace 构建中，多个 Rust 编译单元可以共用生成桥接头的 `OUT_DIR`，归档仍按实际构建依赖选择。缺少该归档或匹配有歧义时，构建会报出具体路径。升级 Cargo 时复查 Debug、Release 和显式主机 `--target` 构建。 [Cargo 构建缓存](https://doc.rust-lang.org/cargo/reference/build-cache.html)
 
 Release 的 `build-override` 使用 `opt-level = 3` 和 `codegen-units = 16`，因此 CMake 链接的 `panta-ffi` 及其依赖按发行版优化。首次 Release 构建会承担构建依赖的优化编译成本。实测见[任务 156](../task/156-application-performance.md)与 [Cargo profiles](https://doc.rust-lang.org/cargo/reference/profiles.html#build-dependencies)。
 

@@ -116,11 +116,7 @@ pub(super) fn native_import_scope(service: &ProjectService) -> Box<NativeImportS
 pub(super) fn native_import_scope_diagnostic(
     scope: &NativeImportScope,
 ) -> bridge::ProjectDiagnostic {
-    scope
-        .0
-        .as_ref()
-        .err()
-        .map_or_else(Default::default, Into::into)
+    scope.0.as_ref().err().map_or_default(Into::into)
 }
 
 #[expect(clippy::boxed_local, reason = "CXX opaque 预览范围由调用方独占移交")]

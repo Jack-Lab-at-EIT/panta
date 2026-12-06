@@ -1,7 +1,7 @@
 //! 073 消费者 build.rs 的输入生命周期与失败清理回归。
 
 use std::error::Error;
-use std::fs::{self, File};
+use std::fs::{self, FileTimes};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -154,8 +154,8 @@ fn cargo_rebuilds_changed_inputs_and_fails_when_required_input_is_deleted()
     set_mtime(&inputs, baseline)?;
 
     // 仅首次锁定 fixture 包自身；所有 FSM 变更构建都使用该锁文件。
-    assert_cargo_check_succeeds(&package, &target, false)?;
-    let output_dir = fixture_output_dir(&target)?;
+    let build = assert_cargo_check_succeeds(&package, &target, false)?;
+    let output_dir = fixture_output_dir(&build.stdout)?;
     assert!(output_dir.join("open_saved_stl.rs").is_file());
 
     write_fsm(&inputs, "added", "advance")?;
@@ -192,21 +192,7 @@ fn cargo_rebuilds_changed_inputs_and_fails_when_required_input_is_deleted()
 }
 
 fn set_mtime(path: &Path, time: SystemTime) -> std::io::Result<()> {
-    #[cfg(windows)]
-    let file = {
-        use std::os::windows::fs::OpenOptionsExt;
-
-        const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
-        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
-        // Windows 需要显式允许打开目录，并申请更新时间戳的权限。
-        File::options()
-            .access_mode(FILE_WRITE_ATTRIBUTES)
-            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
-            .open(path)?
-    };
-    #[cfg(not(windows))]
-    let file = File::open(path)?;
-    file.set_modified(time)
+    fs::set_times(path, FileTimes::new().set_modified(time))
 }
 
 fn write_fsm(directory: &Path, name: &str, event: &str) -> Result<(), Box<dyn Error>> {
@@ -242,10 +228,10 @@ fn assert_cargo_check_succeeds(
     package: &Path,
     target: &Path,
     locked: bool,
-) -> Result<(), Box<dyn Error>> {
+) -> Result<Output, Box<dyn Error>> {
     let output = run_fixture_cargo_check(package, target, locked)?;
     if output.status.success() {
-        return Ok(());
+        return Ok(output);
     }
     Err(format!(
         "fixture cargo check failed:\n{}\n{}",
@@ -265,6 +251,7 @@ fn run_fixture_cargo_check(
     command
         .arg("check")
         .arg("--offline")
+        .arg("--message-format=json")
         .arg("--manifest-path")
         .arg(package.join("Cargo.toml"))
         .arg("--target-dir")
@@ -276,19 +263,17 @@ fn run_fixture_cargo_check(
     Ok(output)
 }
 
-fn fixture_output_dir(target: &Path) -> Result<PathBuf, Box<dyn Error>> {
-    let build_dir = target.join("debug/build");
-    for entry in fs::read_dir(build_dir)? {
-        let path = entry?.path();
-        if path
-            .file_name()
-            .is_some_and(|name| name.to_string_lossy().starts_with("fsm-build-fixture-"))
-        {
-            let output = path.join("out/fsm");
+fn fixture_output_dir(messages: &[u8]) -> Result<PathBuf, Box<dyn Error>> {
+    // 从 Cargo 的构建脚本消息取得夹具的实际输出路径。
+    for line in std::str::from_utf8(messages)?.lines() {
+        let message: serde_json::Value = serde_json::from_str(line)?;
+        if message["reason"] == "build-script-executed" {
+            let out_dir = message["out_dir"].as_str().ok_or("missing Cargo out_dir")?;
+            let output = Path::new(out_dir).join("fsm");
             if output.is_dir() {
                 return Ok(output);
             }
         }
     }
-    Err("Cargo fixture did not create an FSM output directory".into())
+    Err("Cargo fixture did not report an FSM output directory".into())
 }

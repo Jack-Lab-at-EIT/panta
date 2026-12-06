@@ -7,7 +7,7 @@ use crate::command::run;
 use crate::paths::{repository_root, target_root};
 
 /// Miri 只随 nightly 发布：固定日期保证可复现，升级时同步回填 032 验证表。
-const MIRI_NIGHTLY: &str = "nightly-2026-09-15";
+const MIRI_NIGHTLY: &str = "nightly-2026-11-19";
 /// 在 Miri 语义内运行一组 Cargo 测试目标。
 fn miri_test(args: &[&str]) -> Result<(), Box<dyn Error>> {
     let mut test = Command::new("cargo");
