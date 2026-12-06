@@ -13,7 +13,6 @@
 #include <QtCore/qnamespace.h>
 #include <QtCore/qtmetamacros.h>
 #include <algorithm>
-#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <future>

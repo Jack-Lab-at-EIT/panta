@@ -14,7 +14,6 @@
 #include <QString>
 #include <QVariant>
 #include <QtCore/qlogging.h>
-#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <panta/qt_adapter/system_motion_preference.hpp>

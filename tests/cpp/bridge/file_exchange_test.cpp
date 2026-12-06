@@ -17,7 +17,6 @@
 #include <QUrl>
 #include <QVariantList>
 #include <QVariantMap>
-#include <QtCore/qtestsupport_core.h>
 #include <QtTest/qtest.h>
 #include <QtTest/qtestcase.h>
 #include <algorithm>

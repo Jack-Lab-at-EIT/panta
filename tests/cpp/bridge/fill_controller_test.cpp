@@ -24,7 +24,6 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <QtCore/qcontainerfwd.h>
-#include <QtCore/qtestsupport_core.h>
 #include <QtEnvironmentVariables>
 #include <QtTest/qtest.h>
 #include <QtTest/qtestcase.h>
