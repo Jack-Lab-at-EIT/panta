@@ -143,7 +143,13 @@ fn orchestrate() -> Result<PathBuf, String> {
     let ffi_out = Path::new(panta_ffi::CXX_OUT_DIR);
     let ffi_include = ffi_out.join("cxxbridge/include");
     let ffi_database = ffi_out.join("compile_commands.json");
-    for header in ["panta_ffi.h", "panta_platform_ffi.h"] {
+    for header in [
+        "panta_ffi.h",
+        "panta_platform_ffi.h",
+        "panta_mesh_ffi.h",
+        "panta_export_ffi.h",
+        "panta_fill_ffi.h",
+    ] {
         let ffi_header = ffi_include.join(header);
         if !ffi_header.is_file() {
             return Err(format!("panta-ffi 生成头不存在：{}", ffi_header.display()));

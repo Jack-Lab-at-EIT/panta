@@ -1,7 +1,7 @@
 // Qt 将浇口位置和候选选择交给后台保存，保留 Rust 已确认的入口状态。
 #include "fill_controller.hpp"
 #include "fill_controller_state.hpp"
-#include "panta_ffi.h"
+#include "panta_fill_ffi.h"
 #include <QCoreApplication>
 #include <QString>
 #include <QVariantMap>

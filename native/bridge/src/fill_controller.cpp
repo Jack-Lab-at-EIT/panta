@@ -1,8 +1,10 @@
 #include "fill_controller.hpp"
 
 #include "background_worker_pool.hpp"
+#include "ffi_string_convert.hpp"
 #include "fill_controller_state.hpp"
-#include "panta_ffi.h"
+#include "panta_export_ffi.h"
+#include "panta_fill_ffi.h"
 #include <QByteArray>
 #include <QColor>
 #include <QCoreApplication>
@@ -41,10 +43,6 @@ BackgroundWorkerPool& fill_worker_pool() {
     // IO 和投影可并行，窗口切换不会为每个任务创建新线程。
     static BackgroundWorkerPool pool(2);
     return pool;
-}
-
-QString from_rust(const rust::String& value) {
-    return QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size()));
 }
 
 QString fill_text(const char* source) {

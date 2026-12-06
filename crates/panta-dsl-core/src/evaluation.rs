@@ -92,21 +92,67 @@ fn evaluate_for_kind(
         .enumerate()
         .map(|(index, variable)| (variable.name.as_str(), index))
         .collect();
+    let (expressions, dependencies) =
+        parse_variable_expressions(document, source, &names, &mut diagnostics);
+    if !diagnostics.is_empty() {
+        return Err(Diagnostics { diagnostics });
+    }
+
+    let Some(ordered) =
+        topological_order(document, source, &names, &dependencies, &mut diagnostics)
+    else {
+        return Err(Diagnostics { diagnostics });
+    };
+
+    let values =
+        evaluate_ordered_variables(document, source, &ordered, &expressions, &mut diagnostics);
+    if diagnostics.is_empty() && values.len() == document.values.len() {
+        let source_ranges = document
+            .values
+            .iter()
+            .map(|variable| {
+                (
+                    variable.name.clone(),
+                    variable.expression_start..variable.expression_end,
+                )
+            })
+            .collect();
+        return Ok(EvaluatedVariables {
+            values,
+            source_ranges,
+        });
+    }
+    if diagnostics.is_empty() {
+        return Err(Diagnostics::one(
+            "variables.dependency_failed",
+            "one or more variables could not be evaluated",
+            0,
+            source,
+        ));
+    }
+    Err(Diagnostics { diagnostics })
+}
+
+fn parse_variable_expressions(
+    document: &Document,
+    source: &str,
+    names: &HashMap<&str, usize>,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> (Vec<Option<Expr>>, Vec<HashSet<String>>) {
     let mut expressions = Vec::with_capacity(document.values.len());
     let mut dependencies = Vec::with_capacity(document.values.len());
-
     for variable in &document.values {
         let expression = match variable.value_type {
-            ValueType::Bool => parse_bool_literal(variable, source, &mut diagnostics),
-            ValueType::String => parse_string_literal(variable, source, &mut diagnostics),
-            ValueType::Resource => parse_resource_literal(variable, source, &mut diagnostics),
+            ValueType::Bool => parse_bool_literal(variable, source, diagnostics),
+            ValueType::String => parse_string_literal(variable, source, diagnostics),
+            ValueType::Resource => parse_resource_literal(variable, source, diagnostics),
             ValueType::Int | ValueType::Real => {
                 let mut parser = ExpressionParser::new(&variable.expression);
                 match parser.parse() {
                     Ok(expression) => Some(expression),
                     Err(error) => {
                         push_variable_error(
-                            &mut diagnostics,
+                            diagnostics,
                             "variables.expression_syntax",
                             error.message,
                             variable,
@@ -123,7 +169,7 @@ fn evaluate_for_kind(
         for (name, start, end) in &refs {
             if !names.contains_key(name.as_str()) {
                 push_variable_error(
-                    &mut diagnostics,
+                    diagnostics,
                     "variables.unknown_reference",
                     format!("unknown variable '{name}'"),
                     variable,
@@ -140,11 +186,16 @@ fn evaluate_for_kind(
                 .collect::<HashSet<_>>(),
         );
     }
+    (expressions, dependencies)
+}
 
-    if !diagnostics.is_empty() {
-        return Err(Diagnostics { diagnostics });
-    }
-
+fn topological_order(
+    document: &Document,
+    source: &str,
+    names: &HashMap<&str, usize>,
+    dependencies: &[HashSet<String>],
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Option<Vec<usize>> {
     let mut dependents = vec![Vec::new(); document.values.len()];
     let mut indegree = vec![0usize; document.values.len()];
     for (index, refs) in dependencies.iter().enumerate() {
@@ -174,7 +225,7 @@ fn evaluate_for_kind(
             if dependency_depths[*dependent] > MAX_DEPENDENCY_DEPTH {
                 let variable = &document.values[*dependent];
                 push_variable_error(
-                    &mut diagnostics,
+                    diagnostics,
                     "variables.dependency_depth",
                     format!("dependency depth exceeds {MAX_DEPENDENCY_DEPTH}"),
                     variable,
@@ -195,7 +246,7 @@ fn evaluate_for_kind(
             if *count != 0 {
                 let variable = &document.values[index];
                 push_variable_error(
-                    &mut diagnostics,
+                    diagnostics,
                     "variables.dependency_cycle",
                     format!(
                         "variable '{}' is part of or depends on a cycle",
@@ -208,12 +259,21 @@ fn evaluate_for_kind(
                 );
             }
         }
-        return Err(Diagnostics { diagnostics });
+        return None;
     }
+    Some(ordered)
+}
 
+fn evaluate_ordered_variables(
+    document: &Document,
+    source: &str,
+    ordered: &[usize],
+    expressions: &[Option<Expr>],
+    diagnostics: &mut Vec<Diagnostic>,
+) -> BTreeMap<String, EvaluatedValue> {
     let mut values = BTreeMap::new();
     let mut operations = 0usize;
-    for index in ordered {
+    for &index in ordered {
         let variable = &document.values[index];
         let Some(expression) = expressions[index].as_ref() else {
             continue;
@@ -221,7 +281,7 @@ fn evaluate_for_kind(
         let mut evaluator = Evaluator {
             variables: &values,
             operations: &mut operations,
-            diagnostics: &mut diagnostics,
+            diagnostics,
             variable,
             source,
         };
@@ -250,33 +310,7 @@ fn evaluate_for_kind(
             break;
         }
     }
-
-    if diagnostics.is_empty() && values.len() == document.values.len() {
-        let source_ranges = document
-            .values
-            .iter()
-            .map(|variable| {
-                (
-                    variable.name.clone(),
-                    variable.expression_start..variable.expression_end,
-                )
-            })
-            .collect();
-        Ok(EvaluatedVariables {
-            values,
-            source_ranges,
-        })
-    } else {
-        if diagnostics.is_empty() {
-            return Err(Diagnostics::one(
-                "variables.dependency_failed",
-                "one or more variables could not be evaluated",
-                0,
-                source,
-            ));
-        }
-        Err(Diagnostics { diagnostics })
-    }
+    values
 }
 
 fn parse_bool_literal(

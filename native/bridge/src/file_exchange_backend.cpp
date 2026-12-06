@@ -1,10 +1,11 @@
 #include "file_exchange_backend.hpp"
 
+#include "panta_export_ffi.h"
 #include "panta_ffi.h"
 #include <cstdint>
 #include <memory>
 #include <panta/geometry/step_import.hpp>
-#include <panta/visualization/vtu_import.hpp>
+#include <panta/vtk_io/vtu_import.hpp>
 #include <rust/cxx.h>
 #include <sstream>
 #include <stdexcept>
@@ -71,7 +72,7 @@ NativeFileExchangeBackend::decode_step(rust::Slice<const std::uint8_t> bytes) co
 
 ffi::VtuImportData
 NativeFileExchangeBackend::decode_vtu(rust::Slice<const std::uint8_t> bytes) const {
-    const auto asset = visualization::read_vtu(
+    const auto asset = vtk_io::read_vtu(
         std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()),
         ffi::vtu_source_byte_limit());
 
@@ -114,8 +115,8 @@ std::unique_ptr<std::string>
 NativeFileExchangeBackend::encode_fill_vtu(rust::Slice<const std::uint8_t> bytes, double time,
                                            std::uint64_t revision) const {
     return std::make_unique<std::string>(
-        visualization::write_fill_vtu({reinterpret_cast<const char*>(bytes.data()), bytes.size()},
-                                      {time, revision}, ffi::vtu_source_byte_limit()));
+        vtk_io::write_fill_vtu({reinterpret_cast<const char*>(bytes.data()), bytes.size()},
+                               {time, revision}, ffi::vtu_source_byte_limit()));
 }
 
 } // namespace panta::bridge

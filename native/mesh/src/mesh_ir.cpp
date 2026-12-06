@@ -1,7 +1,6 @@
 /// Native Mesh IR 到 Rust 领域校验的批量转换。
-#include "panta_ffi.h"
+#include "panta_mesh_ffi.h"
 #include <panta/mesh/mesh_ir.hpp>
-#include <rust/cxx.h>
 #include <string>
 #include <vector>
 

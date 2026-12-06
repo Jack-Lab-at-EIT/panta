@@ -8,7 +8,7 @@
 #include <string_view>
 #include <vector>
 
-namespace panta::visualization {
+namespace panta::vtk_io {
 
 struct VtuCell {
     std::array<std::uint32_t, 4> nodes{};
@@ -43,4 +43,4 @@ struct FillVtuMetadata {
 std::string write_fill_vtu(std::string_view bytes, FillVtuMetadata frame,
                            std::uint64_t max_source_bytes);
 
-} // namespace panta::visualization
+} // namespace panta::vtk_io

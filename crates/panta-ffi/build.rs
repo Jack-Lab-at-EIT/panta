@@ -8,6 +8,9 @@ use panta_build as provision;
 fn main() -> Result<(), io::Error> {
     println!("cargo:rerun-if-changed=src/lib.rs");
     println!("cargo:rerun-if-changed=src/platform_bridge.rs");
+    println!("cargo:rerun-if-changed=src/mesh_bridge.rs");
+    println!("cargo:rerun-if-changed=src/export_bridge.rs");
+    println!("cargo:rerun-if-changed=src/fill_bridge.rs");
     println!("cargo:rerun-if-changed=src/ffi_support.cc");
     println!("cargo:rerun-if-changed=include/panta/ffi.hpp");
     println!("cargo:rerun-if-env-changed=PANTA_USE_SYSTEM_TOOLS");
@@ -32,7 +35,13 @@ fn main() -> Result<(), io::Error> {
         _ => &llvm.clangxx,
     };
 
-    let mut builder = cxx_build::bridges(["src/lib.rs", "src/platform_bridge.rs"]);
+    let mut builder = cxx_build::bridges([
+        "src/lib.rs",
+        "src/platform_bridge.rs",
+        "src/mesh_bridge.rs",
+        "src/export_bridge.rs",
+        "src/fill_bridge.rs",
+    ]);
     let cxx_standard_flag = if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         "/std:c++20"
     } else {
@@ -100,6 +109,9 @@ fn main() -> Result<(), io::Error> {
     for (generated, published) in [
         ("lib.rs.h", "panta_ffi.h"),
         ("platform_bridge.rs.h", "panta_platform_ffi.h"),
+        ("mesh_bridge.rs.h", "panta_mesh_ffi.h"),
+        ("export_bridge.rs.h", "panta_export_ffi.h"),
+        ("fill_bridge.rs.h", "panta_fill_ffi.h"),
     ] {
         publish_header(
             &generated_include.join(generated),

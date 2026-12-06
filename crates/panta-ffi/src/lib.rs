@@ -42,6 +42,9 @@ mod settings;
 pub use settings::UserSettingsService;
 mod path;
 pub use path::PathService;
+mod export_bridge;
+mod fill_bridge;
+mod mesh_bridge;
 mod platform_bridge;
 mod project;
 pub use project::{ProjectService, VariableDocumentCompletion, VariableDocumentRequest};
@@ -82,21 +85,13 @@ use display::{
     project_service_mesh_display_input,
 };
 mod mesh;
-use mesh::{mesh_allocate_tet_data, mesh_coordinates, mesh_validate_tet};
+use mesh::mesh_coordinates;
 mod file_export;
 mod fill;
 mod native_import;
 mod step_mesh;
 mod volume_mesh;
 mod vtu_import;
-use file_export::{
-    ExportCancellation, ExportDestination, export_cancel, export_cancellation_new, export_catalog,
-    export_destination, export_file, export_is_cancelled, vtu_source_byte_limit,
-};
-use fill::{
-    FillRun, fill_cancel, fill_complete_validation, fill_confirm_gate,
-    fill_generate_gate_candidates, fill_load_history, fill_load_mesh_plan, fill_poll, fill_start,
-};
 use native_import::{
     NativeImportCancellation, NativeImportPreview, NativeImportScope, file_import_format,
     native_import_cancel, native_import_cancellation, native_import_prepare, native_import_preview,
@@ -399,134 +394,12 @@ mod project_bridge {
         pub tetrahedra: u64,
     }
 
-    /// native Netgen 转换结果的批量输入。坐标每三项一个节点；tet 每四项、
-    /// boundary 每三项一个单元；区域 / 分组数组各与对应单元数一致。
-    pub struct TetMeshData {
-        pub nodes: Vec<f64>,
-        pub tets: Vec<u32>,
-        pub tet_regions: Vec<u32>,
-        pub boundary: Vec<u32>,
-        pub boundary_groups: Vec<u32>,
-        pub region_count: u32,
-        pub boundary_group_count: u32,
-    }
-
-    /// Rust 领域校验结果；诊断和有效网格总体积统一从 Rust 返回。
-    pub struct TetMeshValidation {
-        pub issues: Vec<String>,
-        pub volume_mm3: f64,
-    }
-
     /// 法向和投影区间比例由 Rust 网格领域校验。
     pub struct MeshSectionPlane {
         pub normal_x: f64,
         pub normal_y: f64,
         pub normal_z: f64,
         pub fraction: f64,
-    }
-
-    struct FillFrame {
-        path: String,
-        time_s: f64,
-    }
-
-    enum FillStage {
-        Preparing,
-        Checking,
-        Running,
-        Validating,
-        Finalizing,
-        Stopping,
-        Cancelled,
-        Completed,
-        CompletedWithWarnings,
-        Incomplete,
-        Failed,
-    }
-
-    struct FillPoll {
-        stage: FillStage,
-        terminal: bool,
-        archived: bool,
-        detail: String,
-        progress_text: String,
-        fill_fraction: f64,
-        /// 运行参数为 0 时，算例未提供对应的正数值。
-        melt_temperature_k: f64,
-        mold_temperature_k: f64,
-        flow_m3_s: f64,
-        nominal_fill_time_s: f64,
-        injection_limit_pa: f64,
-        wall_heat_transfer_w_m2k: f64,
-        target_fill: f64,
-        recent_progress: String,
-        diagnostics: String,
-        directory: String,
-        frames: Vec<FillFrame>,
-    }
-
-    struct FillOverrides {
-        enabled: bool,
-        mold_celsius: f64,
-        melt_celsius: f64,
-        flow_cm3_s: f64,
-        target_percent: f64,
-    }
-
-    enum ExportKind {
-        Geometry,
-        Surface,
-        Volume,
-        Grid,
-        ImportedResult,
-        FillFrame,
-    }
-
-    struct ExportSelection {
-        kind: ExportKind,
-        part: String,
-        key: String,
-        frame: usize,
-    }
-
-    struct ExportChoice {
-        selection: ExportSelection,
-        extensions: Vec<String>,
-        part_name: String,
-        revision: u64,
-        analysis: bool,
-        started_ms: i64,
-        times: Vec<f64>,
-    }
-
-    struct FillHistory {
-        started_ms: i64,
-        finished_ms: i64,
-        mesh_revision: u64,
-        unavailable_reason: String,
-        update: FillPoll,
-    }
-
-    struct FillMeshPlan {
-        asset: String,
-        mesh_revision: u64,
-        mesh_available: bool,
-        has_gate: bool,
-        gate_ready: bool,
-        runtime_available: bool,
-        gate: FillGatePoint,
-    }
-
-    struct FillGatePoint {
-        x: f64,
-        y: f64,
-        z: f64,
-        nx: f64,
-        ny: f64,
-        nz: f64,
-        diameter: f64,
-        area: f64,
-        generated: bool,
     }
 
     /// 工程模型命令种类；新增值必须同步 Rust 映射与失败测试。
@@ -673,7 +546,9 @@ mod project_bridge {
 
     unsafe extern "C++" {
         include!("panta/ffi.hpp");
+        include!("panta-ffi/src/mesh_bridge.rs.h");
 
+        type TetMeshData = crate::mesh_bridge::bridge::TetMeshData;
         fn cpp_prefix() -> String;
         type FileExchangeBackend;
         fn decode_step(self: &FileExchangeBackend, bytes: &[u8]) -> Result<StepImportData>;
@@ -925,13 +800,6 @@ mod project_bridge {
             service: &mut ProjectService,
         ) -> Vec<ActivationOutcome>;
         fn project_service_drain_workspace_activations(service: &mut ProjectService) -> bool;
-        /// 分配已初始化的定长缓冲，native 直接写入对应数组。
-        fn mesh_allocate_tet_data(
-            node_count: usize,
-            tet_count: usize,
-            boundary_count: usize,
-        ) -> Result<TetMeshData>;
-        fn mesh_validate_tet(data: TetMeshData) -> TetMeshValidation;
         type VolumeMeshRequest;
         type VolumeMeshCancellation;
         fn volume_mesh_begin(
@@ -963,27 +831,6 @@ mod project_bridge {
         fn volume_preview_triangles(preview: &VolumeMeshPreview) -> &[u32];
         fn volume_mesh_catalog(project_path: &str) -> Result<Vec<PartVolumeMeshes>>;
         fn volume_mesh_bind(project_path: &str, part: &str, asset: &str) -> Result<()>;
-        type ExportCancellation;
-        type ExportDestination;
-        fn export_cancellation_new() -> Box<ExportCancellation>;
-        fn export_cancel(token: &ExportCancellation);
-        fn export_is_cancelled(token: &ExportCancellation) -> bool;
-        /// VTU 来源的字节上限，供直接读取归档帧的原生显示适配器使用。
-        fn vtu_source_byte_limit() -> u64;
-        fn export_catalog(path: &str, results: bool) -> Result<Vec<ExportChoice>>;
-        fn export_destination(
-            project_path: &str,
-            kind: ExportKind,
-            path: &str,
-        ) -> Result<Box<ExportDestination>>;
-        fn export_file(
-            project_path: &str,
-            selection: &ExportSelection,
-            target: Box<ExportDestination>,
-            overwrite: bool,
-            token: &ExportCancellation,
-            backend: &FileExchangeBackend,
-        ) -> Result<()>;
         type PreparedStepMesh;
         fn mesh_cli_open_project(path: &str) -> Result<Box<ProjectService>>;
         fn step_mesh_prepare(
@@ -1014,36 +861,6 @@ mod project_bridge {
             output: &str,
         ) -> Result<()>;
 
-        type FillRun;
-        fn fill_load_mesh_plan(
-            project_path: &str,
-            part: &str,
-            profile: &str,
-        ) -> Result<FillMeshPlan>;
-        fn fill_load_history(project: &str, part: &str) -> Result<Vec<FillHistory>>;
-        fn fill_generate_gate_candidates(
-            project: &str,
-            part: &str,
-            asset: &str,
-        ) -> Result<Vec<FillGatePoint>>;
-        fn fill_confirm_gate(
-            project: &str,
-            part: &str,
-            asset: &str,
-            point: FillGatePoint,
-        ) -> Result<()>;
-        fn fill_start(
-            profile: &str,
-            mesh_project: &str,
-            part: &str,
-            mesh_id: &str,
-            process: FillOverrides,
-        ) -> Result<Box<FillRun>>;
-        fn fill_poll(run: &FillRun) -> FillPoll;
-        fn fill_cancel(run: &FillRun) -> bool;
-        /// 终场读取成功时传空字符串，失败时传可显示的诊断。
-        fn fill_complete_validation(run: &FillRun, error: &str);
-
         /// QML 服务销毁、事件循环退出后等待已接受写入；禁止在写入 worker 调用。
         fn finish_background_writes();
 
@@ -1053,9 +870,14 @@ mod project_bridge {
     }
 }
 
-/// Rust 客户端统一使用桥接类型。C++ 分别包含工程与平台服务的生成头。
+/// Rust 客户端统一使用桥接类型。C++ 按领域分别包含对应桥接的生成头。
 pub mod bridge {
+    pub use super::export_bridge::bridge::*;
+    pub use super::fill_bridge::bridge::*;
+    pub use super::mesh_bridge::bridge::TetMeshData;
+    pub use super::mesh_bridge::bridge::*;
     pub use super::platform_bridge::bridge::*;
+    pub use super::project_bridge::FileExchangeBackend;
     pub use super::project_bridge::*;
 }
 

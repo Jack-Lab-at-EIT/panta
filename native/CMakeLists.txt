@@ -61,6 +61,9 @@ if(PANTA_ENABLE_FFI_TEST)
   endif()
   if(NOT EXISTS "${PANTA_FFI_INCLUDE_DIR}/panta_ffi.h"
      OR NOT EXISTS "${PANTA_FFI_INCLUDE_DIR}/panta_platform_ffi.h"
+     OR NOT EXISTS "${PANTA_FFI_INCLUDE_DIR}/panta_mesh_ffi.h"
+     OR NOT EXISTS "${PANTA_FFI_INCLUDE_DIR}/panta_export_ffi.h"
+     OR NOT EXISTS "${PANTA_FFI_INCLUDE_DIR}/panta_fill_ffi.h"
      OR NOT EXISTS "${PANTA_FFI_STATIC_LIB}"
      OR IS_DIRECTORY "${PANTA_FFI_STATIC_LIB}")
     message(
@@ -159,6 +162,7 @@ if(PANTA_ENABLE_BRIDGE_MODULE)
   # Qt 的应用依赖扫描从 app 目录遍历视口的链接接口，需要能解析 VTK targets。
   panta_require_sdk(vtk PANTA_VTK_STAGING)
   add_subdirectory(qt-adapter)
+  add_subdirectory(vtk-io)
   add_subdirectory(visualization)
   add_subdirectory(bridge)
 endif()

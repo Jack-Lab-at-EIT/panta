@@ -106,6 +106,7 @@ function(panta_verify_layering)
       panta_mesh
       panta_qt_adapter
       panta_i18n
+      panta_vtk_io
       panta_visualization
       panta_bridge
       panta_shell
@@ -150,7 +151,7 @@ function(panta_verify_layering)
   foreach(_target IN LISTS _production_targets)
     if(_target
        MATCHES
-       "^(panta_qt_adapter|panta_visualization|panta_bridge|panta_bridgeplugin|panta_visualizationplugin)$"
+       "^(panta_qt_adapter|panta_vtk_io|panta_visualization|panta_bridge|panta_bridgeplugin|panta_visualizationplugin)$"
        AND NOT PANTA_ENABLE_BRIDGE_MODULE)
       continue()
     endif()
@@ -162,7 +163,7 @@ function(panta_verify_layering)
   foreach(_source IN LISTS _production_targets)
     if(_source
        MATCHES
-       "^(panta_qt_adapter|panta_visualization|panta_bridge|panta_bridgeplugin|panta_visualizationplugin)$"
+       "^(panta_qt_adapter|panta_vtk_io|panta_visualization|panta_bridge|panta_bridgeplugin|panta_visualizationplugin)$"
        AND NOT PANTA_ENABLE_BRIDGE_MODULE)
       continue()
     endif()
@@ -185,9 +186,10 @@ function(panta_verify_layering)
       set(_allowed_dependencies panta_geometry panta_ffi)
       set(_allowed_aliases panta::geometry)
     elseif(_source STREQUAL "panta_bridge")
-      set(_allowed_dependencies panta_visualization panta_qt_adapter panta_geometry panta_mesh
-                                panta_ffi)
-      set(_allowed_aliases panta::visualization panta::qt_adapter panta::geometry panta::mesh)
+      set(_allowed_dependencies panta_visualization panta_vtk_io panta_qt_adapter panta_geometry
+                                panta_mesh panta_ffi)
+      set(_allowed_aliases panta::visualization panta::vtk_io panta::qt_adapter panta::geometry
+                           panta::mesh)
     elseif(_source STREQUAL "panta_shell")
       set(_allowed_dependencies panta_bridge panta_visualization panta_ffi)
       set(_allowed_aliases panta::bridge panta::visualization)
