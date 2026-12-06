@@ -46,15 +46,8 @@ target_include_directories(panta_bridge PUBLIC "${PANTA_FFI_INCLUDE_DIR}"
 target_link_libraries(
   panta_bridge
   PUBLIC Qt6::Core Qt6::Qml Qt6::StateMachine panta::visualization panta::qt_adapter
-         "${PANTA_FFI_STATIC_LIB}"
+         ${PANTA_FFI_LINK_LIBRARIES}
   PRIVATE panta::geometry panta::mesh)
-if(UNIX)
-  find_package(Threads REQUIRED)
-  target_link_libraries(panta_bridge PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
-elseif(WIN32)
-  # Rust std 需要的 Windows 系统库不由 CMake target 传播，在此显式声明。
-  target_link_libraries(panta_bridge PUBLIC ws2_32 userenv ntdll)
-endif()
 
 if(BUILD_TESTING)
   include(GoogleTest)

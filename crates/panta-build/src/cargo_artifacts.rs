@@ -15,19 +15,20 @@ struct BuildScriptFingerprint {
 /// Cargo 尚无稳定的 artifact dependency 接口，此处使用仓库锁定的 Cargo 指纹布局。
 /// 指纹缺失、格式不符、匹配不唯一或归档缺失时返回带路径的错误。
 pub fn panta_ffi_staticlib(build_script: &Path) -> Result<PathBuf, String> {
-    let unit = build_script
+    let layout_error = || format!("无法识别 Cargo 构建脚本路径：{}", build_script.display());
+    let launcher_unit = build_script
         .parent()
-        .and_then(Path::file_name)
-        .ok_or_else(|| format!("无法解析 Cargo 构建脚本目录：{}", build_script.display()))?;
-    // 显式 --target 时，构建脚本与构建依赖仍同在主机 profile 的构建树。
-    let profile = build_script
+        .filter(|path| path.ends_with("out"))
+        .and_then(Path::parent)
+        .ok_or_else(layout_error)?;
+    // 显式 --target 时，构建脚本和构建依赖仍使用主机的 profile。
+    let build = launcher_unit
         .ancestors()
-        .nth(3)
-        .ok_or_else(|| format!("无法解析 Cargo 主机构建目录：{}", build_script.display()))?;
-    let fingerprints = profile.join(".fingerprint");
-    let script_fingerprint = fingerprints
-        .join(unit)
-        .join("build-script-build-script-build.json");
+        .nth(2)
+        .filter(|path| path.ends_with("build"))
+        .ok_or_else(layout_error)?;
+    let ffi_units = build.join("panta-ffi");
+    let script_fingerprint = launcher_unit.join("fingerprint/build-script-build-script-build.json");
     let script_bytes = fs::read(&script_fingerprint)
         .map_err(|error| format!("读取 Cargo 指纹 {}：{error}", script_fingerprint.display()))?;
     let script: BuildScriptFingerprint = serde_json::from_slice(&script_bytes)
@@ -46,20 +47,17 @@ pub fn panta_ffi_staticlib(build_script: &Path) -> Result<PathBuf, String> {
     };
     // Cargo 将依赖指纹的 u64 按小端字节顺序写为十六进制文本。
     let expected = format!("{:016x}", fingerprint.swap_bytes());
-    let entries = fs::read_dir(&fingerprints)
-        .map_err(|error| format!("读取 Cargo 指纹目录 {}：{error}", fingerprints.display()))?;
+    let directory_error = |error| format!("读取 Cargo 指纹目录 {}：{error}", ffi_units.display());
+    let entries = fs::read_dir(&ffi_units).map_err(directory_error)?;
     let mut archives = Vec::new();
     for entry in entries {
-        let entry = entry
-            .map_err(|error| format!("读取 Cargo 指纹目录 {}：{error}", fingerprints.display()))?;
+        let entry = entry.map_err(directory_error)?;
         let name = entry.file_name();
-        let Some(hash) = name
-            .to_str()
-            .and_then(|name| name.strip_prefix("panta-ffi-"))
-        else {
+        let Some(hash) = name.to_str() else {
             continue;
         };
-        let file = entry.path().join("lib-panta_ffi");
+        let unit = entry.path();
+        let file = unit.join("fingerprint/lib-panta_ffi");
         let contents = match fs::read_to_string(&file) {
             Ok(contents) => contents,
             Err(error) if error.kind() == ErrorKind::NotFound => continue,
@@ -73,12 +71,12 @@ pub fn panta_ffi_staticlib(build_script: &Path) -> Result<PathBuf, String> {
         } else {
             format!("libpanta_ffi-{hash}.a")
         };
-        archives.push(profile.join("deps").join(filename));
+        archives.push(unit.join("out").join(filename));
     }
     let [archive] = archives.as_slice() else {
         return Err(format!(
             "Cargo panta_ffi 构建依赖指纹 {expected} 在 {} 应匹配一个编译单元，匹配路径为 {archives:?}",
-            fingerprints.display()
+            ffi_units.display()
         ));
     };
     if !archive.is_file() {
@@ -98,32 +96,31 @@ mod temp_directory;
 mod tests {
     use super::*;
     use std::error::Error;
-    use std::fs::{File, FileTimes};
+    use std::fs::FileTimes;
     use std::io;
     use std::time::{Duration, SystemTime};
 
     use temp_directory::Fixture;
 
     fn launcher_fingerprint(profile: &Path) -> Result<PathBuf, io::Error> {
-        let unit = "panta-launcher-acdeabcdef012345";
-        let directory = profile.join(".fingerprint").join(unit);
+        let unit = profile.join("build/panta-launcher/acdeabcdef012345");
+        let directory = unit.join("fingerprint");
         fs::create_dir_all(&directory)?;
         fs::write(
             directory.join("build-script-build-script-build.json"),
             r#"{"deps":[[1,"panta_build",false,99],[2,"panta_ffi",false,81985529216486895]]}"#,
         )?;
-        Ok(profile.join("build").join(unit).join("build-script-build"))
+        Ok(unit.join("out/build_script_build"))
     }
 
     fn ffi_archive(profile: &Path, unit: &str, fingerprint: &str) -> Result<PathBuf, io::Error> {
-        let directory = profile
-            .join(".fingerprint")
-            .join(format!("panta-ffi-{unit}"));
+        let unit_dir = profile.join("build/panta-ffi").join(unit);
+        let directory = unit_dir.join("fingerprint");
         fs::create_dir_all(&directory)?;
         fs::write(directory.join("lib-panta_ffi"), fingerprint)?;
-        let deps = profile.join("deps");
-        fs::create_dir_all(&deps)?;
-        let archive = deps.join(if cfg!(target_env = "msvc") {
+        let out = unit_dir.join("out");
+        fs::create_dir_all(&out)?;
+        let archive = out.join(if cfg!(target_env = "msvc") {
             format!("panta_ffi-{unit}.lib")
         } else {
             format!("libpanta_ffi-{unit}.a")
@@ -141,10 +138,7 @@ mod tests {
             let exact = ffi_archive(&profile, "1111111111111111", "efcdab8967452301")?;
             let wrong = ffi_archive(&profile, "2222222222222222", "0123456789abcdef")?;
             let older = SystemTime::now() - Duration::from_secs(60);
-            File::options()
-                .write(true)
-                .open(&exact)?
-                .set_times(FileTimes::new().set_modified(older))?;
+            fs::set_times(&exact, FileTimes::new().set_modified(older))?;
             assert!(fs::metadata(&exact)?.modified()? < fs::metadata(&wrong)?.modified()?);
             assert_eq!(
                 panta_ffi_staticlib(&script).map_err(io::Error::other)?,

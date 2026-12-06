@@ -25,7 +25,7 @@ target_link_libraries(
           panta_shellplugin
           panta::i18n
           panta::mesh
-          "${PANTA_FFI_STATIC_LIB}"
+          ${PANTA_FFI_LINK_LIBRARIES}
           Qt6::Gui
           Qt6::Qml
           Qt6::Quick
@@ -34,11 +34,7 @@ target_link_libraries(
 target_include_directories(
   panta_native_app PRIVATE "${PANTA_FFI_INCLUDE_DIR}"
                            "${CMAKE_SOURCE_DIR}/../crates/panta-ffi/include")
-if(UNIX)
-  find_package(Threads REQUIRED)
-  target_link_libraries(panta_native_app PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
-elseif(WIN32)
-  target_link_libraries(panta_native_app PRIVATE ws2_32 userenv ntdll)
+if(WIN32)
   # 真实窗口验收直接裸启 exe（AGENTS 验收流程）：部署机制与覆盖范围见
   # cmake/windows-app-runtime-deployment.cmake 头注。
   # install(FILES) 会把路径写入 cmake_install.cmake；先转换为正斜杠，避免
@@ -157,13 +153,8 @@ if(BUILD_TESTING)
     target_include_directories(
       panta_mesh_commands_test PRIVATE "${PANTA_FFI_INCLUDE_DIR}"
                                        "${CMAKE_SOURCE_DIR}/../crates/panta-ffi/include")
-    target_link_libraries(panta_mesh_commands_test PRIVATE "${PANTA_FFI_STATIC_LIB}" Qt6::Test
+    target_link_libraries(panta_mesh_commands_test PRIVATE ${PANTA_FFI_LINK_LIBRARIES} Qt6::Test
                                                            VTK::IOXML)
-    if(UNIX)
-      target_link_libraries(panta_mesh_commands_test PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
-    elseif(WIN32)
-      target_link_libraries(panta_mesh_commands_test PRIVATE ws2_32 userenv ntdll)
-    endif()
     add_dependencies(panta_mesh_commands_test panta_native_app)
     add_test(NAME App.MeshCommands COMMAND panta_mesh_commands_test)
     set_tests_properties(

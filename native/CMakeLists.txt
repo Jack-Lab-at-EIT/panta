@@ -70,6 +70,16 @@ if(PANTA_ENABLE_FFI_TEST)
   endif()
 endif()
 
+# CMake 消费 Cargo 静态库时需显式携带 Rust 标准库的系统链接依赖。
+set(PANTA_FFI_LINK_LIBRARIES "${PANTA_FFI_STATIC_LIB}")
+if(UNIX)
+  find_package(Threads REQUIRED)
+  list(APPEND PANTA_FFI_LINK_LIBRARIES Threads::Threads ${CMAKE_DL_LIBS})
+elseif(WIN32)
+  # Rust 1.100 的 WaitOnAddress / WakeByAddress 由 Windows SDK 提供。
+  list(APPEND PANTA_FFI_LINK_LIBRARIES synchronization ws2_32 userenv ntdll)
+endif()
+
 # Qt 预编译产物供给（任务 133）：Cargo 使用共享缓存，首次 configure 需联网。
 # QT_STAGING 暴露路径供 find_package 和诊断使用。
 include(cmake/qt-provision.cmake)

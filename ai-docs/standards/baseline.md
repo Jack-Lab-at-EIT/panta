@@ -1,6 +1,6 @@
 # 技术基线与版本决策
 
-更新日期：2026-11-30（Qt 工具链升级）。主验证平台、依赖获取方式与版本选择由任务 002 记录，各项集成的实际验收以责任任务为准。
+更新日期：2026-12-06（Rust 工具链升级）。主验证平台、依赖获取方式与版本选择由任务 002 记录，各项集成的实际验收以责任任务为准。
 
 ## 当前基线
 
@@ -9,7 +9,7 @@
 | 主验证平台 | macOS 26.3.1 / arm64，Apple clang 17.0.0（CLT）+ macOS 26.2 SDK + libc++ | 当前自有 C++ 使用托管 LLVM；三平台 CI 不代替实机验收 | 002 / 018 |
 | C++ | 自有代码 C++20 | 部署目标版本、编译器选项矩阵 | 002 / 003 |
 | C++ 测试 | GoogleTest v1.18.0（三平台固定 SDK，仅 `BUILD_TESTING`；规则见 [gtest](gtest.md)） | 具体测试仍按影响范围运行；完整矩阵由 nightly 验证 | 019 / 070 / 071 / 011 / 120 |
-| Rust | stable 1.99.0，edition 2024 | MSRV 1.95；升级验证见任务 001 | 001 |
+| Rust | stable 1.100.1，edition 2024 | MSRV 1.100；升级验证见任务 180 | 001 / 180 |
 | Cargo | 主开发入口；提供 build、run、test、format、lint、coverage 和性能命令 | 命令职责与范围见[构建说明](../architecture/build-and-development.md)和[测试规范](testing.md) | 001 / 004 / 043 |
 | CMake + Ninja | CMake 4.4.3 + Ninja 1.13.2（Cargo 引导供给，固定工具资产已接入） | 按任务记录验收各平台 native 配置与部署 | 002 / 003 / 020 |
 | Qt | 6.12.1 官方预编译包，包含 qtbase、qtdeclarative、QtSvg、QtTools 和 StateMachine；macOS 最低部署版本为 14.4 | 三平台 CI 与桌面部署冒烟 | 013 / 133 |

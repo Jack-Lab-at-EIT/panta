@@ -126,14 +126,7 @@ target_include_directories(panta_shell PUBLIC ../native/app)
 target_include_directories(panta_shell PRIVATE "${PANTA_FFI_INCLUDE_DIR}"
                                                "${CMAKE_SOURCE_DIR}/../crates/panta-ffi/include")
 target_link_libraries(panta_shell PRIVATE Qt6::Svg Qt6::Quick Qt6::QuickDialogs2
-                                          "${PANTA_FFI_STATIC_LIB}")
-if(UNIX)
-  find_package(Threads REQUIRED)
-  target_link_libraries(panta_shell PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
-elseif(WIN32)
-  # 无 Bridge 的 QML 测试也会直接消费 Rust staticlib，需要显式携带其系统库。
-  target_link_libraries(panta_shell PRIVATE ws2_32 userenv ntdll)
-endif()
+                                          ${PANTA_FFI_LINK_LIBRARIES})
 
 # 视觉 token 的默认值由 Rust 主题 schema 校验；QML Theme 只消费 C++ ViewModel 快照。
 qt_add_resources(

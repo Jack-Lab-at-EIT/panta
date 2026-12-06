@@ -449,10 +449,7 @@ impl ProjectService {
 
     /// 选择 Rust 缓存中的活动网格；未驻留时由调用方启动异步资产激活。
     pub fn activate_mesh_document(&mut self, import_id: &str) -> bool {
-        if !self.mesh_cache.activate(import_id) {
-            return false;
-        }
-        true
+        self.mesh_cache.activate(import_id)
     }
 
     /// 返回一个导入记录的只读网格，不复制领域数据。

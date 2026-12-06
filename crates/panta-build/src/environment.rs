@@ -171,7 +171,8 @@ pub fn macos_sdk() -> Result<Option<PathBuf>, String> {
     Ok(Some(path))
 }
 
-/// OUT_DIR 可能包含显式 --target 的 triple 层；拒绝未验证的跨目标构建。
+/// 从 Cargo 的编译单元 OUT_DIR 定位构建根。显式主机目标可以增加 triple 层。
+/// 拒绝非主机目标和无法识别的 Cargo 目录布局。
 pub fn target_root(out: &Path) -> Result<PathBuf, String> {
     let host = std::env::var("HOST").map_err(|e| e.to_string())?;
     let target = std::env::var("TARGET").map_err(|e| e.to_string())?;
@@ -182,7 +183,16 @@ fn output_root(out: &Path, host: &str, target: &str) -> Result<PathBuf, String> 
     if host != target {
         return Err(format!("尚未支持交叉编译：{host} -> {target}"));
     }
-    let mut root = out.ancestors().nth(4).ok_or("无法解析 OUT_DIR")?;
+    // Cargo 1.100 的编译单元路径为 <profile>/build/<package>/<unit>/out。
+    let build = out
+        .ancestors()
+        .nth(3)
+        .filter(|path| out.ends_with("out") && path.ends_with("build"))
+        .ok_or("无法解析 OUT_DIR")?;
+    let mut root = build
+        .parent()
+        .and_then(Path::parent)
+        .ok_or("无法解析 OUT_DIR")?;
     if root.file_name().is_some_and(|name| name == target) {
         root = root.parent().ok_or("target 根缺失")?;
     }
@@ -272,13 +282,17 @@ mod tests {
         let root = PathBuf::from("workspace").join("target");
         let host = "fixture-host";
         for out in [
-            root.join("debug/build/hash/out"),
-            root.join(host).join("release/build/hash/out"),
+            root.join("release/build/panta-ffi/hash/out"),
+            root.join(host).join("debug/build/panta-tests/hash/out"),
         ] {
             assert_eq!(output_root(&out, host, host)?, root);
         }
         assert_eq!(
             output_root(Path::new("out"), host, host),
+            Err("无法解析 OUT_DIR".to_owned())
+        );
+        assert_eq!(
+            output_root(&root.join("debug/cache/pkg/hash/out"), host, host),
             Err("无法解析 OUT_DIR".to_owned())
         );
         assert_eq!(

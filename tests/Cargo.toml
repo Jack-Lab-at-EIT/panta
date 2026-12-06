@@ -12,6 +12,9 @@ build = "build.rs"
 panta-build.workspace = true
 serde_json.workspace = true
 
+[build-dependencies]
+panta-build.workspace = true
+
 [[test]]
 name = "native"
 path = "integration/native.rs"

@@ -57,7 +57,7 @@ pub struct ImportRecord {
 
 /// 返回与来源名称分离的默认资产名；只移除该记录所声明格式的扩展名。
 pub fn default_display_name(source_name: &str, format: &str) -> String {
-    let extension = format.strip_prefix('.').unwrap_or(format);
+    let extension = format.trim_prefix('.');
     source_name
         .rsplit_once('.')
         .filter(|(_, suffix)| suffix.eq_ignore_ascii_case(extension))

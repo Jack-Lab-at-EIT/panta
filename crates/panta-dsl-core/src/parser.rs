@@ -650,10 +650,7 @@ fn decode_pair_value(
     let span = pair.as_span();
     let raw = pair.as_str();
     if pair.as_rule() == Rule::quoted {
-        let value = raw
-            .strip_prefix('"')
-            .and_then(|value| value.strip_suffix('"'))
-            .unwrap_or(raw);
+        let value = raw.strip_circumfix('"', '"').unwrap_or(raw);
         decode_scalar(value, source, span.start() + 1, diagnostics)
     } else {
         decode_scalar(raw, source, span.start(), diagnostics)
