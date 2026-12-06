@@ -2,9 +2,9 @@
 
 #include "mesh_points.hpp"
 #include "panta/visualization/mesh_source.hpp"
-#include "panta/visualization/result_surface.hpp"
+#include "panta/visualization/result_colormap.hpp"
 #include "panta_ffi.h"
-#include "project_view_model.hpp"
+#include "project_session_host.hpp"
 #include "project_view_model_pools.hpp"
 #include <QColor>
 #include <QObject>
@@ -26,8 +26,8 @@ namespace panta::bridge {
 
 using detail::vtu_field_catalog;
 
-VtuResultController::VtuResultController(ProjectViewModel* project, QObject* parent)
-    : QObject(parent), m_project(project) {
+VtuResultController::VtuResultController(ProjectSessionHost* host, QObject* parent)
+    : QObject(parent), m_host(host) {
     m_poll.setInterval(16);
     connect(&m_poll, &QTimer::timeout, this, &VtuResultController::finish_work);
 }
@@ -36,26 +36,27 @@ VtuResultController::~VtuResultController() { cancelPending(); }
 
 QVariantList VtuResultController::fields() const {
     return vtu_field_catalog(ffi::project_service_vtu_fields(
-        *m_project->m_service, m_project->m_activeDocumentId.toStdString()));
+        m_host->projectService(), m_host->sessionActiveDocumentId().toStdString()));
 }
 
 void VtuResultController::show(int field) {
     if (field < 0)
         return;
     const auto index = static_cast<std::size_t>(field);
-    const auto part = m_project->m_activeDocumentId.toStdString();
-    const auto catalog = ffi::project_service_vtu_fields(*m_project->m_service, part);
+    const auto part = m_host->sessionActiveDocumentId().toStdString();
+    const auto catalog = ffi::project_service_vtu_fields(m_host->projectService(), part);
     if (index >= catalog.size())
         return;
-    const auto selection = m_project->m_meshSelection;
+    const auto selection = m_host->sessionMeshSelection();
     const auto sequence = ++m_sequence;
-    m_project->clearError();
-    if (m_project->m_meshSelection != selection || m_sequence != sequence)
+    m_host->clearSessionError();
+    if (m_host->sessionMeshSelection() != selection || m_sequence != sequence)
         return;
     try {
-        Request request{ffi::project_service_vtu_display_input(*m_project->m_service, part, index),
-                        QString::fromUtf8(catalog[index].name),
-                        QString::fromUtf8(catalog[index].units), selection, field};
+        Request request{
+            ffi::project_service_vtu_display_input(m_host->projectService(), part, index),
+            QString::fromUtf8(catalog[index].name), QString::fromUtf8(catalog[index].units),
+            selection, field};
         if (m_work.valid()) {
             // 快速切场只替换一个待处理请求。已在工作池中的任务完成后再提交最新选择。
             m_cancelled->store(true);
@@ -64,13 +65,13 @@ void VtuResultController::show(int field) {
         }
         start_work(std::move(request));
     } catch (const std::exception& error) {
-        m_project->fail(QStringLiteral("project.import_parse_failed"), QStringLiteral("validation"),
-                        QString::fromUtf8(error.what()));
+        m_host->reportSessionError(QStringLiteral("project.import_parse_failed"),
+                                   QStringLiteral("validation"), QString::fromUtf8(error.what()));
     }
 }
 
 void VtuResultController::start_work(Request request) {
-    if (request.selection != m_project->m_meshSelection)
+    if (request.selection != m_host->sessionMeshSelection())
         return;
     try {
         auto cancelled = std::make_shared<std::atomic_bool>(false);
@@ -109,13 +110,13 @@ void VtuResultController::start_work(Request request) {
                 return result;
             });
         auto completed = work->get_future();
-        m_project->startVtuResultWork([work] { (*work)(); });
+        m_host->enqueueVtuResultWork([work] { (*work)(); });
         m_work = std::move(completed);
         m_cancelled = std::move(cancelled);
         m_poll.start();
     } catch (const std::exception& error) {
-        m_project->fail(QStringLiteral("project.import_parse_failed"), QStringLiteral("validation"),
-                        QString::fromUtf8(error.what()));
+        m_host->reportSessionError(QStringLiteral("project.import_parse_failed"),
+                                   QStringLiteral("validation"), QString::fromUtf8(error.what()));
     }
 }
 
@@ -129,7 +130,7 @@ void VtuResultController::clear() {
         m_scale.clear();
         m_selectedField = -1;
         emit changed();
-        emit m_project->meshChanged();
+        m_host->notifySessionMeshChanged();
     }
 }
 
@@ -154,17 +155,17 @@ void VtuResultController::finish_work() {
         start_work(std::move(*pending));
         return;
     }
-    if (cancelled || result.selection != m_project->m_meshSelection)
+    if (cancelled || result.selection != m_host->sessionMeshSelection())
         return;
     if (!result.mesh) {
-        m_project->fail(QStringLiteral("project.import_parse_failed"), QStringLiteral("validation"),
-                        result.error);
+        m_host->reportSessionError(QStringLiteral("project.import_parse_failed"),
+                                   QStringLiteral("validation"), result.error);
         return;
     }
     m_mesh = std::move(result.mesh);
     m_selectedField = result.field;
     QVariantList colors;
-    for (const auto color : visualization::result_colormap(m_project->result_colormap_id()))
+    for (const auto color : visualization::result_colormap(m_host->sessionResultColormapId()))
         colors.push_back(QColor::fromRgb(color));
     m_scale = {{QStringLiteral("rawName"), result.name},
                {QStringLiteral("unit"), result.units},
@@ -172,7 +173,7 @@ void VtuResultController::finish_work() {
                {QStringLiteral("maximum"), m_mesh->scalar_range[1]},
                {QStringLiteral("colors"), colors}};
     emit changed();
-    emit m_project->meshChanged();
+    m_host->notifySessionMeshChanged();
 }
 
 } // namespace panta::bridge

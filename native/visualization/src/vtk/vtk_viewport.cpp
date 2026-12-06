@@ -4,6 +4,7 @@
 /// 直接绘制到平台 surface，避免把 OpenGL/WebGPU 资源混入 scenegraph。
 #include "vtk_viewport.hpp"
 
+#include "gate_overlay.hpp"
 #include "mesh_source.hpp"
 #include "navigation/viewport_camera.hpp"
 #include "navigation/viewport_input.hpp"
@@ -31,27 +32,21 @@
 #include <QtGlobal>
 #include <QtLogging>
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
-#include <numbers>
 #include <optional>
 #include <panta/visualization/render_scene.hpp>
 #include <panta/visualization/viewport_backend.hpp>
 #include <utility>
-#include <vector>
+#include <variant>
 #include <vtkActor.h>
 #include <vtkCamera.h>
-#include <vtkCellPicker.h>
 #include <vtkCommand.h>
 #include <vtkHardwareWindow.h>
 #include <vtkMapper.h>
-#include <vtkNew.h>
 #include <vtkObject.h>
-#include <vtkPolyDataMapper.h>
-#include <vtkProperty.h>
-#include <vtkSphereSource.h>
 #include <vtkWebGPUConfiguration.h>
 #include <webgpu/webgpu_cpp.h>
 #if defined(Q_OS_MACOS)
@@ -79,7 +74,6 @@ constexpr double kModelCameraFitMargin = 1.25;
 constexpr double kWelcomeCameraFitMargin = 2.25;
 constexpr int kGateClickDistance = 4;
 constexpr int kGateClickDurationMs = 450;
-constexpr double kGateMarkerRadiusLogicalPixels = 5.0;
 constexpr std::uint64_t kAdapterProbeTimeoutNs = 2'000'000'000ULL;
 // Windows 桌面视口固定使用 D3D12，避免 Dawn 探测未选用的 Vulkan backend。
 #if defined(Q_OS_WIN)
@@ -95,9 +89,14 @@ bool updates_result_frame(const SurfaceMeshSnapshot* previous, const SurfaceMesh
 
 bool same_surface_geometry(const SurfaceMeshSnapshot& previous, const SurfaceMeshSnapshot& next) {
     if (previous.geometry && next.geometry) {
-        return previous.geometry == next.geometry ||
-               (previous.geometry->points == next.geometry->points &&
-                previous.geometry->triangles == next.geometry->triangles);
+        if (previous.geometry == next.geometry) {
+            return true;
+        }
+        if (previous.geometry->geometry_id != 0 && next.geometry->geometry_id != 0) {
+            return previous.geometry->geometry_id == next.geometry->geometry_id;
+        }
+        return previous.geometry->points == next.geometry->points &&
+               previous.geometry->triangles == next.geometry->triangles;
     }
     return !previous.geometry && !next.geometry && previous.vertices == next.vertices;
 }
@@ -125,27 +124,6 @@ bool dawn_adapter_available(wgpu::BackendType backend) {
         });
     const wgpu::WaitStatus wait = instance.WaitAny(future, kAdapterProbeTimeoutNs);
     return wait == wgpu::WaitStatus::Success && available;
-}
-
-vtkSmartPointer<vtkActor> make_gate_actor(const GateMarker& gate) {
-    vtkNew<vtkSphereSource> point;
-    point->SetRadius(1.0);
-    point->SetThetaResolution(16);
-    point->SetPhiResolution(12);
-    vtkNew<vtkPolyDataMapper> mapper;
-    mapper->SetInputConnection(point->GetOutputPort());
-
-    auto actor = vtkSmartPointer<vtkActor>::New();
-    actor->SetMapper(mapper);
-    actor->SetPosition(gate.center[0], gate.center[1], gate.center[2]);
-    actor->UseBoundsOff();
-    actor->GetProperty()->LightingOff();
-    if (gate.selected) {
-        actor->GetProperty()->SetColor(0.0, 0.49, 0.42);
-    } else {
-        actor->GetProperty()->SetColor(1.0, 0.66, 0.14);
-    }
-    return actor;
 }
 
 } // namespace
@@ -185,6 +163,10 @@ struct VtkViewport::Impl {
     WelcomeScene welcome_scene;
     ViewportOrientation orientation;
     ViewportNavigationOverlay navigation;
+    ViewportGateOverlay gate_overlay;
+    std::function<bool()> adapter_probe = [] {
+        return dawn_adapter_available(kDefaultAdapterProbeBackend);
+    };
     QMetaObject::Connection window_visibility_connection;
     QMetaObject::Connection scene_graph_initialized_connection;
     QList<QMetaObject::Connection> ancestor_connections;
@@ -196,14 +178,11 @@ struct VtkViewport::Impl {
     bool refresh_scheduled = false;
     bool scene_dirty = true;
     bool creation_warning_emitted = false;
-    bool fail_webgpu_device = false;
     bool perspective_projection = true;
     std::optional<bool> fit_reset_orientation;
     std::optional<NavigationButton> navigation_press;
     std::shared_ptr<const SurfaceMeshSnapshot> applied_mesh;
     QString applied_colormap;
-    std::vector<GateMarker> applied_gate_markers;
-    std::vector<vtkSmartPointer<vtkActor>> gate_actors;
     std::optional<QPoint> gate_press;
     QElapsedTimer gate_click_clock;
     bool pointer_dragging = false;
@@ -341,7 +320,9 @@ bool VtkViewport::test_render_resources_absent() const {
            impl_->native_surface.view == nullptr;
 }
 
-void VtkViewport::test_fail_webgpu_device_initialization() { impl_->fail_webgpu_device = true; }
+void VtkViewport::test_fail_webgpu_device_initialization() {
+    impl_->adapter_probe = [] { return false; };
+}
 
 void VtkViewport::test_start_camera_transition() {
     if (impl_->renderer == nullptr || impl_->primitive_actor == nullptr) {
@@ -497,9 +478,7 @@ void VtkViewport::ensure_render_window() {
     }
 
     // 失败时不能调用 render window Initialize：锁定的 VTK 会在空 adapter 上崩溃。
-    const wgpu::BackendType probe_backend =
-        impl_->fail_webgpu_device ? wgpu::BackendType::OpenGL : kDefaultAdapterProbeBackend;
-    if (!dawn_adapter_available(probe_backend)) {
+    if (!impl_->adapter_probe || !impl_->adapter_probe()) {
         warn_once("VtkViewport: VTK WebGPU device 初始化失败");
         destroy_render_window();
         return;
@@ -612,81 +591,30 @@ bool VtkViewport::update_mesh_actor() {
 }
 
 void VtkViewport::update_gate_actors() {
-    const auto& markers = impl_->pending.gate_markers;
-    if (impl_->applied_mesh ? markers == impl_->applied_gate_markers : impl_->gate_actors.empty()) {
-        return;
-    }
-    for (const auto& actor : impl_->gate_actors) {
-        actor->GetMapper()->ReleaseGraphicsResources(impl_->render_window);
-        impl_->renderer->RemoveActor(actor);
-    }
-    impl_->gate_actors.clear();
-    impl_->applied_gate_markers.clear();
-    if (impl_->applied_mesh) {
-        impl_->applied_gate_markers = markers;
-        for (const auto& marker : markers) {
-            auto actor = make_gate_actor(marker);
-            impl_->renderer->AddActor(actor);
-            impl_->gate_actors.push_back(actor);
-        }
-    }
+    impl_->gate_overlay.sync(impl_->renderer, impl_->render_window, impl_->applied_mesh != nullptr,
+                             impl_->pending.gate_markers);
 }
 
 void VtkViewport::update_gate_actor_sizes() {
-    if (impl_->gate_actors.empty()) {
+    if (impl_->renderer == nullptr) {
         return;
     }
-    auto* camera = impl_->renderer->GetActiveCamera();
-    const auto* eye = camera->GetPosition();
-    const auto* direction = camera->GetDirectionOfProjection();
-    const auto vertical = !camera->GetUseHorizontalViewAngle();
-    const double view_angle_scale = std::tan(camera->GetViewAngle() * std::numbers::pi / 360.0);
-    for (const auto& actor : impl_->gate_actors) {
-        const auto* center = actor->GetPosition();
-        const double depth = (center[0] - eye[0]) * direction[0] +
-                             (center[1] - eye[1]) * direction[1] +
-                             (center[2] - eye[2]) * direction[2];
-        const double world_per_pixel =
-            camera->GetParallelProjection()
-                ? 2.0 * camera->GetParallelScale() / height()
-                : 2.0 * depth * view_angle_scale / (vertical ? height() : width());
-        const bool visible = depth > 0.0 && world_per_pixel > 0.0 && std::isfinite(world_per_pixel);
-        actor->SetVisibility(visible);
-        if (visible) {
-            actor->SetScale(kGateMarkerRadiusLogicalPixels * world_per_pixel);
-        }
-    }
+    impl_->gate_overlay.update_sizes(impl_->renderer->GetActiveCamera(), width(), height());
 }
 
 void VtkViewport::pick_gate_at(int x, int y) {
-    if (!impl_->applied_mesh || impl_->applied_mesh != impl_->pending.mesh ||
-        impl_->applied_gate_markers != impl_->pending.gate_markers) {
+    if (!impl_->applied_mesh || impl_->applied_mesh != impl_->pending.mesh) {
         return;
     }
-
-    // 同一条 CPU 拾取射线检测表面和标记，背面的标记由前面的型腔遮挡。
-    vtkNew<vtkCellPicker> picker;
-    picker->PickFromListOn();
-    picker->AddPickList(impl_->primitive_actor);
-    for (std::size_t index = 0; index < impl_->gate_actors.size(); ++index) {
-        if (impl_->applied_gate_markers[index].selectable) {
-            picker->AddPickList(impl_->gate_actors[index]);
-        }
-    }
-    if (picker->Pick(x, y, 0.0, impl_->renderer) == 0) {
+    const auto hit = impl_->gate_overlay.pick_at(x, y, impl_->renderer, impl_->primitive_actor,
+                                                 impl_->pending.gate_markers);
+    if (!hit) {
         return;
     }
-
-    auto* hit_actor = picker->GetActor();
-    for (std::size_t index = 0; index < impl_->gate_actors.size(); ++index) {
-        if (hit_actor == impl_->gate_actors[index].GetPointer()) {
-            emit gateMarkerPicked(impl_->applied_gate_markers[index].index);
-            return;
-        }
-    }
-    if (hit_actor == impl_->primitive_actor.GetPointer()) {
-        const double* hit = picker->GetPickPosition();
-        emit surfacePicked(hit[0], hit[1], hit[2]);
+    if (const auto* marker = std::get_if<GateMarkerHit>(&*hit)) {
+        emit gateMarkerPicked(marker->index);
+    } else if (const auto* surface = std::get_if<GateSurfaceHit>(&*hit)) {
+        emit surfacePicked(surface->position[0], surface->position[1], surface->position[2]);
     }
 }
 
@@ -1009,8 +937,7 @@ void VtkViewport::destroy_render_window() {
     impl_->interactor = nullptr;
     impl_->primitive_actor = nullptr;
     impl_->applied_mesh.reset();
-    impl_->gate_actors.clear();
-    impl_->applied_gate_markers.clear();
+    impl_->gate_overlay.clear();
     if (impl_->hardware_window != nullptr) {
         impl_->hardware_window->Destroy();
         impl_->hardware_window.reset();

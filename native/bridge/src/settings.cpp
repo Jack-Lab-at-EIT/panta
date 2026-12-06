@@ -19,7 +19,7 @@
 #include <panta/qt_adapter/system_motion_preference.hpp>
 #include <panta/qt_adapter/translation_catalog.hpp>
 #include <panta/qt_adapter/user_settings_store.hpp>
-#include <panta/visualization/result_surface.hpp>
+#include <panta/visualization/result_colormap.hpp>
 #include <qcontainerfwd.h>
 #include <qqml.h>
 #include <qtmetamacros.h>

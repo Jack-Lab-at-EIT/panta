@@ -39,11 +39,12 @@ qt_add_qml_module(
   src/vtk/navigation/viewport_navigation_overlay.hpp
   src/vtk/navigation/viewport_orientation.cpp
   src/vtk/navigation/viewport_orientation.hpp
+  src/vtk/gate_overlay.cpp
+  src/vtk/gate_overlay.hpp
   src/vtk/primitive_scene.cpp
   src/vtk/primitive_scene.hpp
   src/vtk/surface_mesh.cpp
   src/vtk/surface_mesh.hpp
-  src/vtk/result_surface.cpp
   src/vtk/welcome/welcome_scene.cpp
   src/vtk/welcome/welcome_scene.hpp
   src/vtk/vtk_native_surface.hpp)
@@ -74,8 +75,6 @@ target_link_libraries(
           VTK::RenderingFreeType
           VTK::FiltersCore
           VTK::FiltersGeneral
-          VTK::FiltersGeometry
-          VTK::IOXML
           VTK::FiltersSources
   PUBLIC Qt6::Quick)
 if(UNIX AND NOT APPLE)
@@ -116,7 +115,8 @@ if(BUILD_TESTING)
     target_link_libraries(panta_${_test} PRIVATE panta_visualization_native_test_support Qt6::Test
                                                  VTK::CommonDataModel)
   endforeach()
-  target_link_libraries(panta_primitive_scene_test PRIVATE VTK::RenderingCore VTK::RenderingWebGPU)
+  target_link_libraries(panta_primitive_scene_test PRIVATE panta::vtk_io VTK::RenderingCore
+                                                           VTK::RenderingWebGPU)
   panta_add_qml_test(Visualization.PrimitiveScene panta_primitive_scene_test visualization)
   panta_add_qml_test(Visualization.WelcomeWordmark panta_welcome_wordmark_test visualization)
   panta_add_qml_test(Visualization.WelcomeScene panta_welcome_scene_test visualization)

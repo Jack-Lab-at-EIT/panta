@@ -610,7 +610,13 @@ fn vtk_io_changes_select_vtk_io_and_downstream_native_labels() -> Result<(), Box
     assert!(!plan.full && plan.native && plan.cpp && plan.cpp_lint);
     assert_eq!(
         plan.native_labels,
-        BTreeSet::from(["vtk-io".into(), "bridge".into(), "app".into(), "qml".into()])
+        BTreeSet::from([
+            "vtk-io".into(),
+            "visualization".into(),
+            "bridge".into(),
+            "app".into(),
+            "qml".into(),
+        ])
     );
     Ok(())
 }

@@ -5,7 +5,7 @@ use crate::{
     validate_tet_mesh,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
+use std::collections::{BTreeMap, BTreeSet, HashMap, hash_map::Entry};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 /// 有序单元以零起索引引用节点表。
@@ -54,6 +54,11 @@ pub struct IndexedMesh {
 struct DisplayFace {
     nodes: [u32; 3],
     cell: usize,
+}
+
+struct BoundaryFaces {
+    faces: HashMap<[u32; 3], Option<DisplayFace>>,
+    outside_count: usize,
 }
 
 /// 紧凑显示表面。坐标沿用源网格单位，三角面的零起索引引用本表的点。
@@ -314,28 +319,41 @@ impl IndexedMesh {
 
     fn match_boundary_faces(
         &self,
-        mut boundary: BTreeMap<[u32; 3], DisplayFace>,
+        mut boundary: BoundaryFaces,
         match_face: impl Fn(DisplayFace, DisplayFace) -> DisplayFace,
     ) -> Result<Vec<DisplayFace>, String> {
         let mut supplied = self.supplied_faces().peekable();
         if supplied.peek().is_none() {
-            return Ok(boundary.into_values().collect());
+            let mut outside: Vec<_> = boundary
+                .faces
+                .into_iter()
+                .filter_map(|(key, face)| face.map(|face| (key, face)))
+                .collect();
+            outside.sort_unstable_by_key(|(key, _)| *key);
+            return Ok(outside.into_iter().map(|(_, face)| face).collect());
         }
-        let mut faces = Vec::with_capacity(boundary.len());
+        let mut faces = Vec::with_capacity(boundary.outside_count);
         for face in supplied {
-            let Some(outside) = boundary.remove(&sorted(face.nodes)) else {
+            let Some(outside) = boundary
+                .faces
+                .get_mut(&sorted(face.nodes))
+                .and_then(Option::take)
+            else {
                 return Err("A boundary triangle is not a unique outside face".to_owned());
             };
+            boundary.outside_count -= 1;
             faces.push(match_face(face, outside));
         }
-        if !boundary.is_empty() {
+        if boundary.outside_count != 0 {
             return Err("Boundary triangles do not cover the outside faces".to_owned());
         }
         Ok(faces)
     }
 
-    fn tetrahedron_boundary(&self) -> Result<BTreeMap<[u32; 3], DisplayFace>, String> {
-        let mut incidence = BTreeMap::new();
+    fn tetrahedron_boundary(&self) -> Result<BoundaryFaces, String> {
+        // 闭合体网格中每个内部面被两个四面体共享，预分配约 2× 单元数可减少扩容。
+        let mut incidence = HashMap::with_capacity(self.cells.len().saturating_mul(2));
+        let mut outside_count = 0usize;
         for (cell, kind) in self.cells.iter().enumerate() {
             let IndexedCell::Tetrahedron([a, b, c, d]) = *kind else {
                 continue;
@@ -344,6 +362,7 @@ impl IndexedMesh {
                 match incidence.entry(sorted(nodes)) {
                     Entry::Vacant(entry) => {
                         entry.insert(Some(DisplayFace { nodes, cell }));
+                        outside_count += 1;
                     }
                     Entry::Occupied(mut entry) => {
                         let [x, y, z] = nodes;
@@ -355,14 +374,15 @@ impl IndexedMesh {
                             );
                         }
                         entry.insert(None);
+                        outside_count -= 1;
                     }
                 }
             }
         }
-        Ok(incidence
-            .into_iter()
-            .filter_map(|(key, face)| face.map(|face| (key, face)))
-            .collect())
+        Ok(BoundaryFaces {
+            faces: incidence,
+            outside_count,
+        })
     }
 
     /// 从已通过结构校验的网格提取显示表面，保留显式边界的单元顺序。

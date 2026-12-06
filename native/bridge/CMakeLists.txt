@@ -28,6 +28,8 @@ qt_add_qml_module(
   src/fill_controller.hpp
   src/fill_controller.cpp
   src/fill_gate.cpp
+  src/fill_log_formatter.hpp
+  src/fill_log_formatter.cpp
   src/import_interaction_controller.hpp
   src/import_interaction_controller.cpp
   src/settings.hpp
@@ -44,10 +46,10 @@ qt_add_qml_module(
   src/vtu_result_controller.cpp)
 panta_native_defaults(panta_bridge)
 target_include_directories(panta_bridge PUBLIC src)
-# Rust FFI 生成头与手写支持头（panta/ffi.hpp）公开给消费者；staticlib
-# 及其系统库依赖随 target 传播到最终链接者。
-target_include_directories(panta_bridge PUBLIC "${PANTA_FFI_INCLUDE_DIR}"
-                                               "${CMAKE_SOURCE_DIR}/../crates/panta-ffi/include")
+# 公共头（project_view_model.hpp 等）使用 rust::Box<...>，需公开 PANTA_FFI_INCLUDE_DIR
+# 以提供 <rust/cxx.h>；手写支持头 panta/ffi.hpp 收窄为 PRIVATE，避免暴露给上层目标。
+target_include_directories(panta_bridge PUBLIC "${PANTA_FFI_INCLUDE_DIR}")
+target_include_directories(panta_bridge PRIVATE "${CMAKE_SOURCE_DIR}/../crates/panta-ffi/include")
 target_link_libraries(
   panta_bridge
   PUBLIC Qt6::Core Qt6::Qml Qt6::StateMachine panta::visualization panta::qt_adapter
@@ -65,7 +67,8 @@ if(BUILD_TESTING)
                                                 panta_visualization_native_test_support)
   target_include_directories(
     panta_bridge_native_test_support
-    INTERFACE "$<TARGET_PROPERTY:panta_bridge,INTERFACE_INCLUDE_DIRECTORIES>")
+    INTERFACE "$<TARGET_PROPERTY:panta_bridge,INTERFACE_INCLUDE_DIRECTORIES>"
+              "${PANTA_FFI_INCLUDE_DIR}" "${CMAKE_SOURCE_DIR}/../crates/panta-ffi/include")
   target_link_libraries(panta_bridge_native_test_support INTERFACE "$<TARGET_FILE:panta_bridge>"
                                                                    ${_bridge_link_libraries})
 

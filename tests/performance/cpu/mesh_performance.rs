@@ -1,8 +1,8 @@
 //! 固定输入的 CPU 微基准；手动用 `cargo test -p panta-file-exchange --release --test mesh_performance -- --ignored --nocapture` 运行。
 use panta_file_exchange::parser::stl::parse_stl;
 use panta_mesh::{
-    MeshAsset, SurfaceMesh, SurfaceTriangle, TetMesh, Tetrahedron, decode_mesh_asset,
-    encode_mesh_asset, section_tet_mesh, tet_quality, validate_tet_mesh,
+    IndexedCell, IndexedMesh, MeshAsset, SurfaceMesh, SurfaceTriangle, TetMesh, Tetrahedron,
+    decode_mesh_asset, encode_mesh_asset, section_tet_mesh, tet_quality, validate_tet_mesh,
 };
 use std::hint::black_box;
 use std::io::Write;
@@ -300,4 +300,102 @@ fn print_tetrahedron_validation_cost(mesh: &TetMesh) {
         mesh.boundary.len(),
         median(samples).as_secs_f64() * 1000.0
     );
+}
+
+#[test]
+#[ignore = "CPU microbenchmark; run explicitly in release mode"]
+fn indexed_tet_boundary_and_encode_cost() -> Result<(), Box<dyn std::error::Error>> {
+    // 20×20×20 规则六面体网格（每单元拆 5 个四面体，共 40,000 四面体）覆盖内部共享面与外边界提取。
+    const SIDE: usize = 20;
+    let stride = SIDE + 1;
+    let mut points = Vec::with_capacity(stride * stride * stride);
+    for z in 0..stride {
+        for y in 0..stride {
+            for x in 0..stride {
+                points.push([x as f64, y as f64, z as f64]);
+            }
+        }
+    }
+    let idx = |x: usize, y: usize, z: usize| -> u32 { ((z * stride + y) * stride + x) as u32 };
+    let mut cells = Vec::with_capacity(SIDE * SIDE * SIDE * 5);
+    for z in 0..SIDE {
+        for y in 0..SIDE {
+            for x in 0..SIDE {
+                let c000 = idx(x, y, z);
+                let c100 = idx(x + 1, y, z);
+                let c010 = idx(x, y + 1, z);
+                let c110 = idx(x + 1, y + 1, z);
+                let c001 = idx(x, y, z + 1);
+                let c101 = idx(x + 1, y, z + 1);
+                let c011 = idx(x, y + 1, z + 1);
+                let c111 = idx(x + 1, y + 1, z + 1);
+                let parity = (x + y + z) % 2 == 0;
+                let tets = if parity {
+                    [
+                        [c000, c100, c110, c101],
+                        [c000, c110, c010, c011],
+                        [c000, c001, c101, c011],
+                        [c111, c110, c101, c011],
+                        [c000, c110, c101, c011],
+                    ]
+                } else {
+                    [
+                        [c100, c110, c010, c111],
+                        [c000, c100, c010, c001],
+                        [c100, c101, c111, c001],
+                        [c010, c111, c011, c001],
+                        [c100, c010, c111, c001],
+                    ]
+                };
+                for mut nodes in tets {
+                    let [a, b, c, d] = nodes.map(|n| points[n as usize]);
+                    let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                    let ac = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+                    let ad = [d[0] - a[0], d[1] - a[1], d[2] - a[2]];
+                    let det = ab[0] * (ac[1] * ad[2] - ac[2] * ad[1])
+                        - ab[1] * (ac[0] * ad[2] - ac[2] * ad[0])
+                        + ab[2] * (ac[0] * ad[1] - ac[1] * ad[0]);
+                    if det < 0.0 {
+                        nodes.swap(2, 3);
+                    }
+                    cells.push(IndexedCell::Tetrahedron(nodes));
+                }
+            }
+        }
+    }
+    let mesh = IndexedMesh {
+        points,
+        cells,
+        labels: Vec::new(),
+    };
+    let asset = MeshAsset::Indexed(mesh);
+    let MeshAsset::Indexed(ref indexed) = asset else {
+        return Err("expected indexed mesh".into());
+    };
+    let mut projection_samples = Vec::with_capacity(SAMPLES);
+    let mut encode_samples = Vec::with_capacity(SAMPLES);
+    let mut boundary_triangles = 0usize;
+    let mut encoded_bytes = 0usize;
+    for _ in 0..SAMPLES {
+        let start = Instant::now();
+        let projection = indexed.surface_projection()?;
+        projection_samples.push(start.elapsed());
+        boundary_triangles = projection.surface().triangles.len();
+        black_box(projection);
+
+        let start = Instant::now();
+        let (encoded, _) = encode_mesh_asset(black_box(&asset))?;
+        encode_samples.push(start.elapsed());
+        encoded_bytes = encoded.len();
+        black_box(encoded);
+    }
+    println!(
+        "tetrahedra={} boundary_triangles={} encoded_bytes={} surface_projection_p50_ms={:.3} encode_p50_ms={:.3}",
+        indexed.cells.len(),
+        boundary_triangles,
+        encoded_bytes,
+        median(projection_samples).as_secs_f64() * 1000.0,
+        median(encode_samples).as_secs_f64() * 1000.0,
+    );
+    Ok(())
 }

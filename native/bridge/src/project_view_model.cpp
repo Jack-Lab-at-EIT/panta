@@ -3,7 +3,7 @@
 #include "background_worker_pool.hpp"
 #include "import_interaction_controller.hpp"
 #include "panta/visualization/mesh_source.hpp"
-#include "panta/visualization/result_surface.hpp"
+#include "panta/visualization/result_colormap.hpp"
 #include "panta_ffi.h"
 #include "path_host.hpp"
 #include "project_view_model_pools.hpp"

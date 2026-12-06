@@ -15,6 +15,8 @@ namespace panta::visualization {
 struct SurfaceMeshGeometry {
     std::vector<std::array<double, 3>> points;
     std::vector<std::array<std::uint32_t, 3>> triangles;
+    /// 可选的稳定拓扑标识；非零时视口以 O(1) 比较替代逐顶点/三角面深比较。
+    std::uint64_t geometry_id = 0;
 };
 
 /// 网格源发布后由视口共享持有的显示数据。发布后不得再改动快照及其几何。

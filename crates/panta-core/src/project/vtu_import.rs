@@ -62,20 +62,27 @@ impl VtuDisplayCache {
         root: &Path,
         asset: &MeshAssetRef,
     ) -> Result<Arc<IndexedSurfaceProjection>, ProjectError> {
-        let mut cached = self
-            .latest
-            .lock()
-            .map_err(|_| invalid("VTU display cache is unavailable"))?;
-        if let Some((key, projection)) = cached.as_ref()
-            && key == asset
         {
-            return Ok(Arc::clone(projection));
+            let cached = self
+                .latest
+                .lock()
+                .map_err(|_| invalid("VTU display cache is unavailable"))?;
+            if let Some((key, projection)) = cached.as_ref()
+                && key == asset
+            {
+                return Ok(Arc::clone(projection));
+            }
         }
+        // 磁盘读取与体网格表面投影在锁外执行，避免阻塞其他缓存查询。
         let mut projection = read_topology(root, asset)?
             .surface_projection()
             .map_err(ProjectError::ManifestInvalid)?;
         let cacheable = projection.fit_in_budget(VTU_DISPLAY_CACHE_BYTES);
         let projection = Arc::new(projection);
+        let mut cached = self
+            .latest
+            .lock()
+            .map_err(|_| invalid("VTU display cache is unavailable"))?;
         *cached = cacheable.then(|| (asset.clone(), Arc::clone(&projection)));
         Ok(projection)
     }
