@@ -126,7 +126,22 @@ struct BoundaryFaceStatus {
 /// 领域校验：输入源自后端转换后、自有 Mesh IR 提交前。
 pub fn validate_tet_mesh(mesh: &TetMesh) -> MeshValidationReport {
     let mut issues = Vec::new();
-    let mut unique_tets = HashSet::with_capacity(mesh.tets.len());
+    let (mut boundary_faces, boundary_nodes) = index_boundary_faces(mesh);
+    validate_mesh_headers_and_nodes(mesh, &mut issues);
+    let (mut volume_mm3, volume_overflow) =
+        validate_tet_elements(mesh, &boundary_nodes, &mut boundary_faces, &mut issues);
+    validate_boundary_faces(mesh, &mut boundary_faces, &mut issues);
+    if volume_overflow {
+        issues.push("mesh has non-finite total volume".to_owned());
+        volume_mm3 = 0.0;
+    }
+    if !issues.is_empty() {
+        volume_mm3 = 0.0;
+    }
+    MeshValidationReport { issues, volume_mm3 }
+}
+
+fn index_boundary_faces(mesh: &TetMesh) -> (HashMap<[u32; 3], BoundaryFaceStatus>, Vec<bool>) {
     // 仅标记清单中的边界面，避免为每个体单元保留四个面的索引（任务 156）。
     let mut boundary_faces = HashMap::<_, BoundaryFaceStatus>::with_capacity(mesh.boundary.len());
     let mut boundary_nodes = if mesh.boundary.is_empty() {
@@ -144,8 +159,10 @@ pub fn validate_tet_mesh(mesh: &TetMesh) -> MeshValidationReport {
             }
         }
     }
-    let mut volume_mm3 = 0.0;
-    let mut volume_overflow = false;
+    (boundary_faces, boundary_nodes)
+}
+
+fn validate_mesh_headers_and_nodes(mesh: &TetMesh, issues: &mut Vec<String>) {
     if mesh.nodes.is_empty() {
         issues.push("mesh has no nodes".to_owned());
     }
@@ -163,8 +180,20 @@ pub fn validate_tet_mesh(mesh: &TetMesh) -> MeshValidationReport {
     if mesh.boundary_group_count as usize > mesh.boundary.len() {
         issues.push("declared boundary group count exceeds boundary triangle count".to_owned());
     }
+}
+
+fn validate_tet_elements(
+    mesh: &TetMesh,
+    boundary_nodes: &[bool],
+    boundary_faces: &mut HashMap<[u32; 3], BoundaryFaceStatus>,
+    issues: &mut Vec<String>,
+) -> (f64, bool) {
+    let mut unique_tets = HashSet::with_capacity(mesh.tets.len());
+    let mut volume_mm3 = 0.0;
+    let mut volume_overflow = false;
     let mut regions =
         vec![false; (mesh.region_count as usize).min(mesh.tets.len().saturating_add(1))];
+
     for (index, tet) in mesh.tets.iter().enumerate() {
         let in_range = tet
             .nodes
@@ -250,6 +279,14 @@ pub fn validate_tet_mesh(mesh: &TetMesh) -> MeshValidationReport {
             issues.push(format!("region {index} is not referenced"));
         }
     }
+    (volume_mm3, volume_overflow)
+}
+
+fn validate_boundary_faces(
+    mesh: &TetMesh,
+    boundary_faces: &mut HashMap<[u32; 3], BoundaryFaceStatus>,
+    issues: &mut Vec<String>,
+) {
     let mut groups = vec![
         false;
         (mesh.boundary_group_count as usize)
@@ -318,14 +355,6 @@ pub fn validate_tet_mesh(mesh: &TetMesh) -> MeshValidationReport {
             issues.push(format!("boundary group {index} is not referenced"));
         }
     }
-    if volume_overflow {
-        issues.push("mesh has non-finite total volume".to_owned());
-        volume_mm3 = 0.0;
-    }
-    if !issues.is_empty() {
-        volume_mm3 = 0.0;
-    }
-    MeshValidationReport { issues, volume_mm3 }
 }
 
 fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {

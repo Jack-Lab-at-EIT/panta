@@ -454,6 +454,7 @@ fn scan_cppcheck() -> Result<(), Box<dyn Error>> {
             "--suppress=eraseDereference:*cxxbridge/sources/panta-ffi/src/mesh_bridge.rs.cc",
             "--suppress=eraseDereference:*cxxbridge/sources/panta-ffi/src/export_bridge.rs.cc",
             "--suppress=eraseDereference:*cxxbridge/sources/panta-ffi/src/fill_bridge.rs.cc",
+            "--suppress=eraseDereference:*cxxbridge/sources/panta-ffi/src/step_mesh_bridge.rs.cc",
         ]);
     command.arg(format!(
         "--library=qt,googletest,{}",

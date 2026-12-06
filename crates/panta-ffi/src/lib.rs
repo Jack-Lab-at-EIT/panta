@@ -47,6 +47,7 @@ mod fill_bridge;
 mod mesh_bridge;
 mod platform_bridge;
 mod project;
+mod step_mesh_bridge;
 pub use project::{ProjectService, VariableDocumentCompletion, VariableDocumentRequest};
 use project::{
     analysis_sequence_catalog, default_material, format_project_dimensions, mesh_type_catalog,
@@ -96,11 +97,6 @@ use native_import::{
     NativeImportCancellation, NativeImportPreview, NativeImportScope, file_import_format,
     native_import_cancel, native_import_cancellation, native_import_prepare, native_import_preview,
     native_import_scope, native_import_scope_diagnostic, project_service_begin_native_import,
-};
-use step_mesh::{
-    PreparedStepMesh, mesh_cli_open_project, prepared_step_mesh_size, prepared_step_mesh_source,
-    step_mesh_commit, step_mesh_export_vtu, step_mesh_list, step_mesh_prepare, step_mesh_quality,
-    step_mesh_section_vtu,
 };
 use volume_mesh::{
     VolumeMeshCancellation, VolumeMeshPreview, VolumeMeshRequest, volume_mesh_begin,
@@ -392,14 +388,6 @@ mod project_bridge {
         pub available: bool,
         pub has_tetrahedra: bool,
         pub tetrahedra: u64,
-    }
-
-    /// 法向和投影区间比例由 Rust 网格领域校验。
-    pub struct MeshSectionPlane {
-        pub normal_x: f64,
-        pub normal_y: f64,
-        pub normal_z: f64,
-        pub fraction: f64,
     }
 
     /// 工程模型命令种类；新增值必须同步 Rust 映射与失败测试。
@@ -831,35 +819,6 @@ mod project_bridge {
         fn volume_preview_triangles(preview: &VolumeMeshPreview) -> &[u32];
         fn volume_mesh_catalog(project_path: &str) -> Result<Vec<PartVolumeMeshes>>;
         fn volume_mesh_bind(project_path: &str, part: &str, asset: &str) -> Result<()>;
-        type PreparedStepMesh;
-        fn mesh_cli_open_project(path: &str) -> Result<Box<ProjectService>>;
-        fn step_mesh_prepare(
-            service: &ProjectService,
-            source: &str,
-            size_mm: &str,
-        ) -> Result<Box<PreparedStepMesh>>;
-        fn prepared_step_mesh_source(request: &PreparedStepMesh) -> &[u8];
-        fn prepared_step_mesh_size(request: &PreparedStepMesh) -> f64;
-        fn step_mesh_commit(
-            service: &mut ProjectService,
-            request: Box<PreparedStepMesh>,
-            data: TetMeshData,
-            source_face_count: u32,
-            face_ids: Vec<u32>,
-        ) -> Result<String>;
-        fn step_mesh_list(service: &ProjectService) -> Result<String>;
-        fn step_mesh_quality(service: &ProjectService, asset_id: &str) -> Result<String>;
-        fn step_mesh_export_vtu(
-            service: &ProjectService,
-            asset_id: &str,
-            output: &str,
-        ) -> Result<()>;
-        fn step_mesh_section_vtu(
-            service: &ProjectService,
-            asset_id: &str,
-            plane: MeshSectionPlane,
-            output: &str,
-        ) -> Result<()>;
 
         /// QML 服务销毁、事件循环退出后等待已接受写入；禁止在写入 worker 调用。
         fn finish_background_writes();
@@ -879,6 +838,7 @@ pub mod bridge {
     pub use super::platform_bridge::bridge::*;
     pub use super::project_bridge::FileExchangeBackend;
     pub use super::project_bridge::*;
+    pub use super::step_mesh_bridge::bridge::*;
 }
 
 pub use bridge::{FfiRequest, FfiResponse};

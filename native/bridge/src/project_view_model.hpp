@@ -5,6 +5,7 @@
 #pragma once
 
 #include "import_interaction_controller.hpp"
+#include "vtu_result_controller.hpp"
 #include <QMap>
 #include <QStringList>
 #include <QTimer>
@@ -34,7 +35,6 @@ struct ProjectSnapshotResult;
 struct StlPreviewRequestResult;
 struct VariableDocumentResult;
 struct VolumeMeshCancellation;
-struct VtuDisplayInput;
 } // namespace panta::ffi
 
 namespace panta::bridge {
@@ -109,9 +109,7 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     Q_PROPERTY(QString volumeMeshStatus READ volumeMeshStatus NOTIFY volumeMeshChanged)
     Q_PROPERTY(QString previewedVolumeMesh READ previewedVolumeMesh NOTIFY volumeMeshChanged)
     Q_PROPERTY(QVariantMap volumeMeshCatalog READ volumeMeshCatalog NOTIFY volumeMeshCatalogChanged)
-    Q_PROPERTY(QVariantList vtuResultFields READ vtuResultFields NOTIFY vtuResultChanged)
-    Q_PROPERTY(int selectedVtuField READ selectedVtuField NOTIFY vtuResultChanged)
-    Q_PROPERTY(QVariantMap vtuResultScale READ vtuResultScale NOTIFY vtuResultChanged)
+    Q_PROPERTY(panta::bridge::VtuResultController* vtuResult READ vtuResult CONSTANT)
     Q_PROPERTY(QString volumeMeshCatalogError READ volumeMeshCatalogError NOTIFY
                    volumeMeshCatalogErrorChanged)
     Q_PROPERTY(QString variableSource READ variableSource NOTIFY variableDocumentChanged)
@@ -137,11 +135,7 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     [[nodiscard]] std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot>
     mesh_snapshot() const override;
     [[nodiscard]] QString result_colormap_id() const override;
-    [[nodiscard]] QVariantList vtuResultFields() const;
-    [[nodiscard]] int selectedVtuField() const { return m_selectedVtuField; }
-    [[nodiscard]] QVariantMap vtuResultScale() const { return m_vtuResultScale; }
-    Q_INVOKABLE void showVtuResult(int field);
-    Q_INVOKABLE void clearVtuResult();
+    [[nodiscard]] VtuResultController* vtuResult() const { return m_vtuResult; }
 
     /// 默认工程目录为平台 Documents 目录下的 panta 子目录；不会在构造时写盘。
     [[nodiscard]] const QString& defaultLocation() const;
@@ -320,7 +314,6 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     void volumeMeshChanged();
     void volumeMeshCommitted();
     void volumeMeshCatalogChanged();
-    void vtuResultChanged();
     void volumeMeshCatalogErrorChanged();
     /// 网格生成启动时携带原始工程、零件和毫米边长，完成时报告发布结果。
     void volumeMeshGenerationStarted(const QString& project, const QString& part, double sizeMm);
@@ -364,6 +357,7 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     virtual bool refresh_committed_import_projection(const panta::ffi::ProjectImport& imported);
 
   private:
+    friend class VtuResultController;
     struct VolumeMeshWork {
         std::optional<rust::Box<panta::ffi::ProjectOperationCompletion>> completion;
         std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> preview;
@@ -415,15 +409,6 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     void drain_activations();
     void sync_activation_poll();
     void finish_import_preview();
-    struct VtuResultRequest {
-        rust::Box<panta::ffi::VtuDisplayInput> input;
-        QString name;
-        QString units;
-        quint64 selection;
-        int field;
-    };
-    void start_vtu_result(VtuResultRequest request);
-    void finish_vtu_result();
     bool accept_import_request(const panta::ffi::StlPreviewRequestResult& result);
     void finish_stl_import();
 
@@ -465,22 +450,7 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     /// 当前活动文档的 C++ 显示 DTO；Rust ProjectService 拥有所有驻留 Mesh 与缓存策略。
     std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> m_activeMesh;
     std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> m_volumePreview;
-    struct VtuResultWork {
-        std::shared_ptr<panta::visualization::SurfaceMeshSnapshot> mesh;
-        QString error;
-        QString name;
-        QString units;
-        quint64 selection = 0;
-        int field = -1;
-    };
-    std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> m_vtuResultMesh;
-    std::shared_ptr<std::atomic_bool> m_vtuResultCancelled;
-    std::future<VtuResultWork> m_vtuResultWork;
-    std::optional<VtuResultRequest> m_pendingVtuResult;
-    quint64 m_vtuResultSequence = 0;
-    QTimer m_vtuResultPoll;
-    QVariantMap m_vtuResultScale;
-    int m_selectedVtuField = -1;
+    VtuResultController* m_vtuResult = nullptr;
     std::optional<rust::Box<panta::ffi::VolumeMeshCancellation>> m_volumeCancellation;
     std::future<VolumeMeshWork> m_volumeWork;
     QTimer m_volumePoll;

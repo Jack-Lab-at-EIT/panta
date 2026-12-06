@@ -336,7 +336,7 @@ ApplicationWindow {
             onFillMeshRequested: sidebarPanel.openMeshTool()
             onAnalyzeRequested: shellWindow.analyzeFill()
             onInjectionLocationsRequested: {
-                projectViewModel.clearVtuResult();
+                projectViewModel.vtuResult.clear();
                 fillController.openManualGate();
             }
         }
@@ -373,8 +373,8 @@ ApplicationWindow {
                     logRunCount: viewportPane.logRunCount
                     resultHistoryContext: projectViewModel.planSettings.importId === projectViewModel.activeDocumentId ? viewportPane.logContextId : ""
                     gateResultRun: resultHistoryContext && viewportPane.selectedLogRun?.gateHistory ? viewportPane.selectedLogRun : null
-                    vtuResultFields: projectViewModel.vtuResultFields
-                    selectedVtuField: projectViewModel.selectedVtuField
+                    vtuResultFields: projectViewModel.vtuResult.fields
+                    selectedVtuField: projectViewModel.vtuResult.selectedField
                     fillModel: fillController
                     meshActionsAvailable: fillController.meshChangeAllowed && projectViewModel.planSettings.importId === projectViewModel.activeDocumentId && meshType === "solid-3d" && canGenerateVolumeMesh && !projectViewModel.projectOperationPending
                     canSelectSolid3d: fillController.meshChangeAllowed && projectViewModel.planSettings.importId === projectViewModel.activeDocumentId && (projectViewModel.planSettings.canSelectSolid3d ?? false)
@@ -399,18 +399,18 @@ ApplicationWindow {
                     volumeMeshBusy: projectViewModel.volumeMeshBusy
                     onVolumeMeshPreviewRequested: (part, asset) => {
                         fillController.showGeometry();
-                        projectViewModel.clearVtuResult();
+                        projectViewModel.vtuResult.clear();
                         projectViewModel.previewVolumeMesh(part, asset);
                     }
                     onVolumeMeshBindingRequested: projectViewModel.bindPreviewedVolumeMesh()
                     onMeshGenerateRequested: sizeMm => {
                         fillController.showGeometry();
-                        projectViewModel.clearVtuResult();
+                        projectViewModel.vtuResult.clear();
                         projectViewModel.generateVolumeMesh(sizeMm);
                     }
                     onMeshPreviewRequested: {
                         fillController.showGeometry();
-                        projectViewModel.clearVtuResult();
+                        projectViewModel.vtuResult.clear();
                         projectViewModel.toggleVolumeMeshPreview();
                     }
                     onMeshCancelRequested: {
@@ -420,13 +420,13 @@ ApplicationWindow {
                     }
                     onAnalyzeRequested: shellWindow.analyzeFill()
                     onInjectionLocationsRequested: {
-                        projectViewModel.clearVtuResult();
+                        projectViewModel.vtuResult.clear();
                         fillController.openManualGate();
                     }
                     onResultHistoryChanged: fillController.showGeometry()
                     onResultSelected: (runId, resultId) => {
                         if (fillController.selectResult(runId, resultId)) {
-                            projectViewModel.clearVtuResult();
+                            projectViewModel.vtuResult.clear();
                             if (resultId !== "gate-candidates")
                                 shellWindow.selectRibbonTab("results");
                         }
@@ -434,9 +434,9 @@ ApplicationWindow {
                     onVtuResultSelected: field => {
                         fillController.showGeometry();
                         if (field < 0)
-                            projectViewModel.clearVtuResult();
+                            projectViewModel.vtuResult.clear();
                         else
-                            projectViewModel.showVtuResult(field);
+                            projectViewModel.vtuResult.show(field);
                     }
                     onLogsRequested: viewportPane.logsOpen = !viewportPane.logsOpen
                     importedPartNames: projectViewModel.importedPartNames
@@ -509,7 +509,7 @@ ApplicationWindow {
 
                 meshSource: projectViewModel
                 fillModel: fillController
-                vtuResultScale: projectViewModel.vtuResultScale
+                vtuResultScale: projectViewModel.vtuResult.scale
                 logRuns: fillController.logRuns
                 reducedMotion: Settings.reducedMotion
                 invertRotationX: Settings.invertRotationX

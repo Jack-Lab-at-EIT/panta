@@ -896,6 +896,7 @@ fn native_header_affects_qml_typeinfo(path: &str) -> bool {
             | "native/bridge/src/file_export_controller.hpp"
             | "native/bridge/src/settings.hpp"
             | "native/bridge/src/import_interaction_controller.hpp"
+            | "native/bridge/src/vtu_result_controller.hpp"
             | "native/visualization/include/panta/visualization/cae_viewport.hpp"
     )
 }

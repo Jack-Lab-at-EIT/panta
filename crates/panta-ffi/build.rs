@@ -11,6 +11,7 @@ fn main() -> Result<(), io::Error> {
     println!("cargo:rerun-if-changed=src/mesh_bridge.rs");
     println!("cargo:rerun-if-changed=src/export_bridge.rs");
     println!("cargo:rerun-if-changed=src/fill_bridge.rs");
+    println!("cargo:rerun-if-changed=src/step_mesh_bridge.rs");
     println!("cargo:rerun-if-changed=src/ffi_support.cc");
     println!("cargo:rerun-if-changed=include/panta/ffi.hpp");
     println!("cargo:rerun-if-env-changed=PANTA_USE_SYSTEM_TOOLS");
@@ -41,6 +42,7 @@ fn main() -> Result<(), io::Error> {
         "src/mesh_bridge.rs",
         "src/export_bridge.rs",
         "src/fill_bridge.rs",
+        "src/step_mesh_bridge.rs",
     ]);
     let cxx_standard_flag = if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         "/std:c++20"
@@ -112,6 +114,7 @@ fn main() -> Result<(), io::Error> {
         ("mesh_bridge.rs.h", "panta_mesh_ffi.h"),
         ("export_bridge.rs.h", "panta_export_ffi.h"),
         ("fill_bridge.rs.h", "panta_fill_ffi.h"),
+        ("step_mesh_bridge.rs.h", "panta_step_mesh_ffi.h"),
     ] {
         publish_header(
             &generated_include.join(generated),

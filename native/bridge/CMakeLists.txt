@@ -39,8 +39,9 @@ qt_add_qml_module(
   src/project_import.cpp
   src/project_plan_settings.cpp
   src/project_volume_mesh.cpp
-  src/project_vtu_result.cpp
-  src/project_workspace.cpp)
+  src/project_workspace.cpp
+  src/vtu_result_controller.hpp
+  src/vtu_result_controller.cpp)
 panta_native_defaults(panta_bridge)
 target_include_directories(panta_bridge PUBLIC src)
 # Rust FFI 生成头与手写支持头（panta/ffi.hpp）公开给消费者；staticlib

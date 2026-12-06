@@ -5,6 +5,7 @@
 #include "panta_export_ffi.h"
 #include "project_operation_helpers.hpp"
 #include "project_view_model.hpp"
+#include "vtu_result_controller.hpp"
 #include <QColor>
 #include <QDir>
 #include <QFile>
@@ -187,13 +188,13 @@ TEST(ProjectViewModelExternalSyncTest, VtuImportRetainsMeshAndBothScalarAssociat
     EXPECT_FALSE(assets.exists(QStringLiteral("vtu")));
     const QDir results(assets.filePath(QStringLiteral("results")));
     EXPECT_EQ(results.entryList({QStringLiteral("*.presult")}, QDir::Files).size(), 1);
-    const auto fields = reopened.vtuResultFields();
+    const auto fields = reopened.vtuResult()->fields();
     ASSERT_EQ(fields.size(), 2);
     EXPECT_TRUE(fields.at(0).toMap().value(QStringLiteral("pointData")).toBool());
     EXPECT_FALSE(fields.at(1).toMap().value(QStringLiteral("pointData")).toBool());
 
-    reopened.showVtuResult(0);
-    QTRY_COMPARE(reopened.selectedVtuField(), 0);
+    reopened.vtuResult()->show(0);
+    QTRY_COMPARE(reopened.vtuResult()->selectedField(), 0);
     const auto points = reopened.mesh_snapshot();
     ASSERT_NE(points->geometry, nullptr);
     ASSERT_EQ(points->geometry->points.size(), 4U);
@@ -207,45 +208,45 @@ TEST(ProjectViewModelExternalSyncTest, VtuImportRetainsMeshAndBothScalarAssociat
         else
             EXPECT_DOUBLE_EQ(points->point_scalars[index], expected);
     }
-    reopened.showVtuResult(1);
-    QTRY_COMPARE(reopened.selectedVtuField(), 1);
+    reopened.vtuResult()->show(1);
+    QTRY_COMPARE(reopened.vtuResult()->selectedField(), 1);
     EXPECT_EQ(reopened.mesh_snapshot()->cell_scalars, std::vector<double>(4, 125.0));
     EXPECT_EQ(reopened.mesh_snapshot()->geometry, points->geometry);
 
     // 先冻结后台读取，再快速提交字段选择。只有最新的一条待处理请求能入队。
     reopened.holdVtuWork = true;
-    reopened.showVtuResult(0);
-    reopened.showVtuResult(1);
-    reopened.showVtuResult(0);
+    reopened.vtuResult()->show(0);
+    reopened.vtuResult()->show(1);
+    reopened.vtuResult()->show(0);
     ASSERT_EQ(reopened.held.size(), 1U);
     reopened.releaseFirst();
     QTRY_COMPARE(reopened.held.size(), 1U);
-    EXPECT_EQ(reopened.selectedVtuField(), 1);
+    EXPECT_EQ(reopened.vtuResult()->selectedField(), 1);
     reopened.releaseFirst();
-    QTRY_COMPARE(reopened.selectedVtuField(), 0);
-    EXPECT_EQ(reopened.vtuResultScale().value(QStringLiteral("unit")).toString(),
+    QTRY_COMPARE(reopened.vtuResult()->selectedField(), 0);
+    EXPECT_EQ(reopened.vtuResult()->scale().value(QStringLiteral("unit")).toString(),
               QStringLiteral("K"));
 
     ASSERT_FALSE(reopened.openProjectUrl(QUrl(QStringLiteral("qrc:/fixture.panta"))));
     const auto reentrant = QObject::connect(&reopened, &ProjectViewModel::errorChanged, &reopened,
-                                            [&reopened] { reopened.showVtuResult(1); });
-    reopened.showVtuResult(0);
+                                            [&reopened] { reopened.vtuResult()->show(1); });
+    reopened.vtuResult()->show(0);
     QObject::disconnect(reentrant);
     ASSERT_EQ(reopened.held.size(), 1U);
     reopened.releaseFirst();
-    QTRY_COMPARE(reopened.selectedVtuField(), 1);
+    QTRY_COMPARE(reopened.vtuResult()->selectedField(), 1);
 
-    reopened.showVtuResult(0);
-    reopened.showVtuResult(1);
-    reopened.clearVtuResult();
-    reopened.showVtuResult(1);
+    reopened.vtuResult()->show(0);
+    reopened.vtuResult()->show(1);
+    reopened.vtuResult()->clear();
+    reopened.vtuResult()->show(1);
     ASSERT_EQ(reopened.held.size(), 1U);
     reopened.releaseFirst();
     QTRY_COMPARE(reopened.held.size(), 1U);
-    EXPECT_EQ(reopened.selectedVtuField(), -1);
+    EXPECT_EQ(reopened.vtuResult()->selectedField(), -1);
     reopened.releaseFirst();
-    QTRY_COMPARE(reopened.selectedVtuField(), 1);
-    reopened.clearVtuResult();
+    QTRY_COMPARE(reopened.vtuResult()->selectedField(), 1);
+    reopened.vtuResult()->clear();
     EXPECT_FALSE(reopened.mesh_snapshot()->has_scalars());
     QTRY_VERIFY(!reopened.volumeMeshCatalog().value(QStringLiteral("import-1")).toList().isEmpty());
     const auto meshVersions =
@@ -284,8 +285,8 @@ TEST(ProjectViewModelExternalSyncTest, VtuImportRetainsMeshAndBothScalarAssociat
     reopened.generateVolumeMesh(8.0);
     QTRY_VERIFY_WITH_TIMEOUT(!reopened.volumeMeshBusy(), 20000);
     QTRY_COMPARE(reopened.volumeMeshCatalog().value(QStringLiteral("import-1")).toList().size(), 2);
-    reopened.showVtuResult(1);
-    QTRY_COMPARE(reopened.selectedVtuField(), 1);
+    reopened.vtuResult()->show(1);
+    QTRY_COMPARE(reopened.vtuResult()->selectedField(), 1);
     EXPECT_EQ(reopened.mesh_snapshot()->cell_scalars, std::vector<double>(4, 125.0));
 
     const auto exported = fixture.filePath(QStringLiteral("result.vtu"));

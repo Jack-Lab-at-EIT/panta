@@ -57,17 +57,47 @@ using namespace panta::test::qml;
 class DialogWorkflowTest final : public QObject {
     Q_OBJECT
 
+  private:
+#if defined(PANTA_TEST_WITH_BRIDGE)
+    static QVariantList list_property(QObject* object, const char* name) {
+        const auto value = object->property(name);
+        return value.metaType() == QMetaType::fromType<QJSValue>()
+                   ? value.value<QJSValue>().toVariant().toList()
+                   : value.toList();
+    }
+
+    static QVariantList default_fill_profile() {
+        return {QVariantMap{{QStringLiteral("duration"), 0.0}, {QStringLiteral("pressure"), 100.0}},
+                QVariantMap {
+                    {QStringLiteral("duration"), 10.0},
+                    {QStringLiteral("pressure"), 100.0}
+                }};
+    }
+
+    static QVariantMap default_fill_plan_target(const panta::bridge::ProjectViewModel& model,
+                                                const QVariantList& profile) {
+        const QVariantMap fill{{QStringLiteral("moldTemperature"), 40.0},
+                               {QStringLiteral("meltTemperature"), 230.0},
+                               {QStringLiteral("flowRate"), 94.7},
+                               {QStringLiteral("switchVolume"), 99.0},
+                               {QStringLiteral("fiberOrientation"), true},
+                               {QStringLiteral("crystallization"), false},
+                               { QStringLiteral("holdingProfile"), profile }};
+        return {{QStringLiteral("projectPath"), QStringLiteral("/test.panta")},
+                {QStringLiteral("revision"), 7},
+                {QStringLiteral("importId"), QStringLiteral("import-1")},
+                {QStringLiteral("sequenceId"), QStringLiteral("fill")},
+                {QStringLiteral("fillSettings"), fill},
+                { QStringLiteral("processConstraints"),
+                  model.planSettings().value(QStringLiteral("processConstraints")) }};
+    }
+#endif
+
   private slots:
-    void fill_settings_drafts_profile_rows_and_button_geometry() {
+    void fill_settings_button_geometry_and_theme_plot_repaint() {
 #if !defined(PANTA_TEST_WITH_BRIDGE)
         QSKIP("Process draft validation requires the enabled Bridge module");
 #else
-        const auto listProperty = [](QObject* object, const char* name) {
-            const auto value = object->property(name);
-            return value.metaType() == QMetaType::fromType<QJSValue>()
-                       ? value.value<QJSValue>().toVariant().toList()
-                       : value.toList();
-        };
         QQmlEngine engine;
         panta::install_icon_provider(engine);
         QObject owner;
@@ -76,26 +106,10 @@ class DialogWorkflowTest final : public QObject {
             owner);
         QVERIFY(dialog != nullptr);
         panta::bridge::ProjectViewModel validationModel;
-        const QVariantList profile{
-            QVariantMap{{QStringLiteral("duration"), 0.0}, {QStringLiteral("pressure"), 100.0}},
-            QVariantMap{{QStringLiteral("duration"), 10.0}, {QStringLiteral("pressure"), 100.0}}};
-        const QVariantMap fill{
-            {QStringLiteral("moldTemperature"), 40.0},  {QStringLiteral("meltTemperature"), 230.0},
-            {QStringLiteral("flowRate"), 94.7},         {QStringLiteral("switchVolume"), 99.0},
-            {QStringLiteral("fiberOrientation"), true}, {QStringLiteral("crystallization"), false},
-            {QStringLiteral("holdingProfile"), profile}};
-        const QVariantMap target{
-            {QStringLiteral("projectPath"), QStringLiteral("/test.panta")},
-            {QStringLiteral("revision"), 7},
-            {QStringLiteral("importId"), QStringLiteral("import-1")},
-            {QStringLiteral("sequenceId"), QStringLiteral("fill")},
-            {QStringLiteral("fillSettings"), fill},
-            {QStringLiteral("processConstraints"),
-             validationModel.planSettings().value(QStringLiteral("processConstraints"))}};
+        const QVariantList profile = default_fill_profile();
+        const QVariantMap target = default_fill_plan_target(validationModel, profile);
         dialog->setProperty("validationModel", QVariant::fromValue(&validationModel));
         dialog->setProperty("planSettings", target);
-        QSignalSpy requested(dialog, SIGNAL(settingsRequested(QString, double, QString, QVariant)));
-        QVERIFY(requested.isValid());
         QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
         QCOMPARE(dialog->property("height").toInt(), 600);
         auto* fillWindow = qobject_cast<QQuickWindow*>(dialog);
@@ -153,6 +167,34 @@ class DialogWorkflowTest final : public QObject {
                                           Q_RETURN_ARG(bool, selected),
                                           Q_ARG(QString, QStringLiteral("light"))));
         QVERIFY(selected);
+#endif
+    }
+
+    void fill_settings_profile_rows_bounds_and_submission() {
+#if !defined(PANTA_TEST_WITH_BRIDGE)
+        QSKIP("Process draft validation requires the enabled Bridge module");
+#else
+        QQmlEngine engine;
+        panta::install_icon_provider(engine);
+        QObject owner;
+        auto* dialog = create_component(
+            engine, QStringLiteral("qrc:/qt/qml/Panta/Shell/Dialogs/FillProcessSettingsDialog.qml"),
+            owner);
+        QVERIFY(dialog != nullptr);
+        panta::bridge::ProjectViewModel validationModel;
+        const QVariantList profile = default_fill_profile();
+        const QVariantMap target = default_fill_plan_target(validationModel, profile);
+        dialog->setProperty("validationModel", QVariant::fromValue(&validationModel));
+        dialog->setProperty("planSettings", target);
+        QSignalSpy requested(dialog, SIGNAL(settingsRequested(QString, double, QString, QVariant)));
+        QVERIFY(requested.isValid());
+        QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
+        auto* profileDialog = dialog->findChild<QObject*>(QStringLiteral("holdingProfileDialog"));
+        QVERIFY(profileDialog != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(profileDialog, "open", Q_ARG(QVariant, profile)));
+        auto* profileWindow = qobject_cast<QQuickWindow*>(profileDialog);
+        QVERIFY(profileWindow != nullptr);
+        profileWindow->show();
         auto* duration =
             visual_item(profileWindow->contentItem(), QStringLiteral("profileDuration0"));
         auto* pressure =
@@ -181,7 +223,7 @@ class DialogWorkflowTest final : public QObject {
         QVERIFY(QMetaObject::invokeMethod(shiftedDuration, "textEdited"));
         shiftedPressure->setProperty("text", QStringLiteral("250"));
         QVERIFY(QMetaObject::invokeMethod(shiftedPressure, "textEdited"));
-        QCOMPARE(listProperty(profileDialog, "draftPoints").size(), 2);
+        QCOMPARE(list_property(profileDialog, "draftPoints").size(), 2);
         QVariant shiftedPressureError;
         QVERIFY(QMetaObject::invokeMethod(
             profileDialog, "hasProfileFieldError", Q_RETURN_ARG(QVariant, shiftedPressureError),
@@ -221,19 +263,19 @@ class DialogWorkflowTest final : public QObject {
         duration->setProperty("text", QStringLiteral("5"));
         QVERIFY(QMetaObject::invokeMethod(duration, "textEdited"));
         QVERIFY(QMetaObject::invokeMethod(profileDialog, "close"));
-        QCOMPARE(listProperty(dialog, "profile"), profile);
+        QCOMPARE(list_property(dialog, "profile"), profile);
         QVERIFY(QMetaObject::invokeMethod(profileDialog, "open", Q_ARG(QVariant, profile)));
         duration = visual_item(profileWindow->contentItem(), QStringLiteral("profileDuration2"));
         QVERIFY(duration != nullptr);
         duration->setProperty("text", QStringLiteral("5"));
         QVERIFY(QMetaObject::invokeMethod(duration, "textEdited"));
-        QVERIFY(listProperty(profileDialog, "points").isEmpty());
+        QVERIFY(list_property(profileDialog, "points").isEmpty());
         pressure = visual_item(profileWindow->contentItem(), QStringLiteral("profilePressure2"));
         QVERIFY(pressure != nullptr);
         pressure->setProperty("text", QStringLiteral("80"));
         QVERIFY(QMetaObject::invokeMethod(pressure, "textEdited"));
         QVERIFY(QMetaObject::invokeMethod(profileDialog, "acceptProfile"));
-        QCOMPARE(listProperty(dialog, "profile").size(), 3);
+        QCOMPARE(list_property(dialog, "profile").size(), 3);
         dialog->setProperty("planSettings", QVariantMap{});
         QVERIFY(QMetaObject::invokeMethod(dialog, "acceptSettings"));
         QCOMPARE(requested.count(), 1);
@@ -254,7 +296,7 @@ class DialogWorkflowTest final : public QObject {
         QCOMPARE(requested.count(), 1);
         dialog->setProperty("planSettings", target);
         QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
-        QCOMPARE(listProperty(dialog, "profile"), profile);
+        QCOMPARE(list_property(dialog, "profile"), profile);
         QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
 #endif
     }
