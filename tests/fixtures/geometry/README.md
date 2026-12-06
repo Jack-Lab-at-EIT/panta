@@ -18,3 +18,5 @@
 `step_import.hpp` 契约注释。
 
 无效样例不存在"合法 STEP 之外的部分语义"；空文件使用固定零字节夹具，避免并行测试覆盖或删除同名临时文件。
+
+`mesh_commands_empty.panta` 是手写的 schema 5 空工程清单，修订为 0，无几何或长度单位。`App.MeshCommands` 为每个 STEP 样例复制一份，断言无效输入不改清单，有效输入生成修订 1 的网格资产。

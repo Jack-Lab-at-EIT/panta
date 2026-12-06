@@ -8,7 +8,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <exception>
 #include <limits>
 #include <memory>
 #include <panta/visualization/mesh_source.hpp>
@@ -94,15 +93,15 @@ vtkSmartPointer<vtkPolyData> read_frame_surface(const QString& path,
     return filter->GetOutput();
 }
 
-void prepare_result_surface(vtkPolyData& surface, FillField field, const FieldDisplay& display,
-                            SurfaceMeshSnapshot* mesh) {
+const char* prepare_result_surface(vtkPolyData& surface, FillField field,
+                                   const FieldDisplay& display, SurfaceMeshSnapshot* mesh) {
     auto* cells = surface.GetPolys();
     auto* scalars = surface.GetCellData()->GetArray(display.name);
     auto* fraction = surface.GetCellData()->GetArray("fill_fraction");
     const auto cell_count = cells->GetNumberOfCells();
     if (cell_count == 0 || cell_count != surface.GetNumberOfCells() ||
         !scalar_array(scalars, cell_count) || !scalar_array(fraction, cell_count)) {
-        throw std::runtime_error("The selected result field is unavailable.");
+        return "The selected result field is unavailable.";
     }
 
     constexpr auto infinity = std::numeric_limits<double>::infinity();
@@ -117,7 +116,7 @@ void prepare_result_surface(vtkPolyData& surface, FillField field, const FieldDi
         const double value = scalars->GetComponent(cell, 0) * display.scale + display.offset;
         const double fill = fraction->GetComponent(cell, 0);
         if (number != 3 || !std::isfinite(value) || !std::isfinite(fill)) {
-            throw std::runtime_error("The result frame contains invalid surface data.");
+            return "The result frame contains invalid surface data.";
         }
         if (collect_range)
             extend_range(full_range, value);
@@ -156,20 +155,20 @@ void prepare_result_surface(vtkPolyData& surface, FillField field, const FieldDi
                 continue;
             }
             if (next_index == no_display_point) {
-                throw std::runtime_error("The result frame contains too many display points.");
+                return "The result frame contains too many display points.";
             }
             std::array<double, 3> point{};
             surface.GetPoint(source, point.data());
             for (auto& coordinate : point) {
                 coordinate *= 1000.0;
                 if (!std::isfinite(coordinate)) {
-                    throw std::runtime_error("The result frame contains invalid coordinates.");
+                    return "The result frame contains invalid coordinates.";
                 }
             }
             const double value = has_melt ? node.sum / static_cast<double>(node.count)
                                           : std::numeric_limits<double>::quiet_NaN();
             if (has_melt && !std::isfinite(value)) {
-                throw std::runtime_error("The result frame contains invalid surface data.");
+                return "The result frame contains invalid surface data.";
             }
             index = next_index++;
             triangle[corner] = index;
@@ -188,11 +187,15 @@ void prepare_result_surface(vtkPolyData& surface, FillField field, const FieldDi
                                  ? std::array{0.0, 100.0}
                                  : (wet_range[0] <= wet_range[1] ? wet_range : full_range);
     }
+    return nullptr;
 }
 
 void validate_fraction(vtkPolyData& surface) {
     constexpr auto fraction = FillField::Fraction;
-    prepare_result_surface(surface, fraction, field_display(fraction), nullptr);
+    if (const auto* error =
+            prepare_result_surface(surface, fraction, field_display(fraction), nullptr)) {
+        throw std::runtime_error(error);
+    }
 }
 
 } // namespace
@@ -205,17 +208,15 @@ std::shared_ptr<const SurfaceMeshSnapshot> read_result_surface(const QString& pa
                                                                std::uint64_t max_source_bytes) {
     auto surface = read_frame_surface(path, max_source_bytes);
     const auto display = field_display(field);
-    try {
-        auto mesh = std::make_shared<SurfaceMeshSnapshot>();
-        prepare_result_surface(*surface, field, display, mesh.get());
-        return mesh;
-    } catch (const std::exception& error) {
+    auto mesh = std::make_shared<SurfaceMeshSnapshot>();
+    if (const auto* error = prepare_result_surface(*surface, field, display, mesh.get())) {
         if (field == FillField::Fraction)
-            throw;
+            throw std::runtime_error(error);
         // 在同一份 VTK 数据里复核填充率，以区分坏帧和不可显示的可选字段。
         validate_fraction(*surface);
-        throw FillFieldError(error.what());
+        throw FillFieldError(error);
     }
+    return mesh;
 }
 
 } // namespace panta::visualization

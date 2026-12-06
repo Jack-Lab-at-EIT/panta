@@ -190,12 +190,17 @@ class HeldBackgroundViewModel : public ProjectViewModel {
 
 class BlockedFillController : public panta::bridge::FillController {
   public:
-    struct WorkGate {
-        std::promise<void> release;
+    struct WorkState {
         std::atomic_bool entered = false;
         std::atomic_bool onGuiThread = false;
         std::atomic_bool finished = false;
     };
+
+    struct WorkGate {
+        std::promise<void> release;
+        std::shared_ptr<WorkState> state = std::make_shared<WorkState>();
+    };
+
     std::vector<std::shared_ptr<WorkGate>> workItems;
 
   protected:
@@ -203,17 +208,18 @@ class BlockedFillController : public panta::bridge::FillController {
         const auto gate = workItems.emplace_back(std::make_shared<WorkGate>());
         const auto ready = gate->release.get_future().share();
         const auto guiThread = std::this_thread::get_id();
-        FillController::startBackgroundWork([gate, ready, guiThread, work = std::move(work)] {
-            const bool sameThread = std::this_thread::get_id() == guiThread;
-            gate->onGuiThread = sameThread;
-            gate->entered = true;
-            if (!sameThread) {
-                // 即使测试提前失败，也让后台任务退出。
-                static_cast<void>(ready.wait_for(std::chrono::seconds(5)));
-            }
-            work();
-            gate->finished = true;
-        });
+        FillController::startBackgroundWork(
+            [state = gate->state, ready, guiThread, work = std::move(work)] {
+                const bool sameThread = std::this_thread::get_id() == guiThread;
+                state->onGuiThread = sameThread;
+                state->entered = true;
+                if (!sameThread) {
+                    // 测试提前退出时，未释放的 promise 析构也会唤醒等待者。
+                    ready.wait();
+                }
+                work();
+                state->finished = true;
+            });
     }
 };
 
@@ -1073,8 +1079,8 @@ TEST(ProjectViewModelExternalSyncTest, FillPlanReadKeepsGuiResponsiveAndDropsThe
     auto& fill = *controller;
     fill.bindPlan(model.currentPath(), firstPlan, firstPart);
     ASSERT_EQ(fill.workItems.size(), 1U);
-    QTRY_VERIFY(fill.workItems[0]->entered.load());
-    ASSERT_FALSE(fill.workItems[0]->onGuiThread.load());
+    QTRY_VERIFY(fill.workItems[0]->state->entered.load());
+    ASSERT_FALSE(fill.workItems[0]->state->onGuiThread.load());
     EXPECT_FALSE(fill.canAnalyze());
     EXPECT_FALSE(fill.canEditGate());
     EXPECT_TRUE(fill.gateMarkers().isEmpty());
@@ -1088,8 +1094,8 @@ TEST(ProjectViewModelExternalSyncTest, FillPlanReadKeepsGuiResponsiveAndDropsThe
     ASSERT_EQ(fill.workItems.size(), 1U);
     fill.workItems[0]->release.set_value();
     QTRY_COMPARE(fill.workItems.size(), 2U);
-    QTRY_VERIFY(fill.workItems[1]->entered.load());
-    EXPECT_FALSE(fill.workItems[1]->onGuiThread.load());
+    QTRY_VERIFY(fill.workItems[1]->state->entered.load());
+    EXPECT_FALSE(fill.workItems[1]->state->onGuiThread.load());
     EXPECT_TRUE(fill.gateMarkers().isEmpty());
     EXPECT_FALSE(fill.canEditGate());
 
@@ -1097,14 +1103,14 @@ TEST(ProjectViewModelExternalSyncTest, FillPlanReadKeepsGuiResponsiveAndDropsThe
     QTRY_VERIFY(fill.canEditGate());
     ASSERT_EQ(fill.workItems.size(), 3U);
     const auto historyRead = fill.workItems[2];
-    QTRY_VERIFY(historyRead->entered.load());
-    ASSERT_FALSE(historyRead->onGuiThread.load());
+    QTRY_VERIFY(historyRead->state->entered.load());
+    ASSERT_FALSE(historyRead->state->onGuiThread.load());
     ASSERT_EQ(fill.gateMarkers().size(), 1);
     EXPECT_DOUBLE_EQ(fill.gateMarkers().front().toMap().value(QStringLiteral("x")).toDouble(), 6.0);
 
     fill.refreshMeshBinding();
     ASSERT_EQ(fill.workItems.size(), 4U);
-    QTRY_VERIFY(fill.workItems[3]->entered.load());
+    QTRY_VERIFY(fill.workItems[3]->state->entered.load());
     fill.beginProjectSession();
     historyRead->release.set_value();
     fill.workItems[3]->release.set_value();
@@ -1112,11 +1118,11 @@ TEST(ProjectViewModelExternalSyncTest, FillPlanReadKeepsGuiResponsiveAndDropsThe
     EXPECT_TRUE(fill.gateMarkers().isEmpty());
     EXPECT_FALSE(fill.canEditGate());
     const auto closingRead = fill.workItems[4];
-    QTRY_VERIFY(closingRead->entered.load());
+    QTRY_VERIFY(closingRead->state->entered.load());
     controller.reset();
-    EXPECT_FALSE(closingRead->finished.load());
+    EXPECT_FALSE(closingRead->state->finished.load());
     closingRead->release.set_value();
-    QTRY_VERIFY(closingRead->finished.load());
+    QTRY_VERIFY(closingRead->state->finished.load());
 }
 
 TEST(ProjectViewModelExternalSyncTest,
@@ -1611,14 +1617,14 @@ TEST(ProjectViewModelExternalSyncTest,
     QTRY_VERIFY(closing->canAnalyze());
     ASSERT_EQ(closing->workItems.size(), 2U);
     const auto archivedRead = closing->workItems.back();
-    QTRY_VERIFY(archivedRead->entered.load());
-    ASSERT_FALSE(archivedRead->finished.load());
+    QTRY_VERIFY(archivedRead->state->entered.load());
+    ASSERT_FALSE(archivedRead->state->finished.load());
     EXPECT_TRUE(closing->logRuns().isEmpty());
     ASSERT_TRUE(closing->analyze());
     QTRY_COMPARE(closing->workItems.size(), 3U);
     const auto validation = closing->workItems.back();
-    QTRY_VERIFY(validation->entered.load());
-    ASSERT_FALSE(validation->onGuiThread.load());
+    QTRY_VERIFY(validation->state->entered.load());
+    ASSERT_FALSE(validation->state->onGuiThread.load());
     ASSERT_TRUE(category_text(closing->logRuns().back().toMap(), QStringLiteral("analysis"))
                     .startsWith(QStringLiteral("Validating results")));
     const auto closingDirectory =
@@ -1627,14 +1633,14 @@ TEST(ProjectViewModelExternalSyncTest,
     QFile jobState(QDir(closingDirectory).filePath(QStringLiteral("job-state.json")));
     ASSERT_FALSE(jobState.exists());
     closing.reset();
-    EXPECT_FALSE(archivedRead->finished.load());
+    EXPECT_FALSE(archivedRead->state->finished.load());
     archivedRead->release.set_value();
-    QTRY_VERIFY(archivedRead->finished.load());
-    EXPECT_FALSE(validation->finished.load());
+    QTRY_VERIFY(archivedRead->state->finished.load());
+    EXPECT_FALSE(validation->state->finished.load());
     QTRY_VERIFY(jobState.exists());
-    EXPECT_FALSE(validation->finished.load());
+    EXPECT_FALSE(validation->state->finished.load());
     validation->release.set_value();
-    QTRY_VERIFY(validation->finished.load());
+    QTRY_VERIFY(validation->state->finished.load());
     ASSERT_TRUE(jobState.open(QIODevice::ReadOnly));
     const auto state = jobState.readAll();
     EXPECT_EQ(QJsonDocument::fromJson(state).object().value(QStringLiteral("stage")).toString(),

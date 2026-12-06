@@ -103,18 +103,21 @@ mod tests {
     use temp_directory::Fixture;
 
     fn launcher_fingerprint(profile: &Path) -> Result<PathBuf, io::Error> {
-        let unit = profile.join("build/panta-launcher/acdeabcdef012345");
+        let unit = profile
+            .join("build")
+            .join("panta-launcher")
+            .join("acdeabcdef012345");
         let directory = unit.join("fingerprint");
         fs::create_dir_all(&directory)?;
         fs::write(
             directory.join("build-script-build-script-build.json"),
             r#"{"deps":[[1,"panta_build",false,99],[2,"panta_ffi",false,81985529216486895]]}"#,
         )?;
-        Ok(unit.join("out/build_script_build"))
+        Ok(unit.join("out").join("build_script_build"))
     }
 
     fn ffi_archive(profile: &Path, unit: &str, fingerprint: &str) -> Result<PathBuf, io::Error> {
-        let unit_dir = profile.join("build/panta-ffi").join(unit);
+        let unit_dir = profile.join("build").join("panta-ffi").join(unit);
         let directory = unit_dir.join("fingerprint");
         fs::create_dir_all(&directory)?;
         fs::write(directory.join("lib-panta_ffi"), fingerprint)?;
