@@ -13,35 +13,6 @@ pub(super) fn project_service_new() -> Box<ProjectService> {
     })
 }
 
-pub(super) fn project_service_create(
-    service: &mut ProjectService,
-    location: String,
-    name: String,
-) -> Result<bridge::ProjectSnapshot, panta_core::project::ProjectError> {
-    service
-        .service
-        .create(std::path::Path::new(&location), &name)
-        .map(project_snapshot)
-}
-
-pub(super) fn project_service_open(
-    service: &mut ProjectService,
-    path: String,
-) -> Result<bridge::ProjectSnapshot, panta_core::project::ProjectError> {
-    service
-        .service
-        .execute(panta_core::project::ProjectCommand::Open {
-            path: std::path::PathBuf::from(path),
-        })
-        .map(project_snapshot)
-}
-
-pub(super) fn project_service_save(
-    service: &mut ProjectService,
-) -> Result<bridge::ProjectSnapshot, panta_core::project::ProjectError> {
-    service.service.save().map(project_snapshot)
-}
-
 /// 独占后台 receiver；C++ 只能移交给等待线程，不能借用 ProjectService。
 pub struct VariableDocumentRequest {
     request: Result<
@@ -241,18 +212,6 @@ pub(super) fn project_service_current(
     service: &ProjectService,
 ) -> Result<bridge::ProjectSnapshot, panta_core::project::ProjectError> {
     service.service.current().map(project_snapshot)
-}
-
-pub(super) fn project_service_import_stl(
-    service: &mut ProjectService,
-    source: String,
-    units: String,
-    show_import_log: bool,
-) -> Result<bridge::ProjectImport, panta_core::project::ProjectError> {
-    service
-        .service
-        .import_stl(std::path::Path::new(&source), &units, show_import_log)
-        .and_then(|import| project_import(&service.service, import))
 }
 
 pub(super) fn project_service_begin_stl_import(
@@ -573,35 +532,6 @@ pub(super) fn project_service_finish_material_confirmation(
     service.service.finish_material_confirmation()
 }
 
-pub(super) fn project_service_set_analysis_sequence(
-    service: &mut ProjectService,
-    project_path: &str,
-    revision: u64,
-    import_id: &str,
-    sequence_id: &str,
-) -> Result<bridge::ProjectSnapshot, panta_core::project::ProjectError> {
-    service
-        .service
-        .set_analysis_sequence(
-            std::path::Path::new(project_path),
-            revision,
-            import_id,
-            sequence_id,
-        )
-        .map(project_snapshot)
-}
-
-#[cfg(test)]
-pub(super) fn project_service_inspect_stl(
-    service: &mut ProjectService,
-    source: String,
-) -> Result<bridge::StlImportPreview, panta_core::project::ProjectError> {
-    service
-        .service
-        .inspect_stl(std::path::Path::new(&source))
-        .map(stl_import_preview)
-}
-
 pub(super) fn project_service_mesh_snapshot_for_import(
     service: &ProjectService,
     import_id: &str,
@@ -671,8 +601,8 @@ pub(super) fn project_service_drain_asset_activations(
         .collect()
 }
 
-pub(super) fn project_service_drain_workspace_activations(service: &mut ProjectService) {
-    service.service.drain_workspace_activations();
+pub(super) fn project_service_drain_workspace_activations(service: &mut ProjectService) -> bool {
+    service.service.drain_workspace_activations()
 }
 
 fn activation_outcome_to_bridge(

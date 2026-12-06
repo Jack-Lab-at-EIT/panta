@@ -66,7 +66,7 @@ Cargo 按锁定清单将 LLVM、CMake、Ninja、Qt 和 native SDK 安装到 `.to
 | `cargo run --locked --package panta-tests -- toolchain` | 检查 Cargo 托管的编译、格式和构建工具。 |
 | `cargo run -p panta-dslc -- check resources/i18n/panta-cn.pa` | 校验 `.pa` 语言字典；`format --check` 检查格式。 |
 
-桌面 Home 的 File Exchange 分组提供 Import 和 Export。使用 `Home → Export` 导出几何或网格，或使用 `Results → Export Results` 导出导入结果或历史作业帧。选择资产和格式后点 `OK`，在保存窗口选择输出位置。二进制 STL 使用毫米和 float32 坐标。CLI 导出已有目标时需显式加入 `--overwrite`。
+桌面 Home 的 File Exchange 分组提供 Import 和 Export。使用 `Home → Export` 导出几何或网格，或使用 `Results → Export Results` 导出导入结果或历史作业帧。选择资产和格式后点 `OK`，在保存窗口选择输出位置。CLI 导出已有目标时需显式加入 `--overwrite`。支持的格式、数据类型和模块分工见 [File Exchange 文件交换](ai-docs/architecture/file-exchange.md)。
 
 本地 Debug、Release、Windows 内部包和 GitHub Actions 公共交付统一见 [桌面打包与交付](package.md)。
 

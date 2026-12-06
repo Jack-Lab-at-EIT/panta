@@ -10,6 +10,12 @@ mod project_response;
 #[path = "../../../tests/support/rust/temp_directory.rs"]
 mod temp_directory;
 
+#[cfg(test)]
+use panta_core::project::NativeEncoder;
+#[cfg(test)]
+#[path = "../../../tests/support/rust/test_native_encoder.rs"]
+mod test_native_encoder;
+
 use project_response::{
     default_material_response, project_service_begin_asset_activation_response,
     project_service_begin_fill_settings_confirmation_response,
@@ -17,14 +23,12 @@ use project_response::{
     project_service_begin_material_confirmation_response,
     project_service_begin_stl_import_response, project_service_begin_stl_preview_response,
     project_service_cancel_stl_import_response, project_service_cancel_stl_preview,
-    project_service_create_response, project_service_current_response,
-    project_service_execute_response, project_service_finish_fill_settings_confirmation_response,
+    project_service_current_response, project_service_execute_response,
+    project_service_finish_fill_settings_confirmation_response,
     project_service_finish_gate_location_settings_confirmation_response,
     project_service_finish_material_confirmation_response,
     project_service_finish_stl_import_response, project_service_finish_stl_preview_response,
-    project_service_import_stl_response, project_service_imports_response,
-    project_service_mesh_snapshot_for_import_response, project_service_open_response,
-    project_service_save_response, project_service_set_analysis_sequence_response,
+    project_service_imports_response, project_service_mesh_snapshot_for_import_response,
 };
 mod support;
 pub use support::Session;
@@ -34,25 +38,12 @@ use support::{
 };
 mod theme;
 pub use theme::ThemeService;
-use theme::{
-    theme_service_current, theme_service_new, theme_service_select, theme_service_theme_ids,
-};
 mod settings;
 pub use settings::UserSettingsService;
-use settings::{
-    settings_service_candidate_recent_project, settings_service_colormap_options,
-    settings_service_commit, settings_service_current, settings_service_new,
-    settings_service_supported_languages, settings_service_validate,
-};
 mod path;
 pub use path::PathService;
-use path::{
-    path_ref_parse, path_ref_to_logical, path_service_new, path_service_resolve,
-    path_service_resolve_existing, path_service_resolve_write_target, path_service_set_root,
-};
+mod platform_bridge;
 mod project;
-#[cfg(test)]
-use project::project_service_inspect_stl;
 pub use project::{ProjectService, VariableDocumentCompletion, VariableDocumentRequest};
 use project::{
     analysis_sequence_catalog, default_material, format_project_dimensions, mesh_type_catalog,
@@ -62,16 +53,15 @@ use project::{
     project_service_begin_material_confirmation,
     project_service_begin_stl_import as begin_stl_import, project_service_begin_variable_document,
     project_service_cancel_asset_activation,
-    project_service_cancel_stl_import as cancel_stl_import, project_service_create,
-    project_service_current, project_service_deactivate_mesh_document,
-    project_service_drain_asset_activations, project_service_drain_workspace_activations,
-    project_service_execute, project_service_finish_fill_settings_confirmation,
+    project_service_cancel_stl_import as cancel_stl_import, project_service_current,
+    project_service_deactivate_mesh_document, project_service_drain_asset_activations,
+    project_service_drain_workspace_activations, project_service_execute,
+    project_service_finish_fill_settings_confirmation,
     project_service_finish_gate_location_settings_confirmation,
     project_service_finish_material_confirmation, project_service_finish_stl_import,
-    project_service_finish_variable_document, project_service_import_stl, project_service_imports,
-    project_service_mesh_snapshot_for_import, project_service_new, project_service_open,
-    project_service_plan_settings, project_service_release_mesh_document,
-    project_service_resident_mesh_ids, project_service_save, project_service_set_analysis_sequence,
+    project_service_finish_variable_document, project_service_imports,
+    project_service_mesh_snapshot_for_import, project_service_new, project_service_plan_settings,
+    project_service_release_mesh_document, project_service_resident_mesh_ids,
     project_service_variable_document_generation, project_service_workspace_activate,
     project_service_workspace_close, project_service_workspace_move,
     project_service_workspace_open_import, project_service_workspace_publish_import,
@@ -87,29 +77,30 @@ use project_operation::{
 };
 mod display;
 pub use display::MeshDisplayInput;
-use display::{prepare_mesh_display, project_service_mesh_display_input};
+use display::{
+    mesh_display_coordinates, mesh_display_error, mesh_display_revision,
+    project_service_mesh_display_input,
+};
 mod mesh;
 use mesh::{mesh_allocate_tet_data, mesh_coordinates, mesh_validate_tet};
 mod file_export;
 mod fill;
-mod step_import;
+mod native_import;
 mod step_mesh;
 mod volume_mesh;
 mod vtu_import;
 use file_export::{
-    ExportCancellation, ExportDestination, ExportJob, export_cancel, export_cancellation_new,
-    export_catalog, export_destination, export_fill_info, export_is_cancelled, export_prepare,
-    export_publish, export_source_bytes,
+    ExportCancellation, ExportDestination, export_cancel, export_cancellation_new, export_catalog,
+    export_destination, export_file, export_is_cancelled, vtu_source_byte_limit,
 };
 use fill::{
     FillRun, fill_cancel, fill_complete_validation, fill_confirm_gate,
     fill_generate_gate_candidates, fill_load_history, fill_load_mesh_plan, fill_poll, fill_start,
 };
-use step_import::{
-    NativeImportCancellation, NativeImportScope, NativeImportSource, PreparedStepImport,
-    native_import_bytes, native_import_cancel, native_import_cancellation,
-    native_import_is_cancelled, native_import_scope, native_import_source,
-    project_service_begin_step_import, step_import_prepare, step_import_preview,
+use native_import::{
+    NativeImportCancellation, NativeImportPreview, NativeImportScope, file_import_format,
+    native_import_cancel, native_import_cancellation, native_import_prepare, native_import_preview,
+    native_import_scope, native_import_scope_diagnostic, project_service_begin_native_import,
 };
 use step_mesh::{
     PreparedStepMesh, mesh_cli_open_project, prepared_step_mesh_size, prepared_step_mesh_source,
@@ -117,13 +108,16 @@ use step_mesh::{
     step_mesh_section_vtu,
 };
 use volume_mesh::{
-    VolumeMeshCancellation, VolumeMeshRequest, volume_mesh_begin, volume_mesh_bind,
-    volume_mesh_brep, volume_mesh_cancel, volume_mesh_cancellation, volume_mesh_catalog,
-    volume_mesh_finish, volume_mesh_preview, volume_mesh_source,
+    VolumeMeshCancellation, VolumeMeshPreview, VolumeMeshRequest, volume_mesh_begin,
+    volume_mesh_bind, volume_mesh_brep, volume_mesh_cancel, volume_mesh_cancellation,
+    volume_mesh_catalog, volume_mesh_finish, volume_mesh_preview, volume_mesh_source,
+    volume_preview_asset, volume_preview_coordinates, volume_preview_revision,
+    volume_preview_triangles,
 };
 use vtu_import::{
-    PreparedVtuImport, project_service_begin_vtu_import, project_service_vtu_display,
-    project_service_vtu_fields, vtu_import_prepare, vtu_import_preview,
+    VtuDisplay, VtuDisplayInput, prepare_vtu_display, project_service_vtu_display_input,
+    project_service_vtu_fields, vtu_display_coordinates, vtu_display_info, vtu_display_triangles,
+    vtu_display_values,
 };
 
 const MAX_REPEAT: u32 = 8;
@@ -135,7 +129,7 @@ const MAX_LABEL_BYTES: usize = 64;
 // panta-foundation::crash，本 crate 对外只暴露安全签名。
 #[allow(unsafe_code)]
 #[cxx::bridge(namespace = "panta::ffi")]
-pub mod bridge {
+mod project_bridge {
     /// 只跨边界传递 UTF-8 文本和有界整数，不暴露 Qt/CAE 类型布局。
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct FfiRequest {
@@ -150,26 +144,6 @@ pub mod bridge {
         pub repeat: u32,
     }
 
-    /// 逻辑根类别（任务 023），与 panta_core::path::RootCategory 一一对应；
-    /// qrc 只读、无本机根。跨语言按数值传递。
-    pub enum PathRootKind {
-        Project = 0,
-        UserConfig = 1,
-        AppData = 2,
-        Cache = 3,
-        Session = 4,
-        Qrc = 5,
-    }
-
-    /// 结构化逻辑资源引用；字符串形态 `scheme:/relative`（`path_ref_parse`
-    /// /`path_ref_to_logical` 互逆）。相对片段只跨边界传可往返 UTF-8。
-    /// CXX 共享枚举不支持自定义 derive，因此不派生 Debug。
-    #[derive(Clone, PartialEq, Eq)]
-    pub struct PathRef {
-        pub kind: PathRootKind,
-        pub relative: String,
-    }
-
     /// Rust 工程服务返回的稳定状态快照；path/name 均为可往返 UTF-8。
     #[derive(Default, Clone, PartialEq, Eq)]
     pub struct ProjectSnapshot {
@@ -177,43 +151,6 @@ pub mod bridge {
         pub name: String,
         pub revision: u64,
         pub dirty: bool,
-    }
-
-    /// 已验证主题的 QML 属性值；类型标签由 Rust schema 决定，Qt 仅转换 QVariant。
-    #[derive(Clone, PartialEq)]
-    pub struct ThemeToken {
-        pub qml_name: String,
-        pub value_type: String,
-        pub value: String,
-    }
-
-    #[derive(Clone, PartialEq)]
-    pub struct ThemeSnapshot {
-        pub id: String,
-        pub tokens: Vec<ThemeToken>,
-    }
-
-    /// Rust 校验后的应用偏好快照；窗口尺寸是 Qt 逻辑像素，不包含屏幕坐标。
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub struct UserSettingsSnapshot {
-        pub schema_version: u32,
-        pub theme_id: String,
-        pub language: String,
-        pub pressure_colormap: String,
-        pub temperature_colormap: String,
-        pub fraction_colormap: String,
-        pub invert_rotation_x: bool,
-        pub invert_rotation_y: bool,
-        pub window_width: u32,
-        pub window_height: u32,
-        pub window_maximized: bool,
-        pub recent_project_paths: Vec<String>,
-    }
-
-    pub struct ResultColormapOptions {
-        pressure: Vec<String>,
-        temperature: Vec<String>,
-        fraction: Vec<String>,
     }
 
     /// 已导入网格的持久化元数据。尺寸拆成标量，避免 CXX shared struct
@@ -384,13 +321,6 @@ pub mod bridge {
         pub source_units: String,
     }
 
-    pub struct StepImportPreview {
-        pub surface: StlImportPreview,
-        pub source_units: String,
-        pub has_brep: bool,
-        pub has_embedded_mesh: bool,
-    }
-
     pub struct VtuInputCell {
         pub nodes: [u32; 4],
         pub tetrahedron: bool,
@@ -420,20 +350,30 @@ pub mod bridge {
         pub point_data: bool,
     }
 
-    pub struct VtuImportPreview {
+    pub enum FileImportFormat {
+        Stl,
+        Step,
+        Vtu,
+        Unsupported,
+    }
+
+    #[derive(Default)]
+    pub struct NativeImportPreviewInfo {
         pub surface: StlImportPreview,
+        pub error: ProjectDiagnostic,
+        pub source_units: String,
+        pub has_brep: bool,
+        pub has_embedded_mesh: bool,
         pub tetrahedra: u64,
         pub fields: Vec<VtuFieldItem>,
         pub skipped_arrays: Vec<String>,
         pub coordinate_scale_mm: f64,
     }
 
-    pub struct ImportedVtuDisplay {
-        pub coordinates: Vec<f64>,
-        pub point_values: Vec<f64>,
-        pub minimum: f64,
-        pub maximum: f64,
+    pub struct VtuDisplayInfo {
+        pub range: [f64; 2],
         pub revision: u64,
+        pub cell_data: bool,
     }
 
     /// 连续三角面坐标：每三个 f64 为一个点，每三个点为一片面；
@@ -457,11 +397,6 @@ pub mod bridge {
         pub available: bool,
         pub has_tetrahedra: bool,
         pub tetrahedra: u64,
-    }
-
-    pub struct VolumeMeshPreview {
-        pub asset: String,
-        pub surface: SurfaceMeshSnapshot,
     }
 
     /// native Netgen 转换结果的批量输入。坐标每三项一个节点；tet 每四项、
@@ -563,11 +498,6 @@ pub mod bridge {
         times: Vec<f64>,
     }
 
-    struct ExportFillInfo {
-        time: f64,
-        revision: u64,
-    }
-
     struct FillHistory {
         started_ms: i64,
         finished_ms: i64,
@@ -651,13 +581,6 @@ pub mod bridge {
     #[derive(Default)]
     pub struct ProjectSnapshotResult {
         pub value: ProjectSnapshot,
-        pub error: ProjectDiagnostic,
-    }
-
-    /// 一次已提交导入的结果。
-    #[derive(Default)]
-    pub struct ProjectImportResult {
-        pub value: ProjectImport,
         pub error: ProjectDiagnostic,
     }
 
@@ -751,6 +674,16 @@ pub mod bridge {
         include!("panta/ffi.hpp");
 
         fn cpp_prefix() -> String;
+        type FileExchangeBackend;
+        fn decode_step(self: &FileExchangeBackend, bytes: &[u8]) -> Result<StepImportData>;
+        fn decode_vtu(self: &FileExchangeBackend, bytes: &[u8]) -> Result<VtuImportData>;
+        fn encode_step(self: &FileExchangeBackend, brep: &[u8]) -> Result<UniquePtr<CxxString>>;
+        fn encode_fill_vtu(
+            self: &FileExchangeBackend,
+            bytes: &[u8],
+            time: f64,
+            revision: u64,
+        ) -> Result<UniquePtr<CxxString>>;
     }
 
     extern "Rust" {
@@ -764,66 +697,8 @@ pub mod bridge {
         fn session_close(session: Box<Session>) -> u32;
         fn session_live_count() -> u32;
 
-        /// Rust 拥有用户偏好 schema、默认值和候选校验；Qt adapter 负责持久化。
-        type UserSettingsService;
-
-        fn settings_service_new() -> Box<UserSettingsService>;
-        fn settings_service_current(service: &UserSettingsService) -> UserSettingsSnapshot;
-        fn settings_service_supported_languages() -> Vec<String>;
-        fn settings_service_colormap_options() -> ResultColormapOptions;
-        fn settings_service_candidate_recent_project(
-            service: &UserSettingsService,
-            path: String,
-        ) -> Result<UserSettingsSnapshot>;
-        fn settings_service_validate(
-            service: &UserSettingsService,
-            candidate: &UserSettingsSnapshot,
-        ) -> Result<UserSettingsSnapshot>;
-        fn settings_service_commit(
-            service: &mut UserSettingsService,
-            candidate: &UserSettingsSnapshot,
-        ) -> Result<UserSettingsSnapshot>;
-
-        /// 主题基线、主题定义与 token 校验由 Rust 服务拥有；此服务不读写设置。
-        type ThemeService;
-
-        fn theme_service_new(
-            gui_source: String,
-            theme_ids: Vec<String>,
-            theme_sources: Vec<String>,
-            default_theme_id: String,
-        ) -> Result<Box<ThemeService>>;
-        fn theme_service_theme_ids(service: &ThemeService) -> Vec<String>;
-        fn theme_service_current(service: &ThemeService) -> ThemeSnapshot;
-        fn theme_service_select(service: &mut ThemeService, id: String) -> Result<ThemeSnapshot>;
-
         fn process(request: &FfiRequest) -> Result<FfiResponse>;
         fn panic_probe();
-
-        /// 路径服务（panta_core::path::PathService 的包装）：根由宿主注入，
-        /// 解析与 cwd 无关；错误以 `path.*: detail` 文本传递，UI 只按前缀分支。
-        type PathService;
-
-        fn path_service_new() -> Box<PathService>;
-        fn path_service_set_root(
-            service: &mut PathService,
-            kind: PathRootKind,
-            utf8_root: String,
-        ) -> Result<()>;
-        fn path_ref_parse(reference: String) -> Result<PathRef>;
-        fn path_ref_to_logical(reference: &PathRef) -> Result<String>;
-        /// 纯逻辑解析：结构校验 + 根拼接，不访问文件系统。
-        fn path_service_resolve(service: &PathService, reference: &PathRef) -> Result<String>;
-        /// 读解析：目标必须存在，规范化后仍在根内（拒绝符号链接越界）。
-        fn path_service_resolve_existing(
-            service: &PathService,
-            reference: &PathRef,
-        ) -> Result<String>;
-        /// 写目标解析：目标可不存在，最深现存祖先仍需在根内。
-        fn path_service_resolve_write_target(
-            service: &PathService,
-            reference: &PathRef,
-        ) -> Result<String>;
 
         /// Rust 拥有的工程 application service：目录、清单和模型状态不由
         /// QML/C++ 持有；C++ 只负责 Qt 字符串/URL 适配和 ViewModel 通知。
@@ -844,26 +719,17 @@ pub mod bridge {
             service: &mut ProjectService,
             completion: Box<ProjectOperationCompletion>,
         ) -> ProjectSnapshotResult;
+        /// 捕获驻留表面网格。后台持有返回的句柄时，工程可以卸载该网格。
         fn project_service_mesh_display_input(
             service: &ProjectService,
             import_id: &str,
         ) -> Box<MeshDisplayInput>;
-        fn prepare_mesh_display(input: Box<MeshDisplayInput>) -> SurfaceMeshSnapshotResult;
+        /// 毫米坐标按三角面和顶点顺序排列，借用只在输入句柄存活期间有效。
+        fn mesh_display_coordinates(input: &MeshDisplayInput) -> &[f64];
+        fn mesh_display_revision(input: &MeshDisplayInput) -> u64;
+        fn mesh_display_error(input: &MeshDisplayInput) -> ProjectDiagnostic;
 
         fn project_service_new() -> Box<ProjectService>;
-        #[rust_name = "project_service_create_response"]
-        fn project_service_create(
-            service: &mut ProjectService,
-            location: String,
-            name: String,
-        ) -> ProjectSnapshotResult;
-        #[rust_name = "project_service_open_response"]
-        fn project_service_open(
-            service: &mut ProjectService,
-            path: String,
-        ) -> ProjectSnapshotResult;
-        #[rust_name = "project_service_save_response"]
-        fn project_service_save(service: &mut ProjectService) -> ProjectSnapshotResult;
         fn project_service_variable_document_generation(service: &ProjectService) -> u64;
         type VariableDocumentRequest;
         type VariableDocumentCompletion;
@@ -892,13 +758,6 @@ pub mod bridge {
         ) -> ProjectSnapshotResult;
         #[rust_name = "project_service_current_response"]
         fn project_service_current(service: &ProjectService) -> ProjectSnapshotResult;
-        #[rust_name = "project_service_import_stl_response"]
-        fn project_service_import_stl(
-            service: &mut ProjectService,
-            source: String,
-            units: String,
-            show_import_log: bool,
-        ) -> ProjectImportResult;
         #[rust_name = "project_service_imports_response"]
         fn project_service_imports(service: &ProjectService) -> ProjectImportsResult;
         fn project_service_workspace_snapshot(service: &ProjectService) -> WorkspaceSnapshot;
@@ -972,15 +831,6 @@ pub mod bridge {
             number_of_gates: f64,
             machine_id: String,
         ) -> ProcessDraftValidation;
-        #[rust_name = "project_service_set_analysis_sequence_response"]
-        fn project_service_set_analysis_sequence(
-            service: &mut ProjectService,
-            project_path: &str,
-            revision: u64,
-            import_id: &str,
-            sequence_id: &str,
-        ) -> ProjectSnapshotResult;
-
         #[rust_name = "project_service_begin_stl_preview_response"]
         fn project_service_begin_stl_preview(
             service: &mut ProjectService,
@@ -993,46 +843,43 @@ pub mod bridge {
         ) -> StlPreviewPoll;
         fn project_service_cancel_stl_preview(service: &mut ProjectService, request: u64) -> bool;
         type NativeImportScope;
-        type NativeImportSource;
         type NativeImportCancellation;
-        type PreparedStepImport;
-        fn native_import_scope(service: &ProjectService) -> Result<Box<NativeImportScope>>;
+        type NativeImportPreview;
+        fn file_import_format(filename: &str) -> FileImportFormat;
+        fn native_import_scope(service: &ProjectService) -> Box<NativeImportScope>;
+        fn native_import_scope_diagnostic(scope: &NativeImportScope) -> ProjectDiagnostic;
         fn native_import_cancellation(scope: &NativeImportScope) -> Box<NativeImportCancellation>;
         fn native_import_cancel(cancellation: &NativeImportCancellation);
-        fn native_import_is_cancelled(cancellation: &NativeImportCancellation) -> bool;
-        fn native_import_source(
+        fn native_import_prepare(
             scope: Box<NativeImportScope>,
             filename: &str,
-        ) -> Result<Box<NativeImportSource>>;
-        fn native_import_bytes(source: &NativeImportSource) -> &[u8];
-        fn step_import_prepare(
-            source: Box<NativeImportSource>,
-            input: StepImportData,
-        ) -> Result<Box<PreparedStepImport>>;
-        fn step_import_preview(preview: &PreparedStepImport) -> StepImportPreview;
-        fn project_service_begin_step_import(
+            backend: &FileExchangeBackend,
+        ) -> Box<NativeImportPreview>;
+        fn native_import_preview(preview: &NativeImportPreview) -> NativeImportPreviewInfo;
+        fn project_service_begin_native_import(
             service: &mut ProjectService,
-            preview: Box<PreparedStepImport>,
-            show_import_log: bool,
-        ) -> StlPreviewRequestResult;
-        type PreparedVtuImport;
-        fn vtu_import_prepare(
-            source: Box<NativeImportSource>,
-            data: VtuImportData,
-        ) -> Result<Box<PreparedVtuImport>>;
-        fn vtu_import_preview(preview: &PreparedVtuImport) -> VtuImportPreview;
-        fn project_service_begin_vtu_import(
-            service: &mut ProjectService,
-            preview: Box<PreparedVtuImport>,
+            preview: Box<NativeImportPreview>,
             show_import_log: bool,
             requested_scale: f64,
         ) -> StlPreviewRequestResult;
         fn project_service_vtu_fields(service: &ProjectService, part: &str) -> Vec<VtuFieldItem>;
-        fn project_service_vtu_display(
-            project: &str,
+        type VtuDisplayInput;
+        /// 在服务线程捕获已提交资产和字段，返回可独占移交给后台的请求。
+        fn project_service_vtu_display_input(
+            service: &ProjectService,
             part: &str,
             field: usize,
-        ) -> Result<ImportedVtuDisplay>;
+        ) -> Result<Box<VtuDisplayInput>>;
+        type VtuDisplay;
+        /// 后台消费请求并读取字段，资产校验或读取失败时返回异常。
+        fn prepare_vtu_display(input: Box<VtuDisplayInput>) -> Result<Box<VtuDisplay>>;
+        /// 紧凑网格的毫米坐标，每个点三个分量。借用与快照句柄同寿命。
+        fn vtu_display_coordinates(display: &VtuDisplay) -> &[f64];
+        /// 每三个零起索引构成一个面。借用与快照句柄同寿命。
+        fn vtu_display_triangles(display: &VtuDisplay) -> &[u32];
+        /// 按点或面排列，每个位置有一个值，NaN 表示缺失。借用与句柄同寿命。
+        fn vtu_display_values(display: &VtuDisplay) -> &[f64];
+        fn vtu_display_info(display: &VtuDisplay) -> VtuDisplayInfo;
         #[rust_name = "project_service_begin_stl_import_response"]
         fn project_service_begin_stl_import(
             service: &mut ProjectService,
@@ -1076,7 +923,7 @@ pub mod bridge {
         fn project_service_drain_asset_activations(
             service: &mut ProjectService,
         ) -> Vec<ActivationOutcome>;
-        fn project_service_drain_workspace_activations(service: &mut ProjectService);
+        fn project_service_drain_workspace_activations(service: &mut ProjectService) -> bool;
         /// 分配已初始化的定长缓冲，native 直接写入对应数组。
         fn mesh_allocate_tet_data(
             node_count: usize,
@@ -1100,38 +947,41 @@ pub mod bridge {
             data: TetMeshData,
             error: &str,
         ) -> Box<ProjectOperationCompletion>;
+        /// 预览独占边界几何。资产 ID、坐标与三角面索引仅在句柄存活期间借用。
+        type VolumeMeshPreview;
         fn volume_mesh_preview(
             project_path: &str,
             part: &str,
             selected_asset: &str,
-        ) -> Result<VolumeMeshPreview>;
+        ) -> Result<Box<VolumeMeshPreview>>;
+        fn volume_preview_asset(preview: &VolumeMeshPreview) -> &str;
+        fn volume_preview_revision(preview: &VolumeMeshPreview) -> u64;
+        /// 毫米坐标，每个点三个分量。
+        fn volume_preview_coordinates(preview: &VolumeMeshPreview) -> &[f64];
+        /// 每三个零起索引构成一个边界面，顺序沿用体网格边界。
+        fn volume_preview_triangles(preview: &VolumeMeshPreview) -> &[u32];
         fn volume_mesh_catalog(project_path: &str) -> Result<Vec<PartVolumeMeshes>>;
         fn volume_mesh_bind(project_path: &str, part: &str, asset: &str) -> Result<()>;
-        type ExportJob;
         type ExportCancellation;
         type ExportDestination;
         fn export_cancellation_new() -> Box<ExportCancellation>;
         fn export_cancel(token: &ExportCancellation);
         fn export_is_cancelled(token: &ExportCancellation) -> bool;
+        /// VTU 来源的字节上限，供直接读取归档帧的原生显示适配器使用。
+        fn vtu_source_byte_limit() -> u64;
         fn export_catalog(path: &str, results: bool) -> Result<Vec<ExportChoice>>;
         fn export_destination(
             project_path: &str,
             kind: ExportKind,
             path: &str,
         ) -> Result<Box<ExportDestination>>;
-        fn export_prepare(
+        fn export_file(
             project_path: &str,
             selection: &ExportSelection,
             target: Box<ExportDestination>,
             overwrite: bool,
             token: &ExportCancellation,
-        ) -> Result<Box<ExportJob>>;
-        fn export_source_bytes(job: &ExportJob) -> &[u8];
-        fn export_fill_info(job: &ExportJob) -> ExportFillInfo;
-        fn export_publish(
-            job: Box<ExportJob>,
-            converted: &[u8],
-            token: &ExportCancellation,
+            backend: &FileExchangeBackend,
         ) -> Result<()>;
         type PreparedStepMesh;
         fn mesh_cli_open_project(path: &str) -> Result<Box<ProjectService>>;
@@ -1200,6 +1050,12 @@ pub mod bridge {
         /// 返回日志路径；log_dir 为空时用系统临时目录。
         fn install_crash_handler(log_dir: &str) -> Result<String>;
     }
+}
+
+/// Rust 客户端统一使用桥接类型。C++ 分别包含工程与平台服务的生成头。
+pub mod bridge {
+    pub use super::platform_bridge::bridge::*;
+    pub use super::project_bridge::*;
 }
 
 pub use bridge::{FfiRequest, FfiResponse};

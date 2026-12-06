@@ -1,5 +1,6 @@
 //! 实际四面体及边界三角形的 VTU 检查输出。
-use crate::vtu::{VtuAssociation, VtuCell, VtuDataset, VtuField};
+use super::VtuOutput;
+use crate::parser::vtu::{VtuAssociation, VtuCell, VtuDataset, VtuField};
 use panta_mesh::{TetMesh, TetSection};
 use std::io::{self, Write};
 
@@ -9,8 +10,16 @@ pub struct VtuProvenance<'a> {
     pub boundary_group_face_ids: &'a [u32],
 }
 
+pub(super) fn write(writer: &mut impl Write, output: VtuOutput<'_>) -> io::Result<()> {
+    match output {
+        VtuOutput::Tetrahedral(mesh, provenance) => write_tet_vtu(writer, mesh, &provenance),
+        VtuOutput::Section(section, provenance) => write_section_vtu(writer, section, &provenance),
+        VtuOutput::Indexed(dataset, revision) => write_dataset_vtu(writer, dataset, revision),
+    }
+}
+
 /// 由调用者提供已校验的工程网格。单元数组中 -1 表示该字段不适用于此类单元。
-pub fn write_tet_vtu(
+fn write_tet_vtu(
     writer: &mut impl Write,
     mesh: &TetMesh,
     provenance: &VtuProvenance<'_>,
@@ -99,7 +108,7 @@ pub fn write_tet_vtu(
 }
 
 /// 截面单元保留来源四面体编号与区域，所有点仍使用毫米坐标。
-pub fn write_section_vtu(
+fn write_section_vtu(
     writer: &mut impl Write,
     section: &TetSection,
     provenance: &VtuProvenance<'_>,
@@ -167,7 +176,7 @@ pub fn write_section_vtu(
 }
 
 /// 保留已索引的原始 VTU 单元顺序，以及已验证的节点场、单元场和时间。
-pub fn write_dataset_vtu(
+fn write_dataset_vtu(
     writer: &mut impl Write,
     dataset: &VtuDataset,
     mesh_revision: u64,

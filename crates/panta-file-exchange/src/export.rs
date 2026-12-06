@@ -1,43 +1,82 @@
-//! 将已验证的几何、网格与结果数据写入外部格式。
+//! 将已验证的几何、网格与结果数据分派到相应的外部格式写出器。
 
+mod stl;
 mod vtu;
-pub use vtu::{VtuProvenance, write_dataset_vtu, write_section_vtu, write_tet_vtu};
 
-use panta_mesh::SurfaceMesh;
+use crate::parser::vtu::VtuDataset;
+use panta_mesh::{SurfaceMesh, TetMesh, TetSection};
 use std::io::{self, Write};
+pub use vtu::VtuProvenance;
 
-/// STL 坐标使用毫米和 float32。写出前逐面检查单精度表示。
-pub fn write_binary_stl(writer: &mut impl Write, mesh: &SurfaceMesh) -> io::Result<()> {
-    let count = u32::try_from(mesh.triangles.len())
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "STL triangle count overflow"))?;
-    writer.write_all(&[0; 80])?;
-    writer.write_all(&count.to_le_bytes())?;
-    for triangle in &mesh.triangles {
-        let vertices = triangle.map(|point| point.map(|value| value as f32));
-        if vertices.iter().flatten().any(|value| !value.is_finite()) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "STL coordinate cannot be represented as Float32",
-            ));
-        }
-        let [a, b, c] = vertices.map(|point| point.map(f64::from));
-        let ab = std::array::from_fn::<_, 3, _>(|axis| b[axis] - a[axis]);
-        let ac = std::array::from_fn::<_, 3, _>(|axis| c[axis] - a[axis]);
-        let normal = [
-            ab[1] * ac[2] - ab[2] * ac[1],
-            ab[2] * ac[0] - ab[0] * ac[2],
-            ab[0] * ac[1] - ab[1] * ac[0],
-        ];
-        let length = normal[0].hypot(normal[1]).hypot(normal[2]);
-        let normal = if length > 0.0 {
-            normal.map(|value| (value / length) as f32)
-        } else {
-            [0.0; 3]
-        };
-        for value in normal.into_iter().chain(vertices.into_iter().flatten()) {
-            writer.write_all(&value.to_le_bytes())?;
-        }
-        writer.write_all(&0_u16.to_le_bytes())?;
+/// 已验证的导出输入。STEP 使用 B-rep，Fill 帧使用归档的 VTU 字节和来源元数据。
+pub enum Output<'a> {
+    Stl(&'a SurfaceMesh),
+    Step(&'a [u8]),
+    Vtu(VtuOutput<'a>),
+    FillFrame {
+        source: &'a [u8],
+        time_s: f64,
+        mesh_revision: u64,
+    },
+}
+
+pub enum VtuOutput<'a> {
+    Tetrahedral(&'a TetMesh, VtuProvenance<'a>),
+    Section(&'a TetSection, VtuProvenance<'a>),
+    Indexed(&'a VtuDataset, u64),
+}
+
+/// 由调用方提供同步原生编码。结果拥有编码后的字节，输入只在调用期间借用。
+pub trait NativeEncoder {
+    type Encoded: AsRef<[u8]>;
+
+    fn encode_step(&self, brep: &[u8]) -> io::Result<Self::Encoded>;
+
+    fn encode_fill_vtu(
+        &self,
+        source: &[u8],
+        time_s: f64,
+        mesh_revision: u64,
+    ) -> io::Result<Self::Encoded>;
+}
+
+/// 写入选定格式。调用方负责在工作线程调用、检查取消和原子发布。
+pub fn write(
+    writer: &mut impl Write,
+    output: Output<'_>,
+    encoder: &impl NativeEncoder,
+) -> io::Result<()> {
+    match output {
+        Output::Stl(mesh) => stl::write(writer, mesh),
+        Output::Step(brep) => write_converted(writer, encoder.encode_step(brep)?.as_ref()),
+        Output::Vtu(vtu) => write_vtu(writer, vtu),
+        Output::FillFrame {
+            source,
+            time_s,
+            mesh_revision,
+        } => write_converted(
+            writer,
+            encoder
+                .encode_fill_vtu(source, time_s, mesh_revision)?
+                .as_ref(),
+        ),
+    }
+}
+
+/// 直接写出 Rust 持有的 VTU 网格或字段，无需原生编码能力。
+pub fn write_vtu(writer: &mut impl Write, output: VtuOutput<'_>) -> io::Result<()> {
+    vtu::write(writer, output)
+}
+
+fn write_converted(writer: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
+    if bytes.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "file conversion produced no data",
+        ));
+    }
+    for chunk in bytes.chunks(64 * 1024) {
+        writer.write_all(chunk)?;
     }
     Ok(())
 }

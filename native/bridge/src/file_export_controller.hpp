@@ -1,7 +1,6 @@
 // Qt 文件导出选择和可取消后台作业。
 #pragma once
 
-#include "panta_ffi.h"
 #include <QObject>
 #include <QString>
 #include <QTimer>
@@ -9,9 +8,12 @@
 #include <QVariantList>
 #include <QtQml/qqmlregistration.h>
 #include <functional>
-#include <future>
 #include <memory>
-#include <rust/cxx.h>
+
+namespace panta::ffi {
+struct ExportCancellation;
+struct ExportSelection;
+} // namespace panta::ffi
 
 namespace panta::bridge {
 
@@ -30,12 +32,15 @@ class FileExportController : public QObject {
     explicit FileExportController(QObject* parent = nullptr);
     ~FileExportController() override;
 
+    /// 窗口关闭后等待已受理的文件写入收尾。
+    static void finishBackgroundWork();
+
     Q_INVOKABLE bool load(const QString& project, bool results);
     Q_INVOKABLE bool save(int choice, int frame, const QUrl& output);
     Q_INVOKABLE void cancel();
 
-    [[nodiscard]] bool busy() const { return m_work.valid(); }
-    [[nodiscard]] bool writing() const { return m_token != nullptr; }
+    [[nodiscard]] bool busy() const;
+    [[nodiscard]] bool writing() const;
     [[nodiscard]] QVariantList choices() const;
     [[nodiscard]] QString error() const { return m_error; }
 
@@ -45,20 +50,15 @@ class FileExportController : public QObject {
     void exported(const QString& file);
 
   private:
-    struct Outcome {
-        rust::Vec<ffi::ExportChoice> choices;
-        QString error;
-        QString file;
-    };
+    struct Outcome;
+    struct ExchangeState;
 
     bool start(std::function<Outcome()> work);
     void poll();
 
     QString m_project;
     QString m_error;
-    rust::Vec<ffi::ExportChoice> m_choices;
-    std::shared_ptr<rust::Box<ffi::ExportCancellation>> m_token;
-    std::future<Outcome> m_work;
+    std::unique_ptr<ExchangeState> m_exchange;
     QTimer m_poll;
 };
 

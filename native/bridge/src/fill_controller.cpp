@@ -1,5 +1,7 @@
 #include "fill_controller.hpp"
 
+#include "background_worker_pool.hpp"
+#include "fill_controller_state.hpp"
 #include "panta_ffi.h"
 #include <QByteArray>
 #include <QColor>
@@ -7,7 +9,9 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QList>
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QVariantMap>
@@ -23,14 +27,21 @@
 #include <functional>
 #include <future>
 #include <memory>
+#include <optional>
 #include <panta/visualization/mesh_source.hpp>
 #include <panta/visualization/result_surface.hpp>
 #include <rust/cxx.h>
-#include <thread>
+#include <stop_token>
 #include <utility>
 
 namespace panta::bridge {
 namespace {
+
+BackgroundWorkerPool& fill_worker_pool() {
+    // IO 和投影可并行，窗口切换不会为每个任务创建新线程。
+    static BackgroundWorkerPool pool(2);
+    return pool;
+}
 
 QString from_rust(const rust::String& value) {
     return QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size()));
@@ -130,7 +141,8 @@ const ResultField* result_field(const QString& id) {
 
 } // namespace
 
-FillController::FillController(QObject* parent) : MeshSource(parent) {
+FillController::FillController(QObject* parent)
+    : MeshSource(parent), m_ffi(std::make_unique<FfiState>()) {
     m_poll.setInterval(120);
     m_playback.setInterval(140);
     m_logClock.setInterval(1000);
@@ -146,7 +158,36 @@ FillController::FillController(QObject* parent) : MeshSource(parent) {
     });
 }
 
-FillController::~FillController() { m_run.reset(); }
+FillController::~FillController() {
+    m_ffi->historyStop.request_stop();
+    retireRun();
+}
+
+bool FillController::meshChangeAllowed() const {
+    return !m_ffi->run && !m_ffi->gateWork.valid() && !m_gateEditing;
+}
+
+bool FillController::hasVolumeMesh() const { return m_ffi->plan.meshAvailable; }
+
+bool FillController::reviewingGateCandidates() const { return !m_ffi->candidates.isEmpty(); }
+
+bool FillController::gateConfirmed() const { return m_ffi->plan.gateReady; }
+
+void FillController::finishBackgroundWork() { fill_worker_pool().waitForDone(); }
+
+void FillController::retireRun() {
+    if (!m_ffi->run) {
+        return;
+    }
+    // 立即通知 Rust 停止，等待子进程退出的析构留给后台。
+    ffi::fill_cancel(**m_ffi->run);
+    auto run = std::exchange(m_ffi->run, std::nullopt);
+    try {
+        fill_worker_pool().start([run = std::move(run)]() mutable { run.reset(); });
+    } catch (const std::exception& error) {
+        qWarning("Unable to queue Fill cleanup: %s", error.what());
+    }
+}
 
 QString FillController::profilePath() {
     const QString configured = qEnvironmentVariable("PANTA_SOLID_3D_SOLVER_PROFILE");
@@ -168,6 +209,7 @@ void FillController::bindPlan(const QString& project, const QVariantMap& plan,
     const QString context = project.isEmpty() || !valid ? QString{} : project + ':' + part;
     const bool contextChanged = m_context != context;
     if (contextChanged) {
+        m_ffi->historyStop.request_stop();
         m_context = context;
         m_project = context.isEmpty() ? QString{} : project;
         m_part = context.isEmpty() ? QString{} : part;
@@ -189,60 +231,100 @@ void FillController::bindPlan(const QString& project, const QVariantMap& plan,
     const auto process = plan.value(QStringLiteral("fillSettingsConfirmed")).toBool()
                              ? plan.value(QStringLiteral("fillSettings")).toMap()
                              : QVariantMap{};
-    m_process = {!process.isEmpty(), process.value(QStringLiteral("moldTemperature")).toDouble(),
-                 process.value(QStringLiteral("meltTemperature")).toDouble(),
-                 process.value(QStringLiteral("flowRate")).toDouble(),
-                 process.value(QStringLiteral("switchVolume")).toDouble()};
+    m_ffi->process = {!process.isEmpty(),
+                      process.value(QStringLiteral("moldTemperature")).toDouble(),
+                      process.value(QStringLiteral("meltTemperature")).toDouble(),
+                      process.value(QStringLiteral("flowRate")).toDouble(),
+                      process.value(QStringLiteral("switchVolume")).toDouble()};
     emit changed();
 }
 
 void FillController::requestMeshPlan() {
     ++m_planRequest;
-    m_plan = {};
+    m_ffi->plan = {};
     m_meshError.clear();
-    if (!m_context.isEmpty() && !m_planRead.valid()) {
+    if (!m_context.isEmpty() && !m_ffi->planRead.valid()) {
         startMeshPlanRead();
     }
 }
 
 void FillController::beginProjectSession() {
+    m_ffi->historyStop.request_stop();
     m_loadedHistories.clear();
-    m_history.remove_if([](const Run& run) { return run.archived; });
+    m_ffi->history.remove_if([](const Run& run) { return run.archived; });
     resetResult();
     resetGateSelection();
     requestMeshPlan();
     emit changed();
 }
 
-void FillController::startMeshPlanWaiter(std::function<void()> work) {
-    std::thread(std::move(work)).detach();
+void FillController::startBackgroundWork(std::function<void()> work) {
+    fill_worker_pool().start(std::move(work));
 }
 
 void FillController::startMeshPlanRead() {
-    auto result = std::make_shared<std::promise<MeshPlanRead>>();
     m_startedPlanRequest = m_planRequest;
     try {
-        startMeshPlanWaiter([project = m_project, part = m_part, context = m_context,
-                             profile = profilePath(), result,
-                             restoreHistory = !m_loadedHistories.contains(m_context)] {
-            MeshPlanRead output;
-            try {
-                const auto plan = ffi::fill_load_mesh_plan(
-                    project.toStdString(), part.toStdString(), profile.toStdString());
-                output.plan = {from_rust(plan.asset),
-                               plan.mesh_revision,
-                               plan.mesh_available,
-                               plan.has_gate,
-                               plan.gate_ready,
-                               plan.runtime_available,
-                               plan.gate};
-            } catch (const std::exception& error) {
-                output.error = QString::fromUtf8(error.what());
-            }
-            if (restoreHistory) {
+        m_ffi->planRead =
+            startBackgroundTask([project = m_project, part = m_part, profile = profilePath()] {
+                FfiState::MeshPlanRead output;
+                try {
+                    const auto plan = ffi::fill_load_mesh_plan(
+                        project.toStdString(), part.toStdString(), profile.toStdString());
+                    output.plan = {from_rust(plan.asset),
+                                   plan.mesh_revision,
+                                   plan.mesh_available,
+                                   plan.has_gate,
+                                   plan.gate_ready,
+                                   plan.runtime_available,
+                                   plan.gate};
+                } catch (const std::exception& error) {
+                    output.error = QString::fromUtf8(error.what());
+                }
+                return output;
+            });
+        m_poll.start();
+    } catch (const std::exception& error) {
+        m_meshError = QString::fromUtf8(error.what());
+    }
+}
+
+void FillController::pollMeshPlan() {
+    if (!m_ffi->planRead.valid() ||
+        m_ffi->planRead.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+        return;
+    }
+    auto result = m_ffi->planRead.get();
+    if (m_startedPlanRequest == m_planRequest) {
+        m_ffi->plan = std::move(result.plan);
+        m_meshError = std::move(result.error);
+        startHistoryRead();
+    } else if (!m_context.isEmpty()) {
+        startMeshPlanRead();
+    }
+    emit changed();
+}
+
+void FillController::startHistoryRead() {
+    if (m_context.isEmpty() || m_loadedHistories.contains(m_context) ||
+        m_ffi->historyRead.valid()) {
+        return;
+    }
+    try {
+        m_ffi->historyStop = std::stop_source{};
+        m_ffi->historyRead = startBackgroundTask(
+            [project = m_project, part = m_part, context = m_context,
+             stop = m_ffi->historyStop.get_token()]() -> std::optional<QList<Run>> {
+                if (stop.stop_requested()) {
+                    return std::nullopt;
+                }
+                QList<Run> restored;
                 try {
                     for (const auto& history :
                          ffi::fill_load_history(project.toStdString(), part.toStdString())) {
+                        if (stop.stop_requested()) {
+                            return std::nullopt;
+                        }
                         Run run;
                         const auto reason = from_rust(history.unavailable_reason);
                         if (!reason.isEmpty()) {
@@ -251,9 +333,9 @@ void FillController::startMeshPlanRead() {
                         }
                         if (!history.update.frames.empty()) {
                             try {
-                                static_cast<void>(visualization::read_result_surface(
+                                visualization::validate_result_surface(
                                     from_rust(history.update.frames.back().path),
-                                    visualization::FillField::Fraction));
+                                    ffi::vtu_source_byte_limit());
                             } catch (const std::exception& error) {
                                 run.historyError =
                                     QCoreApplication::translate(
@@ -275,49 +357,52 @@ void FillController::startMeshPlanRead() {
                                 run.frames.push_back({from_rust(frame.path), frame.time_s});
                             }
                         }
-                        output.restoredRuns.push_back(std::move(run));
+                        restored.push_back(std::move(run));
                     }
-                    output.historyLoaded = true;
                 } catch (const std::exception& error) {
-                    // 历史读取失败不阻止当前零件进行新的分析。
                     qWarning("Unable to restore Fill history: %s", error.what());
+                    return std::nullopt;
                 }
-            }
-            result->set_value(std::move(output));
-        });
-        m_planRead = result->get_future();
+                return restored;
+            });
         m_poll.start();
     } catch (const std::exception& error) {
-        m_meshError = QString::fromUtf8(error.what());
+        qWarning("Unable to queue Fill history: %s", error.what());
     }
 }
 
-void FillController::pollMeshPlan() {
-    if (!m_planRead.valid() ||
-        m_planRead.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+void FillController::pollHistory() {
+    // 作业目录先创建再由 Rust 发布。等目录可见后再与本窗口日志合并。
+    if (!m_ffi->historyStop.stop_requested() && busy() && m_analysisRun->directory.isEmpty()) {
         return;
     }
-    auto result = m_planRead.get();
-    if (m_startedPlanRequest == m_planRequest) {
-        m_plan = std::move(result.plan);
-        m_meshError = std::move(result.error);
-        if (result.historyLoaded) {
-            m_loadedHistories.insert(m_context);
-            for (auto& run : result.restoredRuns) {
-                if (std::ranges::none_of(m_history, [&run](const Run& existing) {
-                        return existing.context == run.context &&
-                               existing.directory == run.directory;
-                    })) {
-                    run.id = m_localRunIds.value(run.directory, run.directory);
-                    m_history.push_back(std::move(run));
-                }
-            }
-            m_history.sort(
-                [](const Run& left, const Run& right) { return left.startedAt < right.startedAt; });
+    auto restored = m_ffi->historyRead.get();
+    if (m_ffi->historyStop.stop_requested()) {
+        // 若新计划已经交付，此处接续当前会话的历史读取。
+        if (!m_ffi->planRead.valid()) {
+            startHistoryRead();
         }
-    } else if (!m_context.isEmpty()) {
-        startMeshPlanRead();
+        return;
     }
+    if (!restored) {
+        return;
+    }
+    m_loadedHistories.insert(m_context);
+    QSet<QString> directories;
+    for (const auto& run : m_ffi->history) {
+        if (run.context == m_context) {
+            directories.insert(run.directory);
+        }
+    }
+    for (auto& run : *restored) {
+        if (!directories.contains(run.directory)) {
+            directories.insert(run.directory);
+            run.id = m_localRunIds.value(run.directory, run.directory);
+            m_ffi->history.push_back(std::move(run));
+        }
+    }
+    m_ffi->history.sort(
+        [](const Run& left, const Run& right) { return left.startedAt < right.startedAt; });
     emit changed();
 }
 
@@ -339,7 +424,7 @@ void FillController::setMeshGenerationBusy(bool busy) {
     }
 }
 
-bool FillController::busy() const { return m_run && m_analysisRun->context == m_context; }
+bool FillController::busy() const { return m_ffi->run && m_analysisRun->context == m_context; }
 
 bool FillController::canAnalyze() const { return busy() ? m_canStop : reason().isEmpty(); }
 
@@ -357,7 +442,8 @@ QString FillController::reason() const {
     if (m_sequence != QStringLiteral("fill") && !gateLocation) {
         return fill_text("This analysis sequence is not supported.");
     }
-    if ((m_run && !busy()) || m_gateWork.valid() || m_meshGenerationBusy || m_planRead.valid()) {
+    if ((m_ffi->run && !busy()) || m_ffi->gateWork.valid() || m_meshGenerationBusy ||
+        m_ffi->planRead.valid()) {
         return fill_text("Wait for the active operation to finish.");
     }
     if (m_gateEditing) {
@@ -373,18 +459,18 @@ QString FillController::reason() const {
         return m_gateCount == 1 ? QString{}
                                 : fill_text("Gate Location currently supports one gate.");
     }
-    if (!m_plan.gateReady) {
+    if (!m_ffi->plan.gateReady) {
         return fill_text("Set an injection location on the current mesh before analysis.");
     }
-    if (!m_plan.runtimeAvailable) {
+    if (!m_ffi->plan.runtimeAvailable) {
         return fill_text("The local Fill runtime is not configured.");
     }
     return {};
 }
 
 bool FillController::analyze() {
-    if (m_run && busy()) {
-        return m_canStop && ffi::fill_cancel(**m_run);
+    if (m_ffi->run && busy()) {
+        return m_canStop && ffi::fill_cancel(**m_ffi->run);
     }
     if (!canAnalyze()) {
         return false;
@@ -396,12 +482,13 @@ bool FillController::analyze() {
     Run entry;
     entry.context = m_context;
     entry.status = fill_text("Preparing");
-    entry.meshRevision = m_plan.meshRevision;
+    entry.meshRevision = m_ffi->plan.meshRevision;
     auto& run = appendRun(std::move(entry));
     m_analysisRun = &run;
     try {
-        m_run.emplace(ffi::fill_start(profilePath().toStdString(), m_project.toStdString(),
-                                      m_part.toStdString(), m_plan.asset.toStdString(), m_process));
+        m_ffi->run.emplace(ffi::fill_start(profilePath().toStdString(), m_project.toStdString(),
+                                           m_part.toStdString(), m_ffi->plan.asset.toStdString(),
+                                           m_ffi->process));
         m_canStop = true;
     } catch (const std::exception& error) {
         run.status = fill_text("Failed");
@@ -445,11 +532,11 @@ QString FillController::statusText(ffi::FillStage stage) {
 }
 
 void FillController::pollRun() {
-    if (!m_run) {
+    if (!m_ffi->run) {
         return;
     }
     auto& run = *m_analysisRun;
-    const auto update = ffi::fill_poll(**m_run);
+    const auto update = ffi::fill_poll(**m_ffi->run);
     m_canStop = !update.terminal && update.stage != ffi::FillStage::Finalizing;
     run.status = statusText(update.stage);
     run.log = fill_log(update);
@@ -458,21 +545,21 @@ void FillController::pollRun() {
         try {
             auto validate = [path = from_rust(update.frames.back().path)] {
                 try {
-                    static_cast<void>(visualization::read_result_surface(
-                        path, visualization::FillField::Fraction));
+                    visualization::validate_result_surface(path, ffi::vtu_source_byte_limit());
                     return QString{};
                 } catch (const std::exception& error) {
                     return QString::fromUtf8(error.what());
                 }
             };
-            m_resultValidation.emplace(std::async(std::launch::async, std::move(validate)));
+            m_resultValidation.emplace(startBackgroundTask(std::move(validate)));
         } catch (const std::exception& error) {
             m_resultValidation.emplace();
-            ffi::fill_complete_validation(**m_run, QString::fromUtf8(error.what()).toStdString());
+            ffi::fill_complete_validation(**m_ffi->run,
+                                          QString::fromUtf8(error.what()).toStdString());
         }
     } else if (m_resultValidation && m_resultValidation->valid() &&
                m_resultValidation->wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-        ffi::fill_complete_validation(**m_run, m_resultValidation->get().toStdString());
+        ffi::fill_complete_validation(**m_ffi->run, m_resultValidation->get().toStdString());
     }
     if (update.terminal && !(m_resultValidation && m_resultValidation->valid())) {
         const bool refreshBinding = update.stage == ffi::FillStage::Failed && !m_resultValidation;
@@ -480,7 +567,7 @@ void FillController::pollRun() {
             run.frames.push_back({from_rust(frame.path), frame.time_s});
         }
         m_resultValidation.reset();
-        m_run.reset();
+        retireRun();
         m_analysisRun = nullptr;
         run.archived = update.archived;
         if (run.archived) {
@@ -495,12 +582,14 @@ void FillController::pollRun() {
 }
 
 void FillController::poll() {
-    // 只发布本轮开始前已读完的历史，再取本窗口的作业目录，以同一目录去重。
-    const bool planReady = m_planRead.valid() && m_planRead.wait_for(std::chrono::seconds(0)) ==
-                                                     std::future_status::ready;
+    // 先确认历史已读完，再获取本窗口的作业目录，以同一目录去重。
+    const bool historyReady =
+        m_ffi->historyRead.valid() &&
+        m_ffi->historyRead.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
     pollRun();
-    if (planReady) {
-        pollMeshPlan();
+    pollMeshPlan();
+    if (historyReady) {
+        pollHistory();
     }
     pollGateWork();
     if (m_frameRead.valid() &&
@@ -508,8 +597,8 @@ void FillController::poll() {
         const auto loaded = m_frameRead.get();
         if (m_startedFrameRequest == m_frameRequest) {
             if (loaded.invalidFrame) {
-                const auto run = std::ranges::find(m_history, m_resultId, &Run::id);
-                if (run != m_history.end()) {
+                const auto run = std::ranges::find(m_ffi->history, m_resultId, &Run::id);
+                if (run != m_ffi->history.end()) {
                     run->frames.clear();
                     run->historyError = QCoreApplication::translate(
                                             "FillHistory", "An archived frame is unreadable. %1")
@@ -526,7 +615,8 @@ void FillController::poll() {
             startFrameRead();
         }
     }
-    if (!m_run && !m_frameRead.valid() && !m_gateWork.valid() && !m_planRead.valid()) {
+    if (!m_ffi->run && !m_frameRead.valid() && !m_ffi->gateWork.valid() &&
+        !m_ffi->planRead.valid() && !m_ffi->historyRead.valid()) {
         m_poll.stop();
     }
 }
@@ -538,13 +628,13 @@ FillController::Run& FillController::appendRun(Run run) {
     if (!m_logClock.isActive()) {
         m_logClock.start();
     }
-    return m_history.emplace_back(std::move(run));
+    return m_ffi->history.emplace_back(std::move(run));
 }
 
 void FillController::finishRun(Run& run) {
     run.durationMs = run.clock.elapsed();
     run.finishedAt = QDateTime::currentDateTime();
-    if (std::ranges::all_of(m_history,
+    if (std::ranges::all_of(m_ffi->history,
                             [](const Run& entry) { return entry.finishedAt.isValid(); })) {
         m_logClock.stop();
     }
@@ -581,7 +671,7 @@ void FillController::recordVolumeMeshFinish(const QString& message) {
 
 QVariantList FillController::logRuns() const {
     QVariantList runs;
-    for (const auto& run : m_history) {
+    for (const auto& run : m_ffi->history) {
         QVariantList results;
         if (!run.frames.isEmpty()) {
             for (const auto& field : kResultFields) {
@@ -647,10 +737,10 @@ QVariantList FillController::logRuns() const {
 }
 
 const FillController::Run* FillController::findRun(const QString& id) const {
-    const auto run = std::ranges::find_if(m_history, [this, &id](const Run& item) {
+    const auto run = std::ranges::find_if(m_ffi->history, [this, &id](const Run& item) {
         return item.id == id && item.context == m_context;
     });
-    return run == m_history.end() ? nullptr : &*run;
+    return run == m_ffi->history.end() ? nullptr : &*run;
 }
 
 bool FillController::selectResult(const QString& run, const QString& field) {
@@ -663,7 +753,7 @@ bool FillController::selectResult(const QString& run, const QString& field) {
     }
     if (field == QStringLiteral("gate-candidates")) {
         openCandidates(*selected);
-        return !m_candidates.isEmpty();
+        return !m_ffi->candidates.isEmpty();
     }
     if (selected->frames.isEmpty() || result_field(field) == nullptr) {
         return false;
@@ -707,25 +797,23 @@ void FillController::startFrameRead() {
     const auto path = run->frames[m_frame].path;
     const auto field = result_field(m_field)->field;
     m_startedFrameRequest = m_frameRequest;
-    m_frameRead = std::async(std::launch::async, [path, field, id = m_field] {
+    auto read = [path, field, id = m_field] {
         try {
-            auto mesh = visualization::read_result_surface(path, field);
+            auto mesh =
+                visualization::read_result_surface(path, field, ffi::vtu_source_byte_limit());
             return FrameRead{std::move(mesh), id, {}};
+        } catch (const visualization::FillFieldError& error) {
+            return FrameRead{nullptr, {}, QString::fromUtf8(error.what())};
         } catch (const std::exception& error) {
-            const auto detail = QString::fromUtf8(error.what());
-            if (field != visualization::FillField::Fraction) {
-                try {
-                    static_cast<void>(visualization::read_result_surface(
-                        path, visualization::FillField::Fraction));
-                    return FrameRead{nullptr, {}, detail};
-                } catch (const std::exception& frameError) {
-                    return FrameRead{nullptr, {}, QString::fromUtf8(frameError.what()), true};
-                }
-            }
-            return FrameRead{nullptr, {}, detail, true};
+            return FrameRead{nullptr, {}, QString::fromUtf8(error.what()), true};
         }
-    });
-    m_poll.start();
+    };
+    try {
+        m_frameRead = startBackgroundTask(std::move(read));
+        m_poll.start();
+    } catch (const std::exception& error) {
+        m_resultError = QString::fromUtf8(error.what());
+    }
 }
 
 void FillController::play() {
@@ -742,7 +830,7 @@ void FillController::pause() { m_playback.stop(); }
 bool FillController::resultReady() const { return frameCount() > 0; }
 
 bool FillController::hasFillResults() const {
-    return std::ranges::any_of(m_history, [this](const Run& run) {
+    return std::ranges::any_of(m_ffi->history, [this](const Run& run) {
         return run.context == m_context && !run.frames.isEmpty();
     });
 }

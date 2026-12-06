@@ -32,6 +32,7 @@
 #include <qtenvironmentvariables.h>
 #include <qtestsupport_core.h>
 #ifdef PANTA_ENABLE_BRIDGE_MODULE
+#include "../../support/qt/project_operation_helpers.hpp"
 #include <QColor>
 #include <QDir>
 #include <QFile>
@@ -1065,7 +1066,8 @@ class ShellModuleLoadTest final : public QObject {
         const QByteArray stl("vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n");
         QCOMPARE(source.write(stl), stl.size());
         source.close();
-        QVERIFY(project->importStl(sourcePath, QStringLiteral("millimeters"), false));
+        QVERIFY(
+            panta::test::import_stl(*project, sourcePath, QStringLiteral("millimeters"), false));
         QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
         QVERIFY(dialog->isVisible());
         auto* panel = dialog->findChild<QObject*>(QStringLiteral("analysisSequencePanel"));
@@ -1132,7 +1134,8 @@ class ShellModuleLoadTest final : public QObject {
         const QByteArray stl("vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n");
         QCOMPARE(source.write(stl), stl.size());
         source.close();
-        QVERIFY(project->importStl(sourcePath, QStringLiteral("millimeters"), false));
+        QVERIFY(
+            panta::test::import_stl(*project, sourcePath, QStringLiteral("millimeters"), false));
         QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
         QVERIFY(dialog->property("visible").toBool());
         const auto initial = project->planSettings();
@@ -1649,18 +1652,20 @@ class ShellModuleLoadTest final : public QObject {
                                "endfacet\n"
                                "endsolid sample\n") > 0);
         firstStl.close();
-        QVERIFY(project->inspectStl(firstStlPath));
+        QVERIFY(project->inspectPart(firstStlPath));
         QTRY_VERIFY(project->importPreviewReady());
-        QVERIFY(project->importStl(firstStlPath, QStringLiteral("millimeters"), false));
+        QVERIFY(panta::test::commit_stl_import(*project, firstStlPath,
+                                               QStringLiteral("millimeters"), false));
         QTRY_VERIFY(tabRow->isVisible());
         QTRY_VERIFY(sidebarPanel->isVisible());
         QTRY_COMPARE(visual_items(sidebarPanel, QStringLiteral("importedPartEntry")).size(), 1);
 
         const QString secondStlPath = fixture.filePath(QStringLiteral("second.stl"));
         QVERIFY(QFile::copy(firstStlPath, secondStlPath));
-        QVERIFY(project->inspectStl(secondStlPath));
+        QVERIFY(project->inspectPart(secondStlPath));
         QTRY_VERIFY(project->importPreviewReady());
-        QVERIFY(project->importStl(secondStlPath, QStringLiteral("millimeters"), false));
+        QVERIFY(panta::test::commit_stl_import(*project, secondStlPath,
+                                               QStringLiteral("millimeters"), false));
         QTRY_COMPARE(visual_items(sidebarPanel, QStringLiteral("importedPartEntry")).size(), 2);
         QVERIFY(tabRow->isVisible());
         QVERIFY(sidebarPanel->isVisible());

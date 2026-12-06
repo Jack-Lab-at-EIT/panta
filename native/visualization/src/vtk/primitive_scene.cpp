@@ -11,6 +11,7 @@
 #include <panta/visualization/result_surface.hpp>
 #include <vtkActor.h>
 #include <vtkCamera.h>
+#include <vtkCellData.h>
 #include <vtkLookupTable.h>
 #include <vtkMapper.h>
 #include <vtkMath.h>
@@ -26,6 +27,26 @@
 #include <vtkWebGPURenderer.h>
 
 namespace panta::visualization {
+namespace {
+
+bool configure_surface_scalars(vtkPolyDataMapper& mapper, vtkPolyData& data,
+                               const SurfaceMeshSnapshot& mesh) {
+    if (data.GetCellData()->GetScalars() != nullptr) {
+        mapper.SetScalarModeToUseCellData();
+        mapper.InterpolateScalarsBeforeMappingOff();
+    } else if (data.GetPointData()->GetScalars() != nullptr) {
+        mapper.SetScalarModeToUsePointData();
+        mapper.InterpolateScalarsBeforeMappingOn();
+    } else {
+        mapper.ScalarVisibilityOff();
+        return false;
+    }
+    mapper.SetScalarRange(mesh.scalar_range.data());
+    return true;
+}
+
+} // namespace
+
 void apply_result_colormap(vtkMapper& mapper, const QString& id, vtkRenderWindow* window) {
     if (window != nullptr) {
         // VTK 9.7 的 WebGPU mapper 在 LUT 布局不变时可能沿用上一帧的纹理绑定。
@@ -57,6 +78,17 @@ void apply_result_colormap(vtkMapper& mapper, const QString& id, vtkRenderWindow
     colors->BuildSpecialColors();
     mapper.SetLookupTable(colors);
     mapper.ScalarVisibilityOn();
+}
+
+bool update_primitive_scalars(vtkMapper& mapper, const SurfaceMeshSnapshot& mesh) {
+    auto* poly_mapper = vtkPolyDataMapper::SafeDownCast(&mapper);
+    auto* data = poly_mapper ? poly_mapper->GetInput() : nullptr;
+    if (data == nullptr) {
+        return false;
+    }
+    update_surface_scalars(*data, mesh);
+    configure_surface_scalars(*poly_mapper, *data, mesh);
+    return true;
 }
 
 void fit_primitive_camera(vtkWebGPURenderer* renderer, vtkActor* actor, double aspect,
@@ -128,13 +160,8 @@ void replace_primitive_geometry(vtkActor* actor, vtkRenderWindow* window,
     vtkNew<vtkPolyDataMapper> mapper;
     if (imported_mesh) {
         mapper->SetInputData(geometry);
-        if (geometry->GetPointData()->GetScalars() == nullptr) {
-            mapper->ScalarVisibilityOff();
-        } else {
+        if (configure_surface_scalars(*mapper, *geometry, *mesh)) {
             apply_result_colormap(*mapper, result_colormap_id, nullptr);
-            mapper->SetScalarModeToUsePointData();
-            mapper->InterpolateScalarsBeforeMappingOn();
-            mapper->SetScalarRange(mesh->scalar_range.data());
         }
     } else {
         vtkNew<vtkPolyDataNormals> normals;

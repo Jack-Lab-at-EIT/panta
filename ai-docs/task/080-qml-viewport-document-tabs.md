@@ -139,7 +139,7 @@
 | Netgen `hinge.stl`（小型 ASCII） | 0.423 / 0.002 ms | 1,212 面，318,065 输入字节；Rust Mesh capacity 147,456 字节，坐标快照 87,264 字节。 |
 | 合成 binary STL | 0.592 / 0.198 ms | 100k 面，输入 5,000,084 字节；Rust Mesh 与展开坐标各 7,200,000 字节。仅为规模参照。 |
 
-使用 `PANTA_BENCH_STL=<文件路径> cargo test -p panta-mesh --release --test mesh_performance supplied_stl_parse_and_snapshot_copy_cost -- --ignored --nocapture` 可测指定 STL。解析计时不含磁盘读取和应用激活链路。C++ 当前快照为每面三个未共享的 `double` 顶点，payload 约 72 字节/面；前表的小型 SDK 样本和 100k 合成模型本身不足以确定缓存预算，预算依据补充的用户工程和多资产测量见下文。
+使用 `PANTA_BENCH_STL=<文件路径> cargo test -p panta-file-exchange --release --test mesh_performance supplied_stl_parse_and_snapshot_copy_cost -- --ignored --nocapture` 可测指定 STL。解析计时不含磁盘读取和应用激活链路。C++ 当前快照为每面三个未共享的 `double` 顶点，payload 约 72 字节/面；前表的小型 SDK 样本和 100k 合成模型本身不足以确定缓存预算，预算依据补充的用户工程和多资产测量见下文。
 
 #### 用户工程 CPU / GPU 实测
 

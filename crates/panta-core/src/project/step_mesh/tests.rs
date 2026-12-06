@@ -323,7 +323,14 @@ fn fill_binding_accepts_only_compatible_volume_assets_in_the_same_project() -> T
             .asset,
         first.id
     );
+    let mut stale = ProjectService::new();
+    stale.open(&project)?;
+    service.execute(crate::project::ProjectCommand::Rename {
+        name: "Updated Cavity".into(),
+    })?;
+    service.save()?;
     FillMeshPlan::bind(&service, &part.id, &second.id)?;
+    assert!(FillMeshPlan::bind(&stale, &part.id, &first.id).is_err());
     let rebound = FillMeshPlan::for_part(&service, &part.id)?.ok_or("missing plan")?;
     assert_eq!(rebound.asset, second.id);
     assert!(service.require_generated_step_mesh_file(&second.id).is_ok());

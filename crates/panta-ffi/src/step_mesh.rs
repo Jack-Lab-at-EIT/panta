@@ -130,7 +130,7 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let fixture = crate::temp_directory::Fixture::new()?;
         let mut service = crate::project_service_new();
-        let project = crate::project_service_create(
+        let project = crate::project_response::create_test_project(
             &mut service,
             fixture.root.display().to_string(),
             "Step".into(),

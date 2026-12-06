@@ -12,6 +12,12 @@ pub(crate) fn diagnostic(code: &str, category: &str, detail: String) -> bridge::
 
 impl From<ProjectError> for bridge::ProjectDiagnostic {
     fn from(error: ProjectError) -> Self {
+        Self::from(&error)
+    }
+}
+
+impl From<&ProjectError> for bridge::ProjectDiagnostic {
+    fn from(error: &ProjectError) -> Self {
         diagnostic(error.code(), error.category(), error.detail())
     }
 }
@@ -37,7 +43,6 @@ macro_rules! response_conversion {
 }
 
 response_conversion!(bridge::ProjectSnapshotResult, bridge::ProjectSnapshot);
-response_conversion!(bridge::ProjectImportResult, bridge::ProjectImport);
 response_conversion!(bridge::ProjectImportsResult, Vec<bridge::ProjectImport>);
 response_conversion!(bridge::MaterialDefinitionResult, bridge::MaterialDefinition);
 response_conversion!(bridge::ProjectConfirmationResult, bool);
@@ -47,27 +52,6 @@ response_conversion!(
 );
 response_conversion!(bridge::ActivationAttemptResult, bridge::ActivationAttempt);
 response_conversion!(bridge::StlPreviewRequestResult, u64);
-
-pub(super) fn project_service_create_response(
-    service: &mut ProjectService,
-    location: String,
-    name: String,
-) -> bridge::ProjectSnapshotResult {
-    crate::project_service_create(service, location, name).into()
-}
-
-pub(super) fn project_service_open_response(
-    service: &mut ProjectService,
-    path: String,
-) -> bridge::ProjectSnapshotResult {
-    crate::project_service_open(service, path).into()
-}
-
-pub(super) fn project_service_save_response(
-    service: &mut ProjectService,
-) -> bridge::ProjectSnapshotResult {
-    crate::project_service_save(service).into()
-}
 
 pub(super) fn project_service_execute_response(
     service: &mut ProjectService,
@@ -80,32 +64,6 @@ pub(super) fn project_service_current_response(
     service: &ProjectService,
 ) -> bridge::ProjectSnapshotResult {
     crate::project_service_current(service).into()
-}
-
-pub(super) fn project_service_set_analysis_sequence_response(
-    service: &mut ProjectService,
-    project_path: &str,
-    revision: u64,
-    import_id: &str,
-    sequence_id: &str,
-) -> bridge::ProjectSnapshotResult {
-    crate::project_service_set_analysis_sequence(
-        service,
-        project_path,
-        revision,
-        import_id,
-        sequence_id,
-    )
-    .into()
-}
-
-pub(super) fn project_service_import_stl_response(
-    service: &mut ProjectService,
-    source: String,
-    units: String,
-    show_import_log: bool,
-) -> bridge::ProjectImportResult {
-    crate::project_service_import_stl(service, source, units, show_import_log).into()
 }
 
 pub(super) fn project_service_imports_response(
@@ -285,3 +243,8 @@ impl std::error::Error for bridge::ProjectDiagnostic {}
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::{
+    complete_project_operation, create_test_project, import_test_stl, open_test_project,
+    poll_import, preview_test_stl,
+};

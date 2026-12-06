@@ -67,7 +67,7 @@ Release 原生路径与 Rust 微基准的耗时差异较大。基线 CMake 链�
 | Rust 校验，239,533 个连通四面体 | 38.22 ms | 8.53 ms |
 | C++ DTO 转换、CXX 交接和 Rust 校验，10,000 个四面体 | 23.66 ms | 21.65 ms（网格改动）/ 1.04 ms（含 Release profile） |
 
-每一状态重复三组，每组 21 个计时样本，表内为各组中位数的中位数。Rust 体网格基准用 `PANTA_BENCH_VOLUME=<asset.pmesh> cargo test --locked --release -p panta-mesh --test mesh_performance tetrahedron_validation_cost -- --ignored --nocapture`。独立测得密网格质量计算约 62–68 ms、截面提取约 4–5 ms。网格本身已在计时前解码。
+每一状态重复三组，每组 21 个计时样本，表内为各组中位数的中位数。Rust 体网格基准用 `PANTA_BENCH_VOLUME=<asset.pmesh> cargo test --locked --release -p panta-file-exchange --test mesh_performance tetrahedron_validation_cost -- --ignored --nocapture`。独立测得密网格质量计算约 62–68 ms、截面提取约 4–5 ms。网格本身已在计时前解码。
 
 | 239,533 个四面体，CLI 暖页缓存 | 耗时 p50 前 → 后 | 单次进程峰值 RSS 的 p50 前 → 后 |
 |---|---:|---:|

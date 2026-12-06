@@ -103,16 +103,18 @@ pub fn save_gate(
         definition.area_mm2 = patch.area_mm2;
         definition.mapped_asset = Some(binding.asset);
     }
-    if FillMeshPlan::for_part(project, part)?
-        .as_ref()
-        .map_or("", |state| state.asset.as_str())
-        != expected_asset
-    {
-        return Err(invalid(
-            "The volume mesh binding changed. Select the injection location again.",
-        ));
-    }
-    publish_metadata(&directory.join(GATE_FILE), &definition)?;
+    project.publish_project_sidecar(|| {
+        if FillMeshPlan::for_part(project, part)?
+            .as_ref()
+            .map_or("", |state| state.asset.as_str())
+            != expected_asset
+        {
+            return Err(invalid(
+                "The volume mesh binding changed. Select the injection location again.",
+            ));
+        }
+        publish_metadata(&directory.join(GATE_FILE), &definition)
+    })?;
     Ok(definition)
 }
 

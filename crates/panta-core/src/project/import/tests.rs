@@ -3,7 +3,7 @@ use crate::execution::Executor;
 use crate::project::ProjectService;
 use crate::project::temp_directory;
 use panta_file_exchange::import::ImportError;
-use panta_mesh::StlError;
+use panta_file_exchange::parser::stl::StlError;
 use std::fs;
 use std::sync::{Arc, atomic::Ordering, mpsc};
 use std::time::Duration;
@@ -76,12 +76,26 @@ fn reopen_validates_indexed_assets_independently_of_source_format()
                 cells: vec![VtuCell::Tetrahedron([0, 1, 2, 3])],
                 labels: Vec::new(),
             },
-            fields: vec![VtuField {
-                association: VtuAssociation::Cell,
-                name: "pressure".to_owned(),
-                units: "Pa".to_owned(),
-                values: vec![Some(125.0)],
-            }],
+            fields: vec![
+                VtuField {
+                    association: VtuAssociation::Cell,
+                    name: "pressure".to_owned(),
+                    units: "Pa".to_owned(),
+                    values: vec![Some(125.0)],
+                },
+                VtuField {
+                    association: VtuAssociation::Point,
+                    name: "temperature".to_owned(),
+                    units: "K".to_owned(),
+                    values: vec![Some(10.0), Some(20.0), None, Some(40.0)],
+                },
+                VtuField {
+                    association: VtuAssociation::Cell,
+                    name: "missing".to_owned(),
+                    units: String::new(),
+                    values: vec![None],
+                },
+            ],
             skipped_arrays: Vec::new(),
             time: None,
             millimetres_per_unit: Some(1.0),
@@ -133,10 +147,40 @@ fn reopen_validates_indexed_assets_independently_of_source_format()
         reopened.read_generated_volume_mesh(&volume)?.tets[0].nodes,
         [0, 1, 2, 3]
     );
-    assert_eq!(
-        reopened.read_imported_vtu_display(&record.id, 0)?.range,
-        [125.0; 2]
-    );
+    let pressure = reopened.read_imported_vtu_display(&record.id, 0)?;
+    let temperature = reopened.read_imported_vtu_display(&record.id, 1)?;
+    assert_eq!(pressure.range, [125.0; 2]);
+    assert_eq!(pressure.association, VtuAssociation::Cell);
+    assert_eq!(pressure.values, [125.0; 4]);
+    assert_eq!(temperature.association, VtuAssociation::Point);
+    assert_eq!(temperature.range, [10.0, 40.0]);
+    assert!(std::ptr::eq(pressure.mesh(), temperature.mesh()));
+    for (point, value) in temperature
+        .mesh()
+        .points
+        .iter()
+        .zip(temperature.values.iter().copied())
+    {
+        match *point {
+            [0.0, 0.0, 0.0] => assert_eq!(value, 10.0),
+            [1.0, 0.0, 0.0] => assert_eq!(value, 20.0),
+            [0.0, 1.0, 0.0] => assert!(value.is_nan()),
+            [0.0, 0.0, 1.0] => assert_eq!(value, 40.0),
+            _ => panic!("unexpected VTU vertex {point:?}"),
+        }
+    }
+    assert!(matches!(
+        reopened.read_imported_vtu_display(&record.id, 2),
+        Err(ProjectError::CommandInvalid(_))
+    ));
+    assert!(matches!(
+        reopened.read_imported_vtu_display(&record.id, 3),
+        Err(ProjectError::ManifestInvalid(_))
+    ));
+    reopened.open(&project.path)?;
+    let new_session = reopened.read_imported_vtu_display(&record.id, 0)?;
+    assert_eq!(pressure.mesh(), new_session.mesh());
+    assert!(!std::ptr::eq(pressure.mesh(), new_session.mesh()));
 
     manifest["mesh_assets"][&record.mesh_asset_id]["indexed_import"] = serde_json::Value::Null;
     fs::write(&project.path, serde_json::to_vec(&manifest)?)?;
@@ -144,6 +188,114 @@ fn reopen_validates_indexed_assets_independently_of_source_format()
         ProjectService::new().open(&project.path),
         Err(ProjectError::ManifestInvalid(_))
     ));
+    Ok(())
+}
+
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "commits a compressed mesh sidecar through zstd native FFI"
+)]
+fn vtu_display_range_excludes_unused_points_but_checks_their_values()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::project::{
+        NativeImportSource, ProjectError, VtuAssociation, VtuCell, VtuDataset, VtuField,
+        VtuTopology,
+    };
+    use std::io::{Seek, SeekFrom, Write};
+
+    let fixture = temp_directory::Fixture::new()?;
+    let mut service = ProjectService::new();
+    let project = service.create(&fixture.root, "Display range")?;
+    let source = fixture.root.join("part.vtu");
+    fs::write(&source, b"decoded separately by a native reader")?;
+    let preview = NativeImportSource::read(service.native_import_scope()?, &source)?.prepare_vtu(
+        VtuDataset {
+            topology: VtuTopology {
+                points: vec![[0.; 3], [1., 0., 0.], [0., 1., 0.], [1000.; 3]],
+                cells: vec![VtuCell::Triangle([1, 2, 0])],
+                labels: Vec::new(),
+            },
+            fields: vec![VtuField {
+                association: VtuAssociation::Point,
+                name: "temperature".into(),
+                units: "K".into(),
+                values: vec![Some(-10.0), None, Some(7.0), Some(1.0e100)],
+            }],
+            skipped_arrays: Vec::new(),
+            time: None,
+            millimetres_per_unit: Some(1.0),
+        },
+    )?;
+    let request = service.begin_vtu_import(preview, false, None)?;
+    let record = finish_import(&mut service, request)?;
+    let display = service.read_imported_vtu_display(&record.id, 0)?;
+    assert_eq!(display.range, [-10.0, 7.0]);
+    assert!(display.values[0].is_nan());
+    assert_eq!(display.values[1..], [7.0, -10.0]);
+
+    let results = project
+        .path
+        .parent()
+        .ok_or("missing project parent")?
+        .join("assets/results");
+    let entry = fs::read_dir(results)?
+        .next()
+        .ok_or("missing result asset")??;
+    let mut file = fs::OpenOptions::new().write(true).open(entry.path())?;
+    // 末尾元组对应未显示的点，使用非规范的 NaN 检查对该元组的解码校验。
+    file.seek(SeekFrom::End(-8))?;
+    file.write_all(&0x7ff8_0000_0000_0001_u64.to_le_bytes())?;
+    drop(file);
+    assert!(matches!(
+        service.read_imported_vtu_display(&record.id, 0),
+        Err(ProjectError::ManifestInvalid(message)) if message == "invalid mesh result field value"
+    ));
+    Ok(())
+}
+
+#[test]
+fn vtu_scaled_bounds_overflow_preserves_project() -> Result<(), Box<dyn std::error::Error>> {
+    use crate::project::{NativeImportSource, ProjectError, VtuCell, VtuDataset, VtuTopology};
+
+    let fixture = temp_directory::Fixture::new()?;
+    let mut service = ProjectService::new();
+    let project = service.create(&fixture.root, "VTU bounds")?;
+    let manifest = fs::read(&project.path)?;
+    let source = fixture.root.join("bounds.vtu");
+    fs::write(&source, b"decoded separately by a native reader")?;
+    // 两个面各自有效。坐标换算后每个点仍有限，这时只有整体范围会溢出。
+    let points = [-5e307, 5e307]
+        .into_iter()
+        .flat_map(|x| [[x, 0.0, 0.0], [x, 1.0, 0.0], [x, 0.0, 1.0]])
+        .collect();
+    let preview = NativeImportSource::read(service.native_import_scope()?, &source)?.prepare_vtu(
+        VtuDataset {
+            topology: VtuTopology {
+                points,
+                cells: vec![VtuCell::Triangle([0, 1, 2]), VtuCell::Triangle([3, 4, 5])],
+                labels: Vec::new(),
+            },
+            fields: Vec::new(),
+            skipped_arrays: Vec::new(),
+            time: None,
+            millimetres_per_unit: Some(2.0),
+        },
+    )?;
+    assert_eq!(preview.summary().dimensions, [1e308, 1., 1.]);
+    let request = service.begin_vtu_import(preview, false, None)?;
+    assert!(
+        finish_import(&mut service, request).is_err_and(|error| matches!(
+            error.downcast_ref::<ProjectError>(),
+            Some(ProjectError::ImportUnsupportedUnits(_))
+        )),
+        "preview may succeed in source units, but import must reject its overflowing scale"
+    );
+    assert_eq!(service.current()?.revision, project.revision);
+    assert_eq!(fs::read(&project.path)?, manifest);
+    let mut reopened = ProjectService::new();
+    assert_eq!(reopened.open(&project.path)?.revision, project.revision);
+    assert!(reopened.imports()?.is_empty());
     Ok(())
 }
 

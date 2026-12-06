@@ -31,7 +31,8 @@ struct VtuImportData {
     std::optional<double> time;
 };
 
-VtuImportData read_vtu(std::string_view bytes);
+/// 解码来源快照。调用方选择允许读取的最大字节数，适配器另检查 VTK 接口范围。
+VtuImportData read_vtu(std::string_view bytes, std::uint64_t max_source_bytes);
 
 struct FillVtuMetadata {
     double time_s = 0;
@@ -39,6 +40,7 @@ struct FillVtuMetadata {
 };
 
 /// 封装 Fill 归档的原始拓扑和数据数组，补充其工程修订、米制坐标和帧时间。
-std::string write_fill_vtu(std::string_view bytes, FillVtuMetadata frame);
+std::string write_fill_vtu(std::string_view bytes, FillVtuMetadata frame,
+                           std::uint64_t max_source_bytes);
 
 } // namespace panta::visualization

@@ -1,4 +1,5 @@
 use super::*;
+use panta_file_exchange::parser::stl::StlError;
 
 fn accept_activation_request(
     _: Arc<ActivationCoordinator>,
@@ -85,11 +86,11 @@ fn activation_diagnostics_preserve_typed_categories_and_context() {
         assert_eq!(activation_failure(&error), (code, category, detail.into()));
     }
     for error in [
-        panta_mesh::StlError::Empty,
-        panta_mesh::StlError::InvalidEncoding,
-        panta_mesh::StlError::InvalidData,
-        panta_mesh::StlError::NonFiniteCoordinate,
-        panta_mesh::StlError::SizeOverflow,
+        StlError::Empty,
+        StlError::InvalidEncoding,
+        StlError::InvalidData,
+        StlError::NonFiniteCoordinate,
+        StlError::SizeOverflow,
     ] {
         let detail = error.to_string();
         assert_eq!(

@@ -4,13 +4,19 @@ use super::mesh_assets::{self, MeshAssetPublication};
 use super::mesh_results::{self, IndexedImport, MeshResultField};
 use super::model::MeshAssetRef;
 use super::native_import::NativeImportSource;
-use super::{ImportRecord, ProjectError, ProjectService, import, resolve_asset_path};
-use panta_file_exchange::import::{ImportFormat, source_digest};
-use panta_file_exchange::vtu::{VtuAssociation, VtuCell, VtuDataset};
-use panta_mesh::{IndexedMesh, MeshAsset, SurfaceMesh, SurfaceSummary};
-use std::path::Path;
+use super::{ImportRecord, ProjectError, ProjectService, resolve_asset_path};
+use panta_file_exchange::import::{ImportInput, source_digest};
+use panta_file_exchange::parser::vtu::{
+    VtuAssociation, VtuCell, VtuDataset, validate_surface_summary,
+};
+use panta_mesh::{
+    IndexedMesh, IndexedSurface, IndexedSurfaceProjection, MeshAsset, SurfaceMesh, SurfaceSummary,
+};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 const FORMAT_VERSION: u32 = 1;
+const VTU_DISPLAY_CACHE_BYTES: usize = 96 * 1024 * 1024;
 
 pub struct PreparedVtuImport {
     source: NativeImportSource,
@@ -23,34 +29,62 @@ pub(super) struct VtuPayload {
     coordinate_scale_mm: f64,
 }
 
+/// 一次字段读取持有共享的显示几何和独立的标量值。
 pub struct ImportedVtuDisplay {
-    pub mesh: SurfaceMesh,
-    pub point_values: Vec<f64>,
+    projection: Arc<IndexedSurfaceProjection>,
+    pub values: Vec<f64>,
+    pub association: VtuAssociation,
     pub range: [f64; 2],
     pub revision: u64,
 }
 
+impl ImportedVtuDisplay {
+    pub fn mesh(&self) -> &IndexedSurface {
+        self.projection.surface()
+    }
+}
+
+/// 会话捕获的结果读取请求。后台可处理它，且只共享当前会话专属的显示缓存。
+pub struct VtuDisplayInput {
+    root: PathBuf,
+    asset: MeshAssetRef,
+    field: usize,
+    cache: Arc<VtuDisplayCache>,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct VtuDisplayCache {
+    latest: Mutex<Option<(MeshAssetRef, Arc<IndexedSurfaceProjection>)>>,
+}
+
+impl VtuDisplayCache {
+    fn projection(
+        &self,
+        root: &Path,
+        asset: &MeshAssetRef,
+    ) -> Result<Arc<IndexedSurfaceProjection>, ProjectError> {
+        let mut cached = self
+            .latest
+            .lock()
+            .map_err(|_| invalid("VTU display cache is unavailable"))?;
+        if let Some((key, projection)) = cached.as_ref()
+            && key == asset
+        {
+            return Ok(Arc::clone(projection));
+        }
+        let mut projection = read_topology(root, asset)?
+            .surface_projection()
+            .map_err(ProjectError::ManifestInvalid)?;
+        let cacheable = projection.fit_in_budget(VTU_DISPLAY_CACHE_BYTES);
+        let projection = Arc::new(projection);
+        *cached = cacheable.then(|| (asset.clone(), Arc::clone(&projection)));
+        Ok(projection)
+    }
+}
+
 impl NativeImportSource {
     pub fn prepare_vtu(self, data: VtuDataset) -> Result<PreparedVtuImport, ProjectError> {
-        if self.snapshot.format != ImportFormat::Vtu {
-            return Err(ProjectError::ImportInvalidFile(
-                self.snapshot.path.display().to_string(),
-            ));
-        }
-        if self.scope.cancellation().is_cancelled() {
-            return Err(import::import_cancelled());
-        }
-        data.validate().map_err(ProjectError::ImportParseFailed)?;
-        let summary = data
-            .topology
-            .surface()
-            .map_err(ProjectError::ImportParseFailed)?
-            .summary();
-        if summary.triangle_count == 0 || summary.dimensions.iter().any(|size| !size.is_finite()) {
-            return Err(ProjectError::ImportParseFailed(
-                "invalid VTU surface bounds".to_owned(),
-            ));
-        }
+        let summary = self.parsed_summary(ImportInput::Vtu(&data))?;
         Ok(PreparedVtuImport {
             source: self,
             data,
@@ -111,7 +145,8 @@ impl PreparedVtuImport {
             .topology
             .surface_and_volume()
             .map_err(ProjectError::ImportParseFailed)?;
-        let summary = mesh.summary();
+        let summary = validate_surface_summary(mesh.summary())
+            .map_err(ProjectError::ImportUnsupportedUnits)?;
         let mesh_type = if volume.as_ref().is_some_and(|mesh| mesh.region_count == 1) {
             "solid-3d"
         } else {
@@ -211,39 +246,24 @@ impl ProjectService {
         part: &str,
         field: usize,
     ) -> Result<ImportedVtuDisplay, ProjectError> {
+        self.vtu_display_input(part, field)?.read()
+    }
+
+    /// 捕获已提交网格的身份和所选字段；文件读取和投影留给后台执行。
+    pub fn vtu_display_input(
+        &self,
+        part: &str,
+        field: usize,
+    ) -> Result<VtuDisplayInput, ProjectError> {
         let (root, asset, refs) = self.vtu_part(part)?;
-        let info = refs
-            .fields
-            .get(field)
-            .ok_or_else(|| invalid("unknown VTU scalar field"))?;
-        let topology = read_topology(root, asset)?;
-        let selected = refs
-            .results
-            .as_ref()
-            .ok_or_else(|| invalid("no VTU results"))?
-            .open(root, asset, &refs.fields)?
-            .read_field(field, value_count(&topology, info.association))?;
-        let (mesh, point_values) = topology
-            .surface_and_values(&selected)
-            .map_err(ProjectError::ManifestInvalid)?;
-        let (minimum, maximum) = point_values
-            .iter()
-            .copied()
-            .filter(|value| value.is_finite())
-            .fold(
-                (f64::INFINITY, f64::NEG_INFINITY),
-                |(minimum, maximum), value| (minimum.min(value), maximum.max(value)),
-            );
-        if minimum > maximum {
-            return Err(ProjectError::CommandInvalid(
-                "the selected VTU field has no visible values".to_owned(),
-            ));
+        if field >= refs.fields.len() {
+            return Err(invalid("unknown VTU scalar field"));
         }
-        Ok(ImportedVtuDisplay {
-            mesh,
-            point_values,
-            range: [minimum, maximum],
-            revision: asset.revision,
+        Ok(VtuDisplayInput {
+            root: root.to_path_buf(),
+            asset: asset.clone(),
+            field,
+            cache: Arc::clone(&self.vtu_display_cache),
         })
     }
 
@@ -300,6 +320,43 @@ impl ProjectService {
             .as_ref()
             .ok_or_else(|| invalid("missing VTU asset references"))?;
         Ok((mesh_assets::project_root(state)?, mesh, refs))
+    }
+}
+
+impl VtuDisplayInput {
+    /// 读取和验证单个字段，复用会话内已验证的同一网格投影。
+    ///
+    /// # Errors
+    ///
+    /// 资产、字段块或拓扑校验失败，以及读取出错时返回工程诊断。
+    pub fn read(self) -> Result<ImportedVtuDisplay, ProjectError> {
+        let refs = self
+            .asset
+            .indexed_import
+            .as_ref()
+            .ok_or_else(|| invalid("missing VTU asset references"))?;
+        let results = refs
+            .results
+            .as_ref()
+            .ok_or_else(|| invalid("no VTU results"))?;
+        let projection = self.cache.projection(&self.root, &self.asset)?;
+        let association = refs.fields[self.field].association;
+        let source = results
+            .open(&self.root, &self.asset, &refs.fields)?
+            .read_display_field(self.field, projection.value_count(association))?;
+        let (values, range) = projection
+            .project_display_values(association, source)
+            .map_err(ProjectError::ManifestInvalid)?;
+        let range = range.ok_or_else(|| {
+            ProjectError::CommandInvalid("the selected VTU field has no visible values".to_owned())
+        })?;
+        Ok(ImportedVtuDisplay {
+            projection,
+            values,
+            association,
+            range,
+            revision: self.asset.revision,
+        })
     }
 }
 

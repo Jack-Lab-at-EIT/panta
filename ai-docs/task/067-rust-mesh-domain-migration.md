@@ -89,6 +89,8 @@ STL 实施时保留可识别的数据类别与格式元数据，导入分发不�
 
 ## 验证计划与结果
 
+以下命令记录当时的运行环境。[178](178-polymorphic-file-exchange.md) 将 `mesh_performance` 移到 `panta-file-exchange`，复测命令见[性能测试](../modules/performance.md)。
+
 实现前先核对已有命令与注册目标；新增 crate / 目标未落地前不宣称其测试已可运行。性能使用可分发且可重放的输入，纯 CPU 解析 / 校验和真实 GPU 显示分别记录。
 
 | 日期 | 环境 / 命令或场景 | 预期 | 实际结果 / 证据 |

@@ -1,6 +1,6 @@
 #include "theme_view_model.hpp"
 
-#include "panta_ffi.h"
+#include "panta_platform_ffi.h"
 #include <QtCore/qbytearray.h>
 #include <QtCore/qfile.h>
 #include <QtCore/qglobal.h>
@@ -16,6 +16,8 @@
 #include <utility>
 
 namespace panta::app {
+
+ThemeViewModel::~ThemeViewModel() = default;
 
 namespace {
 

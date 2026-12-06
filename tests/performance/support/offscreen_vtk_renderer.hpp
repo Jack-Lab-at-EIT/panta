@@ -81,7 +81,7 @@ class OffscreenVtkRenderer final {
         clock.start();
         if (m_mesh != scene.mesh || (!scene.mesh && scene.primitive_visible != m_showWelcome)) {
             update_geometry(scene);
-        } else if (scene.mesh && !scene.mesh->point_scalars.empty() &&
+        } else if (scene.mesh && scene.mesh->has_scalars() &&
                    m_colormap != scene.result_colormap_id) {
             panta::visualization::apply_result_colormap(*m_actor->GetMapper(),
                                                         scene.result_colormap_id, m_window);

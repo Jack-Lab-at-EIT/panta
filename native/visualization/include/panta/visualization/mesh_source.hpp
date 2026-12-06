@@ -10,13 +10,30 @@
 
 namespace panta::visualization {
 
+/// 可在多个结果场中共享的表面几何。三角面按绕序保存从零开始的顶点索引。
+/// 显示坐标采用工程坐标系和毫米单位，三角面由三个零起点索引给出。
+struct SurfaceMeshGeometry {
+    std::vector<std::array<double, 3>> points;
+    std::vector<std::array<std::uint32_t, 3>> triangles;
+};
+
+/// 网格源发布后由视口共享持有的显示数据。发布后不得再改动快照及其几何。
 struct SurfaceMeshSnapshot {
+    /// 索引网格的几何可在同一资产的不同结果场之间共享。
+    std::shared_ptr<const SurfaceMeshGeometry> geometry;
+    /// 三角面片源按连续的三个顶点提供各面，坐标单位为毫米。使用索引几何时为空。
     std::vector<std::array<double, 3>> vertices;
-    /// 与展开后的顶点一一对应的显示标量，空三角面使用 NaN。普通网格为空。
+    /// 点场按显示顶点顺序排列，单元场按三角面顺序排列。缺失值用 NaN 表示。
+    /// 普通网格的两个数组均为空，结果网格只填写与场关联的一个数组。
     std::vector<double> point_scalars;
+    std::vector<double> cell_scalars;
     std::array<double, 2> scalar_range{};
     std::uint64_t project_revision = 0;
     bool draw_edges = false;
+
+    [[nodiscard]] bool has_scalars() const {
+        return !point_scalars.empty() || !cell_scalars.empty();
+    }
 };
 
 class MeshSource : public QObject {

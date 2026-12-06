@@ -1,7 +1,8 @@
-//! 固定输入的 CPU 微基准；手动用 `cargo test -p panta-mesh --release --test mesh_performance -- --ignored --nocapture` 运行。
+//! 固定输入的 CPU 微基准；手动用 `cargo test -p panta-file-exchange --release --test mesh_performance -- --ignored --nocapture` 运行。
+use panta_file_exchange::parser::stl::parse_stl;
 use panta_mesh::{
     MeshAsset, SurfaceMesh, SurfaceTriangle, TetMesh, Tetrahedron, decode_mesh_asset,
-    encode_mesh_asset, parse_stl, section_tet_mesh, tet_quality, validate_tet_mesh,
+    encode_mesh_asset, section_tet_mesh, tet_quality, validate_tet_mesh,
 };
 use std::hint::black_box;
 use std::io::Write;
@@ -59,6 +60,7 @@ fn parse_and_snapshot_copy_cost() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut parse_samples = Vec::with_capacity(SAMPLES);
     let mut copy_samples = Vec::with_capacity(SAMPLES);
+    let mut borrow_samples = Vec::with_capacity(SAMPLES);
     for _ in 0..SAMPLES {
         let start = Instant::now();
         let parsed = parse_stl(black_box(&bytes))?;
@@ -68,14 +70,20 @@ fn parse_and_snapshot_copy_cost() -> Result<(), Box<dyn std::error::Error>> {
         copy_samples.push(start.elapsed());
         assert_eq!(coordinates.len(), TRIANGLE_COUNT * 9);
         black_box(coordinates);
+
+        let start = Instant::now();
+        let view = black_box(black_box(&parsed).triangles.as_flattened().as_flattened());
+        borrow_samples.push(start.elapsed());
+        assert_eq!(view.len(), TRIANGLE_COUNT * 9);
     }
     println!(
-        "triangles={TRIANGLE_COUNT} input_bytes={} mesh_bytes={} ffi_coordinates_bytes={} parse_median_ms={:.3} flatten_median_ms={:.3}",
+        "triangles={TRIANGLE_COUNT} input_bytes={} mesh_bytes={} former_ffi_buffer_bytes={} parse_median_ms={:.3} flatten_median_ms={:.3} borrow_median_ns={}",
         bytes.len(),
         mesh.triangles.len() * std::mem::size_of::<[[f64; 3]; 3]>(),
         TRIANGLE_COUNT * 9 * std::mem::size_of::<f64>(),
         median(parse_samples).as_secs_f64() * 1000.0,
-        median(copy_samples).as_secs_f64() * 1000.0
+        median(copy_samples).as_secs_f64() * 1000.0,
+        median(borrow_samples).as_nanos()
     );
     Ok(())
 }

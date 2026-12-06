@@ -4,8 +4,8 @@ use super::{
     ImportRecord, ProjectError, ProjectService, StlImportPreview, mesh_assets, step_import,
     vtu_import,
 };
-use panta_file_exchange::import::{CheckedReadError, StlImportSession};
-use panta_file_exchange::import::{ImportError, ImportOptions};
+use panta_file_exchange::import::stl::{ImportOptions, StlImportSession};
+use panta_file_exchange::import::{CheckedReadError, ImportError};
 use panta_mesh::MeshAssetRef as Payload;
 use std::path::Path;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -498,7 +498,9 @@ pub(super) fn map_import_error(error: ImportError) -> ProjectError {
     match error {
         ImportError::Missing(path) => ProjectError::ImportFileMissing(path),
         ImportError::UnsupportedFormat(path) => ProjectError::ImportInvalidFile(path),
-        ImportError::Read(detail) => ProjectError::ImportParseFailed(detail),
+        ImportError::Read(detail) | ImportError::Decode(detail) => {
+            ProjectError::ImportParseFailed(detail)
+        }
         ImportError::Parse(detail) => ProjectError::ImportParseFailed(detail.to_string()),
         ImportError::SourceChanged(path) => ProjectError::ImportSourceChanged(path),
         ImportError::UnsupportedUnits(units) => ProjectError::ImportUnsupportedUnits(units),

@@ -1,5 +1,7 @@
 #include "file_export_controller.hpp"
 
+#include "background_worker_pool.hpp"
+#include "file_exchange_backend.hpp"
 #include "panta_ffi.h"
 #include <QCoreApplication>
 #include <QDateTime>
@@ -12,21 +14,33 @@
 #include <QtCore/qtmetamacros.h>
 #include <chrono>
 #include <cstddef>
-#include <cstdint>
 #include <exception>
 #include <functional>
 #include <future>
 #include <memory>
-#include <panta/geometry/step_import.hpp>
-#include <panta/visualization/vtu_import.hpp>
 #include <rust/cxx.h>
-#include <string>
-#include <string_view>
-#include <thread>
 #include <utility>
 
 namespace panta::bridge {
+
+struct FileExportController::Outcome {
+    rust::Vec<ffi::ExportChoice> choices;
+    QString error;
+    QString file;
+};
+
+struct FileExportController::ExchangeState {
+    rust::Vec<ffi::ExportChoice> choices;
+    std::shared_ptr<rust::Box<ffi::ExportCancellation>> token;
+    std::future<Outcome> work;
+};
+
 namespace {
+
+BackgroundWorkerPool& export_worker_pool() {
+    static BackgroundWorkerPool pool(1);
+    return pool;
+}
 
 QString export_text(const char* text) { return QCoreApplication::translate("FileExport", text); }
 
@@ -60,25 +74,9 @@ QString export_label(const ffi::ExportChoice& row) {
 void publish_file_export(const QString& project, const ffi::ExportSelection& selection,
                          rust::Box<ffi::ExportDestination> target, bool overwrite,
                          const ffi::ExportCancellation& token) {
-    auto job =
-        ffi::export_prepare(project.toStdString(), selection, std::move(target), overwrite, token);
-    std::string converted;
-    if (!ffi::export_is_cancelled(token) && (selection.kind == ffi::ExportKind::Geometry ||
-                                             selection.kind == ffi::ExportKind::FillFrame)) {
-        const auto source = ffi::export_source_bytes(*job);
-        const std::string_view bytes(reinterpret_cast<const char*>(source.data()), source.size());
-        if (selection.kind == ffi::ExportKind::Geometry) {
-            converted = geometry::write_step_from_brep(bytes);
-        } else {
-            const auto frame = ffi::export_fill_info(*job);
-            converted = visualization::write_fill_vtu(bytes, {frame.time, frame.revision});
-        }
-    }
-    ffi::export_publish(
-        std::move(job),
-        rust::Slice<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(converted.data()),
-                                        converted.size()),
-        token);
+    const NativeFileExchangeBackend backend;
+    ffi::export_file(project.toStdString(), selection, std::move(target), overwrite, token,
+                     backend);
 }
 
 } // namespace
@@ -90,18 +88,25 @@ void run_file_export(const QString& project, const ffi::ExportSelection& selecti
     publish_file_export(project, selection, std::move(target), overwrite, token);
 }
 
-FileExportController::FileExportController(QObject* parent) : QObject(parent) {
+FileExportController::FileExportController(QObject* parent)
+    : QObject(parent), m_exchange(std::make_unique<ExchangeState>()) {
     m_poll.setInterval(50);
     connect(&m_poll, &QTimer::timeout, this, &FileExportController::poll);
 }
 
 FileExportController::~FileExportController() { cancel(); }
 
+bool FileExportController::busy() const { return m_exchange->work.valid(); }
+
+bool FileExportController::writing() const { return m_exchange->token != nullptr; }
+
+void FileExportController::finishBackgroundWork() { export_worker_pool().waitForDone(); }
+
 bool FileExportController::load(const QString& project, bool results) {
     if (busy() || project.isEmpty())
         return false;
     m_project = project;
-    m_choices = {};
+    m_exchange->choices = {};
     emit choicesChanged();
     return start([project, results] {
         return Outcome{ffi::export_catalog(project.toStdString(), results), {}, {}};
@@ -109,10 +114,10 @@ bool FileExportController::load(const QString& project, bool results) {
 }
 
 bool FileExportController::save(int choice, int frame, const QUrl& output) {
-    if (busy() || choice < 0 || static_cast<std::size_t>(choice) >= m_choices.size() || frame < 0 ||
-        !output.isLocalFile())
+    if (busy() || choice < 0 || static_cast<std::size_t>(choice) >= m_exchange->choices.size() ||
+        frame < 0 || !output.isLocalFile())
         return false;
-    const auto& source = m_choices[static_cast<std::size_t>(choice)].selection;
+    const auto& source = m_exchange->choices[static_cast<std::size_t>(choice)].selection;
     ffi::ExportSelection selection{source.kind, source.part, source.key,
                                    static_cast<std::size_t>(frame)};
     const auto path = output.toLocalFile();
@@ -126,22 +131,23 @@ bool FileExportController::save(int choice, int frame, const QUrl& output) {
         emit changed();
         return false;
     }
-    m_token = std::make_shared<rust::Box<ffi::ExportCancellation>>(ffi::export_cancellation_new());
+    m_exchange->token =
+        std::make_shared<rust::Box<ffi::ExportCancellation>>(ffi::export_cancellation_new());
     return start([project = m_project, selection = std::move(selection), path,
-                  target = std::move(target), token = m_token] {
+                  target = std::move(target), token = m_exchange->token] {
         publish_file_export(project, selection, std::move(*target), true, **token);
         return Outcome{{}, {}, QFileInfo(path).fileName()};
     });
 }
 
 void FileExportController::cancel() {
-    if (m_token)
-        ffi::export_cancel(**m_token);
+    if (m_exchange->token)
+        ffi::export_cancel(**m_exchange->token);
 }
 
 QVariantList FileExportController::choices() const {
     QVariantList items;
-    for (const auto& row : m_choices) {
+    for (const auto& row : m_exchange->choices) {
         QVariantList times;
         for (const auto time : row.times)
             times.push_back(time);
@@ -160,19 +166,20 @@ QVariantList FileExportController::choices() const {
 bool FileExportController::start(std::function<Outcome()> work) {
     m_error.clear();
     auto promise = std::make_shared<std::promise<Outcome>>();
+    auto completed = promise->get_future();
     try {
-        std::thread([promise, work = std::move(work)] {
+        export_worker_pool().start([promise, work = std::move(work)] {
             try {
                 promise->set_value(work());
             } catch (const std::exception& error) {
                 promise->set_value(Outcome{{}, QString::fromUtf8(error.what()), {}});
             }
-        }).detach();
-        m_work = promise->get_future();
+        });
+        m_exchange->work = std::move(completed);
         m_poll.start();
     } catch (const std::exception& error) {
         m_error = QString::fromUtf8(error.what());
-        m_token.reset();
+        m_exchange->token.reset();
         emit changed();
         return false;
     }
@@ -181,16 +188,16 @@ bool FileExportController::start(std::function<Outcome()> work) {
 }
 
 void FileExportController::poll() {
-    if (m_work.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+    if (m_exchange->work.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
         return;
     m_poll.stop();
-    auto outcome = m_work.get();
-    if (m_token) {
-        if (!ffi::export_is_cancelled(**m_token))
+    auto outcome = m_exchange->work.get();
+    if (m_exchange->token) {
+        if (!ffi::export_is_cancelled(**m_exchange->token))
             m_error = outcome.error;
-        m_token.reset();
+        m_exchange->token.reset();
     } else {
-        m_choices = std::move(outcome.choices);
+        m_exchange->choices = std::move(outcome.choices);
         m_error = outcome.error;
         emit choicesChanged();
     }

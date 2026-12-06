@@ -2,7 +2,11 @@
 
 use super::{ProjectError, ProjectService, import};
 use crate::fsm::open_saved_stl::ActivationCoordinator;
-use panta_file_exchange::import::{ImportFormat, SourceSnapshot};
+use panta_file_exchange::import::{
+    CheckedReadError, ImportFormat, ImportInput, ParsedImport, SourceSnapshot, parse,
+    read_native_source_checked, verify_source_unchanged,
+};
+use panta_mesh::SurfaceSummary;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -37,21 +41,17 @@ pub(super) fn verify_source(
     source: &SourceSnapshot,
     cancelled: impl Fn() -> bool,
 ) -> Result<(), ProjectError> {
-    let current = panta_file_exchange::import::read_source_checked(&source.path, cancelled)
+    if cancelled() {
+        return Err(import::import_cancelled());
+    }
+    verify_source_unchanged(&source.path, &source.bytes, cancelled)
+        .map(|_| ())
         .map_err(|error| match error {
-            panta_file_exchange::import::CheckedReadError::Cancelled(_) => {
-                import::import_cancelled()
-            }
-            panta_file_exchange::import::CheckedReadError::Failed(_) => {
+            CheckedReadError::Cancelled(_) => import::import_cancelled(),
+            CheckedReadError::Failed(_) => {
                 ProjectError::ImportSourceChanged(source.path.display().to_string())
             }
-        })?;
-    if current.bytes != source.bytes {
-        return Err(ProjectError::ImportSourceChanged(
-            source.path.display().to_string(),
-        ));
-    }
-    Ok(())
+        })
 }
 
 pub struct NativeImportSource {
@@ -73,37 +73,36 @@ impl ProjectService {
 
 impl NativeImportSource {
     pub fn read(scope: NativeImportScope, path: &Path) -> Result<Self, ProjectError> {
-        let format =
-            panta_file_exchange::import::detect_format(path).map_err(import::map_import_error)?;
-        if !matches!(format, ImportFormat::Step | ImportFormat::Vtu) {
-            return Err(ProjectError::ImportInvalidFile(path.display().to_string()));
-        }
-        if format == ImportFormat::Vtu
-            && std::fs::metadata(path).is_ok_and(|metadata| metadata.len() > 256 * 1024 * 1024)
-        {
-            return Err(ProjectError::ImportParseFailed(
-                "VTU source exceeds the import limit".to_owned(),
-            ));
-        }
         let cancellation = scope.cancellation();
-        if cancellation.is_cancelled() {
-            return Err(import::import_cancelled());
-        }
         let snapshot =
-            panta_file_exchange::import::read_source_checked(path, || cancellation.is_cancelled())
-                .map_err(|error| match error {
-                    panta_file_exchange::import::CheckedReadError::Failed(error) => {
-                        import::map_import_error(error)
-                    }
-                    panta_file_exchange::import::CheckedReadError::Cancelled(_) => {
-                        import::import_cancelled()
-                    }
-                })?;
+            read_native_source_checked(path, || cancellation.is_cancelled()).map_err(|error| {
+                match error {
+                    CheckedReadError::Failed(error) => import::map_import_error(error),
+                    CheckedReadError::Cancelled(_) => import::import_cancelled(),
+                }
+            })?;
         Ok(Self { scope, snapshot })
     }
 
     pub fn bytes(&self) -> &[u8] {
         &self.snapshot.bytes
+    }
+
+    pub fn format(&self) -> ImportFormat {
+        self.snapshot.format()
+    }
+
+    pub(super) fn parsed_summary(
+        &self,
+        input: ImportInput<'_>,
+    ) -> Result<SurfaceSummary, ProjectError> {
+        if self.scope.cancellation().is_cancelled() {
+            return Err(import::import_cancelled());
+        }
+        match parse(&self.snapshot, input).map_err(import::map_import_error)? {
+            ParsedImport::Native(summary) => Ok(summary),
+            ParsedImport::Stl(_) => unreachable!("native imports require decoded input"),
+        }
     }
 }
 

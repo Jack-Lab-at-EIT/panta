@@ -1,6 +1,6 @@
 /// PathHost 验收测试（任务 023）：标准目录注入、工程根解析与 cwd 无关、
 /// 引用规则拒绝矩阵、file URL 单次解码、非 Unicode 拒绝与根外符号链接。
-#include "panta_ffi.h"
+#include "panta_platform_ffi.h"
 #include "path_host.hpp"
 #include <QChar>
 #include <QCoreApplication>

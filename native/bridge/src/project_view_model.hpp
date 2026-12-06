@@ -5,7 +5,6 @@
 #pragma once
 
 #include "import_interaction_controller.hpp"
-#include "panta_ffi.h"
 #include <QMap>
 #include <QStringList>
 #include <QTimer>
@@ -21,6 +20,22 @@
 #include <optional>
 #include <panta/visualization/mesh_source.hpp>
 #include <rust/cxx.h>
+
+namespace panta::ffi {
+struct NativeImportCancellation;
+struct NativeImportPreview;
+struct ProjectDiagnostic;
+struct ProjectImport;
+struct ProjectOperationCompletion;
+struct ProjectOperationInput;
+struct ProjectService;
+struct ProjectSnapshot;
+struct ProjectSnapshotResult;
+struct StlPreviewRequestResult;
+struct VariableDocumentResult;
+struct VolumeMeshCancellation;
+struct VtuDisplayInput;
+} // namespace panta::ffi
 
 namespace panta::bridge {
 
@@ -108,6 +123,9 @@ class ProjectViewModel : public panta::visualization::MeshSource {
   public:
     explicit ProjectViewModel(QObject* parent = nullptr);
     ~ProjectViewModel() override;
+
+    /// Qt 引擎销毁后等待已受理的工程任务、文件预检和结果读取收尾。
+    static void finishBackgroundWork();
     [[nodiscard]] bool projectOperationPending() const { return m_projectOperationPending; }
     [[nodiscard]] bool importPreviewLargeMeshWarning() const {
         return m_importPreviewLargeMeshWarning;
@@ -223,8 +241,6 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     /// 示例模型命令：修改显示名称并将工程标记为 dirty。
     Q_INVOKABLE bool renameProject(const QString& name);
 
-    /// 同步 STL 导入供非 GUI 调用与行为测试使用。
-    bool importStl(const QString& path, const QString& units, bool showImportLog);
     /// 启动 Rust 后台确认导入；完成由 projectImportFinished 通知。
     Q_INVOKABLE bool beginImportStl(const QString& path, const QString& units, bool showImportLog);
     bool beginImportPart(const QString& path, const QString& units, bool showImportLog,
@@ -339,11 +355,11 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     void activeDocumentChanged();
 
   protected:
-    /// 启动只等待独占 Rust 请求的线程；启动失败抛 system_error，调用方尚未准入领域任务。
-    virtual void startBackgroundWaiter(std::function<void()> work);
-    /// 工程导入已提交后同步展示投影；可在行为测试中确定性模拟刷新失败。
-    virtual bool publish_import(const panta::ffi::ProjectImport& imported);
-    /// 首次刷新失败时重试已提交结果的展示同步；可在行为测试中注入持续失败。
+    /// 将只拥有工作输入的任务交给后台。提交失败时抛出异常，任务不会执行。
+    virtual void startBackgroundWork(std::function<void()> work);
+    /// 将字段读取加入原生预检工作池。任务持有 Rust 请求的所有权。
+    virtual void startVtuResultWork(std::function<void()> work);
+    /// 工程导入已提交后同步展示投影。调用方在失败时可用同一记录重试。
     virtual bool refresh_committed_import_projection(const panta::ffi::ProjectImport& imported);
 
   private:
@@ -369,7 +385,7 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     void resetVolumeMeshTool();
     void startVolumeMeshCatalogRead();
     void pollVolumeMeshCatalog();
-    bool beginProjectOperation(panta::ffi::ProjectOperationInput input, const QString& operation);
+    bool beginProjectOperation(panta::ffi::ProjectOperationInput input);
     void prepareActiveMesh();
     bool fail(const panta::ffi::ProjectDiagnostic& diagnostic);
     bool fail(const QString& code, const QString& category = QStringLiteral("validation"),
@@ -398,6 +414,14 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     void drain_activations();
     void sync_activation_poll();
     void finish_import_preview();
+    struct VtuResultRequest {
+        rust::Box<panta::ffi::VtuDisplayInput> input;
+        QString name;
+        QString units;
+        quint64 selection;
+        int field;
+    };
+    void start_vtu_result(VtuResultRequest request);
     void finish_vtu_result();
     bool accept_import_request(const panta::ffi::StlPreviewRequestResult& result);
     void finish_stl_import();
@@ -443,11 +467,16 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     struct VtuResultWork {
         std::shared_ptr<panta::visualization::SurfaceMeshSnapshot> mesh;
         QString error;
+        QString name;
+        QString units;
+        quint64 selection = 0;
         int field = -1;
     };
     std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> m_vtuResultMesh;
     std::shared_ptr<std::atomic_bool> m_vtuResultCancelled;
     std::future<VtuResultWork> m_vtuResultWork;
+    std::optional<VtuResultRequest> m_pendingVtuResult;
+    quint64 m_vtuResultSequence = 0;
     QTimer m_vtuResultPoll;
     QVariantMap m_vtuResultScale;
     int m_selectedVtuField = -1;
@@ -471,15 +500,12 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     quint64 m_previewSequence = 0;
     quint64 m_stlPreviewRequest = 0;
     struct NativePreviewWork {
-        std::optional<rust::Box<panta::ffi::PreparedStepImport>> preview;
-        std::optional<rust::Box<panta::ffi::PreparedVtuImport>> vtuPreview;
-        QString errorCode;
+        std::optional<rust::Box<panta::ffi::NativeImportPreview>> preview;
         QString errorDetail;
     };
     std::future<NativePreviewWork> m_nativePreviewWork;
-    std::shared_ptr<rust::Box<panta::ffi::NativeImportCancellation>> m_nativePreviewCancellation;
-    std::optional<rust::Box<panta::ffi::PreparedStepImport>> m_stepPreview;
-    std::optional<rust::Box<panta::ffi::PreparedVtuImport>> m_vtuPreview;
+    std::optional<rust::Box<panta::ffi::NativeImportCancellation>> m_nativePreviewCancellation;
+    std::optional<rust::Box<panta::ffi::NativeImportPreview>> m_nativePreview;
     bool m_importPreviewPending = false;
     bool m_importPreviewIsStep = false;
     bool m_importPreviewIsVtu = false;

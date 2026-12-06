@@ -67,29 +67,31 @@ fn token_dto(token: &CoreThemeToken) -> crate::bridge::ThemeToken {
 
 #[cfg(test)]
 mod tests {
+    use super::{theme_service_current, theme_service_new, theme_service_select};
+
     const GUI: &str = include_str!("../../../qml/Themes/gui-default.pa");
     const LIGHT: &str = include_str!("../../../qml/Themes/light.pa");
     const DARK: &str = include_str!("../../../qml/Themes/dark.pa");
 
     #[test]
     fn theme_ffi_selects_and_exports_rust_validated_values() -> Result<(), String> {
-        let mut service = crate::theme_service_new(
+        let mut service = theme_service_new(
             GUI.to_owned(),
             vec!["light".to_owned(), "dark".to_owned()],
             vec![LIGHT.to_owned(), DARK.to_owned()],
             "light".to_owned(),
         )?;
-        assert_eq!(crate::theme_service_current(&service).id, "light");
-        let dark = crate::theme_service_select(&mut service, "dark".to_owned())?;
+        assert_eq!(theme_service_current(&service).id, "light");
+        let dark = theme_service_select(&mut service, "dark".to_owned())?;
         assert_eq!(dark.id, "dark");
         assert!(dark.tokens.iter().any(|token| {
             token.qml_name == "controlHeight"
                 && token.value_type == "integer"
                 && token.value == "28"
         }));
-        let before = crate::theme_service_current(&service);
-        assert!(crate::theme_service_select(&mut service, "unknown".to_owned()).is_err());
-        let current = crate::theme_service_current(&service);
+        let before = theme_service_current(&service);
+        assert!(theme_service_select(&mut service, "unknown".to_owned()).is_err());
+        let current = theme_service_current(&service);
         assert_eq!(current.id, before.id);
         assert_eq!(current.tokens.len(), before.tokens.len());
         assert!(

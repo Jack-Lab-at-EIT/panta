@@ -5,7 +5,7 @@
 - 依赖：[011](011-test-quality-entrypoints.md)、[018](018-cross-platform-ci.md)、[019](019-gtest-native-testing.md)
 - 优先级：P0
 - 负责人：Yuki
-- 创建 / 更新：2026-09-16 / 2026-10-19
+- 创建 / 更新：2026-09-16 / 2026-12-06
 
 ## 目标
 
@@ -47,6 +47,13 @@
 
 | 日期 / 证据 | 结果 |
 |---|---|
+| 2026-12-06：[Nightly 47586338158](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/47586338158) | Rust 门禁函数 1598/1984（80.54%）、行 16324/19306（84.55%）；完整 Miri 的表面导出往返测试进入不受支持的 `ZSTD_createCCtx`。本轮补充领域和桥接行为用例，按测试登记 zstd 边界，在普通测试保留压缩资产端到端验证。验收使用原有 85% 双门槛及完整 Miri。 |
+| 2026-12-06：macOS 27.2.1 arm64，在仓库根目录执行 `cargo coverage`，Rust 1.99.0 / cargo-llvm-cov 0.9.1 | 通过原有 85% 双门槛。函数 1798/2024（88.83%），行 18095/19754（91.60%）。新增覆盖包括 STEP 来源复核、VTU 点场和单元场、作业开始与取消、历史帧和导出、工程状态及桥接操作。Miri 单测将表面导出往返标为 zstd 外部调用边界，普通覆盖率仍执行该用例。 |
+| 2026-12-06：同环境复验 File Exchange 与 Fill 整改后的最终实现 | `cargo coverage` 通过，函数 1823/2060（88.50%），行 18301/19992（91.54%）。 |
+| 2026-12-06：macOS 27.2.1 arm64，`cargo ub-check full` 与锁定 Miri 工具链 `nightly-2026-09-15` | 完整聚合 249 项通过、25 项按已登记限制忽略，原先触发 zstd 外部调用的测试按 Miri 边界处理。后续在最终的 `panta-file-exchange` 上执行该工具链的 `miri test --offline --locked -p panta-file-exchange --lib`，16 项通过。 |
+| 2026-12-06：网格显示边界和文件交换目录调整后重新执行 `cargo coverage` | 通过原有 85% 双门槛。函数 1805/2034（88.74%），行 18145/19807（91.61%）。平台服务桥接的 Rust 单测继续验证路径、主题和设置。 |
+| 2026-12-06：网格显示边界和文件交换目录调整后复跑 Miri | 基础与工程相关的 167 项通过，18 项按已登记限制忽略。复跑在进入未改动的 DSL 套件后停止，该套件沿用同日完整聚合的通过记录。 |
+| 2026-12-06：分支评审清理后执行 `cargo coverage` | 通过原有 85% 双门槛。函数 1819/2051（88.69%），行 18248/19909（91.66%）。 |
 | 2026-10-19：Nightly Miri 运行 [run 39160415996](https://github.com/Yuki-Nagori/panta/actions/runs/39160415996) | 其他 nightly job 均通过；Miri 在执行 `normalized_source_over_limit_is_rejected_before_creating_file` 的 1 MiB DSL 输入时耗时约 42 分钟，随后达到 45 分钟 job 上限并被取消。普通测试继续覆盖该输入边界；Miri 仅运行满足 UB 检查价值的纯 Rust 行为用例。 |
 | 2026-10-19：`cargo ub-check` | 本机完整 Miri 聚合入口通过；`panta-core`、`panta-dsl-core`、`panta-foundation` 及选定集成测试全部通过。纯资源预算压力样本按 Miri 条件忽略，普通 Cargo 测试仍覆盖边界。 |
 | 2026-10-17：Nightly Miri 范围修正，[run 38960351402](https://github.com/Yuki-Nagori/panta/actions/runs/38960351402) | Miri 原本完整运行 `panta-core` 测试，在 `async_import_publishes_only_after_atomic_manifest_commit` 中进入 `zstd-safe` 的 `ZSTD_createCCtx`，该外部函数不受 Miri 支持。保留 `panta-core --lib`、单独的 `fsm_build`、`panta-dsl-core` 与 `panta-foundation`，并按测试名加入不访问 Mesh sidecar 的 `project` / `activation` 集成用例；调用 zstd 的四个 core 单元测试与构建夹具中的 Cargo 子进程用例仍仅在 Miri 下忽略。白名单中的 15 项直接 Miri 命令本机通过。`cargo ub-check` 本机未能启动，因为 rustup 无法在沙箱外创建工具链临时文件；需由 CI 验证聚合入口。 |

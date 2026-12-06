@@ -1,6 +1,6 @@
 #include "settings.hpp"
 
-#include "panta_ffi.h"
+#include "panta_platform_ffi.h"
 #include <QByteArray>
 #include <QColor>
 #include <QDebug>

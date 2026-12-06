@@ -2,7 +2,7 @@
 use super::model::{MeshAssetRef, next_revision};
 use super::{ProjectError, ProjectService, mesh_assets, resolve_asset_path};
 use crate::fsm::open_saved_stl::ActivationCoordinator;
-use panta_file_exchange::export::{VtuProvenance, write_section_vtu, write_tet_vtu};
+use panta_file_exchange::export::{self, VtuOutput, VtuProvenance};
 use panta_mesh::{
     MeshAsset, TetMesh, TetQuality, section_tet_mesh, tet_quality, validate_tet_mesh,
 };
@@ -277,7 +277,12 @@ impl ProjectService {
         let (record, mesh, digest) = self.step_mesh_vtu_input(asset_id, output, &cancelled)?;
         mesh_assets::publish_file(
             output,
-            |writer| write_tet_vtu(writer, &mesh, &record.vtu_provenance(&digest)),
+            |writer| {
+                export::write_vtu(
+                    writer,
+                    VtuOutput::Tetrahedral(&mesh, record.vtu_provenance(&digest)),
+                )
+            },
             || check_vtu_cancelled(&cancelled),
         )
     }
@@ -296,7 +301,12 @@ impl ProjectService {
             .map_err(ProjectError::CommandInvalid)?;
         mesh_assets::publish_file(
             output,
-            |writer| write_section_vtu(writer, &section, &record.vtu_provenance(&digest)),
+            |writer| {
+                export::write_vtu(
+                    writer,
+                    VtuOutput::Section(&section, record.vtu_provenance(&digest)),
+                )
+            },
             || check_vtu_cancelled(&cancelled),
         )
     }

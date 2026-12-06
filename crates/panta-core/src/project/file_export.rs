@@ -3,9 +3,7 @@
 use super::step_mesh::decode_digest;
 use super::{ProjectError, ProjectService, VtuDataset, mesh_assets, resolve_asset_path};
 use crate::solver::FillHistoryRun;
-use panta_file_exchange::export::{
-    VtuProvenance, write_binary_stl, write_dataset_vtu, write_tet_vtu,
-};
+use panta_file_exchange::export::{self, NativeEncoder, Output, VtuOutput, VtuProvenance};
 use panta_file_exchange::import::read_source_checked;
 use panta_mesh::{SurfaceMesh, TetMesh};
 use std::fs;
@@ -109,23 +107,10 @@ struct OutputStamp {
 }
 
 impl ExportJob {
-    pub fn brep(&self) -> Option<&[u8]> {
-        match &self.input {
-            Input::Geometry(bytes) => Some(bytes),
-            _ => None,
-        }
-    }
-
-    pub fn fill_frame(&self) -> Option<(&[u8], f64, u64)> {
-        match &self.input {
-            Input::FillFrame { bytes, time_s } => Some((bytes, *time_s, self.revision)),
-            _ => None,
-        }
-    }
-
+    /// 将已捕获的工程资产写到确认的目标。取消、编码失败或目标变化时保留旧文件。
     pub fn publish(
         self,
-        converted: &[u8],
+        encoder: &impl NativeEncoder,
         cancelled: impl Fn() -> bool,
     ) -> Result<(), ProjectError> {
         check_cancelled(&cancelled)?;
@@ -134,29 +119,27 @@ impl ExportJob {
                 writer,
                 cancelled: &cancelled,
             };
-            match &self.input {
-                Input::Surface(mesh) => write_binary_stl(&mut writer, mesh),
-                Input::Volume(mesh, face_ids, source_sha256) => write_tet_vtu(
-                    &mut writer,
-                    mesh,
-                    &VtuProvenance {
-                        mesh_revision: self.revision,
-                        source_sha256,
-                        boundary_group_face_ids: face_ids,
-                    },
-                ),
-                Input::Grid(dataset) => write_dataset_vtu(&mut writer, dataset, self.revision),
-                Input::Geometry(_) | Input::FillFrame { .. } if !converted.is_empty() => {
-                    for bytes in converted.chunks(64 * 1024) {
-                        writer.write_all(bytes)?;
-                    }
-                    Ok(())
+            let output = match &self.input {
+                Input::Surface(mesh) => Output::Stl(mesh),
+                Input::Volume(mesh, face_ids, source_sha256) => {
+                    Output::Vtu(VtuOutput::Tetrahedral(
+                        mesh,
+                        VtuProvenance {
+                            mesh_revision: self.revision,
+                            source_sha256,
+                            boundary_group_face_ids: face_ids,
+                        },
+                    ))
                 }
-                Input::Geometry(_) | Input::FillFrame { .. } => Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "file conversion produced no data",
-                )),
-            }
+                Input::Grid(dataset) => Output::Vtu(VtuOutput::Indexed(dataset, self.revision)),
+                Input::Geometry(brep) => Output::Step(brep),
+                Input::FillFrame { bytes, time_s } => Output::FillFrame {
+                    source: bytes,
+                    time_s: *time_s,
+                    mesh_revision: self.revision,
+                },
+            };
+            export::write(&mut writer, output, encoder)
         };
         let before_publish = || {
             check_cancelled(&cancelled)?;
@@ -222,7 +205,7 @@ impl ProjectService {
                         surface.revision,
                     ));
                 }
-                let runs = FillHistoryRun::load(&state.path, &part.id)
+                let runs = FillHistoryRun::load_from_project(self, part)
                     .map_err(|error| ProjectError::Io(error.to_string()))?;
                 for run in runs {
                     if run.update.frames.is_empty() {
@@ -347,7 +330,12 @@ impl ProjectService {
                 (revision, Input::Grid(dataset))
             }
             ExportKind::FillFrame => {
-                let run = FillHistoryRun::load(&state.path, selection.part)
+                let part = state
+                    .imports
+                    .iter()
+                    .find(|part| part.id == selection.part)
+                    .ok_or_else(|| invalid("The selected Fill job does not exist."))?;
+                let run = FillHistoryRun::load_from_project(self, part)
                     .map_err(|error| ProjectError::Io(error.to_string()))?
                     .into_iter()
                     .find(|run| {
@@ -475,12 +463,21 @@ fn io_error(error: io::Error) -> ProjectError {
 }
 
 #[cfg(test)]
+#[path = "../../../../tests/support/rust/test_native_encoder.rs"]
+mod test_native_encoder;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::project::temp_directory::Fixture;
-    use panta_mesh::parse_stl;
+    use panta_file_exchange::parser::stl::parse_stl;
+    use test_native_encoder::TestNativeEncoder;
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "round-trips a compressed mesh sidecar through zstd native FFI"
+    )]
     fn surface_export_round_trips_and_preserves_existing_targets()
     -> Result<(), Box<dyn std::error::Error>> {
         let fixture = Fixture::new()?;
@@ -499,8 +496,9 @@ mod tests {
         fs::remove_file(source)?;
         let output = fixture.root.join("export.stl");
         let target = || ExportDestination::capture(&project.path, ExportKind::Surface, &output);
+        let encoder = TestNativeEncoder::default();
         let job = service.prepare_export(selection(), target()?, false, || false)?;
-        job.publish(&[], || false)?;
+        job.publish(&encoder, || false)?;
         let bytes = fs::read(&output)?;
         let surface = parse_stl(&bytes)?;
         assert_eq!(
@@ -522,18 +520,18 @@ mod tests {
                 .is_err()
         );
         let job = service.prepare_export(selection(), target()?, true, || false)?;
-        assert!(job.publish(&[], || true).is_err());
+        assert!(job.publish(&encoder, || true).is_err());
         assert_eq!(fs::read(&output)?, b"changed since confirmation");
         service
             .prepare_export(selection(), target()?, true, || false)?
-            .publish(&[], || false)?;
+            .publish(&encoder, || false)?;
         assert_eq!(fs::read(&output)?, bytes);
 
         let concurrent = fixture.root.join("concurrent.stl");
         let target = ExportDestination::capture(&project.path, ExportKind::Surface, &concurrent)?;
         let job = service.prepare_export(selection(), target, false, || false)?;
         fs::write(&concurrent, b"another writer won")?;
-        assert!(job.publish(&[], || false).is_err());
+        assert!(job.publish(&encoder, || false).is_err());
         assert_eq!(fs::read(concurrent)?, b"another writer won");
         assert!(
             ExportDestination::capture(

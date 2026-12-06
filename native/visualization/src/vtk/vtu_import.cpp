@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <panta/visualization/vtu_import.hpp>
 #include <stdexcept>
@@ -33,7 +34,6 @@ namespace panta::visualization {
 namespace {
 
 constexpr vtkIdType max_entities = 10'000'000;
-constexpr std::size_t max_source_bytes = std::size_t{256} * 1024 * 1024;
 constexpr std::size_t max_scalar_values = 32'000'000;
 
 std::optional<double> metadata_scalar(vtkFieldData& fields, const char* name) {
@@ -141,8 +141,10 @@ void read_fields(vtkFieldData& arrays, vtkIdType size, bool point_data, std::siz
     }
 }
 
-vtkSmartPointer<vtkUnstructuredGrid> read_grid(std::string_view bytes) {
-    if (bytes.empty() || bytes.size() > max_source_bytes)
+vtkSmartPointer<vtkUnstructuredGrid> read_grid(std::string_view bytes,
+                                               std::uint64_t max_source_bytes) {
+    if (bytes.empty() || bytes.size() > max_source_bytes ||
+        bytes.size() > std::numeric_limits<int>::max())
         throw std::runtime_error("VTU size is outside the import limit");
 
     bool failed = false;
@@ -153,7 +155,7 @@ vtkSmartPointer<vtkUnstructuredGrid> read_grid(std::string_view bytes) {
     vtkNew<vtkXMLUnstructuredGridReader> reader;
     reader->AddObserver(vtkCommand::ErrorEvent, errors);
     reader->ReadFromInputStringOn();
-    reader->SetInputString(std::string(bytes));
+    reader->SetBinaryInputString(bytes.data(), static_cast<int>(bytes.size()));
     reader->UpdateInformation();
     if (failed || reader->GetNumberOfPieces() != 1)
         throw std::runtime_error("VTU must contain one unstructured-grid piece");
@@ -205,8 +207,8 @@ VtuCell read_cell(vtkUnstructuredGrid& grid, vtkIdType index) {
 
 } // namespace
 
-VtuImportData read_vtu(std::string_view bytes) {
-    const auto grid = read_grid(bytes);
+VtuImportData read_vtu(std::string_view bytes, std::uint64_t max_source_bytes) {
+    const auto grid = read_grid(bytes, max_source_bytes);
     const auto point_count = grid->GetNumberOfPoints();
     const auto cell_count = grid->GetNumberOfCells();
     VtuImportData result;
@@ -226,8 +228,9 @@ VtuImportData read_vtu(std::string_view bytes) {
     return result;
 }
 
-std::string write_fill_vtu(std::string_view bytes, FillVtuMetadata frame) {
-    const auto grid = read_grid(bytes);
+std::string write_fill_vtu(std::string_view bytes, FillVtuMetadata frame,
+                           std::uint64_t max_source_bytes) {
+    const auto grid = read_grid(bytes, max_source_bytes);
     bool has_volume = false;
     for (vtkIdType index = 0; index < grid->GetNumberOfCells(); ++index)
         has_volume |= read_cell(*grid, index).tetrahedron;

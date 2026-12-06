@@ -1,15 +1,16 @@
 #include "project_view_model.hpp"
 
+#include "background_worker_pool.hpp"
+#include "file_exchange_backend.hpp"
 #include "import_interaction_controller.hpp"
+#include "mesh_points.hpp"
 #include "panta/visualization/mesh_source.hpp"
 #include "panta/visualization/result_surface.hpp"
-#include "panta/visualization/vtu_import.hpp"
 #include "panta_ffi.h"
 #include "path_host.hpp"
 #include <QColor>
 #include <QCoreApplication>
 #include <QDir>
-#include <QFileInfo>
 #include <QFuture>
 #include <QFutureWatcher>
 #include <QLatin1Char>
@@ -17,7 +18,6 @@
 #include <QObject>
 #include <QPromise>
 #include <QString>
-#include <QThreadPool>
 #include <QUrl>
 #include <QVariantMap>
 #include <QtCore/qcontainerfwd.h>
@@ -35,20 +35,31 @@
 #include <limits>
 #include <memory>
 #include <optional>
-#include <panta/geometry/step_import.hpp>
 #include <panta/qt_adapter/standard_paths.hpp>
 #include <rust/cxx.h>
-#include <sstream>
-#include <stdexcept>
 #include <string>
-#include <string_view>
-#include <system_error>
-#include <thread>
 #include <utility>
 
 namespace panta::bridge {
 
 namespace {
+
+QString project_operation_name(ffi::ProjectOperationKind kind) {
+    using enum ffi::ProjectOperationKind;
+    switch (kind) {
+    case Create:
+        return QStringLiteral("create");
+    case Open:
+        return QStringLiteral("open");
+    case Save:
+        return QStringLiteral("save");
+    case AnalysisSequence:
+        return QStringLiteral("analysis-sequence");
+    case SetAnalysisMeshType:
+        return QStringLiteral("analysis-mesh-type");
+    }
+    return {};
+}
 
 QString default_project_location() {
     const QString documents =
@@ -73,15 +84,6 @@ QString translated_project_error(const QString& code) {
     return QCoreApplication::translate("ProjectViewModel", message_key.toUtf8().constData());
 }
 
-bool is_step_path(const QString& path) {
-    return path.endsWith(QStringLiteral(".step"), Qt::CaseInsensitive) ||
-           path.endsWith(QStringLiteral(".stp"), Qt::CaseInsensitive);
-}
-
-bool is_vtu_path(const QString& path) {
-    return path.endsWith(QStringLiteral(".vtu"), Qt::CaseInsensitive);
-}
-
 QVariantList vtu_field_catalog(const rust::Vec<ffi::VtuFieldItem>& fields) {
     QVariantList rows;
     rows.reserve(static_cast<qsizetype>(fields.size()));
@@ -93,114 +95,16 @@ QVariantList vtu_field_catalog(const rust::Vec<ffi::VtuFieldItem>& fields) {
     return rows;
 }
 
-const char* step_unit(geometry::LengthUnit unit) {
-    using enum geometry::LengthUnit;
-    switch (unit) {
-    case kMillimetre:
-        return "mm";
-    case kCentimetre:
-        return "cm";
-    case kMetre:
-        return "m";
-    case kMicron:
-        return "µm";
-    case kInch:
-        return "in";
-    case kFoot:
-        return "ft";
-    case kMile:
-        return "mi";
-    case kMil:
-        return "mil";
-    case kMicroinch:
-        return "µin";
-    case kUnknown:
-        return "";
-    }
-    return "";
-}
-
-QThreadPool& native_preview_pool() {
+BackgroundWorkerPool& native_preview_pool() {
     // 排队中的预检只保留路径与取消令牌，限制重型读取占用。
-    static const auto pool = [] {
-        auto worker = std::make_unique<QThreadPool>();
-        worker->setMaxThreadCount(1);
-        return worker;
-    }();
-    return *pool;
+    static BackgroundWorkerPool pool(1);
+    return pool;
 }
 
-rust::Box<ffi::PreparedStepImport>
-prepare_step_preview(rust::Box<ffi::NativeImportScope> scope, const std::string& path,
-                     const ffi::NativeImportCancellation& cancellation) {
-    auto source = ffi::native_import_source(std::move(scope), path);
-    if (ffi::native_import_is_cancelled(cancellation))
-        throw std::runtime_error("STEP preview cancelled");
-    const auto bytes = ffi::native_import_bytes(*source);
-    std::istringstream snapshot(
-        std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
-    const auto asset = geometry::prepare_step_asset(snapshot);
-    if (ffi::native_import_is_cancelled(cancellation))
-        throw std::runtime_error("STEP preview cancelled");
-    if (asset.status != geometry::StepImportStatus::kNone)
-        throw std::runtime_error(asset.detail);
-
-    ffi::StepImportData input;
-    input.coordinates.reserve(asset.triangles.size() * 9);
-    for (const auto& triangle : asset.triangles) {
-        for (const auto& point : triangle) {
-            for (const double coordinate : point)
-                input.coordinates.push_back(coordinate);
-        }
-    }
-    input.brep.reserve(asset.brep.size());
-    for (const auto byte : asset.brep)
-        input.brep.push_back(static_cast<std::uint8_t>(byte));
-    input.embedded_triangle_count = asset.embedded_triangle_count;
-    input.can_mesh_solid = asset.can_mesh_solid;
-    input.source_units = step_unit(asset.summary.source_unit);
-    return ffi::step_import_prepare(std::move(source), std::move(input));
-}
-
-rust::Box<ffi::PreparedVtuImport>
-prepare_vtu_preview(rust::Box<ffi::NativeImportScope> scope, const std::string& path,
-                    const ffi::NativeImportCancellation& cancellation) {
-    auto source = ffi::native_import_source(std::move(scope), path);
-    if (ffi::native_import_is_cancelled(cancellation))
-        throw std::runtime_error("VTU preview cancelled");
-    const auto bytes = ffi::native_import_bytes(*source);
-    const auto asset = visualization::read_vtu(
-        std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
-    if (ffi::native_import_is_cancelled(cancellation))
-        throw std::runtime_error("VTU preview cancelled");
-
-    ffi::VtuImportData input;
-    input.coordinates.reserve(asset.points.size() * 3);
-    for (const auto& point : asset.points) {
-        for (const auto coordinate : point)
-            input.coordinates.push_back(coordinate);
-    }
-    input.cells.reserve(asset.cells.size());
-    for (const auto& cell : asset.cells)
-        input.cells.push_back({cell.nodes, cell.tetrahedron});
-    input.fields.reserve(asset.fields.size());
-    for (const auto& field : asset.fields) {
-        ffi::VtuInputScalar data;
-        data.name = field.name;
-        data.units = field.units;
-        data.point_data = field.point_data;
-        data.values.reserve(field.values.size());
-        for (const auto value : field.values)
-            data.values.push_back(value);
-        input.fields.push_back(std::move(data));
-    }
-    for (const auto& field : asset.skipped_arrays)
-        input.skipped_arrays.push_back(rust::String(field));
-    input.has_coordinate_scale = asset.millimetres_per_unit.has_value();
-    input.coordinate_scale_mm = asset.millimetres_per_unit.value_or(0.0);
-    input.has_time = asset.time.has_value();
-    input.time = asset.time.value_or(0.0);
-    return ffi::vtu_import_prepare(std::move(source), std::move(input));
+BackgroundWorkerPool& project_worker_pool() {
+    // 较慢的体网格任务占用一个线程时，工程命令仍可接收 Rust 的终态。
+    static BackgroundWorkerPool pool(2);
+    return pool;
 }
 
 QVariantMap draft_validation_map(const panta::ffi::ProcessDraftValidation& result) {
@@ -325,53 +229,100 @@ QVariantList ProjectViewModel::vtuResultFields() const {
         ffi::project_service_vtu_fields(*m_service, m_activeDocumentId.toStdString()));
 }
 
+void ProjectViewModel::finishBackgroundWork() {
+    native_preview_pool().waitForDone();
+    project_worker_pool().waitForDone();
+}
+
+void ProjectViewModel::startVtuResultWork(std::function<void()> work) {
+    native_preview_pool().start(std::move(work));
+}
+
 void ProjectViewModel::showVtuResult(int field) {
-    if (field < 0 || field >= vtuResultFields().size())
+    if (field < 0)
         return;
+    const auto index = static_cast<std::size_t>(field);
+    const auto part = m_activeDocumentId.toStdString();
+    const auto fields = ffi::project_service_vtu_fields(*m_service, part);
+    if (index >= fields.size())
+        return;
+    const auto selection = m_meshSelection;
+    const auto sequence = ++m_vtuResultSequence;
     clearError();
-    if (m_vtuResultCancelled)
-        m_vtuResultCancelled->store(true);
-    auto cancelled = std::make_shared<std::atomic_bool>(false);
-    auto output = std::make_shared<std::promise<VtuResultWork>>();
-    m_vtuResultWork = output->get_future();
-    m_vtuResultCancelled = cancelled;
-    native_preview_pool().start([cancelled, output, project = m_currentPath,
-                                 part = m_activeDocumentId, field] {
-        if (cancelled->load())
+    if (m_meshSelection != selection || m_vtuResultSequence != sequence)
+        return;
+    try {
+        VtuResultRequest request{ffi::project_service_vtu_display_input(*m_service, part, index),
+                                 QString::fromUtf8(fields[index].name),
+                                 QString::fromUtf8(fields[index].units), selection, field};
+        if (m_vtuResultWork.valid()) {
+            // 快速切场只替换一个待处理请求。已在工作池中的任务完成后再提交最新选择。
+            m_vtuResultCancelled->store(true);
+            m_pendingVtuResult.emplace(std::move(request));
             return;
-        VtuResultWork result;
-        result.field = field;
-        try {
-            const auto display = ffi::project_service_vtu_display(
-                project.toStdString(), part.toStdString(), static_cast<std::size_t>(field));
-            if (cancelled->load())
-                return;
-            auto mesh = std::make_shared<visualization::SurfaceMeshSnapshot>();
-            mesh->project_revision = display.revision;
-            mesh->scalar_range = {display.minimum, display.maximum};
-            mesh->vertices.reserve(display.coordinates.size() / 3);
-            for (std::size_t index = 0; index < display.coordinates.size(); index += 3) {
-                mesh->vertices.push_back({display.coordinates[index],
-                                          display.coordinates[index + 1],
-                                          display.coordinates[index + 2]});
-            }
-            mesh->point_scalars.assign(display.point_values.begin(), display.point_values.end());
-            result.mesh = std::move(mesh);
-        } catch (const std::exception& error) {
-            result.error = QString::fromUtf8(error.what());
         }
-        output->set_value(std::move(result));
-    });
-    m_vtuResultPoll.start();
+        start_vtu_result(std::move(request));
+    } catch (const std::exception& error) {
+        fail(QStringLiteral("project.import_parse_failed"), QStringLiteral("validation"),
+             QString::fromUtf8(error.what()));
+    }
+}
+
+void ProjectViewModel::start_vtu_result(VtuResultRequest request) {
+    if (request.selection != m_meshSelection)
+        return;
+    try {
+        auto cancelled = std::make_shared<std::atomic_bool>(false);
+        const auto previousRevision = m_vtuResultMesh ? m_vtuResultMesh->project_revision : 0;
+        auto previousGeometry = m_vtuResultMesh ? m_vtuResultMesh->geometry : nullptr;
+        auto work = std::make_shared<std::packaged_task<VtuResultWork()>>(
+            [cancelled, request = std::move(request), previousRevision,
+             previousGeometry = std::move(previousGeometry)]() mutable -> VtuResultWork {
+                if (cancelled->load())
+                    return {};
+                VtuResultWork result;
+                result.selection = request.selection;
+                try {
+                    const auto display = ffi::prepare_vtu_display(std::move(request.input));
+                    if (cancelled->load())
+                        return {};
+                    auto mesh = std::make_shared<visualization::SurfaceMeshSnapshot>();
+                    const auto info = ffi::vtu_display_info(*display);
+                    const auto values = ffi::vtu_display_values(*display);
+                    mesh->project_revision = info.revision;
+                    mesh->scalar_range = info.range;
+                    mesh->geometry =
+                        previousGeometry && previousRevision == info.revision
+                            ? std::move(previousGeometry)
+                            : indexed_mesh_geometry(ffi::vtu_display_coordinates(*display),
+                                                    ffi::vtu_display_triangles(*display));
+                    auto& scalars = info.cell_data ? mesh->cell_scalars : mesh->point_scalars;
+                    scalars.assign(values.begin(), values.end());
+                    result.mesh = std::move(mesh);
+                    result.name = std::move(request.name);
+                    result.units = std::move(request.units);
+                    result.field = request.field;
+                } catch (const std::exception& error) {
+                    result.error = QString::fromUtf8(error.what());
+                }
+                return result;
+            });
+        auto completed = work->get_future();
+        startVtuResultWork([work] { (*work)(); });
+        m_vtuResultWork = std::move(completed);
+        m_vtuResultCancelled = std::move(cancelled);
+        m_vtuResultPoll.start();
+    } catch (const std::exception& error) {
+        fail(QStringLiteral("project.import_parse_failed"), QStringLiteral("validation"),
+             QString::fromUtf8(error.what()));
+    }
 }
 
 void ProjectViewModel::clearVtuResult() {
-    m_vtuResultPoll.stop();
-    if (m_vtuResultCancelled) {
+    ++m_vtuResultSequence;
+    m_pendingVtuResult.reset();
+    if (m_vtuResultCancelled)
         m_vtuResultCancelled->store(true);
-        m_vtuResultCancelled.reset();
-    }
-    m_vtuResultWork = {};
     if (m_vtuResultMesh) {
         m_vtuResultMesh.reset();
         m_vtuResultScale.clear();
@@ -388,20 +339,26 @@ void ProjectViewModel::finish_vtu_result() {
     }
     m_vtuResultPoll.stop();
     auto result = m_vtuResultWork.get();
+    const bool cancelled = m_vtuResultCancelled->load();
     m_vtuResultCancelled.reset();
+    if (auto pending = std::exchange(m_pendingVtuResult, std::nullopt)) {
+        start_vtu_result(std::move(*pending));
+        return;
+    }
+    if (cancelled || result.selection != m_meshSelection)
+        return;
     if (!result.mesh) {
         fail(QStringLiteral("project.import_parse_failed"), QStringLiteral("validation"),
              result.error);
         return;
     }
-    const auto field = vtuResultFields().value(result.field).toMap();
     m_vtuResultMesh = std::move(result.mesh);
     m_selectedVtuField = result.field;
     QVariantList colors;
     for (const auto color : visualization::result_colormap(result_colormap_id()))
         colors.push_back(QColor::fromRgb(color));
-    m_vtuResultScale = {{QStringLiteral("rawName"), field.value(QStringLiteral("name"))},
-                        {QStringLiteral("unit"), field.value(QStringLiteral("units"))},
+    m_vtuResultScale = {{QStringLiteral("rawName"), result.name},
+                        {QStringLiteral("unit"), result.units},
                         {QStringLiteral("minimum"), m_vtuResultMesh->scalar_range[0]},
                         {QStringLiteral("maximum"), m_vtuResultMesh->scalar_range[1]},
                         {QStringLiteral("colors"), colors}};
@@ -535,9 +492,13 @@ bool ProjectViewModel::setAnalysisMeshType(const QString& projectPath, quint64 r
         !toBoundaryText(meshType, &choice, &conversionError)) {
         return fail(conversionError);
     }
-    return beginProjectOperation(
-        {panta::ffi::ProjectOperationKind::SetAnalysisMeshType, path, {}, revision, id, {}, choice},
-        QStringLiteral("analysis-mesh-type"));
+    return beginProjectOperation({panta::ffi::ProjectOperationKind::SetAnalysisMeshType,
+                                  path,
+                                  {},
+                                  revision,
+                                  id,
+                                  {},
+                                  choice});
 }
 
 bool ProjectViewModel::setAnalysisSequence(const QString& projectPath, quint64 revision,
@@ -552,8 +513,7 @@ bool ProjectViewModel::setAnalysisSequence(const QString& projectPath, quint64 r
         return fail(conversionError);
     }
     return beginProjectOperation(
-        {panta::ffi::ProjectOperationKind::AnalysisSequence, path, {}, revision, id, sequence, {}},
-        QStringLiteral("analysis-sequence"));
+        {panta::ffi::ProjectOperationKind::AnalysisSequence, path, {}, revision, id, sequence, {}});
 }
 
 bool ProjectViewModel::setMaterial(const QString& projectPath, quint64 revision,
@@ -823,8 +783,7 @@ bool ProjectViewModel::createProject(const QString& rawName, const QString& rawL
         return fail(conversionError);
     }
     return beginProjectOperation(
-        {panta::ffi::ProjectOperationKind::Create, location, name, 0, {}, {}, {}},
-        QStringLiteral("create"));
+        {panta::ffi::ProjectOperationKind::Create, location, name, 0, {}, {}, {}});
 }
 
 void ProjectViewModel::clearError() {
@@ -860,8 +819,7 @@ bool ProjectViewModel::openProject(const QString& path) {
         return fail(conversionError);
     }
     return beginProjectOperation(
-        {panta::ffi::ProjectOperationKind::Open, boundaryPath, {}, 0, {}, {}, {}},
-        QStringLiteral("open"));
+        {panta::ffi::ProjectOperationKind::Open, boundaryPath, {}, 0, {}, {}, {}});
 }
 
 bool ProjectViewModel::openProjectUrl(const QUrl& url) {
@@ -875,8 +833,7 @@ QString ProjectViewModel::localPath(const QUrl& url) const {
 
 bool ProjectViewModel::saveProject() {
     clearError();
-    return beginProjectOperation({panta::ffi::ProjectOperationKind::Save, {}, {}, 0, {}, {}, {}},
-                                 QStringLiteral("save"));
+    return beginProjectOperation({panta::ffi::ProjectOperationKind::Save, {}, {}, 0, {}, {}, {}});
 }
 
 bool ProjectViewModel::beginLoadVariableDocument(quint64 expectedGeneration,
@@ -896,8 +853,8 @@ bool ProjectViewModel::beginSaveVariableDocument(const QString& source, quint64 
     return beginVariableDocument(boundarySource, true, expectedGeneration, expectedRevision);
 }
 
-void ProjectViewModel::startBackgroundWaiter(std::function<void()> work) {
-    std::thread(std::move(work)).detach();
+void ProjectViewModel::startBackgroundWork(std::function<void()> work) {
+    project_worker_pool().start(std::move(work));
 }
 
 bool ProjectViewModel::beginVariableDocument(const std::string& source, bool save,
@@ -931,9 +888,8 @@ bool ProjectViewModel::beginVariableDocument(const std::string& source, bool sav
         },
         Qt::QueuedConnection);
     try {
-        // 先确保等待线程存在，再准入可能写盘的 Rust 请求。gate 不持有 QObject/服务。
-        // std::thread 构造失败会抛异常；Qt 的 QThread::start 则可能仅 warning 且永不发 finished。
-        startBackgroundWaiter([ready, output, finished] {
+        // 等待任务先入队，再准入可能写盘的 Rust 请求。交接对象不引用 QObject 或服务。
+        startBackgroundWork([ready, output, finished] {
             auto request = ready->get();
             std::optional<Completion> completion;
             if (request) {
@@ -942,7 +898,7 @@ bool ProjectViewModel::beginVariableDocument(const std::string& source, bool sav
             output->set_value(std::move(completion));
             finished->finish();
         });
-    } catch (const std::system_error& error) {
+    } catch (const std::exception& error) {
         return fail(QStringLiteral("project.io"), QStringLiteral("io"),
                     QString::fromUtf8(error.what()));
     }
@@ -962,8 +918,7 @@ bool ProjectViewModel::beginVariableDocument(const std::string& source, bool sav
     return true;
 }
 
-bool ProjectViewModel::beginProjectOperation(panta::ffi::ProjectOperationInput input,
-                                             const QString& operation) {
+bool ProjectViewModel::beginProjectOperation(panta::ffi::ProjectOperationInput input) {
     if (m_projectOperationPending) {
         return fail(QStringLiteral("project.command_invalid"), QStringLiteral("state"),
                     QStringLiteral("project operation pending"));
@@ -981,24 +936,23 @@ bool ProjectViewModel::beginProjectOperation(panta::ffi::ProjectOperationInput i
     connect(watcher.get(), &Watcher::finished, watcher.get(), &QObject::deleteLater);
     connect(
         watcher.get(), &Watcher::finished, this,
-        [this, future = output->get_future(), operation,
+        [this, future = output->get_future(), kind = input.kind,
          requestedRevision = input.revision]() mutable {
+            using enum ffi::ProjectOperationKind;
             auto completion = future.get();
             if (!completion)
                 return;
             const auto snapshot =
                 panta::ffi::project_service_finish_operation(*m_service, std::move(*completion));
             bool succeeded = applySnapshot(snapshot);
-            if (succeeded &&
-                (operation == QStringLiteral("create") || operation == QStringLiteral("open"))) {
+            if (succeeded && (kind == Create || kind == Open)) {
                 cancelImportPreview();
                 succeeded = refreshImports();
                 resetVariableDocument();
                 reset_documents();
             } else if (succeeded) {
                 refreshPlanSettings();
-                if (operation == QStringLiteral("analysis-mesh-type") &&
-                    snapshot.value.revision != requestedRevision) {
+                if (kind == SetAnalysisMeshType && snapshot.value.revision != requestedRevision) {
                     refreshVolumeMeshCatalog();
                 }
             }
@@ -1008,21 +962,21 @@ bool ProjectViewModel::beginProjectOperation(panta::ffi::ProjectOperationInput i
             m_projectOperationPending = false;
             emit projectOperationPendingChanged();
             if (succeeded) {
-                if (operation == QStringLiteral("create")) {
+                if (kind == Create) {
                     m_lastCreatedPath = m_currentPath;
                     emit projectCreated(m_lastCreatedPath);
-                } else if (operation == QStringLiteral("open")) {
+                } else if (kind == Open) {
                     emit projectOpened(m_currentPath);
-                } else if (operation == QStringLiteral("save")) {
+                } else if (kind == Save) {
                     emit projectSaved(m_currentPath);
                 }
             }
-            emit projectOperationFinished(operation, succeeded);
+            emit projectOperationFinished(project_operation_name(kind), succeeded);
         },
         Qt::QueuedConnection);
     try {
-        // 等待线程先启动，避免 Rust 已接受持久化命令后无人消费终态。
-        startBackgroundWaiter([ready, output, finished] {
+        // 等待任务先入队，确保 Rust 持久化命令的终态有消费者。
+        startBackgroundWork([ready, output, finished] {
             auto request = ready->get();
             std::optional<Completion> completion;
             if (request) {
@@ -1031,7 +985,7 @@ bool ProjectViewModel::beginProjectOperation(panta::ffi::ProjectOperationInput i
             output->set_value(std::move(completion));
             finished->finish();
         });
-    } catch (const std::system_error& error) {
+    } catch (const std::exception& error) {
         return fail(QStringLiteral("project.io"), QStringLiteral("io"),
                     QString::fromUtf8(error.what()));
     }
@@ -1104,21 +1058,15 @@ void ProjectViewModel::prepareActiveMesh() {
         },
         Qt::QueuedConnection);
     try {
-        startBackgroundWaiter([ready, output, finished] {
+        startBackgroundWork([ready, output, finished] {
             Prepared prepared{};
-            auto source = panta::ffi::prepare_mesh_display(ready->get());
-            prepared.error = std::move(source.error);
+            const auto source = ready->get();
+            prepared.error = panta::ffi::mesh_display_error(*source);
             if (prepared.error.code.empty()) {
                 try {
                     auto mesh = std::make_shared<panta::visualization::SurfaceMeshSnapshot>();
-                    mesh->project_revision = source.value.revision;
-                    mesh->vertices.reserve(source.value.coordinates.size() / 3);
-                    for (std::size_t offset = 0; offset < source.value.coordinates.size();
-                         offset += 3) {
-                        mesh->vertices.push_back({source.value.coordinates[offset],
-                                                  source.value.coordinates[offset + 1],
-                                                  source.value.coordinates[offset + 2]});
-                    }
+                    mesh->project_revision = panta::ffi::mesh_display_revision(*source);
+                    mesh->vertices = mesh_points(panta::ffi::mesh_display_coordinates(*source));
                     prepared.mesh = std::move(mesh);
                 } catch (const std::exception& error) {
                     prepared.error = {rust::String("project.mesh_allocation_failed"),
@@ -1128,7 +1076,7 @@ void ProjectViewModel::prepareActiveMesh() {
             output->set_value(std::move(prepared));
             finished->finish();
         });
-    } catch (const std::system_error& error) {
+    } catch (const std::exception& error) {
         fail(QStringLiteral("project.io"), QStringLiteral("io"), QString::fromUtf8(error.what()));
         return;
     }
@@ -1151,25 +1099,6 @@ bool ProjectViewModel::renameProject(const QString& name) {
     return applySnapshot(snapshot);
 }
 
-bool ProjectViewModel::importStl(const QString& rawPath, const QString& rawUnits,
-                                 bool showImportLog) {
-    clearError();
-    std::string path;
-    std::string units;
-    QString conversionError;
-    if (!toBoundaryText(QDir::cleanPath(QDir::fromNativeSeparators(rawPath.trimmed())), &path,
-                        &conversionError) ||
-        !toBoundaryText(rawUnits.trimmed(), &units, &conversionError)) {
-        return fail(conversionError);
-    }
-    const auto result =
-        panta::ffi::project_service_import_stl(*m_service, path, units, showImportLog);
-    if (!result.error.code.empty()) {
-        return fail(result.error);
-    }
-    return publish_import(result.value);
-}
-
 bool ProjectViewModel::beginImportStl(const QString& rawPath, const QString& rawUnits,
                                       bool showImportLog) {
     clearError();
@@ -1188,26 +1117,18 @@ bool ProjectViewModel::beginImportStl(const QString& rawPath, const QString& raw
 
 bool ProjectViewModel::beginImportPart(const QString& path, const QString& units,
                                        bool showImportLog, double scale) {
-    if (is_vtu_path(path.trimmed())) {
-        clearError();
-        if (!m_vtuPreview)
-            return fail(QStringLiteral("project.import_parse_failed"), QStringLiteral("validation"),
-                        QStringLiteral("VTU preview is unavailable"));
-        auto preview = std::move(*m_vtuPreview);
-        m_vtuPreview.reset();
-        return accept_import_request(ffi::project_service_begin_vtu_import(
-            *m_service, std::move(preview), showImportLog, scale));
-    }
-    if (!is_step_path(path.trimmed()))
+    const auto format = ffi::file_import_format(path.trimmed().toStdString());
+    if (format != ffi::FileImportFormat::Step && format != ffi::FileImportFormat::Vtu)
         return beginImportStl(path, units, showImportLog);
     clearError();
-    if (!m_stepPreview)
+    if (!m_nativePreview || (format == ffi::FileImportFormat::Vtu) != m_importPreviewIsVtu) {
         return fail(QStringLiteral("project.import_parse_failed"), QStringLiteral("validation"),
-                    QStringLiteral("STEP preview is unavailable"));
-    auto preview = std::move(*m_stepPreview);
-    m_stepPreview.reset();
-    return accept_import_request(
-        ffi::project_service_begin_step_import(*m_service, std::move(preview), showImportLog));
+                    QStringLiteral("file preview is unavailable"));
+    }
+    auto preview = std::move(*m_nativePreview);
+    m_nativePreview.reset();
+    return accept_import_request(ffi::project_service_begin_native_import(
+        *m_service, std::move(preview), showImportLog, scale));
 }
 
 bool ProjectViewModel::accept_import_request(const ffi::StlPreviewRequestResult& result) {
@@ -1255,25 +1176,17 @@ void ProjectViewModel::finish_stl_import() {
         cancelImportPreview();
     } else {
         operationSucceeded = true;
-        projectionUpdated = publish_import(result.value);
+        projectionUpdated = refresh_committed_import_projection(result.value);
         if (!projectionUpdated) {
             projectionUpdated = refresh_committed_import_projection(result.value);
+            if (projectionUpdated)
+                clearError();
         }
+        if (projectionUpdated)
+            emit projectImported();
     }
     emit projectImportFinished(request, operationSucceeded, projectionUpdated);
     emit importPendingChanged();
-}
-
-bool ProjectViewModel::publish_import(const panta::ffi::ProjectImport& imported) {
-    const auto snapshot = panta::ffi::project_service_current(*m_service);
-    if (!applySnapshot(snapshot) || !refreshImports()) {
-        return false;
-    }
-    panta::ffi::project_service_workspace_publish_import(*m_service, imported.id,
-                                                         imported.display_name);
-    refresh_workspace();
-    emit projectImported();
-    return true;
 }
 
 bool ProjectViewModel::refresh_committed_import_projection(
@@ -1285,8 +1198,6 @@ bool ProjectViewModel::refresh_committed_import_projection(
     panta::ffi::project_service_workspace_publish_import(*m_service, imported.id,
                                                          imported.display_name);
     refresh_workspace();
-    clearError();
-    emit projectImported();
     return true;
 }
 
@@ -1302,8 +1213,7 @@ void ProjectViewModel::cancelImportPreview() {
         m_nativePreviewCancellation.reset();
     }
     m_nativePreviewWork = {};
-    m_stepPreview.reset();
-    m_vtuPreview.reset();
+    m_nativePreview.reset();
     const bool changed = m_importPreviewPending || m_importPreviewReady || m_importPreviewIsStep ||
                          m_importPreviewIsVtu;
     m_importPreviewPending = false;
@@ -1348,8 +1258,9 @@ bool ProjectViewModel::inspectStl(const QString& rawPath) {
 }
 
 bool ProjectViewModel::inspectPart(const QString& rawPath) {
-    const bool isVtu = is_vtu_path(rawPath.trimmed());
-    if (!isVtu && !is_step_path(rawPath.trimmed()))
+    const auto format = ffi::file_import_format(rawPath.trimmed().toStdString());
+    const bool isVtu = format == ffi::FileImportFormat::Vtu;
+    if (!isVtu && format != ffi::FileImportFormat::Step)
         return inspectStl(rawPath);
     cancelImportPreview();
     clearError();
@@ -1360,36 +1271,27 @@ bool ProjectViewModel::inspectPart(const QString& rawPath) {
         return fail(conversionError);
     }
     try {
-        auto scope = std::make_shared<rust::Box<ffi::NativeImportScope>>(
-            ffi::native_import_scope(*m_service));
-        auto cancellation = std::make_shared<rust::Box<ffi::NativeImportCancellation>>(
-            ffi::native_import_cancellation(**scope));
+        auto scope = ffi::native_import_scope(*m_service);
+        const auto error = ffi::native_import_scope_diagnostic(*scope);
+        if (!error.code.empty())
+            return fail(error);
+        auto cancellation = ffi::native_import_cancellation(*scope);
         auto result = std::make_shared<std::promise<NativePreviewWork>>();
-        native_preview_pool().start([scope, cancellation, result, path, isVtu] {
-            if (ffi::native_import_is_cancelled(**cancellation))
-                return;
+        auto completed = result->get_future();
+        native_preview_pool().start([scope = std::move(scope), result, path]() mutable {
             NativePreviewWork work;
-            if (!QFileInfo(QString::fromStdString(path)).isFile()) {
-                work.errorCode = QStringLiteral("project.import_file_missing");
-            } else {
-                try {
-                    if (isVtu)
-                        work.vtuPreview.emplace(
-                            prepare_vtu_preview(std::move(*scope), path, **cancellation));
-                    else
-                        work.preview.emplace(
-                            prepare_step_preview(std::move(*scope), path, **cancellation));
-                } catch (const std::exception& error) {
-                    work.errorCode = QStringLiteral("project.import_parse_failed");
-                    work.errorDetail = QString::fromUtf8(error.what());
-                }
+            try {
+                const NativeFileExchangeBackend backend;
+                work.preview.emplace(ffi::native_import_prepare(std::move(scope), path, backend));
+            } catch (const std::exception& error) {
+                work.errorDetail = QString::fromUtf8(error.what());
             }
             result->set_value(std::move(work));
         });
         m_nativePreviewCancellation = std::move(cancellation);
-        m_nativePreviewWork = result->get_future();
+        m_nativePreviewWork = std::move(completed);
     } catch (const std::exception& error) {
-        return fail(QStringLiteral("project.import_parse_failed"), QStringLiteral("validation"),
+        return fail(QStringLiteral("project.io"), QStringLiteral("io"),
                     QString::fromUtf8(error.what()));
     }
     m_previewRequest = ++m_previewSequence;
@@ -1410,24 +1312,23 @@ void ProjectViewModel::finish_import_preview() {
             return;
         auto work = m_nativePreviewWork.get();
         if (work.preview) {
-            m_stepPreview = std::move(work.preview);
-            auto preview = ffi::step_import_preview(**m_stepPreview);
-            value = std::move(preview.surface);
-            m_importPreviewHasBrep = preview.has_brep;
-            m_importPreviewHasEmbeddedMesh = preview.has_embedded_mesh;
-            m_importPreviewSourceUnits = QString::fromUtf8(preview.source_units);
-        } else if (work.vtuPreview) {
-            m_vtuPreview = std::move(work.vtuPreview);
-            auto preview = ffi::vtu_import_preview(**m_vtuPreview);
-            value = std::move(preview.surface);
-            m_importPreviewFields = vtu_field_catalog(preview.fields);
-            m_importPreviewCoordinateScale = preview.coordinate_scale_mm;
-            m_importPreviewTetrahedra = preview.tetrahedra;
-            for (const auto& field : preview.skipped_arrays)
-                m_importPreviewSkippedFields.append(QString::fromUtf8(field));
+            auto preview = ffi::native_import_preview(**work.preview);
+            error = std::move(preview.error);
+            if (error.code.empty()) {
+                m_nativePreview = std::move(work.preview);
+                value = std::move(preview.surface);
+                m_importPreviewHasBrep = preview.has_brep;
+                m_importPreviewHasEmbeddedMesh = preview.has_embedded_mesh;
+                m_importPreviewSourceUnits = QString::fromUtf8(preview.source_units);
+                m_importPreviewFields = vtu_field_catalog(preview.fields);
+                m_importPreviewCoordinateScale = preview.coordinate_scale_mm;
+                m_importPreviewTetrahedra = preview.tetrahedra;
+                for (const auto& field : preview.skipped_arrays)
+                    m_importPreviewSkippedFields.append(QString::fromUtf8(field));
+            }
         } else {
-            error.code = work.errorCode.toStdString();
-            error.category = "validation";
+            error.code = "project.io";
+            error.category = "io";
             error.detail = work.errorDetail.toStdString();
         }
     } else {
@@ -1690,8 +1591,8 @@ void ProjectViewModel::moveDocument(int fromIndex, int toIndex) {
 }
 
 void ProjectViewModel::drain_activations() {
-    panta::ffi::project_service_drain_workspace_activations(*m_service);
-    refresh_workspace();
+    if (panta::ffi::project_service_drain_workspace_activations(*m_service))
+        refresh_workspace();
 }
 
 void ProjectViewModel::sync_activation_poll() {

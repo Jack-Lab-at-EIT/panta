@@ -1,6 +1,6 @@
 # CXX：Rust ↔ C++ 首选桥接方案
 
-官方资料查阅日期：2026-09-16；项目实现状态更新日期：2026-10-20。项目使用 CXX 1.0.202；Rust 服务 DTO、错误与句柄通过桥接供 native 应用使用，三平台构建和测试已接入 CI。具体接口与剩余边界见[职责审计](../architecture/native-domain-boundaries.md)。
+官方资料查阅日期为 2026-09-16，项目实现状态更新日期为 2026-12-06。项目使用 CXX 1.0.202。Rust 服务 DTO、错误与句柄通过桥接供 native 应用使用，三平台构建和测试已接入 CI。具体接口与剩余边界见[职责审计](../architecture/native-domain-boundaries.md)。
 
 ## 适配本项目的判断
 
@@ -39,13 +39,14 @@ CXX 的 `Result<T>` 在边界映射为 C++ 异常机制。未声明 Result 的 C
 
 官方支持通过 `cxxbridge-cmd` 生成 C++ 头/源码供其他构建系统编译；生成器必须与 Rust `cxx` 使用相同 release。使用 C++ 最终链接时，文档建议以一个 Rust `staticlib` 汇总 Rust 子系统，而不是直接链接 rlib。[Other build systems](https://cxx.rs/build/other.html)
 
-本项目优先验证 CMake 仍拥有 Qt executable 和最终链接：
+Cargo 驱动桥接生成，CMake 管理 Qt 应用的构建与最终链接。
 
-1. Cargo 编译独立 Rust 服务/桥接库，得到供 native 链接的 staticlib；这个库不反向触发完整桌面构建。
-2. 固定同版本的生成工具，生成 bridge 头和 C++ 源码，CMake 编译所需胶水并链接 Rust 库。
-3. 由外层 Cargo 调度 native 构建，launcher 运行桌面程序。任务 004/006 必须确定实际产物传递方式和依赖顺序，不能把示意流程当作 Cargo 默认行为。
+1. `panta-ffi` 的 Cargo 构建脚本通过锁定版本的 `cxx-build` 生成 C++ 头和桥接源文件，将桥接代码编译进供 native 链接的 Rust staticlib。
+2. 工程、网格、充填与交换的桥接声明发布为 `panta_ffi.h`。路径、主题与用户偏好的桥接声明发布为 `panta_platform_ffi.h`。发布时保留字节相同的头文件，避免 Ninja 因时间戳变化而重编译消费者。
+3. QObject、ViewModel 和 Controller 的公开头通过前向声明或私有实现持有桥接对象。调用 Rust、读取 DTO 字段或销毁句柄的实现文件包含对应生成头，Qt 元对象生成和其他消费者依赖手写契约。
+4. launcher 的 Cargo 构建脚本把生成头目录和 staticlib 的路径交给 CMake。launcher 运行 CMake 构建的桌面应用。
 
-生成器应来自锁定依赖，不隐式使用机器上任意版本的全局 cxxbridge。cxx-build 是另一种可评估路径；两种路径不能重复编译同一份 glue。Rust staticlib、CXX runtime/胶水与 C++ adapter 的双向符号必须验证链接顺序，不能依靠单向示例恰巧成功。
+Rust staticlib、CXX runtime 与 C++ adapter 的双向符号需要通过最终链接验证。
 
 ## 任务 006 的最低验证
 

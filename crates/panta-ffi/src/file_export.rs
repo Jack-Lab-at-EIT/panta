@@ -1,13 +1,17 @@
 //! 工程导出选择、转换输入和取消信号的 CXX 投影。
 
 use crate::{bridge, step_mesh::mesh_cli_open_project};
-use panta_core::project::{self, ExportKind, ProjectError};
+use panta_core::project::{self, ExportKind, MAX_VTU_SOURCE_BYTES, NativeEncoder, ProjectError};
+use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub(super) struct ExportJob(project::ExportJob);
 pub(super) struct ExportDestination(project::ExportDestination);
 pub(super) struct ExportCancellation(AtomicBool);
+
+pub(super) fn vtu_source_byte_limit() -> u64 {
+    MAX_VTU_SOURCE_BYTES
+}
 
 pub(super) fn export_cancellation_new() -> Box<ExportCancellation> {
     Box::new(ExportCancellation(AtomicBool::new(false)))
@@ -89,40 +93,56 @@ pub(super) fn export_prepare(
     target: Box<ExportDestination>,
     overwrite: bool,
     token: &ExportCancellation,
-) -> Result<Box<ExportJob>, ProjectError> {
+) -> Result<project::ExportJob, ProjectError> {
     let service = mesh_cli_open_project(project_path)?;
-    service
-        .service
-        .prepare_export(
-            project::ExportSelection {
-                kind: export_kind(selection.kind)?,
-                part: &selection.part,
-                key: &selection.key,
-                frame: selection.frame,
-            },
-            target.0,
-            overwrite,
-            || export_is_cancelled(token),
-        )
-        .map(|job| Box::new(ExportJob(job)))
+    service.service.prepare_export(
+        project::ExportSelection {
+            kind: export_kind(selection.kind)?,
+            part: &selection.part,
+            key: &selection.key,
+            frame: selection.frame,
+        },
+        target.0,
+        overwrite,
+        || export_is_cancelled(token),
+    )
 }
 
-pub(super) fn export_source_bytes(job: &ExportJob) -> &[u8] {
-    job.0
-        .brep()
-        .or_else(|| job.0.fill_frame().map(|(bytes, _, _)| bytes))
-        .unwrap_or_default()
+struct Encoded(cxx::UniquePtr<cxx::CxxString>);
+struct NativeBackend<'a>(&'a bridge::FileExchangeBackend);
+
+impl AsRef<[u8]> for Encoded {
+    fn as_ref(&self) -> &[u8] {
+        self.0.as_ref().map_or(&[], cxx::CxxString::as_bytes)
+    }
 }
 
-pub(super) fn export_fill_info(job: &ExportJob) -> bridge::ExportFillInfo {
-    let (_, time, revision) = job.0.fill_frame().unwrap_or_default();
-    bridge::ExportFillInfo { time, revision }
+impl NativeEncoder for NativeBackend<'_> {
+    type Encoded = Encoded;
+
+    fn encode_step(&self, brep: &[u8]) -> io::Result<Encoded> {
+        self.0
+            .encode_step(brep)
+            .map(Encoded)
+            .map_err(io::Error::other)
+    }
+
+    fn encode_fill_vtu(&self, source: &[u8], time_s: f64, revision: u64) -> io::Result<Encoded> {
+        self.0
+            .encode_fill_vtu(source, time_s, revision)
+            .map(Encoded)
+            .map_err(io::Error::other)
+    }
 }
 
-pub(super) fn export_publish(
-    job: Box<ExportJob>,
-    converted: &[u8],
+pub(super) fn export_file(
+    project_path: &str,
+    selection: &bridge::ExportSelection,
+    target: Box<ExportDestination>,
+    overwrite: bool,
     token: &ExportCancellation,
+    backend: &bridge::FileExchangeBackend,
 ) -> Result<(), ProjectError> {
-    job.0.publish(converted, || export_is_cancelled(token))
+    export_prepare(project_path, selection, target, overwrite, token)?
+        .publish(&NativeBackend(backend), || export_is_cancelled(token))
 }

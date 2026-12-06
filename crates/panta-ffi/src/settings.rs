@@ -105,16 +105,21 @@ fn to_snapshot(settings: &UserSettings) -> crate::bridge::UserSettingsSnapshot {
 
 #[cfg(test)]
 mod tests {
+    use super::{
+        settings_service_candidate_recent_project, settings_service_colormap_options,
+        settings_service_commit, settings_service_current, settings_service_new,
+        settings_service_supported_languages, settings_service_validate,
+    };
     use crate::bridge::UserSettingsSnapshot;
 
     #[test]
     fn settings_ffi_validates_then_commits_complete_snapshots() -> Result<(), String> {
-        let mut service = crate::settings_service_new();
-        let original = crate::settings_service_current(&service);
+        let mut service = settings_service_new();
+        let original = settings_service_current(&service);
         assert_eq!(original.theme_id, "light");
         assert_eq!(original.language, "en");
         assert!(!original.invert_rotation_x && !original.invert_rotation_y);
-        assert!(crate::settings_service_supported_languages().contains(&"zh-CN".to_owned()));
+        assert!(settings_service_supported_languages().contains(&"zh-CN".to_owned()));
 
         let mut candidate = original.clone();
         candidate.theme_id = "dark".to_owned();
@@ -126,23 +131,64 @@ mod tests {
         candidate.window_width = 1440;
         candidate.window_height = 900;
         candidate.window_maximized = false;
-        let validated = crate::settings_service_validate(&service, &candidate)?;
-        assert_eq!(crate::settings_service_current(&service), original);
+        let validated = settings_service_validate(&service, &candidate)?;
+        assert_eq!(settings_service_current(&service), original);
         assert_eq!(validated, candidate);
 
         assert_eq!(
-            crate::settings_service_commit(&mut service, &validated)?,
+            settings_service_commit(&mut service, &validated)?,
             candidate
         );
-        assert_eq!(crate::settings_service_current(&service), candidate);
+        assert_eq!(settings_service_current(&service), candidate);
 
         let invalid = UserSettingsSnapshot {
             language: "fr".to_owned(),
             ..candidate.clone()
         };
-        assert!(crate::settings_service_validate(&service, &invalid).is_err());
-        assert!(crate::settings_service_commit(&mut service, &invalid).is_err());
-        assert_eq!(crate::settings_service_current(&service), candidate);
+        assert!(settings_service_validate(&service, &invalid).is_err());
+        assert!(settings_service_commit(&mut service, &invalid).is_err());
+        assert_eq!(settings_service_current(&service), candidate);
+        Ok(())
+    }
+
+    #[test]
+    fn recent_project_candidate_keeps_preferences_and_reorders_only_on_commit()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = crate::temp_directory::Fixture::new()?;
+        let first = fixture
+            .root
+            .join("first.panta")
+            .to_string_lossy()
+            .into_owned();
+        let second = fixture
+            .root
+            .join("second.panta")
+            .to_string_lossy()
+            .into_owned();
+        let mut service = settings_service_new();
+        let initial = settings_service_current(&service);
+        let choices = settings_service_colormap_options();
+        assert!(choices.pressure.contains(&initial.pressure_colormap));
+        assert!(choices.temperature.contains(&initial.temperature_colormap));
+        assert!(choices.fraction.contains(&initial.fraction_colormap));
+        let mut configured = initial;
+        configured.pressure_colormap = "turbo".into();
+        configured.recent_project_paths = vec![first.clone(), second.clone()];
+        let configured = settings_service_commit(&mut service, &configured)?;
+
+        let candidate = settings_service_candidate_recent_project(&service, second.clone())?;
+        assert_eq!(settings_service_current(&service), configured);
+        assert_eq!(candidate.recent_project_paths, [second, first]);
+        assert_eq!(candidate.pressure_colormap, "turbo");
+        assert_eq!(
+            settings_service_commit(&mut service, &candidate)?,
+            candidate
+        );
+        let invalid = settings_service_candidate_recent_project(&service, "relative.panta".into());
+        assert!(
+            matches!(invalid, Err(error) if error.contains("settings.invalid_recent_project_path"))
+        );
+        assert_eq!(settings_service_current(&service), candidate);
         Ok(())
     }
 }

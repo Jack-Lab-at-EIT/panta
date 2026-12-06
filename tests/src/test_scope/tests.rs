@@ -111,6 +111,8 @@ fn project_boundary_modules_and_shared_qt_support_select_their_consumers()
         "crates/panta-ffi/src/project_operation.rs",
         "crates/panta-ffi/src/volume_mesh.rs",
         "crates/panta-ffi/src/display.rs",
+        "crates/panta-ffi/src/native_import.rs",
+        "crates/panta-ffi/src/step_import.rs",
     ] {
         let plan = make_plan(&[input.into()], &root)?;
         assert!(plan.rust && plan.native, "{input}");
@@ -137,6 +139,7 @@ fn native_analysis_follows_build_and_generated_header_inputs() {
         "native/cmake/sdk-provision.cmake",
         "native/removed_header.hpp",
         "crates/panta-ffi/src/lib.rs",
+        "crates/panta-ffi/src/platform_bridge.rs",
         "crates/panta-ffi/Cargo.toml",
         "crates/launcher/build.rs",
         "crates/panta-build/src/assets.rs",
@@ -187,19 +190,31 @@ fn repository_crate_change_selects_direct_package_and_consumers() -> Result<(), 
 fn file_exchange_rename_selects_consumers_and_retired_paths_fall_back() -> Result<(), Box<dyn Error>>
 {
     let root = repository_root()?;
-    let new = make_plan(&["crates/panta-file-exchange/src/export.rs".into()], &root)?;
-    assert!(!new.full);
-    assert_eq!(
-        new.packages_l1,
-        BTreeSet::from(["panta-file-exchange".into()])
-    );
-    assert_eq!(new.rust_format_packages, new.packages_l1);
-    for name in ["panta-core", "panta-ffi", "panta-launcher", "panta-cli"] {
-        assert!(new.packages_l2.contains(name), "{name}");
-        assert!(new.rust_lint_packages.contains(name), "{name}");
-    }
-    for label in ["bridge", "mesh-cli", "qml"] {
-        assert!(new.native_labels.contains(label), "{label}");
+    for path in [
+        "crates/panta-file-exchange/src/export/vtu.rs",
+        "crates/panta-file-exchange/src/parser.rs",
+        "crates/panta-file-exchange/src/import/stl.rs",
+        "crates/panta-file-exchange/src/import/stl/tests.rs",
+        "crates/panta-file-exchange/src/parser/stl.rs",
+        "crates/panta-file-exchange/src/parser/step.rs",
+        "crates/panta-file-exchange/src/parser/vtu.rs",
+        "crates/panta-file-exchange/src/import/parser/vtu.rs",
+        "crates/panta-file-exchange/src/vtu.rs",
+    ] {
+        let new = make_plan(&[path.into()], &root)?;
+        assert!(!new.full, "{path}");
+        assert_eq!(
+            new.packages_l1,
+            BTreeSet::from(["panta-file-exchange".into()])
+        );
+        assert_eq!(new.rust_format_packages, new.packages_l1);
+        for name in ["panta-core", "panta-ffi", "panta-launcher", "panta-cli"] {
+            assert!(new.packages_l2.contains(name), "{path}: {name}");
+            assert!(new.rust_lint_packages.contains(name), "{path}: {name}");
+        }
+        for label in ["bridge", "mesh-cli", "qml"] {
+            assert!(new.native_labels.contains(label), "{path}: {label}");
+        }
     }
     let deleted = make_plan(&["crates/panta-import/src/lib.rs".into()], &root)?;
     assert!(deleted.full);
@@ -249,6 +264,10 @@ fn rust_performance_sources_select_their_registered_cargo_packages() -> Result<(
         (
             "tests/performance/cpu/vtu_field_performance.rs",
             "panta-core",
+        ),
+        (
+            "tests/performance/cpu/mesh_performance.rs",
+            "panta-file-exchange",
         ),
     ] {
         assert!(is_rust_package_path(path), "{path}");
@@ -535,6 +554,7 @@ fn qml_lint_follows_qml_and_bridge_inputs_only() -> Result<(), Box<dyn Error>> {
         "tests/qml/theme_component_test.qml",
         "prototypes/shell/shell.js",
         "crates/panta-ffi/src/lib.rs",
+        "crates/panta-ffi/src/platform_bridge.rs",
         "crates/panta-core/src/theme_schema.rs",
         "native/app/theme_view_model.hpp",
         "native/app/edit_command_router.hpp",

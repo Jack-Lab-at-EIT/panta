@@ -113,22 +113,24 @@ fn bridge_kind(category: panta_core::path::RootCategory) -> bridge::PathRootKind
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        bridge, path_ref_parse, path_ref_to_logical, path_service_new, path_service_resolve,
+    use super::{
+        path_ref_parse, path_ref_to_logical, path_service_new, path_service_resolve,
         path_service_resolve_existing, path_service_resolve_write_target, path_service_set_root,
     };
+    use crate::bridge;
+
     #[test]
     fn path_service_round_trips_references_and_rejects_escapes()
     -> Result<(), Box<dyn std::error::Error>> {
-        let parsed = crate::path_ref_parse("project:/资产 齿轮/a.step".to_owned())?;
+        let parsed = path_ref_parse("project:/资产 齿轮/a.step".to_owned())?;
         assert!(matches!(parsed.kind, bridge::PathRootKind::Project));
         assert_eq!(parsed.relative, "资产 齿轮/a.step");
-        let logical = match crate::path_ref_to_logical(&parsed) {
+        let logical = match path_ref_to_logical(&parsed) {
             Ok(logical) => logical,
             Err(error) => panic!("生成逻辑地址失败: {error}"),
         };
         assert_eq!(logical, "project:/资产 齿轮/a.step");
-        match crate::path_ref_parse("workspace:/x".to_owned()) {
+        match path_ref_parse("workspace:/x".to_owned()) {
             Ok(parsed) => panic!("未知 scheme 被接受: {:?}", parsed.relative),
             Err(error) => assert_eq!(error, "path.unknown_scheme: workspace"),
         }
@@ -138,15 +140,15 @@ mod tests {
         let root = base.join(format!("panta-ffi-path-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root)?; // mkdir 失败: {error}
-        let mut service = crate::path_service_new();
-        if let Err(error) = crate::path_service_set_root(
+        let mut service = path_service_new();
+        if let Err(error) = path_service_set_root(
             &mut service,
             bridge::PathRootKind::Project,
             root.display().to_string(),
         ) {
             panic!("注入根失败: {error}");
         }
-        let resolved = match crate::path_service_resolve(
+        let resolved = match path_service_resolve(
             &service,
             &bridge::PathRef {
                 kind: bridge::PathRootKind::Project,
@@ -163,7 +165,7 @@ mod tests {
             ("C:/win", "path.absolute_rejected"),
             ("COM1", "path.reserved_name"),
         ] {
-            let error = match crate::path_service_resolve(
+            let error = match path_service_resolve(
                 &service,
                 &bridge::PathRef {
                     kind: bridge::PathRootKind::Project,
@@ -175,7 +177,7 @@ mod tests {
             };
             assert!(error.starts_with(code), "{relative} -> {error}");
         }
-        match crate::path_service_resolve(
+        match path_service_resolve(
             &service,
             &bridge::PathRef {
                 kind: bridge::PathRootKind::Qrc,

@@ -207,7 +207,7 @@ pub(super) fn run(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
                 "--locked",
                 "--release",
                 "-p",
-                "panta-mesh",
+                "panta-file-exchange",
                 "--test",
                 "mesh_performance",
                 "--",

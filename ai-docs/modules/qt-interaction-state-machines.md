@@ -34,7 +34,7 @@ Qt State Machine 的 C++ 入口是 `Qt6::StateMachine`，也提供 `QtQml.StateM
 | 用户点 Cancel、按 Esc 或系统关闭弹窗 | `close()` | 结束当前 UI 会话并取消预检；下次打开时按在途导入状态初始化草稿，业务取消只按 Rust 服务能力请求 |
 | QML 窗口对象销毁，稍后重建 | `detachWindow()` | 保留 ProjectViewModel 中的会话和草稿，不取消导入；若文件选择器仍打开，只废弃它的选择令牌并回到选择前状态 |
 
-代码位置也按职责分开：状态图和命令门禁放在 `native/bridge/src/import_interaction_controller.cpp`；QML 只调用控制器并绑定它的属性，不能直接调用 `inspectStl()` / `beginImportStl()`；解析、校验、提交和取消仍由 Rust 服务决定。控制器对 QML 公开 `stateName`、`canEdit`、`canSubmit` 等稳定属性，不公开 `QState*`，也不允许 QML 任意设置状态。
+状态图和命令门禁位于 `native/bridge/src/import_interaction_controller.cpp`。QML 通过控制器调用 `inspectPart()` 和 `beginImportPart()`，并绑定 `stateName`、`canEdit`、`canSubmit` 等稳定属性。解析契约、校验、提交和取消由 Rust 服务管理。
 
 实现新流程时，把上表改成自己的动作 / 回执表，再补测试：状态机尚未进入初态时发命令、快速重复点击、服务失败后重试、旧请求迟到、关闭重开、销毁重建。每个测试都要检查服务命令次数和最终状态，不能只检查按钮颜色或可见性。
 
@@ -58,7 +58,7 @@ Qt State Machine 的 C++ 入口是 `Qt6::StateMachine`，也提供 `QtQml.StateM
 
 重新选文件时记录选择前的 UI 状态；取消文件选择器可恢复有效预览，接受新文件则使旧预览失效。选项是否需要重新预览由服务契约确定，Qt 不复制格式、单位或几何校验规则。提交按钮可用性由本地交互阶段和 Rust 提供的有效性 / 能力共同决定，Rust 仍需校验每个请求。
 
-STL 预检与确认导入由 Rust 后台执行。预检通过 `inspectStl` 接受请求并以编号关联 `importPreviewFinished`；导入通过 begin/finish API 返回结果。控制器分别消费预览和导入回执，避免属性通知重复推进。关闭表单会取消预检，但不伪造写入事务取消；导入是否可取消由 Rust 在提交点前裁决。若提交成功而展示刷新仍失败，状态停在 `ProjectionRefreshFailed`，显示 ViewModel 诊断且不开放再次导入。
+STL 预检与确认导入由 Rust 后台执行。`inspectPart` 接受预检请求并以编号关联 `importPreviewFinished`。`beginImportPart` 接受导入请求，`projectImportFinished` 报告提交和展示刷新结果。控制器分别消费预览和导入回执，避免属性通知重复推进。关闭表单会取消预检。导入写入阶段能否取消由 Rust 在提交点前裁决。若提交成功而展示刷新仍失败，状态停在 `ProjectionRefreshFailed`，显示 ViewModel 诊断且不开放再次导入。
 
 ## 事件、命令与生命周期
 

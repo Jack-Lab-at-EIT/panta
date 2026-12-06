@@ -1,10 +1,9 @@
-//! 后端中立的网格数据、STL 解析和 Mesh IR 领域校验。
+//! 后端中立的网格数据、内部资产与 Mesh IR 领域校验。
 //!
 //! `SurfaceMesh` 坐标保留解析来源单位，工程提交前由导入事务换算到毫米；
 //! `TetMesh` 坐标固定为毫米，四面体局部节点顺序要求正有向体积。
 
 use std::collections::{HashMap, HashSet};
-use std::fmt::{Display, Formatter};
 
 mod asset;
 mod cavity_boundary;
@@ -23,7 +22,10 @@ pub use gate::{
     GatePatch, gate_candidates, local_gate_candidates, map_circular_gate, map_local_gate,
     validate_cavity_connectivity,
 };
-pub use indexed::{FieldAssociation, IndexedCell, IndexedMesh, ScalarField};
+pub use indexed::{
+    FieldAssociation, IndexedCell, IndexedMesh, IndexedSurface, IndexedSurfaceProjection,
+    ScalarField,
+};
 pub use section::{TetSection, TetSectionTriangle, section_tet_mesh};
 pub use tet_quality::{QualityDistribution, TetQuality, tet_quality};
 
@@ -40,143 +42,42 @@ pub struct SurfaceSummary {
 
 impl SurfaceMesh {
     pub fn summary(&self) -> SurfaceSummary {
-        let mut minimum = [f64::INFINITY; 3];
-        let mut maximum = [f64::NEG_INFINITY; 3];
+        let mut bounds = SurfaceBounds::new();
         for triangle in &self.triangles {
-            for point in triangle {
-                for axis in 0..3 {
-                    minimum[axis] = minimum[axis].min(point[axis]);
-                    maximum[axis] = maximum[axis].max(point[axis]);
-                }
+            bounds.include(triangle.each_ref());
+        }
+        bounds.summary(self.triangles.len())
+    }
+}
+
+struct SurfaceBounds {
+    minimum: [f64; 3],
+    maximum: [f64; 3],
+}
+
+impl SurfaceBounds {
+    fn new() -> Self {
+        Self {
+            minimum: [f64::INFINITY; 3],
+            maximum: [f64::NEG_INFINITY; 3],
+        }
+    }
+
+    fn include(&mut self, triangle: [&[f64; 3]; 3]) {
+        for point in triangle {
+            for (axis, &coordinate) in point.iter().enumerate() {
+                self.minimum[axis] = self.minimum[axis].min(coordinate);
+                self.maximum[axis] = self.maximum[axis].max(coordinate);
             }
         }
+    }
+
+    fn summary(self, triangle_count: usize) -> SurfaceSummary {
         SurfaceSummary {
-            triangle_count: self.triangles.len() as u64,
-            dimensions: std::array::from_fn(|axis| maximum[axis] - minimum[axis]),
+            triangle_count: triangle_count as u64,
+            dimensions: std::array::from_fn(|axis| self.maximum[axis] - self.minimum[axis]),
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StlError {
-    Empty,
-    InvalidEncoding,
-    InvalidData,
-    NonFiniteCoordinate,
-    SizeOverflow,
-}
-
-impl Display for StlError {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{self:?}")
-    }
-}
-
-impl std::error::Error for StlError {}
-
-/// 优先识别长度精确匹配的 binary STL，其余输入按严格 UTF-8 ASCII STL
-/// 读取。ASCII 的 vertex 行必须恰好有三个数值字段；至少包含一个完整三角形。
-pub fn parse_stl(bytes: &[u8]) -> Result<SurfaceMesh, StlError> {
-    if bytes.is_empty() {
-        return Err(StlError::Empty);
-    }
-    let mesh = if bytes.len() >= 84 {
-        let count = u32::from_le_bytes(
-            bytes[80..84]
-                .try_into()
-                .map_err(|_| StlError::InvalidData)?,
-        ) as usize;
-        let expected = binary_size(count)?;
-        if count > 0 && expected == bytes.len() {
-            parse_binary(bytes, count)?
-        } else {
-            parse_ascii(bytes)?
-        }
-    } else {
-        parse_ascii(bytes)?
-    };
-    if mesh
-        .summary()
-        .dimensions
-        .iter()
-        .any(|size| !size.is_finite())
-    {
-        return Err(StlError::SizeOverflow);
-    }
-    Ok(mesh)
-}
-
-fn binary_size(count: usize) -> Result<usize, StlError> {
-    count
-        .checked_mul(50)
-        .and_then(|size| size.checked_add(84))
-        .ok_or(StlError::SizeOverflow)
-}
-
-fn checked_point(point: [f64; 3]) -> Result<[f64; 3], StlError> {
-    if point.iter().all(|value| value.is_finite()) {
-        Ok(point)
-    } else {
-        Err(StlError::NonFiniteCoordinate)
-    }
-}
-
-fn parse_binary(bytes: &[u8], count: usize) -> Result<SurfaceMesh, StlError> {
-    let mut triangles = Vec::with_capacity(count);
-    for triangle in 0..count {
-        let base = 84 + triangle * 50 + 12;
-        let mut points = [[0.0; 3]; 3];
-        for (vertex, point) in points.iter_mut().enumerate() {
-            for (axis, coordinate) in point.iter_mut().enumerate() {
-                let offset = base + vertex * 12 + axis * 4;
-                *coordinate = f32::from_le_bytes(
-                    bytes[offset..offset + 4]
-                        .try_into()
-                        .map_err(|_| StlError::InvalidData)?,
-                ) as f64;
-            }
-            checked_point(*point)?;
-        }
-        triangles.push(points);
-    }
-    Ok(SurfaceMesh { triangles })
-}
-
-fn parse_ascii(bytes: &[u8]) -> Result<SurfaceMesh, StlError> {
-    let text = std::str::from_utf8(bytes).map_err(|_| StlError::InvalidEncoding)?;
-    let mut triangles = Vec::new();
-    let mut triangle = [[0.0; 3]; 3];
-    let mut vertex = 0;
-    for line in text.lines() {
-        let mut fields = line.split_whitespace();
-        if !fields
-            .next()
-            .is_some_and(|field| field.eq_ignore_ascii_case("vertex"))
-        {
-            continue;
-        }
-        let mut point = [0.0; 3];
-        for coordinate in &mut point {
-            *coordinate = fields
-                .next()
-                .ok_or(StlError::InvalidData)?
-                .parse::<f64>()
-                .map_err(|_| StlError::InvalidData)?;
-        }
-        if fields.next().is_some() {
-            return Err(StlError::InvalidData);
-        }
-        triangle[vertex] = checked_point(point)?;
-        vertex += 1;
-        if vertex == 3 {
-            triangles.push(triangle);
-            vertex = 0;
-        }
-    }
-    if triangles.is_empty() || vertex != 0 {
-        return Err(StlError::InvalidData);
-    }
-    Ok(SurfaceMesh { triangles })
 }
 
 pub type MeshIndex = u32;
@@ -450,57 +351,6 @@ fn norm(a: [f64; 3]) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn ascii_accepts_exact_vertices_and_reports_bounds() -> Result<(), StlError> {
-        let mesh = parse_stl(b"solid x\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 2 0\nendsolid\n")?;
-        assert_eq!(mesh.summary().dimensions, [1.0, 2.0, 0.0]);
-        assert_eq!(mesh.triangles.len(), 1);
-        Ok(())
-    }
-
-    #[test]
-    fn ascii_rejects_extra_fields_partial_triangles_and_nonfinite_points() {
-        assert_eq!(
-            parse_stl(b"vertex 0 0 0 extra\nvertex 1 0 0\nvertex 0 1 0"),
-            Err(StlError::InvalidData)
-        );
-        assert_eq!(parse_stl(b"vertex 0 0 0\n"), Err(StlError::InvalidData));
-        assert_eq!(
-            parse_stl(b"vertex NaN 0 0\nvertex 1 0 0\nvertex 0 1 0"),
-            Err(StlError::NonFiniteCoordinate)
-        );
-        assert_eq!(parse_stl(b"\xffvertex"), Err(StlError::InvalidEncoding));
-        assert_eq!(parse_stl(b""), Err(StlError::Empty));
-    }
-
-    #[test]
-    fn binary_requires_exact_length_and_finite_vertices() -> Result<(), StlError> {
-        let mut bytes = vec![0u8; 134];
-        bytes[80..84].copy_from_slice(&1u32.to_le_bytes());
-        assert_eq!(parse_stl(&bytes)?.triangles.len(), 1);
-        bytes[96..100].copy_from_slice(&f32::INFINITY.to_le_bytes());
-        assert_eq!(parse_stl(&bytes), Err(StlError::NonFiniteCoordinate));
-        bytes.pop();
-        assert!(parse_stl(&bytes).is_err());
-        Ok(())
-    }
-
-    #[test]
-    fn ascii_rejects_nonfinite_bounds_from_finite_coordinates() {
-        let text = format!(
-            "vertex {} 0 0\nvertex {} 0 0\nvertex 0 1 0\n",
-            -f64::MAX,
-            f64::MAX
-        );
-        assert_eq!(parse_stl(text.as_bytes()), Err(StlError::SizeOverflow));
-    }
-
-    #[test]
-    fn binary_record_size_checks_integer_overflow() {
-        assert_eq!(binary_size(1), Ok(134));
-        assert_eq!(binary_size(usize::MAX), Err(StlError::SizeOverflow));
-    }
 
     #[test]
     fn tet_validation_rejects_overflow_and_out_of_range_without_indexing() {

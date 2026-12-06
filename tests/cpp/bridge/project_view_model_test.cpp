@@ -16,6 +16,7 @@
 #include <QIODevice>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonValue>
 #include <QPair>
 #include <QScopeGuard>
 #include <QSignalSpy>
@@ -30,6 +31,7 @@
 #include <QtCore/qtestsupport_core.h>
 #include <QtEnvironmentVariables>
 #include <QtTest/qtest.h>
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -55,7 +57,10 @@
 #include <qtestcase.h>
 
 using panta::bridge::ProjectViewModel;
+using panta::test::commit_stl_import;
 using panta::test::finish_project_operation;
+using panta::test::import_stl;
+using panta::test::prepare_stl_import;
 using panta::test::wait_for_active_mesh;
 
 namespace {
@@ -139,23 +144,24 @@ int simulate_fill_process(const QStringList& arguments) {
     return 0;
 }
 
-class VariableWaiterFailureViewModel : public ProjectViewModel {
+class BackgroundSubmissionFailureViewModel : public ProjectViewModel {
   public:
     bool failNextStart = false;
 
   protected:
-    void startBackgroundWaiter(std::function<void()> work) override {
+    void startBackgroundWork(std::function<void()> work) override {
         if (std::exchange(failNextStart, false)) {
             throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again),
-                                    "injected variable waiter startup failure");
+                                    "injected background submission failure");
         }
-        ProjectViewModel::startBackgroundWaiter(std::move(work));
+        ProjectViewModel::startBackgroundWork(std::move(work));
     }
 };
 
 class HeldBackgroundViewModel : public ProjectViewModel {
   public:
     bool holdWork = false;
+    bool holdVtuWork = false;
     std::vector<std::function<void()>> held;
 
     void releaseFirst() {
@@ -165,36 +171,44 @@ class HeldBackgroundViewModel : public ProjectViewModel {
     }
 
   protected:
-    void startBackgroundWaiter(std::function<void()> work) override {
+    void startBackgroundWork(std::function<void()> work) override {
         if (holdWork) {
             held.push_back(std::move(work));
         } else {
-            ProjectViewModel::startBackgroundWaiter(std::move(work));
+            ProjectViewModel::startBackgroundWork(std::move(work));
+        }
+    }
+
+    void startVtuResultWork(std::function<void()> work) override {
+        if (holdVtuWork) {
+            held.push_back(std::move(work));
+        } else {
+            ProjectViewModel::startVtuResultWork(std::move(work));
         }
     }
 };
 
 class BlockedFillController : public panta::bridge::FillController {
   public:
-    struct ReadGate {
+    struct WorkGate {
         std::promise<void> release;
         std::atomic_bool entered = false;
         std::atomic_bool onGuiThread = false;
         std::atomic_bool finished = false;
     };
-    std::vector<std::shared_ptr<ReadGate>> reads;
+    std::vector<std::shared_ptr<WorkGate>> workItems;
 
   protected:
-    void startMeshPlanWaiter(std::function<void()> work) override {
-        const auto gate = reads.emplace_back(std::make_shared<ReadGate>());
+    void startBackgroundWork(std::function<void()> work) override {
+        const auto gate = workItems.emplace_back(std::make_shared<WorkGate>());
         const auto ready = gate->release.get_future().share();
         const auto guiThread = std::this_thread::get_id();
-        FillController::startMeshPlanWaiter([gate, ready, guiThread, work = std::move(work)] {
+        FillController::startBackgroundWork([gate, ready, guiThread, work = std::move(work)] {
             const bool sameThread = std::this_thread::get_id() == guiThread;
             gate->onGuiThread = sameThread;
             gate->entered = true;
             if (!sameThread) {
-                // 测试提前失败时也让独立的读取线程退出。
+                // 即使测试提前失败，也让后台任务退出。
                 static_cast<void>(ready.wait_for(std::chrono::seconds(5)));
             }
             work();
@@ -205,17 +219,11 @@ class BlockedFillController : public panta::bridge::FillController {
 
 class ImportProjectionFailureViewModel : public ProjectViewModel {
   public:
-    int publishAttempts = 0;
-    int recoveryAttempts = 0;
+    int refreshAttempts = 0;
 
   protected:
-    bool publish_import(const panta::ffi::ProjectImport&) override {
-        ++publishAttempts;
-        return false;
-    }
-
     bool refresh_committed_import_projection(const panta::ffi::ProjectImport&) override {
-        ++recoveryAttempts;
+        ++refreshAttempts;
         return false;
     }
 };
@@ -255,7 +263,7 @@ TEST(ProjectViewModelExternalSyncTest, MeshTypeSelectionCommitsPerPartAndReopens
     ProjectViewModel model;
     ASSERT_TRUE(finish_project_operation(
         model, model.createProject(QStringLiteral("Mesh choice"), fixture.path())));
-    ASSERT_TRUE(model.importStl(source, QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(import_stl(model, source, QStringLiteral("millimeters"), false));
     ASSERT_TRUE(wait_for_active_mesh(model, model.activeDocumentId()));
     const auto initial = model.planSettings();
     const auto part = initial.value(QStringLiteral("importId")).toString();
@@ -280,7 +288,7 @@ TEST(ProjectViewModelExternalSyncTest, MeshTypeSelectionCommitsPerPartAndReopens
     EXPECT_FALSE(model.errorCode().isEmpty());
     EXPECT_EQ(model.planSettings().value(QStringLiteral("meshType")).toString(),
               QStringLiteral("solid-3d"));
-    ASSERT_TRUE(model.importStl(source, QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(import_stl(model, source, QStringLiteral("millimeters"), false));
     EXPECT_TRUE(model.planSettings().value(QStringLiteral("meshType")).toString().isEmpty());
 
     ProjectViewModel reopened;
@@ -356,7 +364,7 @@ TEST(ProjectViewModelExternalSyncTest,
 TEST(ProjectViewModelExternalSyncTest, ProjectWaiterStartupFailureNeverAdmitsFilesystemWork) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
-    VariableWaiterFailureViewModel model;
+    BackgroundSubmissionFailureViewModel model;
     model.failNextStart = true;
     EXPECT_FALSE(model.createProject(QStringLiteral("NotCreated"), fixture.path()));
     EXPECT_FALSE(model.projectOperationPending());
@@ -385,7 +393,7 @@ TEST(ProjectViewModelExternalSyncTest, ProjectWaiterStartupFailureNeverAdmitsFil
 TEST(ProjectViewModelExternalSyncTest, CompletionDoesNotEraseAnErrorFromTheNextReentrantCommand) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
-    VariableWaiterFailureViewModel model;
+    BackgroundSubmissionFailureViewModel model;
     QSignalSpy finished(&model, &ProjectViewModel::projectOperationFinished);
     QSignalSpy created(&model, &ProjectViewModel::projectCreated);
     bool attemptedSave = false;
@@ -408,7 +416,7 @@ TEST(ProjectViewModelExternalSyncTest, CompletionDoesNotEraseAnErrorFromTheNextR
     EXPECT_FALSE(model.projectOperationPending());
     EXPECT_EQ(model.errorCode(), QStringLiteral("project.io"));
     EXPECT_TRUE(
-        model.errorDetail().contains(QStringLiteral("injected variable waiter startup failure")));
+        model.errorDetail().contains(QStringLiteral("injected background submission failure")));
     EXPECT_EQ(created.count(), 1);
     EXPECT_EQ(model.currentName(), QStringLiteral("Completed"));
     EXPECT_TRUE(QFile::exists(fixture.filePath(QStringLiteral("Completed/Completed.panta"))));
@@ -428,6 +436,35 @@ TEST(ProjectViewModelExternalSyncTest, DestroyingProjectRequestOwnerDoesNotAcces
     EXPECT_TRUE(QFile::exists(fixture.filePath(QStringLiteral("Accepted/Accepted.panta"))));
 }
 
+TEST(ProjectViewModelExternalSyncTest, ProjectShutdownDrainsWorkAfterOwnerIsDestroyed) {
+    class WorkerProbe : public ProjectViewModel {
+      public:
+        using ProjectViewModel::startBackgroundWork;
+    };
+    auto owner = std::make_unique<WorkerProbe>();
+    std::promise<void> releaseWork;
+    const auto canFinish = releaseWork.get_future().share();
+    std::atomic_bool completed = false;
+    owner->startBackgroundWork([canFinish, &completed] {
+        canFinish.wait();
+        completed = true;
+    });
+    owner.reset();
+
+    std::promise<void> startDrain;
+    auto drainStarted = startDrain.get_future();
+    auto drain = std::async(std::launch::async, [&startDrain] {
+        startDrain.set_value();
+        ProjectViewModel::finishBackgroundWork();
+    });
+    drainStarted.get();
+    const auto whileWorkIsHeld = drain.wait_for(std::chrono::milliseconds(100));
+    releaseWork.set_value();
+    drain.get();
+    EXPECT_EQ(whileWorkIsHeld, std::future_status::timeout);
+    EXPECT_TRUE(completed);
+}
+
 TEST(ProjectViewModelExternalSyncTest,
      DisplayPreparationCoalescesSelectionAndRejectsTheOldDisplayResult) {
     QTemporaryDir fixture;
@@ -441,13 +478,13 @@ TEST(ProjectViewModelExternalSyncTest,
     ASSERT_TRUE(finish_project_operation(
         model, model.createProject(QStringLiteral("Display"), fixture.path())));
     model.holdWork = true;
-    ASSERT_TRUE(model.importStl(sourcePath, QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(import_stl(model, sourcePath, QStringLiteral("millimeters"), false));
     ASSERT_EQ(model.held.size(), 1U);
     EXPECT_EQ(model.mesh_snapshot(), nullptr);
     ASSERT_TRUE(source.open(QIODevice::WriteOnly | QIODevice::Truncate));
     ASSERT_GT(source.write("vertex 0 0 0\nvertex 2 0 0\nvertex 0 1 0\n"), 0);
     source.close();
-    ASSERT_TRUE(model.importStl(sourcePath, QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(import_stl(model, sourcePath, QStringLiteral("millimeters"), false));
     EXPECT_EQ(model.activeDocumentId(), QStringLiteral("import-2"));
     ASSERT_EQ(model.held.size(), 1U);
     model.releaseFirst();
@@ -488,11 +525,29 @@ TEST(ProjectViewModelExternalSyncTest, StepImportReopensAndUsesSavedGeometryForM
 
     ProjectViewModel reopened;
     ASSERT_TRUE(finish_project_operation(reopened, reopened.openProject(model.currentPath())));
+    panta::bridge::FileExportController exporter;
+    QSignalSpy exportedSignal(&exporter, &panta::bridge::FileExportController::exported);
+    ASSERT_TRUE(exporter.load(reopened.currentPath(), false));
+    EXPECT_TRUE(exporter.busy());
+    QTRY_VERIFY(!exporter.busy());
+    ASSERT_TRUE(exporter.error().isEmpty()) << exporter.error().toStdString();
+    const auto choices = exporter.choices();
+    const auto geometry = std::ranges::find_if(choices, [](const auto& row) {
+        const auto choice = row.toMap();
+        return choice.value(QStringLiteral("geometry")).toBool() &&
+               choice.value(QStringLiteral("part")).toString() == QStringLiteral("import-1");
+    });
+    ASSERT_NE(geometry, choices.cend());
     const auto exported = fixture.filePath(QStringLiteral("exact.stp"));
-    const auto cancellation = panta::ffi::export_cancellation_new();
-    panta::bridge::run_file_export(reopened.currentPath(),
-                                   {panta::ffi::ExportKind::Geometry, "import-1", "", 0}, exported,
-                                   false, *cancellation);
+    ASSERT_TRUE(exporter.save(static_cast<int>(geometry - choices.cbegin()), 0,
+                              QUrl::fromLocalFile(exported)))
+        << exporter.error().toStdString();
+    EXPECT_TRUE(exporter.writing());
+    QTRY_VERIFY(!exporter.busy());
+    EXPECT_FALSE(exporter.writing());
+    ASSERT_TRUE(exporter.error().isEmpty()) << exporter.error().toStdString();
+    ASSERT_EQ(exportedSignal.count(), 1);
+    EXPECT_EQ(exportedSignal.constFirst().value(0).toString(), QStringLiteral("exact.stp"));
     QFile file(exported);
     ASSERT_TRUE(file.open(QIODevice::ReadOnly));
     std::istringstream step(file.readAll().toStdString());
@@ -578,7 +633,7 @@ TEST(ProjectViewModelExternalSyncTest, VtuImportRetainsMeshAndBothScalarAssociat
     ASSERT_TRUE(wait_for_active_mesh(model, QStringLiteral("import-1")));
     ASSERT_TRUE(QFile::remove(source));
 
-    ProjectViewModel reopened;
+    HeldBackgroundViewModel reopened;
     ASSERT_TRUE(finish_project_operation(reopened, reopened.openProject(model.currentPath())));
     reopened.openImportRecord(QStringLiteral("import-1"));
     ASSERT_TRUE(wait_for_active_mesh(reopened, QStringLiteral("import-1")));
@@ -597,10 +652,12 @@ TEST(ProjectViewModelExternalSyncTest, VtuImportRetainsMeshAndBothScalarAssociat
     reopened.showVtuResult(0);
     QTRY_COMPARE(reopened.selectedVtuField(), 0);
     const auto points = reopened.mesh_snapshot();
-    ASSERT_EQ(points->vertices.size(), 12U);
-    ASSERT_EQ(points->point_scalars.size(), 12U);
-    for (std::size_t index = 0; index < points->vertices.size(); ++index) {
-        const auto& position = points->vertices[index];
+    ASSERT_NE(points->geometry, nullptr);
+    ASSERT_EQ(points->geometry->points.size(), 4U);
+    ASSERT_EQ(points->geometry->triangles.size(), 4U);
+    ASSERT_EQ(points->point_scalars.size(), 4U);
+    for (std::size_t index = 0; index < points->geometry->points.size(); ++index) {
+        const auto& position = points->geometry->points[index];
         const double expected = 290.0 + position[0] + position[1] + position[2];
         if (expected == 290.0)
             EXPECT_TRUE(std::isnan(points->point_scalars[index]));
@@ -609,9 +666,44 @@ TEST(ProjectViewModelExternalSyncTest, VtuImportRetainsMeshAndBothScalarAssociat
     }
     reopened.showVtuResult(1);
     QTRY_COMPARE(reopened.selectedVtuField(), 1);
-    EXPECT_EQ(reopened.mesh_snapshot()->point_scalars, std::vector<double>(12, 125.0));
+    EXPECT_EQ(reopened.mesh_snapshot()->cell_scalars, std::vector<double>(4, 125.0));
+    EXPECT_EQ(reopened.mesh_snapshot()->geometry, points->geometry);
+
+    // 先冻结后台读取，再快速提交字段选择。只有最新的一条待处理请求能入队。
+    reopened.holdVtuWork = true;
+    reopened.showVtuResult(0);
+    reopened.showVtuResult(1);
+    reopened.showVtuResult(0);
+    ASSERT_EQ(reopened.held.size(), 1U);
+    reopened.releaseFirst();
+    QTRY_COMPARE(reopened.held.size(), 1U);
+    EXPECT_EQ(reopened.selectedVtuField(), 1);
+    reopened.releaseFirst();
+    QTRY_COMPARE(reopened.selectedVtuField(), 0);
+    EXPECT_EQ(reopened.vtuResultScale().value(QStringLiteral("unit")).toString(),
+              QStringLiteral("K"));
+
+    ASSERT_FALSE(reopened.openProjectUrl(QUrl(QStringLiteral("qrc:/fixture.panta"))));
+    const auto reentrant = QObject::connect(&reopened, &ProjectViewModel::errorChanged, &reopened,
+                                            [&reopened] { reopened.showVtuResult(1); });
+    reopened.showVtuResult(0);
+    QObject::disconnect(reentrant);
+    ASSERT_EQ(reopened.held.size(), 1U);
+    reopened.releaseFirst();
+    QTRY_COMPARE(reopened.selectedVtuField(), 1);
+
+    reopened.showVtuResult(0);
+    reopened.showVtuResult(1);
     reopened.clearVtuResult();
-    EXPECT_TRUE(reopened.mesh_snapshot()->point_scalars.empty());
+    reopened.showVtuResult(1);
+    ASSERT_EQ(reopened.held.size(), 1U);
+    reopened.releaseFirst();
+    QTRY_COMPARE(reopened.held.size(), 1U);
+    EXPECT_EQ(reopened.selectedVtuField(), -1);
+    reopened.releaseFirst();
+    QTRY_COMPARE(reopened.selectedVtuField(), 1);
+    reopened.clearVtuResult();
+    EXPECT_FALSE(reopened.mesh_snapshot()->has_scalars());
     QTRY_VERIFY(!reopened.volumeMeshCatalog().value(QStringLiteral("import-1")).toList().isEmpty());
     const auto meshVersions =
         reopened.volumeMeshCatalog().value(QStringLiteral("import-1")).toList();
@@ -634,7 +726,8 @@ TEST(ProjectViewModelExternalSyncTest, VtuImportRetainsMeshAndBothScalarAssociat
         volumeExport, false, *cancellation);
     QFile volumeFile(volumeExport);
     ASSERT_TRUE(volumeFile.open(QIODevice::ReadOnly));
-    const auto analysisGrid = panta::visualization::read_vtu(volumeFile.readAll().toStdString());
+    const auto analysisGrid = panta::visualization::read_vtu(volumeFile.readAll().toStdString(),
+                                                             panta::ffi::vtu_source_byte_limit());
     ASSERT_FALSE(analysisGrid.cells.empty());
     EXPECT_EQ(analysisGrid.cells.front().nodes, (std::array<std::uint32_t, 4>{0, 1, 2, 3}));
     ASSERT_TRUE(select_solid_mesh(reopened));
@@ -650,7 +743,7 @@ TEST(ProjectViewModelExternalSyncTest, VtuImportRetainsMeshAndBothScalarAssociat
     QTRY_COMPARE(reopened.volumeMeshCatalog().value(QStringLiteral("import-1")).toList().size(), 2);
     reopened.showVtuResult(1);
     QTRY_COMPARE(reopened.selectedVtuField(), 1);
-    EXPECT_EQ(reopened.mesh_snapshot()->point_scalars, std::vector<double>(12, 125.0));
+    EXPECT_EQ(reopened.mesh_snapshot()->cell_scalars, std::vector<double>(4, 125.0));
 
     const auto exported = fixture.filePath(QStringLiteral("result.vtu"));
     panta::bridge::run_file_export(reopened.currentPath(),
@@ -658,7 +751,8 @@ TEST(ProjectViewModelExternalSyncTest, VtuImportRetainsMeshAndBothScalarAssociat
                                    exported, false, *cancellation);
     QFile file(exported);
     ASSERT_TRUE(file.open(QIODevice::ReadOnly));
-    const auto grid = panta::visualization::read_vtu(file.readAll().toStdString());
+    const auto grid = panta::visualization::read_vtu(file.readAll().toStdString(),
+                                                     panta::ffi::vtu_source_byte_limit());
     ASSERT_EQ(grid.points.size(), 4U);
     ASSERT_EQ(grid.cells.size(), 1U);
     EXPECT_EQ(grid.cells.front().nodes, (std::array<std::uint32_t, 4>{0, 1, 2, 3}));
@@ -703,7 +797,7 @@ TEST(ProjectViewModelExternalSyncTest, VolumeMeshPublishesAndRefreshesTheActiveP
     };
     ASSERT_TRUE(finish_project_operation(
         model, model.createProject(QStringLiteral("Volume"), fixture.path())));
-    ASSERT_TRUE(model.importStl(sourcePath, QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(import_stl(model, sourcePath, QStringLiteral("millimeters"), false));
     ASSERT_TRUE(QFile::remove(sourcePath));
     const auto part = model.activeDocumentId();
     ASSERT_TRUE(wait_for_active_mesh(model, part));
@@ -725,7 +819,8 @@ TEST(ProjectViewModelExternalSyncTest, VolumeMeshPublishesAndRefreshesTheActiveP
     EXPECT_EQ(after, before + 1);
     ASSERT_TRUE(model.mesh_snapshot());
     EXPECT_TRUE(model.mesh_snapshot()->draw_edges) << model.volumeMeshStatus().toStdString();
-    EXPECT_GT(model.mesh_snapshot()->vertices.size(), 12U);
+    ASSERT_NE(model.mesh_snapshot()->geometry, nullptr);
+    EXPECT_GT(model.mesh_snapshot()->geometry->triangles.size(), 4U);
     const auto older = model.previewedVolumeMesh();
     ASSERT_FALSE(older.isEmpty());
     model.toggleVolumeMeshPreview();
@@ -831,7 +926,7 @@ TEST(ProjectViewModelExternalSyncTest, VolumeMeshPublishesAndRefreshesTheActiveP
                      &panta::bridge::FillController::recordVolumeMeshStart);
     QObject::connect(&reopened, &ProjectViewModel::volumeMeshGenerationFinished, &fill,
                      &panta::bridge::FillController::recordVolumeMeshFinish);
-    ASSERT_TRUE(reopened.importStl(openSurface, QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(import_stl(reopened, openSurface, QStringLiteral("millimeters"), false));
     const auto openPart = reopened.activeDocumentId();
     ASSERT_NE(openPart, part);
     ASSERT_TRUE(wait_for_active_mesh(reopened, openPart));
@@ -856,11 +951,11 @@ TEST(ProjectViewModelExternalSyncTest, FillPlanReadKeepsGuiResponsiveAndDropsThe
     ProjectViewModel model;
     ASSERT_TRUE(finish_project_operation(
         model, model.createProject(QStringLiteral("Fill plans"), fixture.path())));
-    ASSERT_TRUE(model.importStl(source, QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(import_stl(model, source, QStringLiteral("millimeters"), false));
     ASSERT_TRUE(select_solid_mesh(model));
     const auto firstPart = model.activeDocumentId();
     const auto firstPlan = model.planSettings();
-    ASSERT_TRUE(model.importStl(source, QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(import_stl(model, source, QStringLiteral("millimeters"), false));
     ASSERT_TRUE(select_solid_mesh(model));
     const auto secondPart = model.activeDocumentId();
     ASSERT_NE(firstPart, secondPart);
@@ -880,9 +975,9 @@ TEST(ProjectViewModelExternalSyncTest, FillPlanReadKeepsGuiResponsiveAndDropsThe
     auto controller = std::make_unique<BlockedFillController>();
     auto& fill = *controller;
     fill.bindPlan(model.currentPath(), firstPlan, firstPart);
-    ASSERT_EQ(fill.reads.size(), 1U);
-    QTRY_VERIFY(fill.reads[0]->entered.load());
-    ASSERT_FALSE(fill.reads[0]->onGuiThread.load());
+    ASSERT_EQ(fill.workItems.size(), 1U);
+    QTRY_VERIFY(fill.workItems[0]->entered.load());
+    ASSERT_FALSE(fill.workItems[0]->onGuiThread.load());
     EXPECT_FALSE(fill.canAnalyze());
     EXPECT_FALSE(fill.canEditGate());
     EXPECT_TRUE(fill.gateMarkers().isEmpty());
@@ -893,28 +988,33 @@ TEST(ProjectViewModelExternalSyncTest, FillPlanReadKeepsGuiResponsiveAndDropsThe
         switched = true;
     });
     QTRY_VERIFY(switched);
-    ASSERT_EQ(fill.reads.size(), 1U);
-    fill.reads[0]->release.set_value();
-    QTRY_COMPARE(fill.reads.size(), 2U);
-    QTRY_VERIFY(fill.reads[1]->entered.load());
-    EXPECT_FALSE(fill.reads[1]->onGuiThread.load());
+    ASSERT_EQ(fill.workItems.size(), 1U);
+    fill.workItems[0]->release.set_value();
+    QTRY_COMPARE(fill.workItems.size(), 2U);
+    QTRY_VERIFY(fill.workItems[1]->entered.load());
+    EXPECT_FALSE(fill.workItems[1]->onGuiThread.load());
     EXPECT_TRUE(fill.gateMarkers().isEmpty());
     EXPECT_FALSE(fill.canEditGate());
 
-    fill.reads[1]->release.set_value();
+    fill.workItems[1]->release.set_value();
     QTRY_VERIFY(fill.canEditGate());
+    ASSERT_EQ(fill.workItems.size(), 3U);
+    const auto historyRead = fill.workItems[2];
+    QTRY_VERIFY(historyRead->entered.load());
+    ASSERT_FALSE(historyRead->onGuiThread.load());
     ASSERT_EQ(fill.gateMarkers().size(), 1);
     EXPECT_DOUBLE_EQ(fill.gateMarkers().front().toMap().value(QStringLiteral("x")).toDouble(), 6.0);
 
     fill.refreshMeshBinding();
-    ASSERT_EQ(fill.reads.size(), 3U);
-    QTRY_VERIFY(fill.reads[2]->entered.load());
+    ASSERT_EQ(fill.workItems.size(), 4U);
+    QTRY_VERIFY(fill.workItems[3]->entered.load());
     fill.beginProjectSession();
-    fill.reads[2]->release.set_value();
-    QTRY_COMPARE(fill.reads.size(), 4U);
+    historyRead->release.set_value();
+    fill.workItems[3]->release.set_value();
+    QTRY_COMPARE(fill.workItems.size(), 5U);
     EXPECT_TRUE(fill.gateMarkers().isEmpty());
     EXPECT_FALSE(fill.canEditGate());
-    const auto closingRead = fill.reads[3];
+    const auto closingRead = fill.workItems[4];
     QTRY_VERIFY(closingRead->entered.load());
     controller.reset();
     EXPECT_FALSE(closingRead->finished.load());
@@ -934,7 +1034,7 @@ TEST(ProjectViewModelExternalSyncTest,
     ProjectViewModel model;
     ASSERT_TRUE(finish_project_operation(
         model, model.createProject(QStringLiteral("Fill"), fixture.path())));
-    ASSERT_TRUE(model.importStl(source, QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(import_stl(model, source, QStringLiteral("millimeters"), false));
     const auto part = model.activeDocumentId();
     ASSERT_TRUE(wait_for_active_mesh(model, part));
     ASSERT_TRUE(select_solid_mesh(model));
@@ -1124,7 +1224,8 @@ TEST(ProjectViewModelExternalSyncTest,
                                        output, false, *cancellation);
         QFile exportFile(output);
         ASSERT_TRUE(exportFile.open(QIODevice::ReadOnly));
-        const auto data = panta::visualization::read_vtu(exportFile.readAll().toStdString());
+        const auto data = panta::visualization::read_vtu(exportFile.readAll().toStdString(),
+                                                         panta::ffi::vtu_source_byte_limit());
         ASSERT_EQ(data.points.size(), 4U);
         EXPECT_EQ(data.points[1][0], expected.size_m);
         ASSERT_EQ(data.cells.size(), 1U);
@@ -1219,7 +1320,7 @@ TEST(ProjectViewModelExternalSyncTest,
     ASSERT_TRUE(finish_project_operation(reopened, reopened.openProject(model.currentPath())));
     reopened.openImportRecord(part);
     QTRY_VERIFY(restored.canEditGate());
-    EXPECT_EQ(restored.logRuns().size(), 7);
+    QTRY_COMPARE(restored.logRuns().size(), 7);
     const auto find_logged_run = [&](const panta::bridge::FillController& controller,
                                      const QString& path) {
         const auto runs = controller.logRuns();
@@ -1356,7 +1457,7 @@ TEST(ProjectViewModelExternalSyncTest,
     ASSERT_TRUE(finish_project_operation(reopened, reopened.openProject(model.currentPath())));
     reopened.openImportRecord(part);
     QTRY_VERIFY(restored.canEditGate());
-    EXPECT_EQ(restored.logRuns().size(), 8);
+    QTRY_COMPARE(restored.logRuns().size(), 8);
     EXPECT_FALSE(run_at(unresolvedRun.path()).isEmpty());
     EXPECT_FALSE(
         run_at(legacyRun.path()).value(QStringLiteral("historyError")).toString().isEmpty());
@@ -1374,7 +1475,7 @@ TEST(ProjectViewModelExternalSyncTest,
     ASSERT_FALSE(localWarningId.isEmpty());
     fill.beginProjectSession();
     QTRY_VERIFY(fill.canEditGate());
-    EXPECT_FALSE(find_logged_run(fill, legacyRun.path())
+    QTRY_VERIFY(!find_logged_run(fill, legacyRun.path())
                      .value(QStringLiteral("historyError"))
                      .toString()
                      .isEmpty());
@@ -1392,6 +1493,7 @@ TEST(ProjectViewModelExternalSyncTest,
     restored.beginProjectSession();
     QTRY_VERIFY(restored.canEditGate());
     EXPECT_TRUE(restored.hasVolumeMesh());
+    QTRY_VERIFY(!run_at(unresolvedRun.path()).isEmpty());
     const auto missingMeshRun = run_at(unresolvedRun.path());
     EXPECT_TRUE(missingMeshRun.value(QStringLiteral("historyError"))
                     .toString()
@@ -1401,6 +1503,47 @@ TEST(ProjectViewModelExternalSyncTest,
     QTRY_VERIFY(restored.showingResult());
 
     ASSERT_TRUE(qputenv("PANTA_SOLID_3D_SOLVER_PROFILE", runtime.toUtf8()));
+
+    // 关闭时终场读取尚未完成。求解线程应先归档停止终态，无需等待 VTK 返回。
+    ASSERT_TRUE(write_fixture_file(
+        input, R"({"version":1,"mesh_schema":"example.mesh.v1","case_template":{}})"));
+    auto closing = std::make_unique<BlockedFillController>();
+    closing->bindPlan(model.currentPath(), model.planSettings(), part);
+    ASSERT_EQ(closing->workItems.size(), 1U);
+    closing->workItems[0]->release.set_value();
+    QTRY_VERIFY(closing->canAnalyze());
+    ASSERT_EQ(closing->workItems.size(), 2U);
+    const auto archivedRead = closing->workItems.back();
+    QTRY_VERIFY(archivedRead->entered.load());
+    ASSERT_FALSE(archivedRead->finished.load());
+    EXPECT_TRUE(closing->logRuns().isEmpty());
+    ASSERT_TRUE(closing->analyze());
+    QTRY_COMPARE(closing->workItems.size(), 3U);
+    const auto validation = closing->workItems.back();
+    QTRY_VERIFY(validation->entered.load());
+    ASSERT_FALSE(validation->onGuiThread.load());
+    ASSERT_TRUE(category_text(closing->logRuns().back().toMap(), QStringLiteral("analysis"))
+                    .startsWith(QStringLiteral("Validating results")));
+    const auto closingDirectory =
+        category_text(closing->logRuns().back().toMap(), QStringLiteral("files"));
+    ASSERT_FALSE(closingDirectory.isEmpty());
+    QFile jobState(QDir(closingDirectory).filePath(QStringLiteral("job-state.json")));
+    ASSERT_FALSE(jobState.exists());
+    closing.reset();
+    EXPECT_FALSE(archivedRead->finished.load());
+    archivedRead->release.set_value();
+    QTRY_VERIFY(archivedRead->finished.load());
+    EXPECT_FALSE(validation->finished.load());
+    QTRY_VERIFY(jobState.exists());
+    EXPECT_FALSE(validation->finished.load());
+    validation->release.set_value();
+    QTRY_VERIFY(validation->finished.load());
+    ASSERT_TRUE(jobState.open(QIODevice::ReadOnly));
+    const auto state = jobState.readAll();
+    EXPECT_EQ(QJsonDocument::fromJson(state).object().value(QStringLiteral("stage")).toString(),
+              QStringLiteral("cancelled"))
+        << state.toStdString();
+
     fill.refreshMeshBinding();
     QTRY_VERIFY(fill.canAnalyze());
     const auto remainingMeshes = volumeDirectory.entryList({QStringLiteral("mesh-stl-*.pmesh")});
@@ -1427,7 +1570,7 @@ TEST(ProjectViewModelExternalSyncTest, GpuSamplingRejectsEmptyFramesAndWaitsForT
     ASSERT_TRUE(finish_project_operation(
         model, model.createProject(QStringLiteral("GpuSampling"), fixture.path())));
     for (int index = 1; index <= 2; ++index) {
-        ASSERT_TRUE(model.importStl(path, QStringLiteral("millimeters"), false));
+        ASSERT_TRUE(import_stl(model, path, QStringLiteral("millimeters"), false));
         ASSERT_TRUE(wait_for_active_mesh(model, QStringLiteral("import-%1").arg(index)));
     }
 
@@ -1482,7 +1625,7 @@ TEST(ProjectViewModelExternalSyncTest,
     ASSERT_TRUE(finish_project_operation(
         *model, model->createProject(QStringLiteral("Display"), fixture.path())));
     model->holdWork = true;
-    ASSERT_TRUE(model->importStl(sourcePath, QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(import_stl(*model, sourcePath, QStringLiteral("millimeters"), false));
     ASSERT_EQ(model->held.size(), 1U);
     auto work = std::move(model->held.front());
     model.reset();
@@ -1622,7 +1765,7 @@ TEST(ProjectViewModelExternalSyncTest, OldVariableRequestCannotWriteIntoAnotherP
 TEST(ProjectViewModelExternalSyncTest, VariableWaiterStartupFailureDoesNotSubmitOrFreezeProject) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
-    VariableWaiterFailureViewModel model;
+    BackgroundSubmissionFailureViewModel model;
     ASSERT_TRUE(finish_project_operation(
         model, model.createProject(QStringLiteral("First"), fixture.path())));
     QSignalSpy finished(&model, &ProjectViewModel::variableDocumentFinished);
@@ -1842,7 +1985,7 @@ TEST(ProjectViewModelExternalSyncTest,
     ProjectViewModel model;
     ASSERT_TRUE(finish_project_operation(
         model, model.createProject(QStringLiteral("Demo"), fixture.path())));
-    ASSERT_TRUE(model.importStl(sourcePath, QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(import_stl(model, sourcePath, QStringLiteral("millimeters"), false));
     ASSERT_TRUE(wait_for_active_mesh(model, model.activeDocumentId()));
     const auto mesh = model.mesh_snapshot();
     ASSERT_NE(mesh, nullptr);
@@ -1857,7 +2000,8 @@ TEST(ProjectViewModelExternalSyncTest,
     QSignalSpy imported(&model, &ProjectViewModel::projectImported);
 
     // 参数本身包含冒号及中文，不能通过拼接文案还原诊断字段。
-    EXPECT_FALSE(model.importStl(sourcePath, QStringLiteral("unknown:单位"), false));
+    ASSERT_TRUE(prepare_stl_import(model, sourcePath));
+    EXPECT_FALSE(model.beginImportPart(sourcePath, QStringLiteral("unknown:单位"), false));
     EXPECT_EQ(model.errorCode(), QStringLiteral("project.import_unsupported_units"));
     EXPECT_EQ(model.errorCategory(), QStringLiteral("format"));
     EXPECT_EQ(model.errorDetail(), QStringLiteral("unknown:单位"));
@@ -1872,12 +2016,23 @@ TEST(ProjectViewModelExternalSyncTest,
     EXPECT_EQ(manifest.readAll(), before);
     manifest.close();
 
-    const QString missing = fixture.filePath(QStringLiteral("不存在 sample.stl"));
-    ASSERT_TRUE(model.inspectStl(missing));
+    for (const auto& extension :
+         {QStringLiteral("stl"), QStringLiteral("step"), QStringLiteral("vtu")}) {
+        const QString missing = fixture.filePath(QStringLiteral("不存在 sample.") + extension);
+        ASSERT_TRUE(model.inspectPart(missing));
+        QTRY_VERIFY(!model.importPreviewPending());
+        EXPECT_EQ(model.errorCode(), QStringLiteral("project.import_file_missing"));
+        EXPECT_EQ(model.errorCategory(), QStringLiteral("missing"));
+        EXPECT_EQ(model.errorDetail(), missing);
+        EXPECT_FALSE(model.importPreviewReady());
+    }
+    const auto invalidVtu = fixture.filePath(QStringLiteral("invalid.vtu"));
+    ASSERT_TRUE(write_fixture_file(invalidVtu, QByteArray{}));
+    ASSERT_TRUE(model.inspectPart(invalidVtu));
     QTRY_VERIFY(!model.importPreviewPending());
-    EXPECT_EQ(model.errorCode(), QStringLiteral("project.import_file_missing"));
-    EXPECT_EQ(model.errorCategory(), QStringLiteral("missing"));
-    EXPECT_EQ(model.errorDetail(), missing);
+    EXPECT_EQ(model.errorCode(), QStringLiteral("project.import_parse_failed"));
+    EXPECT_EQ(model.errorCategory(), QStringLiteral("format"));
+    EXPECT_FALSE(model.errorDetail().isEmpty());
     EXPECT_FALSE(model.importPreviewReady());
     EXPECT_EQ(model.mesh_snapshot(), mesh);
     EXPECT_EQ(model.planSettings(), settings);
@@ -1931,7 +2086,12 @@ TEST(ProjectViewModelExternalSyncTest,
     ASSERT_TRUE(assetsBlocker.open(QIODevice::WriteOnly));
     assetsBlocker.write("not a directory");
     assetsBlocker.close();
-    EXPECT_FALSE(model.importStl(sourcePath, QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(prepare_stl_import(model, sourcePath));
+    QSignalSpy importFinished(&model, &ProjectViewModel::projectImportFinished);
+    ASSERT_TRUE(model.beginImportPart(sourcePath, QStringLiteral("millimeters"), false));
+    QTRY_COMPARE(importFinished.count(), 1);
+    EXPECT_FALSE(importFinished.at(0).at(1).toBool());
+    EXPECT_FALSE(importFinished.at(0).at(2).toBool());
     EXPECT_EQ(model.errorCode(), QStringLiteral("project.import_asset_write_failed"));
     EXPECT_EQ(model.errorCategory(), QStringLiteral("io"));
     EXPECT_EQ(imported.count(), 0);
@@ -1944,7 +2104,7 @@ TEST(ProjectViewModelExternalSyncTest,
     ASSERT_TRUE(QFile::remove(assetsDirectory));
     ASSERT_TRUE(QDir().rename(parkedAssetsDirectory, assetsDirectory));
 
-    ASSERT_TRUE(model.inspectStl(sourcePath));
+    ASSERT_TRUE(model.inspectPart(sourcePath));
     EXPECT_TRUE(model.importPreviewPending());
     QTRY_VERIFY(!model.importPreviewPending());
     EXPECT_TRUE(model.error().isEmpty());
@@ -1977,7 +2137,7 @@ TEST(ProjectViewModelExternalSyncTest, PreviewsImportsAndPersistsLatestRecord) {
     ASSERT_TRUE(finish_project_operation(
         view_model, view_model.createProject(QStringLiteral("Demo"), fixture.path())));
     EXPECT_TRUE(view_model.importedPartNames().isEmpty());
-    ASSERT_TRUE(view_model.inspectStl(sourcePath));
+    ASSERT_TRUE(view_model.inspectPart(sourcePath));
     EXPECT_TRUE(view_model.importPreviewPending());
     QTRY_VERIFY(!view_model.importPreviewPending());
     EXPECT_TRUE(view_model.importPreviewReady());
@@ -1985,7 +2145,7 @@ TEST(ProjectViewModelExternalSyncTest, PreviewsImportsAndPersistsLatestRecord) {
     EXPECT_EQ(view_model.importPreviewDimensions(), QStringLiteral("1.00 × 1.00 × 0.00"));
     EXPECT_EQ(view_model.importPreviewTriangleCount(), 1U);
 
-    ASSERT_TRUE(view_model.importStl(sourcePath, QStringLiteral("millimeters"), true));
+    ASSERT_TRUE(commit_stl_import(view_model, sourcePath, QStringLiteral("millimeters"), true));
     ASSERT_TRUE(wait_for_active_mesh(view_model, view_model.activeDocumentId()));
     EXPECT_EQ(view_model.importedPartNames(), QStringList{QStringLiteral("sample")});
     const auto mesh = view_model.mesh_snapshot();
@@ -2008,7 +2168,7 @@ TEST(ProjectViewModelExternalSyncTest, PreviewsImportsAndPersistsLatestRecord) {
     const QString secondSourcePath =
         QDir(fixture.path()).filePath(QStringLiteral("sample-second.stl"));
     ASSERT_TRUE(QFile::copy(sourcePath, secondSourcePath));
-    ASSERT_TRUE(view_model.importStl(secondSourcePath, QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(import_stl(view_model, secondSourcePath, QStringLiteral("millimeters"), false));
     ASSERT_TRUE(wait_for_active_mesh(view_model, view_model.activeDocumentId()));
     EXPECT_EQ(view_model.importedPartNames(),
               QStringList({QStringLiteral("sample"), QStringLiteral("sample-second")}));
@@ -2037,7 +2197,7 @@ TEST(ProjectViewModelExternalSyncTest, PreviewsImportsAndPersistsLatestRecord) {
     ASSERT_GT(source.write("vertex 0 0 0\nvertex 2 0 0\nvertex 0 1 0\n"), 0);
     source.close();
     QSignalSpy mesh_changed(&view_model, &panta::visualization::MeshSource::meshChanged);
-    ASSERT_TRUE(view_model.importStl(sourcePath, QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(import_stl(view_model, sourcePath, QStringLiteral("millimeters"), false));
     ASSERT_TRUE(wait_for_active_mesh(view_model, view_model.activeDocumentId()));
     EXPECT_EQ(view_model.importedPartNames(),
               QStringList({QStringLiteral("sample"), QStringLiteral("sample-second"),
@@ -2047,10 +2207,10 @@ TEST(ProjectViewModelExternalSyncTest, PreviewsImportsAndPersistsLatestRecord) {
     ASSERT_NE(replacement, nullptr);
     EXPECT_EQ(replacement->vertices[1], (std::array<double, 3>{2.0, 0.0, 0.0}));
     EXPECT_EQ(mesh->vertices[1], (std::array<double, 3>{1.0, 0.0, 0.0}));
-    ASSERT_TRUE(view_model.inspectStl(sourcePath));
+    ASSERT_TRUE(view_model.inspectPart(sourcePath));
     EXPECT_TRUE(view_model.importPreviewPending());
     QTRY_VERIFY(!view_model.importPreviewPending());
-    ASSERT_TRUE(view_model.inspectStl(sourcePath + QStringLiteral(".missing")));
+    ASSERT_TRUE(view_model.inspectPart(fixture.filePath(QStringLiteral("missing.stl"))));
     QTRY_VERIFY(!view_model.importPreviewPending());
     EXPECT_EQ(view_model.errorCode(), QStringLiteral("project.import_file_missing"));
     EXPECT_FALSE(view_model.importPreviewReady());
@@ -2073,14 +2233,14 @@ TEST(ProjectViewModelExternalSyncTest,
         model, model.createProject(QStringLiteral("Demo"), fixture.path())));
     const auto plan = model.planSettings();
     QSignalSpy finished(&model, &ProjectViewModel::importPreviewFinished);
-    ASSERT_TRUE(model.inspectStl(a));
+    ASSERT_TRUE(model.inspectPart(a));
     EXPECT_TRUE(model.importPreviewPending());
     EXPECT_FALSE(model.importPreviewReady());
     model.cancelImportPreview();
     EXPECT_FALSE(model.importPreviewPending());
     EXPECT_FALSE(model.importPreviewReady());
-    ASSERT_TRUE(model.inspectStl(a));
-    ASSERT_TRUE(model.inspectStl(b));
+    ASSERT_TRUE(model.inspectPart(a));
+    ASSERT_TRUE(model.inspectPart(b));
     QTRY_VERIFY(!model.importPreviewPending());
     ASSERT_TRUE(model.importPreviewReady());
     EXPECT_EQ(model.importPreviewName(), QStringLiteral("b.stl"));
@@ -2088,13 +2248,13 @@ TEST(ProjectViewModelExternalSyncTest,
     EXPECT_TRUE(finished.at(0).at(1).toBool());
     EXPECT_EQ(model.planSettings(), plan);
     EXPECT_TRUE(model.importedPartNames().isEmpty());
-    ASSERT_TRUE(model.inspectStl(a));
+    ASSERT_TRUE(model.inspectPart(a));
     ASSERT_TRUE(finish_project_operation(
         model, model.createProject(QStringLiteral("Other"), fixture.path())));
     EXPECT_FALSE(model.importPreviewPending());
     EXPECT_FALSE(model.importPreviewReady());
     finished.clear();
-    ASSERT_TRUE(model.inspectStl(b));
+    ASSERT_TRUE(model.inspectPart(b));
     QTRY_VERIFY(!model.importPreviewPending());
     EXPECT_EQ(model.importPreviewName(), QStringLiteral("b.stl"));
     EXPECT_EQ(finished.count(), 1);
@@ -2113,12 +2273,12 @@ TEST(ProjectViewModelExternalSyncTest, ConfirmedImportCompletesThroughBackground
     ProjectViewModel model;
     ASSERT_TRUE(finish_project_operation(
         model, model.createProject(QStringLiteral("Demo"), fixture.path())));
-    ASSERT_TRUE(model.inspectStl(path));
+    ASSERT_TRUE(model.inspectPart(path));
     QTRY_VERIFY(!model.importPreviewPending());
     ASSERT_TRUE(model.importPreviewReady());
     QSignalSpy finished(&model, &ProjectViewModel::projectImportFinished);
 
-    ASSERT_TRUE(model.beginImportStl(path, QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(model.beginImportPart(path, QStringLiteral("millimeters"), false));
     EXPECT_TRUE(model.importPending() || finished.count() == 1);
     QTRY_COMPARE(finished.count(), 1);
     EXPECT_TRUE(finished.at(0).at(1).toBool());
@@ -2230,8 +2390,7 @@ TEST(ProjectViewModelExternalSyncTest, ImportProjectionRefreshFailureDoesNotRepe
     ASSERT_EQ(finished.count(), 1);
     EXPECT_TRUE(finished.at(0).at(1).toBool());
     EXPECT_FALSE(finished.at(0).at(2).toBool());
-    EXPECT_EQ(model.publishAttempts, 1);
-    EXPECT_EQ(model.recoveryAttempts, 1);
+    EXPECT_EQ(model.refreshAttempts, 2);
     EXPECT_FALSE(interaction->canSubmit());
     EXPECT_FALSE(interaction->submit());
 
@@ -2287,10 +2446,10 @@ TEST(ProjectViewModelExternalSyncTest, PreviewNotificationsCanReplaceOrCancelThe
         QObject::connect(&model, &ProjectViewModel::importPreviewChanged, &model, [&] {
             if (!replaced && model.importPreviewReady()) {
                 replaced = true;
-                EXPECT_TRUE(model.inspectStl(path));
+                EXPECT_TRUE(model.inspectPart(path));
             }
         });
-    ASSERT_TRUE(model.inspectStl(path));
+    ASSERT_TRUE(model.inspectPart(path));
     QTRY_VERIFY(!model.importPreviewPending());
     EXPECT_TRUE(replaced);
     EXPECT_TRUE(model.importPreviewReady());
@@ -2301,7 +2460,7 @@ TEST(ProjectViewModelExternalSyncTest, PreviewNotificationsCanReplaceOrCancelThe
             if (!model.errorCode().isEmpty())
                 model.cancelImportPreview();
         });
-    ASSERT_TRUE(model.inspectStl(path + QStringLiteral(".missing")));
+    ASSERT_TRUE(model.inspectPart(fixture.filePath(QStringLiteral("missing.stl"))));
     QTRY_VERIFY(!model.errorCode().isEmpty());
     EXPECT_FALSE(model.importPreviewPending());
     EXPECT_FALSE(model.importPreviewReady());
@@ -2317,7 +2476,9 @@ int main(int argc, char** argv) {
         return simulate_fill_process(arguments);
     }
     ::testing::InitGoogleTest(&argc, argv);
-    return RUN_ALL_TESTS();
+    const int result = RUN_ALL_TESTS();
+    panta::bridge::FillController::finishBackgroundWork();
+    return result;
 }
 
 TEST(ProjectViewModelExternalSyncTest, DocumentTabsFollowWelcomeImportAndClose) {
@@ -2355,7 +2516,7 @@ TEST(ProjectViewModelExternalSyncTest, DocumentTabsFollowWelcomeImportAndClose) 
     EXPECT_EQ(view_model.mesh_snapshot(), nullptr);
 
     // 导入成功：自动新增并激活就绪导入页签，快照复用导入产物。
-    ASSERT_TRUE(view_model.importStl(sourcePath, QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(import_stl(view_model, sourcePath, QStringLiteral("millimeters"), false));
     ASSERT_TRUE(wait_for_active_mesh(view_model, view_model.activeDocumentId()));
     ASSERT_EQ(view_model.openDocuments().size(), 2);
     const auto imported = view_model.openDocuments()[1].toMap();
@@ -2403,9 +2564,9 @@ TEST(ProjectViewModelExternalSyncTest, ReorderingAndClosingDocumentsPreservesAct
     ProjectViewModel view_model;
     ASSERT_TRUE(finish_project_operation(
         view_model, view_model.createProject(QStringLiteral("Demo"), fixture.path())));
-    ASSERT_TRUE(view_model.importStl(sourcePath, QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(import_stl(view_model, sourcePath, QStringLiteral("millimeters"), false));
     ASSERT_TRUE(wait_for_active_mesh(view_model, view_model.activeDocumentId()));
-    ASSERT_TRUE(view_model.importStl(sourcePath, QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(import_stl(view_model, sourcePath, QStringLiteral("millimeters"), false));
     ASSERT_TRUE(wait_for_active_mesh(view_model, view_model.activeDocumentId()));
 
     view_model.activateDocument(QStringLiteral("import-1"));
@@ -2466,7 +2627,7 @@ TEST(ProjectViewModelExternalSyncTest, ReopenLoadsWelcomeOnlyAndActivatesSavedRe
     ProjectViewModel view_model;
     ASSERT_TRUE(finish_project_operation(
         view_model, view_model.createProject(QStringLiteral("Demo"), fixture.path())));
-    ASSERT_TRUE(view_model.importStl(sourcePath, QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(import_stl(view_model, sourcePath, QStringLiteral("millimeters"), false));
     ASSERT_TRUE(wait_for_active_mesh(view_model, view_model.activeDocumentId()));
     ASSERT_TRUE(finish_project_operation(view_model, view_model.saveProject()));
 
@@ -2520,9 +2681,9 @@ TEST(ProjectViewModelExternalSyncTest,
     ProjectViewModel project;
     ASSERT_TRUE(finish_project_operation(
         project, project.createProject(QStringLiteral("Demo"), fixture.path())));
-    ASSERT_TRUE(project.importStl(sourcePath, QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(import_stl(project, sourcePath, QStringLiteral("millimeters"), false));
     ASSERT_TRUE(wait_for_active_mesh(project, project.activeDocumentId()));
-    ASSERT_TRUE(project.importStl(sourcePath, QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(import_stl(project, sourcePath, QStringLiteral("millimeters"), false));
     ASSERT_TRUE(wait_for_active_mesh(project, project.activeDocumentId()));
     ASSERT_TRUE(finish_project_operation(project, project.saveProject()));
 
@@ -2573,13 +2734,13 @@ TEST(ProjectViewModelExternalSyncTest,
     ProjectViewModel view_model;
     ASSERT_TRUE(finish_project_operation(
         view_model, view_model.createProject(QStringLiteral("Demo"), fixture.path())));
-    ASSERT_TRUE(view_model.importStl(sourcePath, QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(import_stl(view_model, sourcePath, QStringLiteral("millimeters"), false));
     ASSERT_TRUE(wait_for_active_mesh(view_model, view_model.activeDocumentId()));
     const std::weak_ptr<const panta::visualization::SurfaceMeshSnapshot> first_snapshot =
         view_model.mesh_snapshot();
     ASSERT_FALSE(first_snapshot.expired());
 
-    ASSERT_TRUE(view_model.importStl(sourcePath, QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(import_stl(view_model, sourcePath, QStringLiteral("millimeters"), false));
     ASSERT_TRUE(wait_for_active_mesh(view_model, view_model.activeDocumentId()));
     const std::weak_ptr<const panta::visualization::SurfaceMeshSnapshot> second_snapshot =
         view_model.mesh_snapshot();
@@ -2649,7 +2810,7 @@ TEST(ProjectViewModelExternalSyncTest, FailedLoadRetainsTabAndCloseReleasesActiv
     ProjectViewModel view_model;
     ASSERT_TRUE(finish_project_operation(
         view_model, view_model.createProject(QStringLiteral("Demo"), fixture.path())));
-    ASSERT_TRUE(view_model.importStl(sourcePath, QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(import_stl(view_model, sourcePath, QStringLiteral("millimeters"), false));
     ASSERT_TRUE(wait_for_active_mesh(view_model, view_model.activeDocumentId()));
     ASSERT_TRUE(finish_project_operation(view_model, view_model.saveProject()));
     const auto assetPath = QDir(QFileInfo(view_model.currentPath()).absolutePath())
@@ -2703,7 +2864,7 @@ TEST(ProjectViewModelExternalSyncTest, FillSettingsConfirmAsynchronouslyAndReope
     ProjectViewModel model;
     ASSERT_TRUE(finish_project_operation(
         model, model.createProject(QStringLiteral("Demo"), fixture.path())));
-    ASSERT_TRUE(model.importStl(sourcePath, QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(import_stl(model, sourcePath, QStringLiteral("millimeters"), false));
     ASSERT_TRUE(wait_for_active_mesh(model, model.activeDocumentId()));
     const auto initial = model.planSettings();
     auto candidate = initial.value(QStringLiteral("fillSettings")).toMap();
