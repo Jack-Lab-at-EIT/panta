@@ -1,6 +1,6 @@
 # Task 索引
 
-任务文件是范围、验收、决策与证据的唯一详细记录；本页只提供编号、依赖、阶段和状态，各队列按编号升序排列。当前产品能力见 [README](../README.md)，规范入口见[技术规范](standards/README.md)。新增任务从[模板](task/_template.md)创建；任务状态或依赖变化时同步本页。
+各队列按编号升序排列，任务列仅显示标题链接。范围、验收、决策与证据记录在任务文件中。当前产品能力见 [README](../README.md)，规范入口见[技术规范](standards/README.md)。新增任务从[模板](task/_template.md)创建，任务状态或依赖变化时同步本页。
 
 ## 状态约定
 
@@ -32,7 +32,7 @@
 | 010 | [Netgen 接入与最小 Mesh IR](task/010-netgen-adapter-smoke.md) | CAE 接入基础 | 009 | done |
 | 011 | [统一测试与质量入口](task/011-test-quality-entrypoints.md) | 验证基础 | 007, 008, 010 | done |
 | 012 | [CI 与依赖缓存](task/012-ci-reproducibility.md) | 验证基础 | 011 | done |
-| 013 | [桌面安装布局与部署冒烟](task/013-desktop-deployment-smoke.md)（macOS Qt Quick Dialogs 依赖修复） | 交付基础 | 011 | deferred |
+| 013 | [桌面安装布局与部署冒烟](task/013-desktop-deployment-smoke.md) | 交付基础 | 011 | deferred |
 | 014 | [Python/uv 质量工具环境](task/014-python-tooling-foundation.md) | 验证基础 | 001 | done |
 | 018 | [三平台 CI 基础](task/018-cross-platform-ci.md) | 验证基础 | 001, 002 | done |
 | 019 | [GTest 测试配置与规则](task/019-gtest-native-testing.md) | 验证基础 | 003 | done |
@@ -73,7 +73,7 @@
 | 060 | [已验收 HTML 的 QML 工程工作区同步](task/060-qml-project-workspace-reference.md) | 应用平台扩展 | 059, 057, 055 | done |
 | 061 | [Home 与 Start & Learn 工具栏切换](task/061-ribbon-tab-navigation.md) | 应用平台扩展 | 060, 057 | done |
 | 062 | [Ribbon 页签内容与公共渲染拆分](task/062-ribbon-tab-components.md) | 应用平台扩展 | 061, 060 | done |
-| 063 | [STL 导入、导入选项持久化与工程工作区](task/063-stl-import-and-mesh-workspace.md)（中文 STL 文件筛选器复测） | 应用平台扩展 | 057, 060, 062 | done |
+| 063 | [STL 导入、导入选项持久化与工程工作区](task/063-stl-import-and-mesh-workspace.md) | 应用平台扩展 | 057, 060, 062 | done |
 | 064 | [VTK 视口导航、笛卡尔坐标系与六面体定位](task/064-vtk-navigation-and-orientation.md) | 应用平台扩展 | 007, 063 | implemented |
 | 065 | [VTK 视口缩放、右键旋转与方向过渡](task/065-vtk-zoom-and-cube-transition.md) | 应用平台扩展 | 007, 064 | done |
 | 067 | [Rust 统一 STL 解析与 Mesh IR 领域校验](task/067-rust-mesh-domain-migration.md) | CAE 领域模块迁移 | 010, 063, 066 | done |
@@ -127,7 +127,7 @@
 | 142 | [网格拾取与质量问题定位](task/142-mesh-picking-and-quality-location.md) | CAE 领域模块迁移 | 135, 137, 140 | planned |
 | 143 | [固定网格的标量结果显示与播放](task/143-fixed-mesh-scalar-result-playback.md) | CAE 领域模块迁移 | 136, 140 | planned |
 | 145 | [本地求解器进程适配](task/145-local-solver-adapter.md) | CAE 领域模块迁移 | 121 | implemented |
-| 146 | [桌面 Solid 3D 充填流程](task/146-solid-3d-gui-filling.md)（杯型演示、云图与作业终态恢复） | 应用平台扩展 | 097, 136, 145 | implemented |
+| 146 | [桌面 Solid 3D 充填流程](task/146-solid-3d-gui-filling.md) | 应用平台扩展 | 097, 136, 145 | implemented |
 | 147 | [工程树中的体网格修订](task/147-volume-mesh-revisions.md) | CAE 领域模块迁移 | 136, 141 | implemented |
 | 148 | [清理仅有求解摘要的 Fill 历史恢复](task/148-retire-fill-summary-only-history.md) | 应用平台维护 | 146 | planned |
 | 149 | [复查圆形入口的兼容映射](task/149-review-round-gate-compatibility.md) | CAE 领域维护 | 146 | planned |
@@ -167,7 +167,7 @@
 | 034 | [Rust Panta Artifact 解析与 TS/QM 编译入口](task/034-rust-panta-artifact-parser.md) | 应用平台扩展 | 001 | done |
 | 035 | [`.pa` 格式化器与格式校验器选型](task/035-pa-formatter-and-validator.md) | 应用平台扩展 | 034 | done |
 | 037 | [软件内增量更新基础](task/037-incremental-update-foundation.md) | 交付基础 | 005, 008, 013, 023 | planned |
-| 042 | [三平台自有 C++ 统一 LLVM/Clang 工具链](task/042-unified-llvm-toolchain.md)（Windows 构建临时目录待目标机验证） | 验证基础 | 018, 020 | implemented |
+| 042 | [三平台自有 C++ 统一 LLVM/Clang 工具链](task/042-unified-llvm-toolchain.md) | 验证基础 | 018, 020 | implemented |
 | 043 | [根目录质量入口与测试聚合](task/043-root-quality-runner.md) | 验证基础 | 011, 032 | done |
 | 044 | [Windows CI 停滞诊断与修复](task/044-windows-ci.md) | 验证基础 | 018, 042 | done |
 | 045 | [Windows CI 分支代码审查与收敛](task/045-branch-code-review.md) | 验证基础 | 044 | done |

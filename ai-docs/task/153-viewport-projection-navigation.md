@@ -5,7 +5,7 @@
 - 依赖：[064](064-vtk-navigation-and-orientation.md)、[065](065-vtk-zoom-and-cube-transition.md)、[114](114-view-ribbon.md)
 - 优先级：P1
 - 负责人：Yuki
-- 创建 / 更新：2026-12-02 / 2026-12-02
+- 创建 / 更新：2026-12-02 / 2026-12-06
 
 ## 目标与范围
 
@@ -68,6 +68,10 @@
 
 Apple M4，Debug。`panta_qml_cpu_benchmark measures_view_ribbon_construct` 覆盖无模型及已加载模型，预热 1 次、采样 31 次，构造 p50/p95 分别为 8.66/11.62 ms 和 4.50/9.56 ms。`panta_qml_gpu_benchmark measures_view_ribbon_rendering` 使用 Metal、1000×700、DPR 2，预热 30 帧、采样 3×60 帧。无模型和已加载模型的 GPU 时间戳 p50/p95 分别为 0.092/0.138 ms 和 0.082/0.252 ms。该场景只测 Qt 工具栏，供后续同环境比较。
 
+### macOS 完整应用复验
+
+2026-12-06，在 macOS 27.2.1 arm64、commit `886f383` 的仓库根目录执行 `cargo build --locked` 通过。打开 Debug 应用，在既有临时工程中加载 `box_mm`，获取 AX 树和真实窗口截图。默认透视时 Ribbon 和悬浮按钮均显示选中。点按悬浮正交后 Ribbon 透视复选框取消选中。点按 Ribbon Reset View 后仍为正交，从 Ribbon 切回透视后悬浮透视重新高亮，随后 Zoom All 显示完整模型。悬浮重置和滚轮输入沿用已有 Cocoa 原生测试结果。验收后退出应用。
+
 ## 完成摘要
 
-模型视口默认透视。右侧 VTK 悬浮按钮和顶部 View 工具栏共用临时相机状态；两种投影中的滚轮缩放都只改变倍率。已在 macOS 本机 Cocoa/WebGPU 窗口验证像素、命中和动作。完整应用窗口的辅助功能截图、人工点按和 Windows / Wayland 实机验收待补。
+模型视口默认透视。右侧 VTK 悬浮按钮和顶部 View 工具栏共用临时相机状态，两种投影中的滚轮缩放都只改变倍率。macOS 已完成 Cocoa/WebGPU 原生窗口测试，并通过完整应用截图和点按复验投影同步。Windows / Wayland 实机验收待补。

@@ -5,7 +5,7 @@
 - 依赖：[051 无边框外观与一体化窗口标题栏](051-integrated-window-titlebar.md)、[125 设置服务与 Qt 持久化适配](125-settings-service-and-qt-adapter.md)
 - 优先级：P2
 - 负责人：待分配
-- 创建 / 更新：2026-10-14 / 2026-10-22
+- 创建 / 更新：2026-10-14 / 2026-12-06
 
 ## 目标与背景
 
@@ -56,7 +56,7 @@
 - [ ] Windows/Linux 点击红底 P 打开可通过键盘操作并具备可访问名称的紧凑面板，约 440 × 560 CSS px 且不溢出窗口；展开面板包含完整 P 品牌块并覆盖标题栏及 Community 等菜单行。左侧为 New/Open/Save/Export/Publish/分隔线/Print/分隔线/Project/Study Properties/分隔线/Close >，右侧为搜索和最近项目，底部右侧为 Settings/退出。
 - [x] macOS 不显示 P 图标或红底品牌块；系统应用菜单由 macOS 提供，应用定义 File 菜单；Qt Cocoa 识别到 About、Settings、Quit 角色后将其并入系统应用菜单；Edit、Window 使用原生菜单呈现。Qt Quick 编辑命令通过 `QGuiApplication::focusObject()` 路由到当前活动窗口的文本控件，窗口操作调用 `QWindow` API。多窗口列表不在当前单窗口设计范围内。
 - [x] Settings 在 macOS 系统应用菜单和 Windows/Linux 后台页右下角均可访问，并打开同一个 Settings 弹窗；消费任务可向共享弹窗注册页面内容。
-- [ ] 设置服务调用和错误反馈清晰；菜单不直接访问 QSettings 或实现具体设置项。
+- [x] 设置服务调用和错误反馈清晰；菜单不直接访问 QSettings 或实现具体设置项。
 - [ ] 菜单交互不会触发窗口拖动；主应用与无 Bridge 变体行为一致。
 - [ ] 相关自动测试、QML lint 及 macOS/Windows/Linux 实机检查结果已记录，任务状态与索引一致。
 
@@ -72,6 +72,8 @@
 | 2026-10-21 | Final review：缺省设置图标路由；`QT_QPA_PLATFORM=offscreen QT_QUICK_CONTROLS_STYLE=Basic target/native/debug/performance/panta_qml_cpu_benchmark measures_application_menu_construct` | 替换已有页面时保留原图标呈现方式；无图标的新页面使用可着色 glyph；记录菜单和 Settings 的实际构造、打开与布局成本 | 回归验证覆盖 General 页面替换时保留彩色图标、新页面缺省使用单色 `history` glyph；Shell 定向用例 5/5、`Qml.ShellModuleLoads` 1/1、QML lint、`git diff --check` 通过。CPU 基准运行于 macOS 27.0.1 arm64、Qt 6.11.2、Debug 基准目标，31 个采样；范围为创建/显示宿主窗口、打开菜单/弹窗和处理布局事件，不包含销毁成本及 GPU 呈现。旧版 PlatformMenuBar/ApplicationMenu 构造 p50/p95 为 906/1169 μs；后台菜单最近项目 0/8/100 个 p50/p95 为 1767/2191、2208/2643、2746/3070 μs（100 项模型实际实例化 20 个 ListView 委托，可能包括缓存区域）；三页 Settings 弹窗为 1116/1447 μs。GPU harness 增加后台面板 0/8/100 项渲染场景并可编译；本机本轮无法执行：offscreen QPA 不支持创建图形上下文，默认 Cocoa 启动又报告无屏幕。Settings 是独立 `QQuickWindow`，现有离屏 renderer 不覆盖该窗口；上述性能数值仅描述 CPU 构造/布局。原生菜单栏由系统绘制，Qt Quick GPU 基准不代表其平台呈现成本。 |
 | 2026-10-22 | `QT_QPA_PLATFORM=offscreen QT_QUICK_CONTROLS_STYLE=Basic target/native/debug/performance/panta_qml_cpu_benchmark measures_application_menu_construct` | 更新移除重复应用菜单后的菜单/后台/Settings 构造基线，并覆盖语言页与提交失败状态 | 通过：macOS 27.0.1 arm64、Qt 6.11.2 Debug 目标，31 个采样；平台菜单栏（3 项）830/1080 μs，最近项目 0/8/100 项分别为 1771/2173、2109/2638、2690/3760 μs；Settings 弹窗 1128/1521 μs，语言页 1763/6120 μs，提交失败页 1493/1924 μs（均为 p50/p95）。仅测宿主窗口显示、布局与动作处理，不含销毁成本或 GPU 呈现；原生菜单由系统绘制，不包含在 Qt Quick 呈现耗时中。 |
 | 2026-10-21 | [PR #85 全部 CI 检查](https://github.com/Yuki-Nagori/panta/actions/runs/39611577779)、`cargo verify-changed`、受影响 QML 定向 CTest、独立只读评审 | 面板在 Overlay 初始化前后均有有效尺寸；原型图标资源清单完整；动态图标颜色模式检查覆盖已声明路由 | PR #85 CI 全通过，包含 macOS、Ubuntu、Windows 构建与测试及全部 lint/audit。修复 Overlay 零尺寸时菜单宽高塌为 0；补齐与原型一致的 `settings`、`left`、`palette` SVG；一致性测试检查后台命令和注册设置页的动态图标颜色模式。受影响 `Qml.ThemeAtoms`、`Qml.ShellModuleLoads` 均通过。本地 `cargo verify-changed` 的 Rust 测试、格式和 lint 通过；91 个 native/QML CTest 中 90 个通过，唯一未通过的 `QtAdapter.UserSettingsStore` 因沙箱禁止写入 `~/Library/Preferences`，CI 三平台均通过包含该测试的完整检查。独立只读评审未发现问题。 |
+
+2026-12-06，macOS 27.2.1 arm64，在仓库根目录运行 `ctest --test-dir target/native/debug --output-on-failure -R '^Qml\.ShellModuleLoads$'`，1/1 通过。`settings_pages_register_and_dialog_actions_work` 覆盖服务提交失败时保留对话框和原偏好、显示错误、重试成功后关闭。代码复核确认平台菜单打开共享对话框，偏好提交由 `SettingsPageRouter` 调用设置服务。
 
 ## 风险与回退
 
