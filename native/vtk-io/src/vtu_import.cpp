@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
-#include <panta/visualization/vtu_import.hpp>
+#include <panta/vtk_io/vtu_import.hpp>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -30,7 +30,7 @@
 #include <vtkXMLUnstructuredGridReader.h>
 #include <vtkXMLUnstructuredGridWriter.h>
 
-namespace panta::visualization {
+namespace panta::vtk_io {
 namespace {
 
 constexpr vtkIdType max_entities = 10'000'000;
@@ -283,4 +283,4 @@ std::string write_fill_vtu(std::string_view bytes, FillVtuMetadata frame,
     return writer->GetOutputString();
 }
 
-} // namespace panta::visualization
+} // namespace panta::vtk_io

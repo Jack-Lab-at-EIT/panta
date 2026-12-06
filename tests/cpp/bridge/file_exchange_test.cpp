@@ -1,0 +1,407 @@
+/// STEP、VTU 导入与 FileExportController 原生桥接测试。
+
+#include "bridge_test_helpers.hpp"
+#include "file_export_controller.hpp"
+#include "panta_export_ffi.h"
+#include "project_operation_helpers.hpp"
+#include "project_view_model.hpp"
+#include <QColor>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QIODevice>
+#include <QObject>
+#include <QSignalSpy>
+#include <QString>
+#include <QTemporaryDir>
+#include <QUrl>
+#include <QVariantList>
+#include <QVariantMap>
+#include <QtTest/qtest.h>
+#include <QtTest/qtestcase.h>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <gtest/gtest.h>
+#include <panta/geometry/step_import.hpp>
+#include <panta/vtk_io/vtu_import.hpp>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using panta::bridge::ProjectViewModel;
+using panta::test::finish_project_operation;
+using panta::test::wait_for_active_mesh;
+using panta::test::bridge::HeldBackgroundViewModel;
+using panta::test::bridge::select_solid_mesh;
+using panta::test::bridge::write_fixture_file;
+
+TEST(ProjectViewModelExternalSyncTest, StepImportReopensAndUsesSavedGeometryForMeshTool) {
+#define PANTA_BRIDGE_STRINGIFY_IMPL(path) #path
+#define PANTA_BRIDGE_STRINGIFY(path) PANTA_BRIDGE_STRINGIFY_IMPL(path)
+    const auto fixtures = QString::fromUtf8(PANTA_BRIDGE_STRINGIFY(PANTA_BRIDGE_GEOMETRY_FIXTURES));
+#undef PANTA_BRIDGE_STRINGIFY
+#undef PANTA_BRIDGE_STRINGIFY_IMPL
+    QTemporaryDir fixture;
+    ASSERT_TRUE(fixture.isValid());
+    const auto source = fixture.filePath(QStringLiteral("solid.StP"));
+    ASSERT_TRUE(QFile::copy(fixtures + QStringLiteral("/box_ap242_tessellated.step"), source));
+    ProjectViewModel model;
+    ASSERT_TRUE(finish_project_operation(
+        model, model.createProject(QStringLiteral("CAD"), fixture.path())));
+    auto* interaction = model.importInteraction();
+    ASSERT_TRUE(interaction->open());
+    QTRY_VERIFY(interaction->canEdit());
+    ASSERT_TRUE(interaction->previewFile(source));
+    QTRY_VERIFY(interaction->canSubmit());
+    EXPECT_TRUE(model.importPreviewIsStep());
+    EXPECT_TRUE(model.importPreviewHasBrep());
+    EXPECT_TRUE(model.importPreviewHasEmbeddedMesh());
+    EXPECT_EQ(model.importPreviewSourceUnits(), QStringLiteral("mm"));
+    EXPECT_EQ(model.importPreviewTriangleCount(), 12U);
+    ASSERT_TRUE(interaction->submit());
+    QTRY_COMPARE(model.importedPartIds().size(), 1);
+    ASSERT_TRUE(wait_for_active_mesh(model, QStringLiteral("import-1")));
+    ASSERT_TRUE(QFile::remove(source));
+
+    ProjectViewModel reopened;
+    ASSERT_TRUE(finish_project_operation(reopened, reopened.openProject(model.currentPath())));
+    panta::bridge::FileExportController exporter;
+    QSignalSpy exportedSignal(&exporter, &panta::bridge::FileExportController::exported);
+    ASSERT_TRUE(exporter.load(reopened.currentPath(), false));
+    EXPECT_TRUE(exporter.busy());
+    QTRY_VERIFY(!exporter.busy());
+    ASSERT_TRUE(exporter.error().isEmpty()) << exporter.error().toStdString();
+    const auto choices = exporter.choices();
+    const auto geometry = std::ranges::find_if(choices, [](const auto& row) {
+        const auto choice = row.toMap();
+        return choice.value(QStringLiteral("geometry")).toBool() &&
+               choice.value(QStringLiteral("part")).toString() == QStringLiteral("import-1");
+    });
+    ASSERT_NE(geometry, choices.cend());
+    const auto exported = fixture.filePath(QStringLiteral("exact.stp"));
+    ASSERT_TRUE(exporter.save(static_cast<int>(geometry - choices.cbegin()), 0,
+                              QUrl::fromLocalFile(exported)))
+        << exporter.error().toStdString();
+    EXPECT_TRUE(exporter.writing());
+    QTRY_VERIFY(!exporter.busy());
+    EXPECT_FALSE(exporter.writing());
+    ASSERT_TRUE(exporter.error().isEmpty()) << exporter.error().toStdString();
+    ASSERT_EQ(exportedSignal.count(), 1);
+    EXPECT_EQ(exportedSignal.constFirst().value(0).toString(), QStringLiteral("exact.stp"));
+    QFile file(exported);
+    ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+    std::istringstream step(file.readAll().toStdString());
+    const auto solid = panta::geometry::import_step_solid(step);
+    ASSERT_EQ(solid.status, panta::geometry::StepImportStatus::kNone) << solid.detail;
+    EXPECT_EQ(solid.summary.source_unit, panta::geometry::LengthUnit::kMillimetre);
+    EXPECT_EQ(solid.summary.solids, 1U);
+    EXPECT_EQ(solid.summary.faces, 6U);
+    EXPECT_NEAR(solid.summary.bbox_max[0] - solid.summary.bbox_min[0], 10.0, 1e-5);
+    panta::geometry::release_shape(solid.shape);
+    reopened.openImportRecord(QStringLiteral("import-1"));
+    ASSERT_TRUE(wait_for_active_mesh(reopened, QStringLiteral("import-1")));
+    ASSERT_EQ(reopened.mesh_snapshot()->vertices.size(), 36U);
+    ASSERT_TRUE(select_solid_mesh(reopened));
+    reopened.generateVolumeMesh(8.0);
+    QTRY_VERIFY_WITH_TIMEOUT(!reopened.volumeMeshBusy(), 20000);
+    EXPECT_FALSE(reopened.previewedVolumeMesh().isEmpty())
+        << reopened.volumeMeshStatus().toStdString();
+
+    const auto surface = fixture.filePath(QStringLiteral("surface.step"));
+    ASSERT_TRUE(QFile::copy(fixtures + QStringLiteral("/triangle_ap242.step"), surface));
+    ASSERT_TRUE(reopened.inspectPart(surface));
+    reopened.cancelImportPreview();
+    QSignalSpy previewFinished(&reopened, &ProjectViewModel::importPreviewFinished);
+    ASSERT_TRUE(reopened.inspectPart(surface));
+    QTRY_VERIFY(reopened.importPreviewReady());
+    EXPECT_EQ(previewFinished.size(), 1);
+    EXPECT_FALSE(reopened.importPreviewHasBrep());
+    EXPECT_TRUE(reopened.importPreviewHasEmbeddedMesh());
+    ASSERT_TRUE(QFile::remove(surface));
+    ASSERT_TRUE(QFile::copy(fixtures + QStringLiteral("/box_mm.step"), surface));
+    ASSERT_TRUE(reopened.beginImportPart(surface, {}, false));
+    QTRY_VERIFY(!reopened.importPending());
+    EXPECT_EQ(reopened.errorCode(), QStringLiteral("project.import_source_changed"));
+    EXPECT_EQ(reopened.importedPartIds(), QStringList{QStringLiteral("import-1")});
+}
+
+TEST(ProjectViewModelExternalSyncTest, VtuImportRetainsMeshAndBothScalarAssociationsAfterReopen) {
+    QTemporaryDir fixture;
+    ASSERT_TRUE(fixture.isValid());
+    const auto source = fixture.filePath(QStringLiteral("synthetic.VTU"));
+    ASSERT_TRUE(write_fixture_file(source, R"xml(<?xml version="1.0"?>
+<VTKFile type="UnstructuredGrid" version="1.0" byte_order="LittleEndian">
+<UnstructuredGrid><Piece NumberOfPoints="4" NumberOfCells="1">
+<PointData><DataArray type="Float64" Name="temperature" format="ascii">NaN 300 310 320
+<InformationKey name="UNITS_LABEL" location="vtkDataArray">K</InformationKey></DataArray></PointData>
+<CellData><DataArray type="Float64" Name="pressure" format="ascii">125</DataArray></CellData>
+<Points><DataArray type="Float64" NumberOfComponents="3" format="ascii">0 0 0 10 0 0 0 20 0 0 0 30</DataArray></Points>
+<Cells>
+<DataArray type="Int64" Name="connectivity" format="ascii">0 1 2 3</DataArray>
+<DataArray type="Int64" Name="offsets" format="ascii">4</DataArray>
+<DataArray type="UInt8" Name="types" format="ascii">10</DataArray>
+</Cells></Piece></UnstructuredGrid></VTKFile>)xml"));
+
+    ProjectViewModel model;
+    ASSERT_TRUE(finish_project_operation(
+        model, model.createProject(QStringLiteral("VTU"), fixture.path())));
+    auto* interaction = model.importInteraction();
+    ASSERT_TRUE(interaction->open());
+    QTRY_VERIFY(interaction->canEdit());
+    QFile original(source);
+    ASSERT_TRUE(original.open(QIODevice::ReadOnly));
+    auto oversized = original.readAll();
+    original.close();
+    oversized.replace("NaN 300 310 320", "NaN 300 310 320 330");
+    const auto invalid = fixture.filePath(QStringLiteral("invalid-tuples.vtu"));
+    ASSERT_TRUE(write_fixture_file(invalid, oversized));
+    ASSERT_TRUE(interaction->previewFile(invalid));
+    QTRY_COMPARE(model.errorCode(), QStringLiteral("project.import_parse_failed"));
+    EXPECT_TRUE(model.errorDetail().contains(QStringLiteral("temperature")));
+    EXPECT_TRUE(model.importedPartIds().isEmpty());
+    QTRY_VERIFY(interaction->canEdit());
+    ASSERT_TRUE(interaction->previewFile(source));
+    QTRY_VERIFY(model.importPreviewReady());
+    EXPECT_TRUE(model.importPreviewIsIndexedGrid());
+    EXPECT_EQ(model.importPreviewTetrahedra(), 1U);
+    EXPECT_EQ(model.importPreviewFields().size(), 2);
+    EXPECT_FALSE(interaction->canSubmit());
+    interaction->setCoordinateScale(1.0);
+    ASSERT_TRUE(interaction->canSubmit());
+    ASSERT_TRUE(interaction->submit());
+    QTRY_COMPARE(model.importedPartIds().size(), 1);
+    ASSERT_TRUE(wait_for_active_mesh(model, QStringLiteral("import-1")));
+    ASSERT_TRUE(QFile::remove(source));
+
+    HeldBackgroundViewModel reopened;
+    ASSERT_TRUE(finish_project_operation(reopened, reopened.openProject(model.currentPath())));
+    reopened.openImportRecord(QStringLiteral("import-1"));
+    ASSERT_TRUE(wait_for_active_mesh(reopened, QStringLiteral("import-1")));
+    const QDir assets(
+        QFileInfo(reopened.currentPath()).absoluteDir().filePath(QStringLiteral("assets")));
+    const QDir meshes(assets.filePath(QStringLiteral("meshes")));
+    EXPECT_EQ(meshes.entryList({QStringLiteral("*.pmesh")}, QDir::Files).size(), 1);
+    EXPECT_FALSE(assets.exists(QStringLiteral("vtu")));
+    const QDir results(assets.filePath(QStringLiteral("results")));
+    EXPECT_EQ(results.entryList({QStringLiteral("*.presult")}, QDir::Files).size(), 1);
+    const auto fields = reopened.vtuResultFields();
+    ASSERT_EQ(fields.size(), 2);
+    EXPECT_TRUE(fields.at(0).toMap().value(QStringLiteral("pointData")).toBool());
+    EXPECT_FALSE(fields.at(1).toMap().value(QStringLiteral("pointData")).toBool());
+
+    reopened.showVtuResult(0);
+    QTRY_COMPARE(reopened.selectedVtuField(), 0);
+    const auto points = reopened.mesh_snapshot();
+    ASSERT_NE(points->geometry, nullptr);
+    ASSERT_EQ(points->geometry->points.size(), 4U);
+    ASSERT_EQ(points->geometry->triangles.size(), 4U);
+    ASSERT_EQ(points->point_scalars.size(), 4U);
+    for (std::size_t index = 0; index < points->geometry->points.size(); ++index) {
+        const auto& position = points->geometry->points[index];
+        const double expected = 290.0 + position[0] + position[1] + position[2];
+        if (expected == 290.0)
+            EXPECT_TRUE(std::isnan(points->point_scalars[index]));
+        else
+            EXPECT_DOUBLE_EQ(points->point_scalars[index], expected);
+    }
+    reopened.showVtuResult(1);
+    QTRY_COMPARE(reopened.selectedVtuField(), 1);
+    EXPECT_EQ(reopened.mesh_snapshot()->cell_scalars, std::vector<double>(4, 125.0));
+    EXPECT_EQ(reopened.mesh_snapshot()->geometry, points->geometry);
+
+    // 先冻结后台读取，再快速提交字段选择。只有最新的一条待处理请求能入队。
+    reopened.holdVtuWork = true;
+    reopened.showVtuResult(0);
+    reopened.showVtuResult(1);
+    reopened.showVtuResult(0);
+    ASSERT_EQ(reopened.held.size(), 1U);
+    reopened.releaseFirst();
+    QTRY_COMPARE(reopened.held.size(), 1U);
+    EXPECT_EQ(reopened.selectedVtuField(), 1);
+    reopened.releaseFirst();
+    QTRY_COMPARE(reopened.selectedVtuField(), 0);
+    EXPECT_EQ(reopened.vtuResultScale().value(QStringLiteral("unit")).toString(),
+              QStringLiteral("K"));
+
+    ASSERT_FALSE(reopened.openProjectUrl(QUrl(QStringLiteral("qrc:/fixture.panta"))));
+    const auto reentrant = QObject::connect(&reopened, &ProjectViewModel::errorChanged, &reopened,
+                                            [&reopened] { reopened.showVtuResult(1); });
+    reopened.showVtuResult(0);
+    QObject::disconnect(reentrant);
+    ASSERT_EQ(reopened.held.size(), 1U);
+    reopened.releaseFirst();
+    QTRY_COMPARE(reopened.selectedVtuField(), 1);
+
+    reopened.showVtuResult(0);
+    reopened.showVtuResult(1);
+    reopened.clearVtuResult();
+    reopened.showVtuResult(1);
+    ASSERT_EQ(reopened.held.size(), 1U);
+    reopened.releaseFirst();
+    QTRY_COMPARE(reopened.held.size(), 1U);
+    EXPECT_EQ(reopened.selectedVtuField(), -1);
+    reopened.releaseFirst();
+    QTRY_COMPARE(reopened.selectedVtuField(), 1);
+    reopened.clearVtuResult();
+    EXPECT_FALSE(reopened.mesh_snapshot()->has_scalars());
+    QTRY_VERIFY(!reopened.volumeMeshCatalog().value(QStringLiteral("import-1")).toList().isEmpty());
+    const auto meshVersions =
+        reopened.volumeMeshCatalog().value(QStringLiteral("import-1")).toList();
+    ASSERT_EQ(meshVersions.size(), 1);
+    const auto originalMesh = meshVersions.constFirst().toMap();
+    EXPECT_EQ(originalMesh.value(QStringLiteral("tetrahedra")).toULongLong(), 1U);
+    EXPECT_FALSE(originalMesh.value(QStringLiteral("analysis")).toBool());
+    EXPECT_TRUE(reopened.planSettings().value(QStringLiteral("meshType")).toString().isEmpty());
+    reopened.toggleVolumeMeshPreview();
+    QTRY_VERIFY_WITH_TIMEOUT(!reopened.volumeMeshBusy(), 20000);
+    EXPECT_EQ(reopened.previewedVolumeMesh(),
+              originalMesh.value(QStringLiteral("asset")).toString());
+    reopened.showSourceGeometry();
+    const auto cancellation = panta::ffi::export_cancellation_new();
+    const auto volumeExport = fixture.filePath(QStringLiteral("imported-volume.vtu"));
+    panta::bridge::run_file_export(
+        reopened.currentPath(),
+        {panta::ffi::ExportKind::Volume, "import-1",
+         originalMesh.value(QStringLiteral("asset")).toString().toStdString(), 0},
+        volumeExport, false, *cancellation);
+    QFile volumeFile(volumeExport);
+    ASSERT_TRUE(volumeFile.open(QIODevice::ReadOnly));
+    const auto analysisGrid = panta::vtk_io::read_vtu(volumeFile.readAll().toStdString(),
+                                                      panta::ffi::vtu_source_byte_limit());
+    ASSERT_FALSE(analysisGrid.cells.empty());
+    EXPECT_EQ(analysisGrid.cells.front().nodes, (std::array<std::uint32_t, 4>{0, 1, 2, 3}));
+    ASSERT_TRUE(select_solid_mesh(reopened));
+    QTRY_VERIFY(reopened.volumeMeshCatalog()
+                    .value(QStringLiteral("import-1"))
+                    .toList()
+                    .value(0)
+                    .toMap()
+                    .value(QStringLiteral("analysis"))
+                    .toBool());
+    reopened.generateVolumeMesh(8.0);
+    QTRY_VERIFY_WITH_TIMEOUT(!reopened.volumeMeshBusy(), 20000);
+    QTRY_COMPARE(reopened.volumeMeshCatalog().value(QStringLiteral("import-1")).toList().size(), 2);
+    reopened.showVtuResult(1);
+    QTRY_COMPARE(reopened.selectedVtuField(), 1);
+    EXPECT_EQ(reopened.mesh_snapshot()->cell_scalars, std::vector<double>(4, 125.0));
+
+    const auto exported = fixture.filePath(QStringLiteral("result.vtu"));
+    panta::bridge::run_file_export(reopened.currentPath(),
+                                   {panta::ffi::ExportKind::ImportedResult, "import-1", "", 0},
+                                   exported, false, *cancellation);
+    QFile file(exported);
+    ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+    const auto grid =
+        panta::vtk_io::read_vtu(file.readAll().toStdString(), panta::ffi::vtu_source_byte_limit());
+    ASSERT_EQ(grid.points.size(), 4U);
+    ASSERT_EQ(grid.cells.size(), 1U);
+    EXPECT_EQ(grid.cells.front().nodes, (std::array<std::uint32_t, 4>{0, 1, 2, 3}));
+    EXPECT_EQ(grid.millimetres_per_unit, 1.0);
+    ASSERT_EQ(grid.fields.size(), 2U);
+    EXPECT_TRUE(grid.fields[0].point_data);
+    EXPECT_EQ(grid.fields[0].units, "K");
+    EXPECT_TRUE(std::isnan(grid.fields[0].values[0]));
+    EXPECT_EQ(grid.fields[0].values[3], 320);
+    EXPECT_FALSE(grid.fields[1].point_data);
+    EXPECT_EQ(grid.fields[1].values, (std::vector<double>{125.0}));
+}
+
+TEST(ProjectViewModelExternalSyncTest,
+     LegacyVtkKeepsIndexedGridAndResultsAfterBothSourcesAreRemoved) {
+    QTemporaryDir fixture;
+    ASSERT_TRUE(fixture.isValid());
+    const auto ascii = fixture.filePath(QStringLiteral("tetra.VTK"));
+    ASSERT_TRUE(write_fixture_file(ascii, R"vtk(# vtk DataFile Version 4.2
+Synthetic tetrahedron
+ASCII
+DATASET UNSTRUCTURED_GRID
+POINTS 4 double
+0 0 0 1 0 0 0 2 0 0 0 3
+CELLS 1 5
+4 0 1 2 3
+CELL_TYPES 1
+10
+POINT_DATA 4
+SCALARS temperature double
+LOOKUP_TABLE default
+290 300 310 320
+CELL_DATA 1
+FIELD FieldData 2
+region_id 1 1 unsigned_int
+17
+pressure 1 1 double
+125
+)vtk"));
+    ProjectViewModel model;
+    ASSERT_TRUE(finish_project_operation(
+        model, model.createProject(QStringLiteral("Legacy VTK"), fixture.path())));
+    auto* interaction = model.importInteraction();
+    ASSERT_TRUE(interaction->open());
+    QTRY_VERIFY(interaction->canEdit());
+    ASSERT_TRUE(interaction->previewFile(ascii));
+    QTRY_VERIFY(model.importPreviewReady());
+    EXPECT_TRUE(model.importPreviewIsIndexedGrid());
+    EXPECT_EQ(model.importPreviewTetrahedra(), 1U);
+    EXPECT_EQ(model.importPreviewFields().size(), 2);
+    EXPECT_FALSE(interaction->canSubmit());
+    interaction->setCoordinateScale(10.0);
+    ASSERT_TRUE(interaction->submit());
+    QTRY_COMPARE(model.importedPartIds().size(), 1);
+    ASSERT_TRUE(wait_for_active_mesh(model, QStringLiteral("import-1")));
+    ASSERT_TRUE(QFile::remove(ascii));
+
+    ProjectViewModel reopened;
+    ASSERT_TRUE(finish_project_operation(reopened, reopened.openProject(model.currentPath())));
+    reopened.openImportRecord(QStringLiteral("import-1"));
+    ASSERT_TRUE(wait_for_active_mesh(reopened, QStringLiteral("import-1")));
+
+    const auto cancellation = panta::ffi::export_cancellation_new();
+    const panta::ffi::ExportSelection selection{panta::ffi::ExportKind::ImportedResult, "import-1",
+                                                "", 0};
+    const auto binary = fixture.filePath(QStringLiteral("result.vtk"));
+    panta::bridge::run_file_export(reopened.currentPath(), selection, binary, false, *cancellation);
+
+    auto* binaryImport = reopened.importInteraction();
+    ASSERT_TRUE(binaryImport->open());
+    QTRY_VERIFY(binaryImport->canEdit());
+    ASSERT_TRUE(binaryImport->previewFile(binary));
+    QTRY_VERIFY(reopened.importPreviewReady());
+    EXPECT_DOUBLE_EQ(reopened.importPreviewCoordinateScale(), 1.0);
+    ASSERT_TRUE(binaryImport->canSubmit());
+    ASSERT_TRUE(binaryImport->submit());
+    QTRY_COMPARE(reopened.importedPartIds().size(), 2);
+    ASSERT_TRUE(wait_for_active_mesh(reopened, QStringLiteral("import-2")));
+    ASSERT_TRUE(QFile::remove(binary));
+
+    ProjectViewModel finalProject;
+    ASSERT_TRUE(
+        finish_project_operation(finalProject, finalProject.openProject(reopened.currentPath())));
+    finalProject.openImportRecord(QStringLiteral("import-2"));
+    ASSERT_TRUE(wait_for_active_mesh(finalProject, QStringLiteral("import-2")));
+    const auto xml = fixture.filePath(QStringLiteral("result.vtu"));
+    panta::bridge::run_file_export(finalProject.currentPath(),
+                                   {panta::ffi::ExportKind::ImportedResult, "import-2", "", 0}, xml,
+                                   false, *cancellation);
+    QFile exported(xml);
+    ASSERT_TRUE(exported.open(QIODevice::ReadOnly));
+    const auto converted = panta::vtk_io::read_vtu(exported.readAll().toStdString(),
+                                                   panta::ffi::vtu_source_byte_limit());
+    ASSERT_EQ(converted.cells.size(), 1U);
+    EXPECT_TRUE(converted.cells[0].tetrahedron);
+    EXPECT_EQ(converted.cells[0].nodes, (std::array<std::uint32_t, 4>{0, 1, 2, 3}));
+    ASSERT_EQ(converted.points.size(), 4U);
+    EXPECT_EQ(converted.points[3], (std::array<double, 3>{0, 0, 30}));
+    ASSERT_EQ(converted.fields.size(), 3U);
+    EXPECT_TRUE(converted.fields[0].point_data);
+    EXPECT_EQ(converted.fields[0].name, "temperature");
+    EXPECT_EQ(converted.fields[0].values, (std::vector<double>{290, 300, 310, 320}));
+    EXPECT_FALSE(converted.fields[1].point_data);
+    EXPECT_EQ(converted.fields[1].name, "region_id");
+    EXPECT_EQ(converted.fields[1].values, (std::vector<double>{17}));
+    EXPECT_FALSE(converted.fields[2].point_data);
+    EXPECT_EQ(converted.fields[2].name, "pressure");
+    EXPECT_EQ(converted.fields[2].values, (std::vector<double>{125}));
+}

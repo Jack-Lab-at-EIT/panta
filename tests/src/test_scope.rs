@@ -24,6 +24,7 @@ const NATIVE_LABELS: &[(&str, &[&str])] = &[
         ],
     ),
     ("qt-adapter", &["qt-adapter", "bridge", "app", "qml"]),
+    ("vtk-io", &["vtk-io", "bridge", "app", "qml"]),
     ("visualization", &["visualization", "bridge", "app", "qml"]),
     ("bridge", &["bridge", "app", "qml"]),
     ("app", &["app", "mesh-cli", "qml"]),

@@ -1,0 +1,224 @@
+#include "mesh_points.hpp"
+#include "panta/visualization/mesh_source.hpp"
+#include "panta_ffi.h"
+#include "project_view_model.hpp"
+#include <QCoreApplication>
+#include <QFuture>
+#include <QFutureWatcher>
+#include <QObject>
+#include <QPointer>
+#include <QPromise>
+#include <QString>
+#include <QtCore/qcontainerfwd.h>
+#include <QtCore/qnamespace.h>
+#include <QtCore/qtmetamacros.h>
+#include <algorithm>
+#include <cstdint>
+#include <exception>
+#include <future>
+#include <memory>
+#include <rust/cxx.h>
+#include <utility>
+
+namespace panta::bridge {
+
+void ProjectViewModel::prepareActiveMesh() {
+    // 最多一个后台显示缓冲在准备；连续选择合并为最新意图，不无限创建线程/快照。
+    if (m_meshPreparationPending || m_activeDocumentId.isEmpty())
+        return;
+    const auto found = std::find_if(
+        m_openDocuments.cbegin(), m_openDocuments.cend(), [this](const QVariant& item) {
+            const auto document = item.toMap();
+            return document.value(QStringLiteral("id")).toString() == m_activeDocumentId &&
+                   document.value(QStringLiteral("kind")).toString() == QStringLiteral("import") &&
+                   document.value(QStringLiteral("state")).toString() == QStringLiteral("ready");
+        });
+    if (found == m_openDocuments.cend())
+        return;
+    using Input = rust::Box<panta::ffi::MeshDisplayInput>;
+    struct Prepared {
+        std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> mesh;
+        panta::ffi::ProjectDiagnostic error;
+    };
+    using Watcher = QFutureWatcher<void>;
+    const auto gate = std::make_shared<std::promise<Input>>();
+    const auto ready = std::make_shared<std::future<Input>>(gate->get_future());
+    const auto output = std::make_shared<std::promise<Prepared>>();
+    const auto finished = std::make_shared<QPromise<void>>();
+    auto watcher = std::make_unique<Watcher>();
+    finished->start();
+    watcher->setFuture(finished->future());
+    connect(watcher.get(), &Watcher::finished, watcher.get(), &QObject::deleteLater);
+    const auto selection = m_meshSelection;
+    const auto generation = m_variableGeneration;
+    connect(
+        watcher.get(), &Watcher::finished, this,
+        [this, future = output->get_future(), selection, generation]() mutable {
+            m_meshPreparationPending = false;
+            auto prepared = future.get();
+            if (selection != m_meshSelection || generation != m_variableGeneration) {
+                prepared.mesh.reset();
+                prepareActiveMesh();
+                return;
+            }
+            if (!prepared.error.code.empty()) {
+                fail(prepared.error);
+                return;
+            }
+            const auto current = panta::ffi::project_service_current(*m_service);
+            if (!current.error.code.empty())
+                return;
+            if (prepared.mesh && prepared.mesh->project_revision != current.value.revision) {
+                prepared.mesh.reset();
+                prepareActiveMesh();
+                return;
+            }
+            m_activeMesh = std::move(prepared.mesh);
+            emit meshChanged();
+        },
+        Qt::QueuedConnection);
+    try {
+        startBackgroundWork([ready, output, finished] {
+            Prepared prepared{};
+            const auto source = ready->get();
+            prepared.error = panta::ffi::mesh_display_error(*source);
+            if (prepared.error.code.empty()) {
+                try {
+                    auto mesh = std::make_shared<panta::visualization::SurfaceMeshSnapshot>();
+                    mesh->project_revision = panta::ffi::mesh_display_revision(*source);
+                    mesh->vertices = mesh_points(panta::ffi::mesh_display_coordinates(*source));
+                    prepared.mesh = std::move(mesh);
+                } catch (const std::exception& error) {
+                    prepared.error = {rust::String("project.mesh_allocation_failed"),
+                                      rust::String("resource"), rust::String(error.what())};
+                }
+            }
+            output->set_value(std::move(prepared));
+            finished->finish();
+        });
+    } catch (const std::exception& error) {
+        fail(QStringLiteral("project.io"), QStringLiteral("io"), QString::fromUtf8(error.what()));
+        return;
+    }
+    watcher.release()->setParent(this);
+    m_meshPreparationPending = true;
+    gate->set_value(panta::ffi::project_service_mesh_display_input(
+        *m_service, m_activeDocumentId.toStdString()));
+}
+
+QVariantList ProjectViewModel::openDocuments() const { return m_openDocuments; }
+
+QString ProjectViewModel::activeDocumentId() const { return m_activeDocumentId; }
+
+QString ProjectViewModel::activeDocumentTitle() const {
+    for (const auto& item : m_openDocuments) {
+        const auto document = item.toMap();
+        if (document.value(QStringLiteral("id")).toString() == m_activeDocumentId) {
+            return document.value(QStringLiteral("title")).toString();
+        }
+    }
+    return QString{};
+}
+
+void ProjectViewModel::reset_documents() {
+    m_pendingVolumePreview.reset();
+    panta::ffi::project_service_workspace_reset(*m_service, tr("Welcome").toStdString());
+    refresh_workspace(true);
+}
+
+void ProjectViewModel::refresh_workspace(bool forceActiveNotification) {
+    const auto snapshot = panta::ffi::project_service_workspace_snapshot(*m_service);
+    QVariantList nextDocuments;
+    nextDocuments.reserve(static_cast<qsizetype>(snapshot.documents.size()));
+    for (const auto& document : snapshot.documents) {
+        QVariantMap diagnostic;
+        if (!document.diagnostic_code.empty()) {
+            diagnostic = {
+                {QStringLiteral("code"), QString::fromUtf8(document.diagnostic_code)},
+                {QStringLiteral("category"), QString::fromUtf8(document.diagnostic_category)},
+                {QStringLiteral("detail"), QString::fromUtf8(document.diagnostic_detail)}};
+        }
+        nextDocuments.append(
+            QVariantMap{{QStringLiteral("id"), QString::fromUtf8(document.id)},
+                        {QStringLiteral("kind"), QString::fromUtf8(document.kind)},
+                        {QStringLiteral("state"), QString::fromUtf8(document.state)},
+                        {QStringLiteral("title"), QString::fromUtf8(document.title)},
+                        {QStringLiteral("message"), QString::fromUtf8(document.message_key)},
+                        {QStringLiteral("diagnostic"), diagnostic},
+                        {QStringLiteral("displayOrdinal"),
+                         QVariant::fromValue<qulonglong>(document.display_ordinal)},
+                        {QStringLiteral("displayCount"),
+                         QVariant::fromValue<qulonglong>(document.display_count)}});
+    }
+
+    const bool documentsChangedValue = m_openDocuments != nextDocuments;
+    const QString nextActiveId = QString::fromUtf8(snapshot.active_document_id);
+    const bool activeChanged = forceActiveNotification || m_activeDocumentId != nextActiveId;
+    m_openDocuments = std::move(nextDocuments);
+    if (activeChanged) {
+        clearVtuResult();
+        resetVolumeMeshTool();
+        m_activeDocumentId = nextActiveId;
+        ++m_meshSelection;
+        m_activeMesh.reset();
+        prepareActiveMesh();
+        emit activeDocumentChanged();
+        emit vtuResultChanged();
+        emit meshChanged();
+    }
+    if (documentsChangedValue) {
+        emit documentsChanged();
+    }
+    sync_activation_poll();
+    resumeVolumeMeshPreview();
+}
+
+void ProjectViewModel::activateDocument(const QString& documentId) {
+    m_pendingVolumePreview.reset();
+    panta::ffi::project_service_workspace_activate(*m_service, documentId.toStdString());
+    refresh_workspace(!m_activeMesh);
+}
+
+void ProjectViewModel::closeDocument(const QString& documentId) {
+    if (m_pendingVolumePreview && m_pendingVolumePreview->part == documentId) {
+        m_pendingVolumePreview.reset();
+    }
+    panta::ffi::project_service_workspace_close(*m_service, documentId.toStdString());
+    refresh_workspace();
+}
+
+void ProjectViewModel::openImportRecord(const QString& recordId) {
+    m_pendingVolumePreview.reset();
+    const qsizetype index = m_importedPartIds.indexOf(recordId);
+    if (index < 0) {
+        return;
+    }
+    panta::ffi::project_service_workspace_open_import(
+        *m_service, recordId.toStdString(), m_importedPartNames.value(index).toStdString());
+    refresh_workspace();
+}
+
+void ProjectViewModel::moveDocument(int fromIndex, int toIndex) {
+    panta::ffi::project_service_workspace_move(*m_service, static_cast<std::uint64_t>(fromIndex),
+                                               static_cast<std::uint64_t>(toIndex));
+    refresh_workspace();
+}
+
+void ProjectViewModel::drain_activations() {
+    if (panta::ffi::project_service_drain_workspace_activations(*m_service))
+        refresh_workspace();
+}
+
+void ProjectViewModel::sync_activation_poll() {
+    const bool loading =
+        std::any_of(m_openDocuments.cbegin(), m_openDocuments.cend(), [](const QVariant& item) {
+            return item.toMap().value(QStringLiteral("state")) == QStringLiteral("loading");
+        });
+    if (loading && !m_activationPoll.isActive()) {
+        m_activationPoll.start();
+    } else if (!loading && m_activationPoll.isActive()) {
+        m_activationPoll.stop();
+    }
+}
+
+} // namespace panta::bridge

@@ -1,8 +1,9 @@
 #include "file_export_controller.hpp"
 
 #include "background_worker_pool.hpp"
+#include "ffi_string_convert.hpp"
 #include "file_exchange_backend.hpp"
-#include "panta_ffi.h"
+#include "panta_export_ffi.h"
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QFileInfo>
@@ -43,10 +44,6 @@ BackgroundWorkerPool& export_worker_pool() {
 }
 
 QString export_text(const char* text) { return QCoreApplication::translate("FileExport", text); }
-
-QString from_rust(const rust::String& text) {
-    return QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size()));
-}
 
 QString export_label(const ffi::ExportChoice& row) {
     switch (row.selection.kind) {

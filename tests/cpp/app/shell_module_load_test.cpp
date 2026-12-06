@@ -196,6 +196,72 @@ class ShellModuleLoadTest final : public QObject {
     }
 #endif
 
+    static QObject* load_shell_root(QQmlApplicationEngine& engine) {
+        panta::install_icon_provider(engine);
+#ifdef PANTA_ENABLE_BRIDGE_MODULE
+        engine.loadFromModule(QStringLiteral("Panta.Shell"), QStringLiteral("App"));
+#else
+        engine.loadFromModule(QStringLiteral("Panta.Shell"), QStringLiteral("AppNoBridge"));
+#endif
+        return engine.rootObjects().isEmpty() ? nullptr : engine.rootObjects().constFirst();
+    }
+
+    static std::unique_ptr<QObject> create_settings_router_host(QQmlApplicationEngine& engine) {
+        panta::install_icon_provider(engine);
+        QQmlComponent component(&engine);
+        component.setData(
+            QByteArrayLiteral(
+                "import QtQuick\n"
+                "import QtQuick.Controls\n"
+                "import Panta.Shell\n"
+                "ApplicationWindow {\n"
+                "  id: hostWindow\n"
+                "  width: 640; height: 480; visible: true\n"
+                "  QtObject {\n"
+                "    id: mockSettingsService\n"
+                "    objectName: 'mockSettingsService'\n"
+                "    property string language: 'en'\n"
+                "    property var availableLanguages: ['en', 'zh-CN']\n"
+                "    property string settingsError: ''\n"
+                "    property bool failNext: false\n"
+                "    property bool invertRotationX: false\n"
+                "    property bool invertRotationY: false\n"
+                "    property var resultColormaps: ({ pressure: 'coolwarm', temperature: "
+                "'inferno', "
+                "fraction: 'Blues' })\n"
+                "    property var colormapOptions: ({ pressure: ['coolwarm','viridis'], "
+                "temperature: ['inferno','hot'], fraction: ['Blues','cividis'] })\n"
+                "    function colormapColors(id) { return id === 'viridis' ? ['purple','yellow'] "
+                ": ['blue','red'] }\n"
+                "    function applyPreferences(locale, colormaps, invertX, invertY) {\n"
+                "      if (failNext) { failNext = false; settingsError = 'mock.failure'; return "
+                "false }\n"
+                "      language = locale; resultColormaps = colormaps; invertRotationX = invertX; "
+                "invertRotationY = invertY; settingsError = ''; return "
+                "true\n"
+                "    }\n"
+                "  }\n"
+                "  SettingsPageRouter { id: router; objectName: 'settingsPageRouter'; ownerWindow: "
+                "hostWindow; settingsService: mockSettingsService }\n"
+                "  Component { id: customPage; Item { objectName: 'customSettingsPage' } }\n"
+                "  function registerCustomPage() { return router.registerPage('custom', 'Custom', "
+                "'history', customPage) }\n"
+                "  function replaceGeneralPage() { return router.registerPage('general', 'General "
+                "custom', "
+                "'', customPage) }\n"
+                "  function registerPageWithoutIcon() { return router.registerPage('missing-icon', "
+                "'Missing icon', '', customPage) }\n"
+                "  function openCustomPage() { return router.openPage('custom') }\n"
+                "  function openLanguagePage() { return router.openPage('language') }\n"
+                "}\n"),
+            QUrl(QStringLiteral("qrc:/SettingsPageRouterTest.qml")));
+        std::unique_ptr<QObject> root(component.create());
+        if (root == nullptr) {
+            qWarning() << component.errorString();
+        }
+        return root;
+    }
+
   private slots:
     void initTestCase() {
         // 单独运行任一测试用例时，也必须与主入口使用相同的非原生样式。
@@ -204,16 +270,8 @@ class ShellModuleLoadTest final : public QObject {
 
     void loads_shell_module() {
         QQmlApplicationEngine engine;
-        panta::install_icon_provider(engine);
-#ifdef PANTA_ENABLE_BRIDGE_MODULE
-        engine.loadFromModule(QStringLiteral("Panta.Shell"), QStringLiteral("App"));
-#else
-        engine.loadFromModule(QStringLiteral("Panta.Shell"), QStringLiteral("AppNoBridge"));
-#endif
-
-        QVERIFY2(!engine.rootObjects().isEmpty(), "Panta.Shell entry failed to load");
-
-        auto* root = engine.rootObjects().constFirst();
+        auto* root = load_shell_root(engine);
+        QVERIFY2(root != nullptr, "Panta.Shell entry failed to load");
         QCOMPARE(root->property("minimumWidth").toInt(), 1280);
         QCOMPARE(root->property("minimumHeight").toInt(), 720);
         const auto assert_visible = [root](const char* object_name) {
@@ -229,10 +287,11 @@ class ShellModuleLoadTest final : public QObject {
         QVERIFY2(settings_router != nullptr, "Settings page router is missing from Panta.Shell");
         QVERIFY2(settings_dialog != nullptr, "Settings page dialog is missing from Panta.Shell");
         QVariant settings_route_available;
-        QVERIFY(QMetaObject::invokeMethod(settings_router, "openPage",
-                                          Q_RETURN_ARG(QVariant, settings_route_available),
-                                          Q_ARG(QVariant, QVariant(QStringLiteral("general")))));
-        QVERIFY(settings_route_available.toBool());
+        QVERIFY2(QMetaObject::invokeMethod(settings_router, "openPage",
+                                           Q_RETURN_ARG(QVariant, settings_route_available),
+                                           Q_ARG(QVariant, QVariant(QStringLiteral("general")))),
+                 "Failed to invoke settingsPageRouter.openPage('general')");
+        QVERIFY2(settings_route_available.toBool(), "General settings route was not available");
         QTRY_VERIFY(settings_dialog->property("visible").toBool());
         QMetaObject::invokeMethod(settings_dialog, "close");
         auto* brand_tile = root->findChild<QObject*>(QStringLiteral("titleBrandTile"));
@@ -241,26 +300,33 @@ class ShellModuleLoadTest final : public QObject {
         auto* backstage = root->findChild<QObject*>(QStringLiteral("applicationBackstage"));
         auto* platform_menu_bar =
             root->findChild<QObject*>(QStringLiteral("platformApplicationMenuBar"));
-        QVERIFY(brand_tile != nullptr);
-        QVERIFY(application_button != nullptr);
-        QVERIFY(backstage != nullptr);
-        QVERIFY(platform_menu_bar != nullptr);
+        QVERIFY2(brand_tile != nullptr, "titleBrandTile is missing");
+        QVERIFY2(application_button != nullptr, "applicationMenuButton is missing");
+        QVERIFY2(backstage != nullptr, "applicationBackstage is missing");
+        QVERIFY2(platform_menu_bar != nullptr, "platformApplicationMenuBar is missing");
         QCOMPARE(platform_menu_bar->property("visible").toBool(),
                  !brand_tile->property("visible").toBool());
-        QVERIFY(root->findChild<QObject*>(QStringLiteral("applicationSettingsAction")) != nullptr);
-        QVERIFY(root->findChild<QObject*>(QStringLiteral("applicationAboutAction")) != nullptr);
-        QVERIFY(root->findChild<QObject*>(QStringLiteral("applicationQuitAction")) != nullptr);
-        QVERIFY(root->findChild<QObject*>(QStringLiteral("platformApplicationMenu")) == nullptr);
+        QVERIFY2(root->findChild<QObject*>(QStringLiteral("applicationSettingsAction")) != nullptr,
+                 "applicationSettingsAction is missing");
+        QVERIFY2(root->findChild<QObject*>(QStringLiteral("applicationAboutAction")) != nullptr,
+                 "applicationAboutAction is missing");
+        QVERIFY2(root->findChild<QObject*>(QStringLiteral("applicationQuitAction")) != nullptr,
+                 "applicationQuitAction is missing");
+        QVERIFY2(root->findChild<QObject*>(QStringLiteral("platformApplicationMenu")) == nullptr,
+                 "platformApplicationMenu should not exist");
         if (brand_tile->property("visible").toBool()) {
-            QVERIFY(QMetaObject::invokeMethod(application_button, "click"));
+            QVERIFY2(QMetaObject::invokeMethod(application_button, "click"),
+                     "Failed to click applicationMenuButton");
             QTRY_VERIFY(backstage->property("visible").toBool());
             QCOMPARE(backstage->property("width").toInt(), 440);
             QCOMPARE(backstage->property("height").toInt(), 560);
-            QVERIFY(root->findChild<QObject*>(QStringLiteral("backstageCloseCommand")) != nullptr);
+            QVERIFY2(root->findChild<QObject*>(QStringLiteral("backstageCloseCommand")) != nullptr,
+                     "backstageCloseCommand is missing");
             auto* backstage_settings =
                 root->findChild<QObject*>(QStringLiteral("backstageSettingsButton"));
-            QVERIFY(backstage_settings != nullptr);
-            QVERIFY(QMetaObject::invokeMethod(backstage_settings, "click"));
+            QVERIFY2(backstage_settings != nullptr, "backstageSettingsButton is missing");
+            QVERIFY2(QMetaObject::invokeMethod(backstage_settings, "click"),
+                     "Failed to click backstageSettingsButton");
             QTRY_VERIFY(!backstage->property("visible").toBool());
             QTRY_VERIFY(settings_dialog->property("visible").toBool());
             QMetaObject::invokeMethod(settings_dialog, "close");
@@ -275,28 +341,34 @@ class ShellModuleLoadTest final : public QObject {
         QVERIFY2(document_bar->property("activeDocumentId").toString() == QStringLiteral("welcome"),
                  "Welcome tab must be active at startup");
 #endif
+    }
 
 #ifdef PANTA_ENABLE_BRIDGE_MODULE
+    void shell_window_flags_and_title_insets() {
+        QQmlApplicationEngine engine;
+        auto* root = load_shell_root(engine);
+        QVERIFY2(root != nullptr, "Panta.Shell entry failed to load");
         const auto flags = static_cast<Qt::WindowFlags>(root->property("flags").toUInt());
         auto* chrome = root->findChild<QObject*>(QStringLiteral("titleChromePanel"));
-        QVERIFY(chrome != nullptr);
-        QVERIFY(flags.testFlag(Qt::ExpandedClientAreaHint));
-        QVERIFY(flags.testFlag(Qt::NoTitleBarBackgroundHint));
+        QVERIFY2(chrome != nullptr, "titleChromePanel is missing");
+        QVERIFY2(flags.testFlag(Qt::ExpandedClientAreaHint), "ExpandedClientAreaHint missing");
+        QVERIFY2(flags.testFlag(Qt::NoTitleBarBackgroundHint), "NoTitleBarBackgroundHint missing");
 #if defined(Q_OS_WIN)
         const bool macOS = false;
-        QVERIFY(flags.testFlag(Qt::CustomizeWindowHint));
-        QVERIFY(flags.testFlag(Qt::WindowMinimizeButtonHint));
-        QVERIFY(flags.testFlag(Qt::WindowMaximizeButtonHint));
-        QVERIFY(flags.testFlag(Qt::WindowCloseButtonHint));
-        QVERIFY(!flags.testFlag(Qt::WindowTitleHint));
+        QVERIFY2(flags.testFlag(Qt::CustomizeWindowHint), "CustomizeWindowHint missing");
+        QVERIFY2(flags.testFlag(Qt::WindowMinimizeButtonHint), "WindowMinimizeButtonHint missing");
+        QVERIFY2(flags.testFlag(Qt::WindowMaximizeButtonHint), "WindowMaximizeButtonHint missing");
+        QVERIFY2(flags.testFlag(Qt::WindowCloseButtonHint), "WindowCloseButtonHint missing");
+        QVERIFY2(!flags.testFlag(Qt::WindowTitleHint), "WindowTitleHint should be unset on Win");
 #elif defined(Q_OS_LINUX)
         const bool macOS = false;
-        QVERIFY(flags.testFlag(Qt::CustomizeWindowHint));
-        QVERIFY(flags.testFlag(Qt::WindowTitleHint));
-        QVERIFY(flags.testFlag(Qt::WindowMinimizeButtonHint));
-        QVERIFY(flags.testFlag(Qt::WindowMaximizeButtonHint));
-        QVERIFY(flags.testFlag(Qt::WindowCloseButtonHint));
-        QVERIFY(!flags.testFlag(Qt::WindowSystemMenuHint));
+        QVERIFY2(flags.testFlag(Qt::CustomizeWindowHint), "CustomizeWindowHint missing");
+        QVERIFY2(flags.testFlag(Qt::WindowTitleHint), "WindowTitleHint missing on Linux");
+        QVERIFY2(flags.testFlag(Qt::WindowMinimizeButtonHint), "WindowMinimizeButtonHint missing");
+        QVERIFY2(flags.testFlag(Qt::WindowMaximizeButtonHint), "WindowMaximizeButtonHint missing");
+        QVERIFY2(flags.testFlag(Qt::WindowCloseButtonHint), "WindowCloseButtonHint missing");
+        QVERIFY2(!flags.testFlag(Qt::WindowSystemMenuHint),
+                 "WindowSystemMenuHint should be unset on Linux");
 #else
         const bool macOS = true;
 #endif
@@ -307,21 +379,16 @@ class ShellModuleLoadTest final : public QObject {
 #if defined(Q_OS_LINUX)
         QCOMPARE(root->property("title").toString(), QString(QChar(0x200B)));
 #else
-        QVERIFY(root->property("title").toString().isEmpty());
+        QVERIFY2(root->property("title").toString().isEmpty(), "title should be empty");
 #endif
         auto* brandTile = root->findChild<QObject*>(QStringLiteral("titleBrandTile"));
         auto* macBrandMark = root->findChild<QObject*>(QStringLiteral("titleBrandMarkMac"));
-        QVERIFY(brandTile != nullptr);
-        QVERIFY(macBrandMark == nullptr);
+        QVERIFY2(brandTile != nullptr, "titleBrandTile is missing");
+        QVERIFY2(macBrandMark == nullptr, "titleBrandMarkMac should not exist");
         QCOMPARE(brandTile->property("visible").toBool(), !macOS);
 
-        // 标题组不能被 Layout 压到内容宽度以下；窄窗口 Tab 到搜索时应自动滚入视口。
-        auto* shellWindow = qobject_cast<QQuickWindow*>(root);
-        QVERIFY(shellWindow != nullptr);
         auto* strip = root->findChild<QQuickItem*>(QStringLiteral("titleStrip"));
-        auto* search = root->findChild<QQuickItem*>(QStringLiteral("globalSearch"));
-        QVERIFY(strip != nullptr);
-        QVERIFY(search != nullptr);
+        QVERIFY2(strip != nullptr, "titleStrip is missing");
         chrome->setProperty("nativeControlsLeftInset", 48.0);
         const qreal minimumInset = 48.0;
         QTRY_VERIFY(strip->x() >= minimumInset);
@@ -334,6 +401,18 @@ class ShellModuleLoadTest final : public QObject {
             chrome->setProperty("nativeControlsLeftInset", 120.0);
             QTRY_VERIFY(strip->x() >= 120.0);
         }
+    }
+
+    void shell_ribbon_and_panel_tabs_alignment() {
+        QQmlApplicationEngine engine;
+        auto* root = load_shell_root(engine);
+        QVERIFY2(root != nullptr, "Panta.Shell entry failed to load");
+        auto* shellWindow = qobject_cast<QQuickWindow*>(root);
+        QVERIFY2(shellWindow != nullptr, "Shell root is not a QQuickWindow");
+        auto* strip = root->findChild<QQuickItem*>(QStringLiteral("titleStrip"));
+        auto* search = root->findChild<QQuickItem*>(QStringLiteral("globalSearch"));
+        QVERIFY2(strip != nullptr, "titleStrip is missing");
+        QVERIFY2(search != nullptr, "globalSearch is missing");
         shellWindow->showNormal();
         for (const int width : {1440, 1280}) {
             shellWindow->resize(width, 900);
@@ -355,8 +434,11 @@ class ShellModuleLoadTest final : public QObject {
                     qreal segmentWidth = 0;
                     for (int index = 0; index < count; ++index) {
                         QQuickItem* tab = nullptr;
-                        QVERIFY(QMetaObject::invokeMethod(
-                            bar, "itemAt", Q_RETURN_ARG(QQuickItem*, tab), Q_ARG(int, index)));
+                        QVERIFY2(QMetaObject::invokeMethod(bar, "itemAt",
+                                                           Q_RETURN_ARG(QQuickItem*, tab),
+                                                           Q_ARG(int, index)),
+                                 "QMetaObject::invokeMethod( bar, \"itemAt\", "
+                                 "Q_RETURN_ARG(QQuickItem*, tab), Q...");
                         QVERIFY(tab != nullptr);
                         if (index == 0)
                             segmentWidth = tab->width();
@@ -432,6 +514,23 @@ class ShellModuleLoadTest final : public QObject {
                                .arg(strip->property("contentX").toDouble())
                                .arg(shellWindow->activeFocusItem() == search)));
         }
+    }
+
+    void shell_search_text_growth_and_tab_focus_path() {
+        QQmlApplicationEngine engine;
+        auto* root = load_shell_root(engine);
+        QVERIFY2(root != nullptr, "Panta.Shell entry failed to load");
+        auto* shellWindow = qobject_cast<QQuickWindow*>(root);
+        QVERIFY2(shellWindow != nullptr, "Shell root is not a QQuickWindow");
+        auto* strip = root->findChild<QQuickItem*>(QStringLiteral("titleStrip"));
+        auto* search = root->findChild<QQuickItem*>(QStringLiteral("globalSearch"));
+        QVERIFY2(strip != nullptr, "titleStrip is missing");
+        QVERIFY2(search != nullptr, "globalSearch is missing");
+        shellWindow->showNormal();
+        shellWindow->resize(1280, 900);
+        QTest::qWait(50);
+        search->forceActiveFocus();
+        QTest::qWait(20);
         // 文案增长不应依赖窗口 resize 才扩大滚动范围或重新显露搜索焦点。
         auto* quickActions = root->findChild<QQuickItem*>(QStringLiteral("titleQuickActions"));
         auto* searchGroup = root->findChild<QQuickItem*>(QStringLiteral("titleSearchGroup"));
@@ -548,8 +647,8 @@ class ShellModuleLoadTest final : public QObject {
                 QVERIFY2(frame.save(capturePath), "Failed to save captured frame");
             }
         }
-#endif
     }
+#endif
 
     void edit_commands_follow_focus_in_separate_window() {
         QQmlApplicationEngine engine;
@@ -630,70 +729,23 @@ class ShellModuleLoadTest final : public QObject {
         window->close();
     }
 
-    void settings_pages_register_and_dialog_actions_work() {
+    void settings_general_preferences_apply_and_rollback() {
         QQmlApplicationEngine engine;
-        panta::install_icon_provider(engine);
-        QQmlComponent component(&engine);
-        component.setData(
-            QByteArrayLiteral(
-                "import QtQuick\n"
-                "import QtQuick.Controls\n"
-                "import Panta.Shell\n"
-                "ApplicationWindow {\n"
-                "  id: hostWindow\n"
-                "  width: 640; height: 480; visible: true\n"
-                "  QtObject {\n"
-                "    id: mockSettingsService\n"
-                "    objectName: 'mockSettingsService'\n"
-                "    property string language: 'en'\n"
-                "    property var availableLanguages: ['en', 'zh-CN']\n"
-                "    property string settingsError: ''\n"
-                "    property bool failNext: false\n"
-                "    property bool invertRotationX: false\n"
-                "    property bool invertRotationY: false\n"
-                "    property var resultColormaps: ({ pressure: 'coolwarm', temperature: "
-                "'inferno', "
-                "fraction: 'Blues' })\n"
-                "    property var colormapOptions: ({ pressure: ['coolwarm','viridis'], "
-                "temperature: ['inferno','hot'], fraction: ['Blues','cividis'] })\n"
-                "    function colormapColors(id) { return id === 'viridis' ? ['purple','yellow'] "
-                ": ['blue','red'] }\n"
-                "    function applyPreferences(locale, colormaps, invertX, invertY) {\n"
-                "      if (failNext) { failNext = false; settingsError = 'mock.failure'; return "
-                "false }\n"
-                "      language = locale; resultColormaps = colormaps; invertRotationX = invertX; "
-                "invertRotationY = invertY; settingsError = ''; return "
-                "true\n"
-                "    }\n"
-                "  }\n"
-                "  SettingsPageRouter { id: router; objectName: 'settingsPageRouter'; ownerWindow: "
-                "hostWindow; settingsService: mockSettingsService }\n"
-                "  Component { id: customPage; Item { objectName: 'customSettingsPage' } }\n"
-                "  function registerCustomPage() { return router.registerPage('custom', 'Custom', "
-                "'history', customPage) }\n"
-                "  function replaceGeneralPage() { return router.registerPage('general', 'General "
-                "custom', "
-                "'', customPage) }\n"
-                "  function registerPageWithoutIcon() { return router.registerPage('missing-icon', "
-                "'Missing icon', '', customPage) }\n"
-                "  function openCustomPage() { return router.openPage('custom') }\n"
-                "  function openLanguagePage() { return router.openPage('language') }\n"
-                "}\n"),
-            QUrl(QStringLiteral("qrc:/SettingsPageRouterTest.qml")));
-        std::unique_ptr<QObject> root(component.create());
-        QVERIFY2(root != nullptr, qPrintable(component.errorString()));
+        auto root = create_settings_router_host(engine);
+        QVERIFY2(root != nullptr, "SettingsPageRouterTest host failed to create");
 
         QVariant result;
-        QVERIFY(QMetaObject::invokeMethod(root.get(), "registerCustomPage",
-                                          Q_RETURN_ARG(QVariant, result)));
-        QVERIFY(result.toBool());
+        QVERIFY2(QMetaObject::invokeMethod(root.get(), "registerCustomPage",
+                                           Q_RETURN_ARG(QVariant, result)),
+                 "Failed to invoke registerCustomPage");
+        QVERIFY2(result.toBool(), "registerCustomPage returned false");
         auto* router = root->findChild<QObject*>(QStringLiteral("settingsPageRouter"));
         auto* dialog = root->findChild<QQuickWindow*>(QStringLiteral("settingsPageDialog"));
-        QVERIFY(router != nullptr);
-        QVERIFY(dialog != nullptr);
+        QVERIFY2(router != nullptr, "settingsPageRouter is missing");
+        QVERIFY2(dialog != nullptr, "settingsPageDialog is missing");
 
         auto* mock_settings = root->findChild<QObject*>(QStringLiteral("mockSettingsService"));
-        QVERIFY(mock_settings != nullptr);
+        QVERIFY2(mock_settings != nullptr, "mockSettingsService is missing");
         const auto open_general = [&] {
             return QMetaObject::invokeMethod(router, "openPage",
                                              Q_ARG(QVariant, QVariant(QStringLiteral("general"))));
@@ -756,11 +808,32 @@ class ShellModuleLoadTest final : public QObject {
         QVERIFY(QMetaObject::invokeMethod(dialog, "acceptRequested"));
         QTRY_VERIFY(!dialog->isVisible());
         QCOMPARE(saved_pressure(), QStringLiteral("viridis"));
-        QVERIFY(!mock_settings->property("invertRotationX").toBool());
-        QVERIFY(mock_settings->property("invertRotationY").toBool());
+        QVERIFY2(!mock_settings->property("invertRotationX").toBool(),
+                 "invertRotationX should remain false");
+        QVERIFY2(mock_settings->property("invertRotationY").toBool(),
+                 "invertRotationY should be saved as true");
+    }
 
-        QVERIFY(QMetaObject::invokeMethod(root.get(), "replaceGeneralPage",
-                                          Q_RETURN_ARG(QVariant, result)));
+    void settings_pages_register_and_dialog_actions_work() {
+        QQmlApplicationEngine engine;
+        auto root = create_settings_router_host(engine);
+        QVERIFY2(root != nullptr, "SettingsPageRouterTest host failed to create");
+
+        QVariant result;
+        QVERIFY2(QMetaObject::invokeMethod(root.get(), "registerCustomPage",
+                                           Q_RETURN_ARG(QVariant, result)),
+                 "Failed to invoke registerCustomPage");
+        QVERIFY2(result.toBool(), "registerCustomPage returned false");
+        auto* router = root->findChild<QObject*>(QStringLiteral("settingsPageRouter"));
+        auto* dialog = root->findChild<QQuickWindow*>(QStringLiteral("settingsPageDialog"));
+        auto* mock_settings = root->findChild<QObject*>(QStringLiteral("mockSettingsService"));
+        QVERIFY2(router != nullptr, "settingsPageRouter is missing");
+        QVERIFY2(dialog != nullptr, "settingsPageDialog is missing");
+        QVERIFY2(mock_settings != nullptr, "mockSettingsService is missing");
+
+        QVERIFY2(QMetaObject::invokeMethod(root.get(), "replaceGeneralPage",
+                                           Q_RETURN_ARG(QVariant, result)),
+                 "Failed to invoke replaceGeneralPage");
         QVERIFY(result.toBool());
         QVERIFY(QMetaObject::invokeMethod(router, "pageForRoute", Q_RETURN_ARG(QVariant, result),
                                           Q_ARG(QVariant, QVariant(QStringLiteral("general")))));

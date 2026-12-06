@@ -1,5 +1,6 @@
 #include "settings.hpp"
 
+#include "ffi_string_convert.hpp"
 #include "panta_platform_ffi.h"
 #include <QByteArray>
 #include <QColor>
@@ -13,7 +14,6 @@
 #include <QString>
 #include <QVariant>
 #include <QtCore/qlogging.h>
-#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <panta/qt_adapter/system_motion_preference.hpp>
@@ -45,33 +45,14 @@ bool activateTranslation(panta::qt_adapter::TranslationCatalog& translation, con
     return translation.install(catalogResourcePath(locale), error);
 }
 
-QString fromRustString(const rust::String& value) {
-    return QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size()));
-}
-
 bool toRustString(const QString& value, rust::String* result, QString* error) {
-    const QByteArray encoded = value.toUtf8();
-    if (QString::fromUtf8(encoded) != value) {
-        *error = QStringLiteral("settings.invalid_utf8");
-        return false;
-    }
-    *result = rust::String(encoded.constData(), static_cast<std::size_t>(encoded.size()));
-    return true;
-}
-
-QStringList fromRustStrings(const rust::Vec<rust::String>& values) {
-    QStringList result;
-    result.reserve(static_cast<qsizetype>(values.size()));
-    for (const auto& value : values) {
-        result.push_back(fromRustString(value));
-    }
-    return result;
+    return to_rust_string(value, result, error, QStringLiteral("settings.invalid_utf8"));
 }
 
 QVariantMap colormapsFromSnapshot(const panta::ffi::UserSettingsSnapshot& snapshot) {
-    return {{QStringLiteral("pressure"), fromRustString(snapshot.pressure_colormap)},
-            {QStringLiteral("temperature"), fromRustString(snapshot.temperature_colormap)},
-            {QStringLiteral("fraction"), fromRustString(snapshot.fraction_colormap)}};
+    return {{QStringLiteral("pressure"), from_rust(snapshot.pressure_colormap)},
+            {QStringLiteral("temperature"), from_rust(snapshot.temperature_colormap)},
+            {QStringLiteral("fraction"), from_rust(snapshot.fraction_colormap)}};
 }
 
 bool readColormaps(const QVariantMap& values, panta::ffi::UserSettingsSnapshot* snapshot,
@@ -114,11 +95,11 @@ Settings::~Settings() = default;
 bool Settings::reducedMotion() const { return m_preference->reducedMotion(); }
 
 QString Settings::language() const {
-    return fromRustString(panta::ffi::settings_service_current(*m_service).language);
+    return from_rust(panta::ffi::settings_service_current(*m_service).language);
 }
 
 QStringList Settings::availableLanguages() const {
-    return fromRustStrings(panta::ffi::settings_service_supported_languages());
+    return from_rust_strings(panta::ffi::settings_service_supported_languages());
 }
 
 QVariantMap Settings::resultColormaps() const { return colormapsFromSnapshot(currentSnapshot()); }
@@ -129,9 +110,9 @@ bool Settings::invertRotationY() const { return currentSnapshot().invert_rotatio
 
 QVariantMap Settings::colormapOptions() const {
     const auto options = panta::ffi::settings_service_colormap_options();
-    return {{QStringLiteral("pressure"), fromRustStrings(options.pressure)},
-            {QStringLiteral("temperature"), fromRustStrings(options.temperature)},
-            {QStringLiteral("fraction"), fromRustStrings(options.fraction)}};
+    return {{QStringLiteral("pressure"), from_rust_strings(options.pressure)},
+            {QStringLiteral("temperature"), from_rust_strings(options.temperature)},
+            {QStringLiteral("fraction"), from_rust_strings(options.fraction)}};
 }
 
 QVariantList Settings::colormapColors(const QString& id) const {
@@ -145,7 +126,7 @@ QVariantList Settings::colormapColors(const QString& id) const {
 QString Settings::settingsError() const { return m_settingsError; }
 
 QString Settings::themeId() const {
-    return fromRustString(panta::ffi::settings_service_current(*m_service).theme_id);
+    return from_rust(panta::ffi::settings_service_current(*m_service).theme_id);
 }
 
 int Settings::windowWidth() const {
@@ -161,7 +142,7 @@ bool Settings::windowMaximized() const {
 }
 
 QStringList Settings::recentProjectPaths() const {
-    return fromRustStrings(currentSnapshot().recent_project_paths);
+    return from_rust_strings(currentSnapshot().recent_project_paths);
 }
 
 bool Settings::applyPreferences(const QString& locale, const QVariantMap& resultColormaps,
@@ -257,13 +238,13 @@ bool Settings::commitCandidate(const panta::ffi::UserSettingsSnapshot& candidate
     const bool changingLanguage = validated.language != current.language;
     QString error;
     if (changingLanguage &&
-        !activateTranslation(*m_translation, fromRustString(validated.language), &error)) {
+        !activateTranslation(*m_translation, from_rust(validated.language), &error)) {
         setSettingsError(error);
         return false;
     }
     if (!persistValidated(validated)) {
         if (changingLanguage) {
-            if (!activateTranslation(*m_translation, fromRustString(current.language), &error)) {
+            if (!activateTranslation(*m_translation, from_rust(current.language), &error)) {
                 setSettingsError(
                     QStringLiteral("settings.translation_rollback_failed: %1").arg(error));
             }
@@ -326,7 +307,7 @@ bool Settings::loadStoredSettings() {
             return false;
         }
         const auto candidate = panta::ffi::settings_service_validate(*m_service, stored);
-        const QString storedLocale = fromRustString(candidate.language);
+        const QString storedLocale = from_rust(candidate.language);
         if (!activateTranslation(*m_translation, storedLocale, &error)) {
             m_persistenceAvailable = false;
             setSettingsError(error);
@@ -345,12 +326,12 @@ panta::qt_adapter::UserSettingsRecord
 Settings::toRecord(const panta::ffi::UserSettingsSnapshot& snapshot) {
     panta::qt_adapter::UserSettingsRecord record;
     record.schemaVersion = snapshot.schema_version;
-    record.themeId = fromRustString(snapshot.theme_id);
-    record.language = fromRustString(snapshot.language);
+    record.themeId = from_rust(snapshot.theme_id);
+    record.language = from_rust(snapshot.language);
     record.windowWidth = snapshot.window_width;
     record.windowHeight = snapshot.window_height;
     record.windowMaximized = snapshot.window_maximized;
-    record.recentProjectPaths = fromRustStrings(snapshot.recent_project_paths);
+    record.recentProjectPaths = from_rust_strings(snapshot.recent_project_paths);
     record.resultColormaps = colormapsFromSnapshot(snapshot);
     record.invertRotationX = snapshot.invert_rotation_x;
     record.invertRotationY = snapshot.invert_rotation_y;

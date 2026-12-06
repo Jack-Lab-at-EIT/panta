@@ -36,7 +36,11 @@ qt_add_qml_module(
   src/path_host.cpp
   src/project_view_model.hpp
   src/project_view_model.cpp
-  src/project_volume_mesh.cpp)
+  src/project_import.cpp
+  src/project_plan_settings.cpp
+  src/project_volume_mesh.cpp
+  src/project_vtu_result.cpp
+  src/project_workspace.cpp)
 panta_native_defaults(panta_bridge)
 target_include_directories(panta_bridge PUBLIC src)
 # Rust FFI 生成头与手写支持头（panta/ffi.hpp）公开给消费者；staticlib
@@ -47,7 +51,7 @@ target_link_libraries(
   panta_bridge
   PUBLIC Qt6::Core Qt6::Qml Qt6::StateMachine panta::visualization panta::qt_adapter
          ${PANTA_FFI_LINK_LIBRARIES}
-  PRIVATE panta::geometry panta::mesh)
+  PRIVATE panta::geometry panta::mesh panta::vtk_io)
 
 if(BUILD_TESTING)
   include(GoogleTest)
@@ -72,8 +76,10 @@ if(BUILD_TESTING)
                                                             GTest::gtest Qt6::Test)
   gtest_discover_tests(panta_bridge_path_host_test DISCOVERY_TIMEOUT 120 PROPERTIES LABELS bridge)
 
-  add_executable(panta_bridge_project_view_model_test
-                 ../../tests/cpp/bridge/project_view_model_test.cpp)
+  add_executable(
+    panta_bridge_project_view_model_test
+    ../../tests/cpp/bridge/project_view_model_test.cpp
+    ../../tests/cpp/bridge/file_exchange_test.cpp ../../tests/cpp/bridge/fill_controller_test.cpp)
   panta_native_defaults(panta_bridge_project_view_model_test)
   target_include_directories(panta_bridge_project_view_model_test PRIVATE ../../tests/support/qt)
   get_filename_component(_panta_bridge_geometry_fixtures
@@ -81,8 +87,9 @@ if(BUILD_TESTING)
   target_compile_definitions(
     panta_bridge_project_view_model_test
     PRIVATE PANTA_BRIDGE_GEOMETRY_FIXTURES=${_panta_bridge_geometry_fixtures})
-  target_link_libraries(panta_bridge_project_view_model_test
-                        PRIVATE panta_bridge_native_test_support GTest::gtest Qt6::Test)
+  target_link_libraries(
+    panta_bridge_project_view_model_test PRIVATE panta_bridge_native_test_support panta::vtk_io
+                                                 GTest::gtest Qt6::Test)
   gtest_discover_tests(panta_bridge_project_view_model_test DISCOVERY_TIMEOUT 120 PROPERTIES LABELS
                                                                                              bridge)
 

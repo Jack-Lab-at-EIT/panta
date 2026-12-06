@@ -1,7 +1,7 @@
 #include "file_export_commands.hpp"
 
 #include "file_export_controller.hpp"
-#include "panta_ffi.h"
+#include "panta_export_ffi.h"
 #include <QString>
 #include <QtCore/qcontainerfwd.h>
 #include <cstddef>

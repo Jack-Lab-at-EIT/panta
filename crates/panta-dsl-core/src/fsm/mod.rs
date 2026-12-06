@@ -12,6 +12,7 @@ pub use generate::generate_rust;
 use std::collections::{BTreeMap, BTreeSet};
 
 use pest::Parser as PestParser;
+use pest::iterators::Pair;
 
 use crate::diagnostic::push_diagnostic;
 use crate::syntax::{MAX_SOURCE_BYTES, PaParser, Rule, pest_diagnostic};
@@ -90,272 +91,320 @@ pub fn parse(source: &str) -> Result<FsmDocument, Diagnostics> {
         ));
     };
 
-    let mut version: Option<u32> = None;
-    let mut kind: Option<String> = None;
-    let mut name: Option<(String, usize)> = None;
-    let mut initial: Option<(String, usize)> = None;
-    let mut section = FsmSection::Header;
-    let mut seen_states_header = false;
-    let mut seen_transitions_header = false;
-    let mut states: Vec<FsmState> = Vec::new();
-    let mut transitions: Vec<FsmTransition> = Vec::new();
-    // 当前 transition：id、(offset, from/on/to/guard 值与字段偏移)。
-    let mut current: Option<PartialTransition> = None;
-    let mut comments = Vec::new();
-    let mut diagnostics = Vec::new();
-
+    let mut parser = FsmParser::new(source);
     for line in document_pair.into_inner() {
         let Some(body) = line.into_inner().next() else {
             continue;
         };
+        parser.handle_body(body);
+    }
+    parser.finish()
+}
+
+struct FsmParser<'a> {
+    source: &'a str,
+    version: Option<u32>,
+    kind: Option<String>,
+    name: Option<(String, usize)>,
+    initial: Option<(String, usize)>,
+    section: FsmSection,
+    seen_states_header: bool,
+    seen_transitions_header: bool,
+    states: Vec<FsmState>,
+    transitions: Vec<FsmTransition>,
+    current: Option<PartialTransition>,
+    comments: Vec<String>,
+    diagnostics: Vec<Diagnostic>,
+}
+
+impl<'a> FsmParser<'a> {
+    fn new(source: &'a str) -> Self {
+        Self {
+            source,
+            version: None,
+            kind: None,
+            name: None,
+            initial: None,
+            section: FsmSection::Header,
+            seen_states_header: false,
+            seen_transitions_header: false,
+            states: Vec::new(),
+            transitions: Vec::new(),
+            current: None,
+            comments: Vec::new(),
+            diagnostics: Vec::new(),
+        }
+    }
+
+    fn finish(mut self) -> Result<FsmDocument, Diagnostics> {
+        flush_transition(&mut self.current, &mut self.transitions);
+        let header = FsmHeader {
+            version: self.version,
+            kind: self.kind,
+            name: self.name,
+            initial: self.initial,
+            seen_states_header: self.seen_states_header,
+            seen_transitions_header: self.seen_transitions_header,
+        };
+        validate_document(
+            self.source,
+            &mut self.diagnostics,
+            &header,
+            &self.states,
+            &self.transitions,
+        );
+        if !self.diagnostics.is_empty() {
+            return Err(Diagnostics {
+                diagnostics: self.diagnostics,
+            });
+        }
+        Ok(FsmDocument {
+            version: header.version.unwrap_or_default(),
+            // validate_document 已保证 name / initial 存在。
+            name: header.name.map(|(value, _)| value).unwrap_or_default(),
+            initial: header.initial.map(|(value, _)| value).unwrap_or_default(),
+            states: self.states,
+            transitions: self.transitions,
+            comments: self.comments,
+        })
+    }
+
+    fn handle_body(&mut self, body: Pair<'_, Rule>) {
         let offset = body.as_span().start();
         match body.as_rule() {
             Rule::blank => {}
             Rule::comment_line => {
                 let comment = body.as_str().trim();
                 if !comment.is_empty() {
-                    comments.push(comment.to_owned());
+                    self.comments.push(comment.to_owned());
                 }
             }
-            Rule::version => {
-                if version.is_some() {
-                    push_diagnostic(
-                        &mut diagnostics,
-                        "pa.duplicate_header",
-                        "version is repeated",
-                        offset,
-                        source,
-                    );
-                } else {
-                    version = Some(
-                        find_text(body, Rule::integer)
-                            .and_then(|value| value.parse::<u32>().ok())
-                            .unwrap_or_default(),
-                    );
-                }
-            }
-            Rule::kind => {
-                if kind.is_some() {
-                    push_diagnostic(
-                        &mut diagnostics,
-                        "pa.duplicate_header",
-                        "kind is repeated",
-                        offset,
-                        source,
-                    );
-                } else {
-                    kind = Some(find_text(body, Rule::kind_name).unwrap_or_default());
-                }
-            }
-            Rule::fsm_name => {
-                if name.is_some() {
-                    push_diagnostic(
-                        &mut diagnostics,
-                        "pa.duplicate_header",
-                        "name is repeated",
-                        offset,
-                        source,
-                    );
-                } else {
-                    let value = find_text(body, Rule::fsm_kebab).unwrap_or_default();
-                    if is_canonical_kebab(&value) {
-                        name = Some((value, offset));
-                    } else {
-                        push_diagnostic(
-                            &mut diagnostics,
-                            "pa.fsm_invalid_name",
-                            format!("fsm name '{value}' must use canonical kebab-case"),
-                            offset,
-                            source,
-                        );
-                    }
-                }
-            }
-            Rule::fsm_initial => {
-                if initial.is_some() {
-                    push_diagnostic(
-                        &mut diagnostics,
-                        "pa.duplicate_header",
-                        "initial is repeated",
-                        offset,
-                        source,
-                    );
-                } else {
-                    initial = Some((
-                        find_text(body, Rule::fsm_state_name).unwrap_or_default(),
-                        offset,
-                    ));
-                }
-            }
-            Rule::fsm_states_header => {
-                flush_transition(&mut current, &mut transitions);
-                if seen_states_header {
-                    push_diagnostic(
-                        &mut diagnostics,
-                        "pa.fsm_duplicate_section",
-                        "states is repeated",
-                        offset,
-                        source,
-                    );
-                }
-                seen_states_header = true;
-                section = FsmSection::States;
-            }
+            Rule::version => self.handle_version(body, offset),
+            Rule::kind => self.handle_kind(body, offset),
+            Rule::fsm_name => self.handle_name(body, offset),
+            Rule::fsm_initial => self.handle_initial(body, offset),
+            Rule::fsm_states_header => self.handle_section_header(FsmSection::States, offset),
             Rule::fsm_transitions_header => {
-                flush_transition(&mut current, &mut transitions);
-                if seen_transitions_header {
-                    push_diagnostic(
-                        &mut diagnostics,
-                        "pa.fsm_duplicate_section",
-                        "transitions is repeated",
-                        offset,
-                        source,
-                    );
-                }
-                seen_transitions_header = true;
-                section = FsmSection::Transitions;
+                self.handle_section_header(FsmSection::Transitions, offset);
             }
-            Rule::fsm_state_decl => {
-                if section != FsmSection::States {
-                    push_diagnostic(
-                        &mut diagnostics,
-                        "pa.fsm_state_outside_section",
-                        "state declaration must be inside states",
-                        offset,
-                        source,
-                    );
-                    continue;
-                }
-                if states.len() >= MAX_FSM_STATES {
-                    push_diagnostic(
-                        &mut diagnostics,
-                        "pa.fsm_too_many_states",
-                        format!("more than {MAX_FSM_STATES} states"),
-                        offset,
-                        source,
-                    );
-                    continue;
-                }
-                let fsm_state = find_text(body.clone(), Rule::fsm_state_name).unwrap_or_default();
-                let terminal =
-                    find_text(body, Rule::fsm_state_kind).is_some_and(|value| value == "terminal");
-                if !is_rust_keyword(&fsm_state) {
-                    states.push(FsmState {
-                        name: fsm_state,
-                        terminal,
-                        offset,
-                    });
-                } else {
-                    push_diagnostic(
-                        &mut diagnostics,
-                        "pa.fsm_reserved_name",
-                        format!("state name '{fsm_state}' is a Rust keyword"),
-                        offset,
-                        source,
-                    );
-                }
-            }
-            Rule::fsm_transition_decl => {
-                if section != FsmSection::Transitions {
-                    push_diagnostic(
-                        &mut diagnostics,
-                        "pa.fsm_transition_outside_section",
-                        "transition declaration must be inside transitions",
-                        offset,
-                        source,
-                    );
-                    continue;
-                }
-                flush_transition(&mut current, &mut transitions);
-                if transitions.len() >= MAX_FSM_TRANSITIONS {
-                    push_diagnostic(
-                        &mut diagnostics,
-                        "pa.fsm_too_many_transitions",
-                        format!("more than {MAX_FSM_TRANSITIONS} transitions"),
-                        offset,
-                        source,
-                    );
-                    continue;
-                }
-                let id = find_text(body, Rule::fsm_kebab).unwrap_or_default();
-                if !is_canonical_kebab(&id) {
-                    push_diagnostic(
-                        &mut diagnostics,
-                        "pa.fsm_invalid_name",
-                        format!("transition id '{id}' must use canonical kebab-case"),
-                        offset,
-                        source,
-                    );
-                }
-                current = Some(PartialTransition {
-                    id,
-                    offset,
-                    from: None,
-                    on: None,
-                    to: None,
-                    guard: None,
-                });
-            }
-            Rule::fsm_transition_field => {
-                let Some(transition) = current.as_mut() else {
-                    push_diagnostic(
-                        &mut diagnostics,
-                        "pa.fsm_field_outside_transition",
-                        "transition field must follow a transition id",
-                        offset,
-                        source,
-                    );
-                    continue;
-                };
-                let field = find_text(body.clone(), Rule::fsm_field_name).unwrap_or_default();
-                let value = find_text(body.clone(), Rule::fsm_state_name)
-                    .or_else(|| find_text(body, Rule::fsm_kebab))
-                    .unwrap_or_default();
-                let slot = match field.as_str() {
-                    "from" => &mut transition.from,
-                    "on" => &mut transition.on,
-                    "to" => &mut transition.to,
-                    "guard" => &mut transition.guard,
-                    _ => unreachable!("grammar restricts fsm field names"),
-                };
-                if slot.is_some() {
-                    push_diagnostic(
-                        &mut diagnostics,
-                        "pa.fsm_duplicate_field",
-                        format!("{field} is repeated"),
-                        offset,
-                        source,
-                    );
-                } else {
-                    *slot = Some(value);
-                }
-            }
+            Rule::fsm_state_decl => self.handle_state_decl(body, offset),
+            Rule::fsm_transition_decl => self.handle_transition_decl(body, offset),
+            Rule::fsm_transition_field => self.handle_transition_field(body, offset),
             _ => {}
         }
     }
-    flush_transition(&mut current, &mut transitions);
 
-    let header = FsmHeader {
-        version,
-        kind,
-        name,
-        initial,
-        seen_states_header,
-        seen_transitions_header,
-    };
-    validate_document(source, &mut diagnostics, &header, &states, &transitions);
-    if !diagnostics.is_empty() {
-        return Err(Diagnostics { diagnostics });
+    fn handle_version(&mut self, body: Pair<'_, Rule>, offset: usize) {
+        if self.version.is_some() {
+            push_diagnostic(
+                &mut self.diagnostics,
+                "pa.duplicate_header",
+                "version is repeated",
+                offset,
+                self.source,
+            );
+            return;
+        }
+        self.version = Some(
+            find_text(body, Rule::integer)
+                .and_then(|value| value.parse::<u32>().ok())
+                .unwrap_or_default(),
+        );
     }
-    Ok(FsmDocument {
-        version: header.version.unwrap_or_default(),
-        // validate_document 已保证 name / initial 存在。
-        name: header.name.map(|(value, _)| value).unwrap_or_default(),
-        initial: header.initial.map(|(value, _)| value).unwrap_or_default(),
-        states,
-        transitions,
-        comments,
-    })
+
+    fn handle_kind(&mut self, body: Pair<'_, Rule>, offset: usize) {
+        if self.kind.is_some() {
+            push_diagnostic(
+                &mut self.diagnostics,
+                "pa.duplicate_header",
+                "kind is repeated",
+                offset,
+                self.source,
+            );
+            return;
+        }
+        self.kind = Some(find_text(body, Rule::kind_name).unwrap_or_default());
+    }
+
+    fn handle_name(&mut self, body: Pair<'_, Rule>, offset: usize) {
+        if self.name.is_some() {
+            push_diagnostic(
+                &mut self.diagnostics,
+                "pa.duplicate_header",
+                "name is repeated",
+                offset,
+                self.source,
+            );
+            return;
+        }
+        let value = find_text(body, Rule::fsm_kebab).unwrap_or_default();
+        if is_canonical_kebab(&value) {
+            self.name = Some((value, offset));
+        } else {
+            push_diagnostic(
+                &mut self.diagnostics,
+                "pa.fsm_invalid_name",
+                format!("fsm name '{value}' must use canonical kebab-case"),
+                offset,
+                self.source,
+            );
+        }
+    }
+
+    fn handle_initial(&mut self, body: Pair<'_, Rule>, offset: usize) {
+        if self.initial.is_some() {
+            push_diagnostic(
+                &mut self.diagnostics,
+                "pa.duplicate_header",
+                "initial is repeated",
+                offset,
+                self.source,
+            );
+            return;
+        }
+        self.initial = Some((
+            find_text(body, Rule::fsm_state_name).unwrap_or_default(),
+            offset,
+        ));
+    }
+
+    fn handle_section_header(&mut self, target: FsmSection, offset: usize) {
+        flush_transition(&mut self.current, &mut self.transitions);
+        let (seen, label) = match target {
+            FsmSection::States => (&mut self.seen_states_header, "states"),
+            FsmSection::Transitions => (&mut self.seen_transitions_header, "transitions"),
+            FsmSection::Header => return,
+        };
+        if *seen {
+            push_diagnostic(
+                &mut self.diagnostics,
+                "pa.fsm_duplicate_section",
+                format!("{label} is repeated"),
+                offset,
+                self.source,
+            );
+        }
+        *seen = true;
+        self.section = target;
+    }
+
+    fn handle_state_decl(&mut self, body: Pair<'_, Rule>, offset: usize) {
+        if self.section != FsmSection::States {
+            push_diagnostic(
+                &mut self.diagnostics,
+                "pa.fsm_state_outside_section",
+                "state declaration must be inside states",
+                offset,
+                self.source,
+            );
+            return;
+        }
+        if self.states.len() >= MAX_FSM_STATES {
+            push_diagnostic(
+                &mut self.diagnostics,
+                "pa.fsm_too_many_states",
+                format!("more than {MAX_FSM_STATES} states"),
+                offset,
+                self.source,
+            );
+            return;
+        }
+        let fsm_state = find_text(body.clone(), Rule::fsm_state_name).unwrap_or_default();
+        let terminal =
+            find_text(body, Rule::fsm_state_kind).is_some_and(|value| value == "terminal");
+        if is_rust_keyword(&fsm_state) {
+            push_diagnostic(
+                &mut self.diagnostics,
+                "pa.fsm_reserved_name",
+                format!("state name '{fsm_state}' is a Rust keyword"),
+                offset,
+                self.source,
+            );
+            return;
+        }
+        self.states.push(FsmState {
+            name: fsm_state,
+            terminal,
+            offset,
+        });
+    }
+
+    fn handle_transition_decl(&mut self, body: Pair<'_, Rule>, offset: usize) {
+        if self.section != FsmSection::Transitions {
+            push_diagnostic(
+                &mut self.diagnostics,
+                "pa.fsm_transition_outside_section",
+                "transition declaration must be inside transitions",
+                offset,
+                self.source,
+            );
+            return;
+        }
+        flush_transition(&mut self.current, &mut self.transitions);
+        if self.transitions.len() >= MAX_FSM_TRANSITIONS {
+            push_diagnostic(
+                &mut self.diagnostics,
+                "pa.fsm_too_many_transitions",
+                format!("more than {MAX_FSM_TRANSITIONS} transitions"),
+                offset,
+                self.source,
+            );
+            return;
+        }
+        let id = find_text(body, Rule::fsm_kebab).unwrap_or_default();
+        if !is_canonical_kebab(&id) {
+            push_diagnostic(
+                &mut self.diagnostics,
+                "pa.fsm_invalid_name",
+                format!("transition id '{id}' must use canonical kebab-case"),
+                offset,
+                self.source,
+            );
+        }
+        self.current = Some(PartialTransition {
+            id,
+            offset,
+            from: None,
+            on: None,
+            to: None,
+            guard: None,
+        });
+    }
+
+    fn handle_transition_field(&mut self, body: Pair<'_, Rule>, offset: usize) {
+        let Some(transition) = self.current.as_mut() else {
+            push_diagnostic(
+                &mut self.diagnostics,
+                "pa.fsm_field_outside_transition",
+                "transition field must follow a transition id",
+                offset,
+                self.source,
+            );
+            return;
+        };
+        let field = find_text(body.clone(), Rule::fsm_field_name).unwrap_or_default();
+        let value = find_text(body.clone(), Rule::fsm_state_name)
+            .or_else(|| find_text(body, Rule::fsm_kebab))
+            .unwrap_or_default();
+        let slot = match field.as_str() {
+            "from" => &mut transition.from,
+            "on" => &mut transition.on,
+            "to" => &mut transition.to,
+            "guard" => &mut transition.guard,
+            _ => unreachable!("grammar restricts fsm field names"),
+        };
+        if slot.is_some() {
+            push_diagnostic(
+                &mut self.diagnostics,
+                "pa.fsm_duplicate_field",
+                format!("{field} is repeated"),
+                offset,
+                self.source,
+            );
+        } else {
+            *slot = Some(value);
+        }
+    }
 }
 
 /// 解析 FSM 文档并返回其规范表示。
@@ -473,6 +522,40 @@ fn validate_document(
     states: &[FsmState],
     transitions: &[FsmTransition],
 ) {
+    validate_headers(source, diagnostics, header, states);
+
+    let state_index: BTreeMap<&str, usize> = states
+        .iter()
+        .enumerate()
+        .map(|(index, fsm_state)| (fsm_state.name.as_str(), index))
+        .collect();
+    validate_state_uniqueness(source, diagnostics, states, &state_index);
+    validate_transitions(source, diagnostics, &state_index, transitions);
+    let adjacency = validate_initial_and_build_adjacency(
+        source,
+        diagnostics,
+        header,
+        states,
+        &state_index,
+        transitions,
+    );
+    validate_graph_reachability(
+        source,
+        diagnostics,
+        header,
+        states,
+        &state_index,
+        &adjacency,
+    );
+    validate_event_and_guard_names(source, diagnostics, transitions);
+}
+
+fn validate_headers(
+    source: &str,
+    diagnostics: &mut Vec<Diagnostic>,
+    header: &FsmHeader,
+    states: &[FsmState],
+) {
     match header.version {
         None => push_diagnostic(
             diagnostics,
@@ -491,15 +574,13 @@ fn validate_document(
         ),
     }
     match header.kind.as_deref() {
-        None => {
-            push_diagnostic(
-                diagnostics,
-                "pa.missing_kind",
-                "kind is required",
-                0,
-                source,
-            );
-        }
+        None => push_diagnostic(
+            diagnostics,
+            "pa.missing_kind",
+            "kind is required",
+            0,
+            source,
+        ),
         Some("fsm") => {}
         Some(_) => push_diagnostic(
             diagnostics,
@@ -545,12 +626,14 @@ fn validate_document(
             source,
         );
     }
+}
 
-    let state_index: BTreeMap<&str, usize> = states
-        .iter()
-        .enumerate()
-        .map(|(index, fsm_state)| (fsm_state.name.as_str(), index))
-        .collect();
+fn validate_state_uniqueness(
+    source: &str,
+    diagnostics: &mut Vec<Diagnostic>,
+    states: &[FsmState],
+    state_index: &BTreeMap<&str, usize>,
+) {
     for (index, fsm_state) in states.iter().enumerate() {
         if state_index
             .get(fsm_state.name.as_str())
@@ -565,7 +648,14 @@ fn validate_document(
             );
         }
     }
+}
 
+fn validate_transitions(
+    source: &str,
+    diagnostics: &mut Vec<Diagnostic>,
+    state_index: &BTreeMap<&str, usize>,
+    transitions: &[FsmTransition],
+) {
     let mut seen_transitions: BTreeSet<&str> = BTreeSet::new();
     let mut edges: BTreeMap<(&str, &str), usize> = BTreeMap::new();
     for (index, transition) in transitions.iter().enumerate() {
@@ -593,29 +683,19 @@ fn validate_document(
                 );
             }
         }
-        if !transition.from.is_empty() && !state_index.contains_key(transition.from.as_str()) {
-            push_diagnostic(
-                diagnostics,
-                "pa.fsm_unknown_state",
-                format!(
-                    "transition '{}' references unknown state '{}'",
-                    transition.id, transition.from
-                ),
-                transition.offset,
-                source,
-            );
-        }
-        if !transition.to.is_empty() && !state_index.contains_key(transition.to.as_str()) {
-            push_diagnostic(
-                diagnostics,
-                "pa.fsm_unknown_state",
-                format!(
-                    "transition '{}' references unknown state '{}'",
-                    transition.id, transition.to
-                ),
-                transition.offset,
-                source,
-            );
+        for endpoint in [&transition.from, &transition.to] {
+            if !endpoint.is_empty() && !state_index.contains_key(endpoint.as_str()) {
+                push_diagnostic(
+                    diagnostics,
+                    "pa.fsm_unknown_state",
+                    format!(
+                        "transition '{}' references unknown state '{endpoint}'",
+                        transition.id
+                    ),
+                    transition.offset,
+                    source,
+                );
+            }
         }
         if edges
             .insert((transition.from.as_str(), transition.on.as_str()), index)
@@ -633,7 +713,16 @@ fn validate_document(
             );
         }
     }
+}
 
+fn validate_initial_and_build_adjacency(
+    source: &str,
+    diagnostics: &mut Vec<Diagnostic>,
+    header: &FsmHeader,
+    states: &[FsmState],
+    state_index: &BTreeMap<&str, usize>,
+    transitions: &[FsmTransition],
+) -> Vec<Vec<usize>> {
     if let Some((initial_name, initial_offset)) = header.initial.as_ref() {
         match state_index.get(initial_name.as_str()) {
             None => push_diagnostic(
@@ -680,7 +769,17 @@ fn validate_document(
         }
         adjacency[from].push(to);
     }
+    adjacency
+}
 
+fn validate_graph_reachability(
+    source: &str,
+    diagnostics: &mut Vec<Diagnostic>,
+    header: &FsmHeader,
+    states: &[FsmState],
+    state_index: &BTreeMap<&str, usize>,
+    adjacency: &[Vec<usize>],
+) {
     if states.is_empty() || state_index.len() != states.len() {
         // 名称冲突已单独报告；图检查只在状态名可索引时有意义。
         return;
@@ -707,7 +806,7 @@ fn validate_document(
             );
         }
     }
-    let reaching_terminal = terminal_closure(states, &adjacency);
+    let reaching_terminal = terminal_closure(states, adjacency);
     for fsm_state in states {
         if !fsm_state.terminal && !reaching_terminal[state_index[fsm_state.name.as_str()]] {
             push_diagnostic(
@@ -734,8 +833,6 @@ fn validate_document(
             );
         }
     }
-
-    validate_event_and_guard_names(source, diagnostics, transitions);
 }
 
 fn validate_event_and_guard_names(

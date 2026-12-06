@@ -189,6 +189,7 @@
 | 158 | [整体健康检查整改与回归](task/158-health-remediation.md) | 应用平台与验证维护 | 042, 119, 141, 151, 157 | done |
 | 159 | [macOS 安装包暂存与发布](task/159-macos-package-staging.md) | 应用平台与交付维护 | 145, 158 | done |
 | 181 | [Nightly Diagnostics 失败修复](task/181-nightly-diagnostics-failures.md) | 验证基础 | 019, 042, 133, 174 | done |
+| 182 | [Brooks-Health 架构、技术债与测试质量整改](task/182-brooks-health-remediation.md) | 应用平台与验证维护 | 119, 120, 158, 178 | done |
 
 ## 仓库与文档维护
 

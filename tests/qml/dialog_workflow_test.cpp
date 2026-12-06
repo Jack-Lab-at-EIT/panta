@@ -195,9 +195,11 @@ class DialogWorkflowTest final : public QObject {
                                                 {QStringLiteral("hasMaximum"), true},
                                                 {QStringLiteral("maximum"), 8.0},
                                                 {QStringLiteral("maximumInclusive"), false}};
-        QVERIFY(QMetaObject::invokeMethod(
-            profileDialog, "rangeText", Q_RETURN_ARG(QVariant, upperBoundRange),
-            Q_ARG(QVariant, QVariant::fromValue(maximumOnlyConstraint))));
+        QVERIFY2(
+            QMetaObject::invokeMethod(profileDialog, "rangeText",
+                                      Q_RETURN_ARG(QVariant, upperBoundRange),
+                                      Q_ARG(QVariant, QVariant::fromValue(maximumOnlyConstraint))),
+            "QMetaObject::invokeMethod( profileDialog, \"rangeText\", Q_RETURN_ARG(QVarian...");
         QCOMPARE(upperBoundRange.toString(), QStringLiteral("s · < 8"));
 
         QVariant unboundedMinimum;

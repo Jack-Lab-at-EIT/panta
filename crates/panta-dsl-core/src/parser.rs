@@ -44,416 +44,447 @@ pub fn parse(source: &str) -> Result<Document, Diagnostics> {
         ));
     };
 
-    let mut result = Document {
-        version: 0,
-        kind: Kind::Variables,
-        catalog: None,
-        language: None,
-        source_language: "en".to_owned(),
-        messages: BTreeMap::new(),
-        message_order: Vec::new(),
-        comments: Vec::new(),
-        values: Vec::new(),
-    };
-    let mut seen_version = false;
-    let mut seen_kind = false;
-    let mut seen_language = false;
-    let mut seen_source_language = false;
-    let mut section: Option<String> = None;
-    let mut current_context = "Panta".to_owned();
-    let mut current_message: Option<(String, Message, usize)> = None;
-    let mut current_message_numerus_seen = false;
-    let mut declaration_count = 0usize;
-    let mut seen_contexts = HashSet::new();
-    let mut declaration_limit_exceeded = false;
-    let mut diagnostics = Vec::new();
-    let mut locations = DocumentLocations::default();
-
+    let mut state = ParserState::new(source);
     for line in document_pair.into_inner() {
         let Some(body) = line.into_inner().next() else {
             continue;
         };
-        let body_offset = body.as_span().start();
-        if declaration_limit_exceeded {
+        if state.declaration_limit_exceeded {
             continue;
         }
+        state.handle_body(body);
+    }
+    state.finish()
+}
+
+struct ParserState<'a> {
+    source: &'a str,
+    result: Document,
+    seen_version: bool,
+    seen_kind: bool,
+    seen_language: bool,
+    seen_source_language: bool,
+    section: Option<String>,
+    current_context: String,
+    current_message: Option<(String, Message, usize)>,
+    current_message_numerus_seen: bool,
+    declaration_count: usize,
+    seen_contexts: HashSet<String>,
+    declaration_limit_exceeded: bool,
+    diagnostics: Vec<Diagnostic>,
+    locations: DocumentLocations,
+}
+
+impl<'a> ParserState<'a> {
+    fn new(source: &'a str) -> Self {
+        Self {
+            source,
+            result: Document {
+                version: 0,
+                kind: Kind::Variables,
+                catalog: None,
+                language: None,
+                source_language: "en".to_owned(),
+                messages: BTreeMap::new(),
+                message_order: Vec::new(),
+                comments: Vec::new(),
+                values: Vec::new(),
+            },
+            seen_version: false,
+            seen_kind: false,
+            seen_language: false,
+            seen_source_language: false,
+            section: None,
+            current_context: "Panta".to_owned(),
+            current_message: None,
+            current_message_numerus_seen: false,
+            declaration_count: 0,
+            seen_contexts: HashSet::new(),
+            declaration_limit_exceeded: false,
+            diagnostics: Vec::new(),
+            locations: DocumentLocations::default(),
+        }
+    }
+
+    fn finish(mut self) -> Result<Document, Diagnostics> {
+        flush_message(
+            &mut self.current_message,
+            &mut self.result,
+            &mut self.diagnostics,
+            self.source,
+        );
+        validate_document(
+            &self.result,
+            self.seen_version,
+            self.seen_kind,
+            self.source,
+            &self.locations,
+            &mut self.diagnostics,
+        );
+        if self.diagnostics.is_empty() {
+            Ok(self.result)
+        } else {
+            Err(Diagnostics {
+                diagnostics: self.diagnostics,
+            })
+        }
+    }
+
+    fn handle_body(&mut self, body: Pair<'_, Rule>) {
+        let body_offset = body.as_span().start();
         match body.as_rule() {
             Rule::blank => {}
-            Rule::comment_line => {
-                let comment = body.as_str().trim();
-                if !comment.is_empty() {
-                    result.comments.push(comment.to_owned());
-                }
-            }
-            Rule::version => {
-                if seen_version {
-                    push_diagnostic(
-                        &mut diagnostics,
-                        "pa.duplicate_header",
-                        "version is repeated",
-                        body_offset,
-                        source,
-                    );
-                } else {
-                    seen_version = true;
-                    locations.version = Some(body_offset);
-                    result.version = find_text(body, Rule::integer)
-                        .and_then(|value| value.parse::<u32>().ok())
-                        .unwrap_or_default();
-                }
-            }
-            Rule::kind => {
-                if seen_kind {
-                    push_diagnostic(
-                        &mut diagnostics,
-                        "pa.duplicate_header",
-                        "kind is repeated",
-                        body_offset,
-                        source,
-                    );
-                } else {
-                    seen_kind = true;
-                    if let Some(kind) = find_text(body, Rule::kind_name) {
-                        match kind.as_str() {
-                            "language" => result.kind = Kind::Language,
-                            "theme" => result.kind = Kind::Theme,
-                            "variables" => result.kind = Kind::Variables,
-                            _ => push_diagnostic(
-                                &mut diagnostics,
-                                "pa.unsupported_kind",
-                                format!("kind '{kind}' is not supported by this parser"),
-                                body_offset,
-                                source,
-                            ),
-                        }
-                    }
-                }
-            }
+            Rule::comment_line => self.handle_comment(body),
+            Rule::version => self.handle_version(body, body_offset),
+            Rule::kind => self.handle_kind(body, body_offset),
             Rule::catalog => {
-                locations.catalog = Some(body_offset);
+                self.locations.catalog = Some(body_offset);
                 set_header(
-                    &mut result.catalog,
+                    &mut self.result.catalog,
                     body,
                     "catalog",
-                    source,
-                    &mut diagnostics,
+                    self.source,
+                    &mut self.diagnostics,
                     Rule::catalog_name,
                 );
             }
-            Rule::language => {
-                if seen_language {
-                    push_diagnostic(
-                        &mut diagnostics,
-                        "pa.duplicate_header",
-                        "language is repeated",
-                        body_offset,
-                        source,
-                    );
-                } else {
-                    seen_language = true;
-                    locations.language = Some(body_offset);
-                    result.language =
-                        find_text(body, Rule::locale_name).map(|value| normalize_locale(&value));
-                }
-            }
-            Rule::sourcelanguage => {
-                if seen_source_language {
-                    push_diagnostic(
-                        &mut diagnostics,
-                        "pa.duplicate_header",
-                        "sourcelanguage is repeated",
-                        body_offset,
-                        source,
-                    );
-                } else {
-                    seen_source_language = true;
-                    locations.source_language = Some(body_offset);
-                    result.source_language = match find_text(body, Rule::locale_name) {
-                        Some(value) => normalize_locale(&value),
-                        None => "en".to_owned(),
-                    };
-                }
-            }
-            Rule::context => {
-                flush_message(&mut current_message, &mut result, &mut diagnostics, source);
-                current_context = match find_text(body, Rule::context_name) {
-                    Some(value) => value.trim().to_owned(),
-                    None => "Panta".to_owned(),
-                };
-                if !seen_contexts.insert(current_context.clone()) {
-                    push_diagnostic(
-                        &mut diagnostics,
-                        "pa.duplicate_context",
-                        format!("context '{}' is repeated", current_context),
-                        body_offset,
-                        source,
-                    );
-                }
-                section = None;
-            }
-            Rule::section => {
-                section = find_text(body, Rule::section_name);
-            }
-            Rule::message => {
-                flush_message(&mut current_message, &mut result, &mut diagnostics, source);
-                declaration_limit_exceeded = count_declaration(
-                    &mut declaration_count,
-                    &mut diagnostics,
-                    body_offset,
-                    source,
-                );
-                if declaration_limit_exceeded {
-                    continue;
-                }
-                seen_contexts.insert(current_context.clone());
-                let id = find_message_key(body, source, &mut diagnostics).unwrap_or_default();
-                if id.is_empty() {
-                    push_diagnostic(
-                        &mut diagnostics,
-                        "pa.empty_id",
-                        "language entry requires an id",
-                        body_offset,
-                        source,
-                    );
-                    continue;
-                }
-                let key = message_key(&current_context, &id);
-                locations.messages.insert(
-                    key.clone(),
-                    MessageLocations {
-                        declaration: body_offset,
-                        ..MessageLocations::default()
-                    },
-                );
-                current_message = Some((
-                    key,
-                    Message {
-                        context: current_context.clone(),
-                        id,
-                        source: String::new(),
-                        old_source: None,
-                        translations: BTreeMap::new(),
-                        status: None,
-                        comment: None,
-                        extra: None,
-                        numerus: false,
-                    },
-                    body_offset,
-                ));
-                current_message_numerus_seen = false;
-            }
+            Rule::language => self.handle_language(body, body_offset),
+            Rule::sourcelanguage => self.handle_source_language(body, body_offset),
+            Rule::context => self.handle_context(body, body_offset),
+            Rule::section => self.section = find_text(body, Rule::section_name),
+            Rule::message => self.handle_message(body, body_offset),
+            Rule::src
+            | Rule::oldsrc
+            | Rule::translation
+            | Rule::status
+            | Rule::comment_field
+            | Rule::extra_field
+            | Rule::numerus => self.handle_message_field(body, body_offset),
+            Rule::entry => self.handle_entry(body, body_offset),
+            _ => {}
+        }
+    }
+
+    fn handle_comment(&mut self, body: Pair<'_, Rule>) {
+        let comment = body.as_str().trim();
+        if !comment.is_empty() {
+            self.result.comments.push(comment.to_owned());
+        }
+    }
+
+    fn handle_version(&mut self, body: Pair<'_, Rule>, offset: usize) {
+        if self.seen_version {
+            push_diagnostic(
+                &mut self.diagnostics,
+                "pa.duplicate_header",
+                "version is repeated",
+                offset,
+                self.source,
+            );
+            return;
+        }
+        self.seen_version = true;
+        self.locations.version = Some(offset);
+        self.result.version = find_text(body, Rule::integer)
+            .and_then(|value| value.parse::<u32>().ok())
+            .unwrap_or_default();
+    }
+
+    fn handle_kind(&mut self, body: Pair<'_, Rule>, offset: usize) {
+        if self.seen_kind {
+            push_diagnostic(
+                &mut self.diagnostics,
+                "pa.duplicate_header",
+                "kind is repeated",
+                offset,
+                self.source,
+            );
+            return;
+        }
+        self.seen_kind = true;
+        let Some(kind) = find_text(body, Rule::kind_name) else {
+            return;
+        };
+        match kind.as_str() {
+            "language" => self.result.kind = Kind::Language,
+            "theme" => self.result.kind = Kind::Theme,
+            "variables" => self.result.kind = Kind::Variables,
+            _ => push_diagnostic(
+                &mut self.diagnostics,
+                "pa.unsupported_kind",
+                format!("kind '{kind}' is not supported by this parser"),
+                offset,
+                self.source,
+            ),
+        }
+    }
+
+    fn handle_language(&mut self, body: Pair<'_, Rule>, offset: usize) {
+        if self.seen_language {
+            push_diagnostic(
+                &mut self.diagnostics,
+                "pa.duplicate_header",
+                "language is repeated",
+                offset,
+                self.source,
+            );
+            return;
+        }
+        self.seen_language = true;
+        self.locations.language = Some(offset);
+        self.result.language =
+            find_text(body, Rule::locale_name).map(|value| normalize_locale(&value));
+    }
+
+    fn handle_source_language(&mut self, body: Pair<'_, Rule>, offset: usize) {
+        if self.seen_source_language {
+            push_diagnostic(
+                &mut self.diagnostics,
+                "pa.duplicate_header",
+                "sourcelanguage is repeated",
+                offset,
+                self.source,
+            );
+            return;
+        }
+        self.seen_source_language = true;
+        self.locations.source_language = Some(offset);
+        self.result.source_language = match find_text(body, Rule::locale_name) {
+            Some(value) => normalize_locale(&value),
+            None => "en".to_owned(),
+        };
+    }
+
+    fn handle_context(&mut self, body: Pair<'_, Rule>, offset: usize) {
+        flush_message(
+            &mut self.current_message,
+            &mut self.result,
+            &mut self.diagnostics,
+            self.source,
+        );
+        self.current_context = match find_text(body, Rule::context_name) {
+            Some(value) => value.trim().to_owned(),
+            None => "Panta".to_owned(),
+        };
+        if !self.seen_contexts.insert(self.current_context.clone()) {
+            push_diagnostic(
+                &mut self.diagnostics,
+                "pa.duplicate_context",
+                format!("context '{}' is repeated", self.current_context),
+                offset,
+                self.source,
+            );
+        }
+        self.section = None;
+    }
+
+    fn handle_message(&mut self, body: Pair<'_, Rule>, offset: usize) {
+        flush_message(
+            &mut self.current_message,
+            &mut self.result,
+            &mut self.diagnostics,
+            self.source,
+        );
+        self.declaration_limit_exceeded = count_declaration(
+            &mut self.declaration_count,
+            &mut self.diagnostics,
+            offset,
+            self.source,
+        );
+        if self.declaration_limit_exceeded {
+            return;
+        }
+        self.seen_contexts.insert(self.current_context.clone());
+        let id = find_message_key(body, self.source, &mut self.diagnostics).unwrap_or_default();
+        if id.is_empty() {
+            push_diagnostic(
+                &mut self.diagnostics,
+                "pa.empty_id",
+                "language entry requires an id",
+                offset,
+                self.source,
+            );
+            return;
+        }
+        let key = message_key(&self.current_context, &id);
+        self.locations.messages.insert(
+            key.clone(),
+            MessageLocations {
+                declaration: offset,
+                ..MessageLocations::default()
+            },
+        );
+        self.current_message = Some((
+            key,
+            Message {
+                context: self.current_context.clone(),
+                id,
+                source: String::new(),
+                old_source: None,
+                translations: BTreeMap::new(),
+                status: None,
+                comment: None,
+                extra: None,
+                numerus: false,
+            },
+            offset,
+        ));
+        self.current_message_numerus_seen = false;
+    }
+
+    fn handle_message_field(&mut self, body: Pair<'_, Rule>, offset: usize) {
+        let rule = body.as_rule();
+        let Some((key, message, _)) = self.current_message.as_mut() else {
+            let label = match rule {
+                Rule::src => "src",
+                Rule::oldsrc => "oldsrc",
+                Rule::translation => "tr",
+                Rule::status => "st",
+                Rule::comment_field => "comment",
+                Rule::extra_field => "extra",
+                Rule::numerus => "numerus",
+                _ => "field",
+            };
+            push_diagnostic(
+                &mut self.diagnostics,
+                "pa.field_without_message",
+                format!("{label} must follow a message id"),
+                offset,
+                self.source,
+            );
+            return;
+        };
+
+        match rule {
             Rule::src => {
-                if let Some((_, message, _)) = current_message.as_mut() {
-                    let value = field_value(body, source, &mut diagnostics);
-                    if message.source.is_empty() {
-                        message.source = value;
-                    } else {
-                        duplicate_field(&mut diagnostics, "src", body_offset, source);
-                    }
+                let value = field_value(body, self.source, &mut self.diagnostics);
+                if message.source.is_empty() {
+                    message.source = value;
                 } else {
-                    push_diagnostic(
-                        &mut diagnostics,
-                        "pa.field_without_message",
-                        "src must follow a message id",
-                        body_offset,
-                        source,
-                    );
+                    duplicate_field(&mut self.diagnostics, "src", offset, self.source);
                 }
             }
             Rule::oldsrc => {
-                if let Some((_, message, _)) = current_message.as_mut() {
-                    let value = field_value(body, source, &mut diagnostics);
-                    if message.old_source.is_none() {
-                        message.old_source = Some(value);
-                    } else {
-                        duplicate_field(&mut diagnostics, "oldsrc", body_offset, source);
-                    }
+                let value = field_value(body, self.source, &mut self.diagnostics);
+                if message.old_source.is_none() {
+                    message.old_source = Some(value);
                 } else {
-                    push_diagnostic(
-                        &mut diagnostics,
-                        "pa.field_without_message",
-                        "oldsrc must follow a message id",
-                        body_offset,
-                        source,
-                    );
+                    duplicate_field(&mut self.diagnostics, "oldsrc", offset, self.source);
                 }
             }
             Rule::translation => {
-                if let Some((key, message, _)) = current_message.as_mut() {
-                    locations
-                        .messages
-                        .entry(key.clone())
-                        .or_default()
-                        .translation = Some(body_offset);
-                    let forms = translation_value(body, source, &mut diagnostics);
-                    let locale = result
-                        .language
-                        .clone()
-                        .unwrap_or_else(|| result.source_language.clone());
-                    if message
-                        .translations
-                        .insert(locale, Translation { forms })
-                        .is_some()
-                    {
-                        duplicate_field(&mut diagnostics, "tr", body_offset, source);
-                    }
-                } else {
-                    push_diagnostic(
-                        &mut diagnostics,
-                        "pa.field_without_message",
-                        "tr must follow a message id",
-                        body_offset,
-                        source,
-                    );
+                self.locations
+                    .messages
+                    .entry(key.clone())
+                    .or_default()
+                    .translation = Some(offset);
+                let forms = translation_value(body, self.source, &mut self.diagnostics);
+                let locale = self
+                    .result
+                    .language
+                    .clone()
+                    .unwrap_or_else(|| self.result.source_language.clone());
+                if message
+                    .translations
+                    .insert(locale, Translation { forms })
+                    .is_some()
+                {
+                    duplicate_field(&mut self.diagnostics, "tr", offset, self.source);
                 }
             }
             Rule::status => {
-                if let Some((_, message, _)) = current_message.as_mut() {
-                    if message.status.is_some() {
-                        duplicate_field(&mut diagnostics, "st", body_offset, source);
-                    }
-                    if let Some(value) = find_text(body, Rule::status_name) {
-                        message.status = match value.as_str() {
-                            "finished" => Some(Status::Finished),
-                            "unfinished" => Some(Status::Unfinished),
-                            "vanished" => Some(Status::Vanished),
-                            _ => None,
-                        };
-                    }
-                } else {
-                    push_diagnostic(
-                        &mut diagnostics,
-                        "pa.field_without_message",
-                        "st must follow a message id",
-                        body_offset,
-                        source,
-                    );
+                if message.status.is_some() {
+                    duplicate_field(&mut self.diagnostics, "st", offset, self.source);
+                }
+                if let Some(value) = find_text(body, Rule::status_name) {
+                    message.status = match value.as_str() {
+                        "finished" => Some(Status::Finished),
+                        "unfinished" => Some(Status::Unfinished),
+                        "vanished" => Some(Status::Vanished),
+                        _ => None,
+                    };
                 }
             }
             Rule::comment_field => {
-                if let Some((_, message, _)) = current_message.as_mut() {
-                    if message.comment.is_some() {
-                        duplicate_field(&mut diagnostics, "comment", body_offset, source);
-                    }
-                    message.comment = Some(field_value(body, source, &mut diagnostics));
-                } else {
-                    push_diagnostic(
-                        &mut diagnostics,
-                        "pa.field_without_message",
-                        "comment must follow a message id",
-                        body_offset,
-                        source,
-                    );
+                if message.comment.is_some() {
+                    duplicate_field(&mut self.diagnostics, "comment", offset, self.source);
                 }
+                message.comment = Some(field_value(body, self.source, &mut self.diagnostics));
             }
             Rule::extra_field => {
-                if let Some((_, message, _)) = current_message.as_mut() {
-                    if message.extra.is_some() {
-                        duplicate_field(&mut diagnostics, "extra", body_offset, source);
-                    }
-                    message.extra = Some(field_value(body, source, &mut diagnostics));
-                } else {
-                    push_diagnostic(
-                        &mut diagnostics,
-                        "pa.field_without_message",
-                        "extra must follow a message id",
-                        body_offset,
-                        source,
-                    );
+                if message.extra.is_some() {
+                    duplicate_field(&mut self.diagnostics, "extra", offset, self.source);
                 }
+                message.extra = Some(field_value(body, self.source, &mut self.diagnostics));
             }
             Rule::numerus => {
-                if let Some((_, message, _)) = current_message.as_mut() {
-                    if current_message_numerus_seen {
-                        duplicate_field(&mut diagnostics, "numerus", body_offset, source);
-                    } else if let Some(value) = find_text(body, Rule::boolean) {
-                        current_message_numerus_seen = true;
-                        message.numerus = value == "true";
-                    }
-                } else {
-                    push_diagnostic(
-                        &mut diagnostics,
-                        "pa.field_without_message",
-                        "numerus must follow a message id",
-                        body_offset,
-                        source,
-                    );
-                }
-            }
-            Rule::entry => {
-                declaration_limit_exceeded = count_declaration(
-                    &mut declaration_count,
-                    &mut diagnostics,
-                    body_offset,
-                    source,
-                );
-                if declaration_limit_exceeded {
-                    continue;
-                }
-                let mut parts = body.into_inner();
-                let Some(key) = parts.next().map(|pair| pair.as_str().to_owned()) else {
-                    continue;
-                };
-                let Some(value_pair) = parts.next() else {
-                    continue;
-                };
-                if section.as_deref() != Some("values") {
-                    push_diagnostic(
-                        &mut diagnostics,
-                        "pa.entry_outside_section",
-                        "value entry must be inside values",
-                        body_offset,
-                        source,
-                    );
-                    continue;
-                }
-                if key.contains('_') {
-                    push_diagnostic(
-                        &mut diagnostics,
-                        "pa.invalid_key",
-                        format!("value key '{key}' must use kebab-case"),
-                        body_offset,
-                        source,
-                    );
-                    continue;
-                }
-                let (value_type, expression, expression_start, expression_end) =
-                    typed_entry(value_pair, source, &mut diagnostics);
-                if result.values.iter().any(|item| item.name == key) {
-                    push_diagnostic(
-                        &mut diagnostics,
-                        "pa.duplicate_key",
-                        format!("value key '{key}' is repeated"),
-                        body_offset,
-                        source,
-                    );
-                } else if let Some(value_type) = value_type {
-                    result.values.push(Variable {
-                        name: key,
-                        value_type,
-                        expression,
-                        expression_start,
-                        expression_end,
-                    });
+                if self.current_message_numerus_seen {
+                    duplicate_field(&mut self.diagnostics, "numerus", offset, self.source);
+                } else if let Some(value) = find_text(body, Rule::boolean) {
+                    self.current_message_numerus_seen = true;
+                    message.numerus = value == "true";
                 }
             }
             _ => {}
         }
     }
-    flush_message(&mut current_message, &mut result, &mut diagnostics, source);
 
-    validate_document(
-        &result,
-        seen_version,
-        seen_kind,
-        source,
-        &locations,
-        &mut diagnostics,
-    );
-    if diagnostics.is_empty() {
-        Ok(result)
-    } else {
-        Err(Diagnostics { diagnostics })
+    fn handle_entry(&mut self, body: Pair<'_, Rule>, offset: usize) {
+        self.declaration_limit_exceeded = count_declaration(
+            &mut self.declaration_count,
+            &mut self.diagnostics,
+            offset,
+            self.source,
+        );
+        if self.declaration_limit_exceeded {
+            return;
+        }
+        let mut parts = body.into_inner();
+        let Some(key) = parts.next().map(|pair| pair.as_str().to_owned()) else {
+            return;
+        };
+        let Some(value_pair) = parts.next() else {
+            return;
+        };
+        if self.section.as_deref() != Some("values") {
+            push_diagnostic(
+                &mut self.diagnostics,
+                "pa.entry_outside_section",
+                "value entry must be inside values",
+                offset,
+                self.source,
+            );
+            return;
+        }
+        if key.contains('_') {
+            push_diagnostic(
+                &mut self.diagnostics,
+                "pa.invalid_key",
+                format!("value key '{key}' must use kebab-case"),
+                offset,
+                self.source,
+            );
+            return;
+        }
+        let (value_type, expression, expression_start, expression_end) =
+            typed_entry(value_pair, self.source, &mut self.diagnostics);
+        if self.result.values.iter().any(|item| item.name == key) {
+            push_diagnostic(
+                &mut self.diagnostics,
+                "pa.duplicate_key",
+                format!("value key '{key}' is repeated"),
+                offset,
+                self.source,
+            );
+        } else if let Some(value_type) = value_type {
+            self.result.values.push(Variable {
+                name: key,
+                value_type,
+                expression,
+                expression_start,
+                expression_end,
+            });
+        }
     }
 }
 

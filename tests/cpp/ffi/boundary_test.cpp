@@ -1,4 +1,5 @@
 #include "panta_ffi.h"
+#include "panta_mesh_ffi.h"
 #include "rust/cxx.h"
 #include <cmath>
 #include <gtest/gtest.h>

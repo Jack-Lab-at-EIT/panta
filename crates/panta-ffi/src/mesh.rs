@@ -150,19 +150,19 @@ mod tests {
             boundary_group_count: 1,
         };
 
-        let valid = crate::mesh_validate_tet(mesh_data());
+        let valid = super::mesh_validate_tet(mesh_data());
         assert!(valid.issues.is_empty());
         assert_eq!(valid.volume_mm3, 1.0 / 6.0);
 
         let mut invalid_layout = mesh_data();
         invalid_layout.nodes.pop();
-        let layout = crate::mesh_validate_tet(invalid_layout);
+        let layout = super::mesh_validate_tet(invalid_layout);
         assert_eq!(layout.issues, ["invalid mesh DTO layout"]);
         assert_eq!(layout.volume_mm3, 0.0);
 
         let mut invalid_mesh = mesh_data();
         invalid_mesh.tets[3] = 9;
-        let domain = crate::mesh_validate_tet(invalid_mesh);
+        let domain = super::mesh_validate_tet(invalid_mesh);
         assert!(!domain.issues.is_empty());
         assert_eq!(domain.volume_mm3, 0.0);
     }
