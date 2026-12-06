@@ -167,6 +167,10 @@ fn recognizes_current_and_future_import_formats() {
         ImportFormat::detect(Path::new("a.IGS")).ok(),
         Some(ImportFormat::Iges)
     );
+    assert_eq!(
+        ImportFormat::detect(Path::new("a.VtK")).ok(),
+        Some(ImportFormat::Vtk)
+    );
     assert!(ImportFormat::detect(Path::new("a.txt")).is_err());
 }
 
@@ -174,7 +178,7 @@ fn recognizes_current_and_future_import_formats() {
 fn decoder_dispatch_requires_matching_supported_format() -> Result<(), Box<dyn std::error::Error>> {
     use panta_mesh::SurfaceMesh;
     use parser::step::StepImportInput;
-    use parser::vtu::{VtuCell, VtuDataset, VtuTopology};
+    use parser::vtu::{VtuCell, VtuTopology};
 
     let fixture = Fixture::new()?;
     let source = |name: &str| -> Result<SourceSnapshot, Box<dyn std::error::Error>> {
@@ -201,7 +205,7 @@ fn decoder_dispatch_requires_matching_supported_format() -> Result<(), Box<dyn s
         can_mesh_solid: false,
         source_units: "millimeters".to_owned(),
     };
-    let mut dataset = VtuDataset {
+    let mut dataset = GridDataset {
         topology: VtuTopology {
             points: points.to_vec(),
             cells: vec![VtuCell::Triangle([0, 1, 2])],
@@ -248,7 +252,7 @@ fn rejects_oversized_vtu_before_reading_on_both_import_and_export_paths()
 -> Result<(), Box<dyn std::error::Error>> {
     let fixture = Fixture::new()?;
     let path = fixture.root.join("large.VTU");
-    fs::File::create(&path)?.set_len(MAX_VTU_SOURCE_BYTES + 1)?;
+    fs::File::create(&path)?.set_len(MAX_SOURCE_BYTES + 1)?;
     assert!(matches!(
         read_source_checked(&path, || false),
         Err(CheckedReadError::Failed(ImportError::Decode(detail))) if detail.contains("import limit")
@@ -272,8 +276,8 @@ fn rejects_oversized_vtu_before_reading_on_both_import_and_export_paths()
         read_snapshot_bytes(
             &path,
             &mut UnreadablePayload,
-            MAX_VTU_SOURCE_BYTES + 1,
-            Some(MAX_VTU_SOURCE_BYTES),
+            MAX_SOURCE_BYTES + 1,
+            Some(MAX_SOURCE_BYTES),
             || false,
         ),
         Err(CheckedReadError::Failed(ImportError::Decode(detail))) if detail.contains("import limit")

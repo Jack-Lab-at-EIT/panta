@@ -1184,10 +1184,25 @@ class ShellModuleLoadTest final : public QObject {
             root->findChild<QObject*>(QStringLiteral("openProjectFileDialog"));
         QVERIFY(partFileDialog && projectDialog);
         QCOMPARE(partFileDialog->property("nameFilters").toStringList(),
-                 QStringList{QStringLiteral(
-                     "STEP、STL 和 VTU 文件 (*.step *.stp *.stl *.vtu *.STEP *.STP *.STL *.VTU)")});
+                 QStringList{QStringLiteral("STEP、STL、VTU 和 VTK 文件 (*.step *.stp *.stl *.vtu "
+                                            "*.vtk *.STEP *.STP *.STL *.VTU *.VTK)")});
         QCOMPARE(projectDialog->property("nameFilters").toStringList(),
                  QStringList{QStringLiteral("Panta 工程文件 (*.panta)")});
+
+        auto* project =
+            root->findChild<panta::bridge::ProjectViewModel*>(QStringLiteral("projectModel"));
+        QVERIFY(project);
+        QTemporaryDir fixture;
+        QVERIFY(fixture.isValid());
+        QVERIFY(project->createProject(QStringLiteral("Unsupported import"), fixture.path()));
+        QTRY_VERIFY(!project->projectOperationPending());
+        QVERIFY(project->errorCode().isEmpty());
+        QFile source(fixture.filePath(QStringLiteral("part.unknown")));
+        QVERIFY(source.open(QIODevice::WriteOnly));
+        source.close();
+        QVERIFY(project->inspectPart(source.fileName()));
+        QTRY_COMPARE(project->errorCode(), QStringLiteral("project.import_invalid_file"));
+        QCOMPARE(project->error(), QStringLiteral("请选择 STEP、STP、STL、VTU 或 VTK 文件。"));
     }
 
     void project_file_dialog_routes_final_selection_data() {

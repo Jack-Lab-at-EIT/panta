@@ -16,8 +16,8 @@
       title: "cover_study",
       assets: [
         { key: "surface", label: "Surface mesh", formats: ["stl"] },
-        { key: "mesh-r3", label: "Volume mesh · r3 · Analysis", formats: ["vtu"] },
-        { key: "mesh-r2", label: "Volume mesh · r2", formats: ["vtu"] },
+        { key: "mesh-r3", label: "Volume mesh · r3 · Analysis", formats: ["vtu", "vtk"] },
+        { key: "mesh-r2", label: "Volume mesh · r2", formats: ["vtu", "vtk"] },
       ],
       results: [
         { key: "fill-r3", label: "Fill · 14:05 · Mesh r3", formats: ["vtu"], times: ["0.000 s", "0.750 s", "1.500 s"] },
@@ -34,8 +34,8 @@
     },
     {
       title: "bracket_study",
-      assets: [{ key: "mesh-r1", label: "Imported grid", formats: ["vtu"] }],
-      results: [{ key: "imported-results", label: "Imported results", formats: ["vtu"] }],
+      assets: [{ key: "mesh-r1", label: "Imported grid", formats: ["vtu", "vtk"] }],
+      results: [{ key: "imported-results", label: "Imported results", formats: ["vtu", "vtk"] }],
     },
   ];
   const descriptions = {
@@ -57,9 +57,13 @@
     const input = selectedAsset();
     const at = input.times ? `-frame-${Number(frame.value) + 1}` : "";
     destination.value = `${parts[Number(part.value)].title}-${input.key}${at}.${format.value}`;
-    note.textContent = descriptions[format.value] ?? (section === "results"
+    const resultNote = input.times
       ? "VTU includes the grid paired with these fields and this frame."
-      : "VTU writes the selected grid, its units and available mesh attributes.");
+      : `${format.value === "vtk" ? "Binary VTK 4.2" : "VTU"} writes the source grid and its point and cell fields.`;
+    const meshNote = format.value === "vtk"
+      ? "Binary VTK 4.2 writes the selected grid in millimetres and preserves available mesh labels."
+      : "VTU writes the selected grid, its units and available mesh attributes.";
+    note.textContent = descriptions[format.value] ?? (section === "results" ? resultNote : meshNote);
     status.hidden = true;
   }
 

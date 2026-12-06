@@ -1,9 +1,11 @@
 //! 按稳定资产身份捕获已提交数据并原子发布外部文件。
 
 use super::step_mesh::decode_digest;
-use super::{ProjectError, ProjectService, VtuDataset, mesh_assets, resolve_asset_path};
+use super::{GridDataset, ProjectError, ProjectService, mesh_assets, resolve_asset_path};
 use crate::solver::FillHistoryRun;
-use panta_file_exchange::export::{self, NativeEncoder, Output, VtuOutput, VtuProvenance};
+use panta_file_exchange::export::{
+    self, NativeEncoder, Output, VtkOutput, VtuOutput, VtuProvenance,
+};
 use panta_file_exchange::import::read_source_checked;
 use panta_mesh::{SurfaceMesh, TetMesh};
 use std::fs;
@@ -22,13 +24,13 @@ pub enum ExportKind {
 }
 
 impl ExportKind {
-    fn accepts(self, extension: &str) -> bool {
+    /// 资产可写出的扩展名，第一项为默认值。
+    pub fn extensions(self) -> &'static [&'static str] {
         match self {
-            Self::Geometry => ["step", "stp"].contains(&extension),
-            Self::Surface => extension == "stl",
-            Self::Volume | Self::Grid | Self::ImportedResult | Self::FillFrame => {
-                extension == "vtu"
-            }
+            Self::Geometry => &["step", "stp"],
+            Self::Surface => &["stl"],
+            Self::Volume | Self::Grid | Self::ImportedResult => &["vtu", "vtk"],
+            Self::FillFrame => &["vtu"],
         }
     }
 }
@@ -55,7 +57,7 @@ enum Input {
     Geometry(Vec<u8>),
     Surface(SurfaceMesh),
     Volume(TetMesh, Vec<u32>, [u8; 32]),
-    Grid(VtuDataset),
+    Grid(GridDataset),
     FillFrame { bytes: Vec<u8>, time_s: f64 },
 }
 
@@ -114,6 +116,12 @@ impl ExportJob {
         cancelled: impl Fn() -> bool,
     ) -> Result<(), ProjectError> {
         check_cancelled(&cancelled)?;
+        let legacy = self
+            .destination
+            .path
+            .extension()
+            .and_then(|value| value.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("vtk"));
         let write = |writer: &mut io::BufWriter<&mut fs::File>| {
             let mut writer = Cancellable {
                 writer,
@@ -121,6 +129,9 @@ impl ExportJob {
             };
             let output = match &self.input {
                 Input::Surface(mesh) => Output::Stl(mesh),
+                Input::Volume(mesh, face_ids, _) if legacy => {
+                    Output::Vtk(VtkOutput::Tetrahedral(mesh, face_ids))
+                }
                 Input::Volume(mesh, face_ids, source_sha256) => {
                     Output::Vtu(VtuOutput::Tetrahedral(
                         mesh,
@@ -131,6 +142,7 @@ impl ExportJob {
                         },
                     ))
                 }
+                Input::Grid(dataset) if legacy => Output::Vtk(VtkOutput::Indexed(dataset)),
                 Input::Grid(dataset) => Output::Vtu(VtuOutput::Indexed(dataset, self.revision)),
                 Input::Geometry(brep) => Output::Step(brep),
                 Input::FillFrame { bytes, time_s } => Output::FillFrame {
@@ -403,7 +415,11 @@ fn export_path(
         .extension()
         .and_then(|value| value.to_str())
         .unwrap_or("");
-    if !kind.accepts(&extension.to_ascii_lowercase()) {
+    if !kind
+        .extensions()
+        .iter()
+        .any(|suffix| extension.eq_ignore_ascii_case(suffix))
+    {
         return Err(invalid(
             "The file extension does not match the selected export format.",
         ));

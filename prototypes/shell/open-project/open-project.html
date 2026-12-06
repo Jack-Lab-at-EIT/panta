@@ -150,7 +150,7 @@
         <div class="form-grid">
           <label for="import-source">File</label>
           <div class="input-with-button">
-            <input id="import-source" type="text" placeholder="Choose a STEP, STP, STL, or VTU file" readonly>
+            <input id="import-source" type="text" placeholder="Choose a STEP, STP, STL, VTU, or VTK file" readonly>
             <button type="button" class="dialog-secondary" data-import-browse>Browse</button>
           </div>
           <label for="mesh-units" data-stl-option>Units</label>
@@ -178,14 +178,14 @@
           <output class="dialog-note" id="import-dimensions">Select a file</output>
         </div>
         <label class="checkbox-row"><input type="checkbox" checked><span>Show import log</span></label>
-        <p class="dialog-note" id="import-help-text" hidden>The project saves the imported assets. VTU result fields keep their original mesh and can be viewed in the part's Imported Results.</p>
+        <p class="dialog-note" id="import-help-text" hidden>The project saves the imported assets. Imported result fields keep their original mesh and can be viewed in the part's Imported Results.</p>
         <p class="import-warning" id="import-message" role="status" hidden></p>
         <div class="dialog-actions file-dialog-actions">
           <button type="button" class="dialog-secondary" data-import-help aria-expanded="false" aria-controls="import-help-text">Help</button>
           <button type="submit" class="dialog-primary" data-import-confirm disabled>OK</button>
           <button type="button" class="dialog-secondary" data-dialog-close>Cancel</button>
         </div>
-        <input type="file" accept=".step,.stp,.stl,.vtu" data-import-picker aria-label="Choose STEP, STP, STL, or VTU file" hidden>
+        <input type="file" accept=".step,.stp,.stl,.vtu,.vtk" data-import-picker aria-label="Choose STEP, STP, STL, VTU, or VTK file" hidden>
       </form>
     </section>
   </div>

@@ -96,13 +96,23 @@ impl NativeImportSource {
         &self,
         input: ImportInput<'_>,
     ) -> Result<SurfaceSummary, ProjectError> {
+        match self.parse(input)? {
+            ParsedImport::Native(summary) => Ok(summary),
+            ParsedImport::Stl(_) | ParsedImport::Vtk(..) => {
+                unreachable!("STEP and VTU imports require decoded input")
+            }
+        }
+    }
+
+    pub(super) fn parse(&self, input: ImportInput<'_>) -> Result<ParsedImport, ProjectError> {
         if self.scope.cancellation().is_cancelled() {
             return Err(import::import_cancelled());
         }
-        match parse(&self.snapshot, input).map_err(import::map_import_error)? {
-            ParsedImport::Native(summary) => Ok(summary),
-            ParsedImport::Stl(_) => unreachable!("native imports require decoded input"),
+        let parsed = parse(&self.snapshot, input).map_err(import::map_import_error)?;
+        if self.scope.cancellation().is_cancelled() {
+            return Err(import::import_cancelled());
         }
+        Ok(parsed)
     }
 }
 

@@ -86,7 +86,9 @@ impl ImportOptions {
 fn decode_snapshot(input: &SourceSnapshot) -> Result<SurfaceMesh, CheckedReadError> {
     match parse(input, ImportInput::Stl).map_err(CheckedReadError::Failed)? {
         ParsedImport::Stl(mesh) => Ok(mesh),
-        ParsedImport::Native(_) => unreachable!("STL input yields an STL mesh"),
+        ParsedImport::Native(_) | ParsedImport::Vtk(..) => {
+            unreachable!("STL input yields an STL mesh")
+        }
     }
 }
 

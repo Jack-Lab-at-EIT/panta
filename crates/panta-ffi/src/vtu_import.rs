@@ -2,10 +2,10 @@
 
 use crate::{ProjectService, bridge, native_import::NativeImportSource};
 use panta_core::project::{
-    self, ProjectError, VtuAssociation, VtuCell, VtuDataset, VtuField, VtuTopology,
+    self, GridDataset, ProjectError, VtuAssociation, VtuCell, VtuField, VtuTopology,
 };
 
-pub struct PreparedVtuImport(project::PreparedVtuImport);
+pub struct PreparedVtuImport(pub(super) project::PreparedVtuImport);
 pub struct VtuDisplayInput(project::VtuDisplayInput);
 pub struct VtuDisplay(project::ImportedVtuDisplay);
 
@@ -58,7 +58,7 @@ pub(super) fn vtu_import_prepare(
         });
     source
         .0
-        .prepare_vtu(VtuDataset {
+        .prepare_vtu(GridDataset {
             topology: VtuTopology {
                 points: coordinates.to_vec(),
                 cells,

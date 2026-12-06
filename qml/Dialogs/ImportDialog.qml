@@ -18,7 +18,7 @@ DialogWindow {
     title: qsTranslate("UiCommon", "Import")
 
     readonly property bool stepSelected: projectModel.importPreviewIsStep
-    readonly property bool vtuSelected: projectModel.importPreviewIsVtu
+    readonly property bool vtuSelected: projectModel.importPreviewIsIndexedGrid
     readonly property var unitValues: ["millimeters", "centimeters", "inches"]
     readonly property var coordinateScales: [0, 1, 1000, 25.4]
     readonly property real vtuScale: projectModel.importPreviewCoordinateScale || projectModel.importInteraction.coordinateScale
@@ -60,7 +60,7 @@ DialogWindow {
         if (projectModel.errorCode === "project.import_file_missing")
             return qsTranslate("ImportDialogErrors", "The selected file does not exist.");
         if (projectModel.errorCode === "project.import_invalid_file")
-            return qsTranslate("ImportDialogErrors", "Choose a STEP, STP, STL, or VTU file.");
+            return qsTranslate("ImportDialogErrors", "Choose a STEP, STP, STL, VTU, or VTK file.");
         if (projectModel.errorCode === "project.import_parse_failed") {
             const message = qsTranslate("ImportDialogErrors", "The selected file could not be read.");
             return vtuSelected && projectModel.errorDetail.length > 0 ? message + "\n" + projectModel.errorDetail : message;
@@ -130,7 +130,7 @@ DialogWindow {
                         Layout.preferredHeight: Theme.controlHeight
                         text: dialog.projectModel.importInteraction.sourcePath
                         readOnly: true
-                        placeholderText: qsTranslate("ImportDialogForm", "Choose a STEP, STP, STL, or VTU file")
+                        placeholderText: qsTranslate("ImportDialogForm", "Choose a STEP, STP, STL, VTU, or VTK file")
                         Accessible.name: qsTranslate("UiCommon", "File")
                     }
                     ThemedButton {
@@ -350,7 +350,7 @@ DialogWindow {
         objectName: "importFileDialog"
         title: qsTranslate("ImportDialogFile", "Choose Import File")
         fileMode: FileDialog.OpenFile
-        nameFilters: [qsTranslate("ImportDialogFile", "STEP, STL, and VTU files") + " (*.step *.stp *.stl *.vtu *.STEP *.STP *.STL *.VTU)"]
+        nameFilters: [qsTranslate("ImportDialogFile", "STEP, STL, VTU, and VTK files") + " (*.step *.stp *.stl *.vtu *.vtk *.STEP *.STP *.STL *.VTU *.VTK)"]
         onAccepted: {
             if (!dialog.visible)
                 return;

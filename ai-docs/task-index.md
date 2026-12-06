@@ -142,7 +142,7 @@
 | 162 | [重新划分网格后的历史结果加载](task/162-result-history-across-mesh-revisions.md) | 应用平台维护 | 146, 147 | done |
 | 163 | [几何、网格与结果导出](task/163-geometry-mesh-and-result-export.md) | CAE 数据交换 | 138, 139, 160, 161, 162 | done |
 | 164 | [索引式 `.pmesh` 与 VTU 往返](task/164-indexed-pmesh-vtu.md) | CAE 数据交换 | 088, 157, 161, 163 | done |
-| 165 | [旧版 VTK `.vtk` 网格与结果导入导出](task/165-legacy-vtk-exchange.md) | CAE 数据交换 | 164 | planned |
+| 165 | [旧版 VTK `.vtk` 网格与结果导入导出](task/165-legacy-vtk-exchange.md) | CAE 数据交换 | 164 | done |
 | 166 | [注塑工程与外部文件交换路线](task/166-cae-import-formats.md) | CAE 数据交换 | 160, 162, 163, 164, 169 | planned |
 | 167 | [IGES 精确几何导入](task/167-iges-geometry-import.md) | CAE 数据交换 | 160, 164 | planned |
 | 168 | [VTP 表面网格与结果导入](task/168-vtp-surface-import.md) | CAE 数据交换 | 164 | planned |

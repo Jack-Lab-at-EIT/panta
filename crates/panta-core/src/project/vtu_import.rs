@@ -5,10 +5,9 @@ use super::mesh_results::{self, IndexedImport, MeshResultField};
 use super::model::MeshAssetRef;
 use super::native_import::NativeImportSource;
 use super::{ImportRecord, ProjectError, ProjectService, resolve_asset_path};
-use panta_file_exchange::import::{ImportInput, source_digest};
-use panta_file_exchange::parser::vtu::{
-    VtuAssociation, VtuCell, VtuDataset, validate_surface_summary,
-};
+use panta_file_exchange::import::{ImportFormat, ImportInput, ParsedImport, source_digest};
+use panta_file_exchange::parser::grid::{GridDataset, validate_surface_summary};
+use panta_file_exchange::parser::vtu::{VtuAssociation, VtuCell};
 use panta_mesh::{
     IndexedMesh, IndexedSurface, IndexedSurfaceProjection, MeshAsset, SurfaceMesh, SurfaceSummary,
 };
@@ -20,12 +19,12 @@ const VTU_DISPLAY_CACHE_BYTES: usize = 96 * 1024 * 1024;
 
 pub struct PreparedVtuImport {
     source: NativeImportSource,
-    data: VtuDataset,
+    data: GridDataset,
     summary: SurfaceSummary,
 }
 
 pub(super) struct VtuPayload {
-    data: VtuDataset,
+    data: GridDataset,
     coordinate_scale_mm: f64,
 }
 
@@ -83,7 +82,22 @@ impl VtuDisplayCache {
 }
 
 impl NativeImportSource {
-    pub fn prepare_vtu(self, data: VtuDataset) -> Result<PreparedVtuImport, ProjectError> {
+    /// 准备与 VTU 共用工程存储的 Legacy 网格预览。
+    ///
+    /// # Errors
+    /// 来源格式不匹配、索引网格无效或预览取消时返回诊断。
+    pub fn prepare_vtk(self) -> Result<PreparedVtuImport, ProjectError> {
+        let ParsedImport::Vtk(data, summary) = self.parse(ImportInput::Vtk)? else {
+            unreachable!("Legacy VTK parses into an indexed dataset");
+        };
+        Ok(PreparedVtuImport {
+            source: self,
+            data,
+            summary,
+        })
+    }
+
+    pub fn prepare_vtu(self, data: GridDataset) -> Result<PreparedVtuImport, ProjectError> {
         let summary = self.parsed_summary(ImportInput::Vtu(&data))?;
         Ok(PreparedVtuImport {
             source: self,
@@ -134,6 +148,11 @@ impl PreparedVtuImport {
         requested_scale: Option<f64>,
         cancelled: impl Fn() -> bool,
     ) -> Result<(ImportRecord, SurfaceMesh, VtuPayload), ProjectError> {
+        let format = match self.source.format() {
+            ImportFormat::Vtu => "vtu",
+            ImportFormat::Vtk => "vtk",
+            _ => unreachable!("Only indexed grid formats reach this commit path"),
+        };
         let source = self.source.snapshot;
         super::native_import::verify_source(&source, cancelled)?;
         let coordinate_scale_mm = self
@@ -158,7 +177,7 @@ impl PreparedVtuImport {
             id: format!("import-{import_number}"),
             display_name: panta_file_exchange::import::default_display_name(
                 &source.source_name,
-                "vtu",
+                format,
             ),
             source_name: source.source_name,
             source_path: source.path.to_string_lossy().into_owned(),
@@ -166,7 +185,7 @@ impl PreparedVtuImport {
             source_size_bytes: source.bytes.len() as u64,
             source_modified_unix_ms: source.modified_unix_ms,
             mesh_asset_id: format!("mesh-import-{import_number}"),
-            format: "vtu".to_owned(),
+            format: format.to_owned(),
             mesh_type: mesh_type.to_owned(),
             units: "millimeters".to_owned(),
             show_import_log,
@@ -196,7 +215,7 @@ impl VtuPayload {
         record: &ImportRecord,
         revision: u64,
     ) -> Result<(Vec<MeshAssetPublication>, Option<MeshAssetRef>), ProjectError> {
-        let VtuDataset {
+        let GridDataset {
             topology,
             fields,
             skipped_arrays,
@@ -271,7 +290,7 @@ impl ProjectService {
         &self,
         part: &str,
         include_results: bool,
-    ) -> Result<(u64, VtuDataset), ProjectError> {
+    ) -> Result<(u64, GridDataset), ProjectError> {
         let (root, mesh, assets) = self.vtu_part(part)?;
         let topology = read_topology(root, mesh)?;
         let (fields, skipped_arrays, time) = if include_results {
@@ -294,7 +313,7 @@ impl ProjectService {
         };
         Ok((
             mesh.revision,
-            VtuDataset {
+            GridDataset {
                 topology,
                 fields,
                 skipped_arrays,

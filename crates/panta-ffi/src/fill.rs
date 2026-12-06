@@ -231,7 +231,7 @@ mod tests {
         use crate::file_export::{
             export_cancellation_new, export_catalog, export_destination, export_prepare,
         };
-        use panta_core::project::{NativeImportSource, VtuCell, VtuDataset, VtuTopology};
+        use panta_core::project::{GridDataset, NativeImportSource, VtuCell, VtuTopology};
         use std::time::{Duration, Instant};
 
         let fixture = Fixture::new()?;
@@ -240,7 +240,7 @@ mod tests {
         let mut service = ProjectService::new();
         service.create(&fixture.root, "Fill archive")?;
         let prepared = NativeImportSource::read(service.native_import_scope()?, &source)?
-            .prepare_vtu(VtuDataset {
+            .prepare_vtu(GridDataset {
                 topology: VtuTopology {
                     points: vec![[0.; 3], [2., 0., 0.], [0., 2., 0.], [0., 0., 2.]],
                     cells: vec![VtuCell::Tetrahedron([0, 1, 2, 3])],

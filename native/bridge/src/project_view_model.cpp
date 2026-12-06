@@ -1118,10 +1118,11 @@ bool ProjectViewModel::beginImportStl(const QString& rawPath, const QString& raw
 bool ProjectViewModel::beginImportPart(const QString& path, const QString& units,
                                        bool showImportLog, double scale) {
     const auto format = ffi::file_import_format(path.trimmed().toStdString());
-    if (format != ffi::FileImportFormat::Step && format != ffi::FileImportFormat::Vtu)
+    if (format != ffi::FileImportFormat::Step && format != ffi::FileImportFormat::IndexedGrid)
         return beginImportStl(path, units, showImportLog);
     clearError();
-    if (!m_nativePreview || (format == ffi::FileImportFormat::Vtu) != m_importPreviewIsVtu) {
+    if (!m_nativePreview ||
+        (format == ffi::FileImportFormat::IndexedGrid) != m_importPreviewIsIndexedGrid) {
         return fail(QStringLiteral("project.import_parse_failed"), QStringLiteral("validation"),
                     QStringLiteral("file preview is unavailable"));
     }
@@ -1215,11 +1216,11 @@ void ProjectViewModel::cancelImportPreview() {
     m_nativePreviewWork = {};
     m_nativePreview.reset();
     const bool changed = m_importPreviewPending || m_importPreviewReady || m_importPreviewIsStep ||
-                         m_importPreviewIsVtu;
+                         m_importPreviewIsIndexedGrid;
     m_importPreviewPending = false;
     m_importPreviewReady = false;
     m_importPreviewIsStep = false;
-    m_importPreviewIsVtu = false;
+    m_importPreviewIsIndexedGrid = false;
     m_importPreviewCoordinateScale = 0.0;
     m_importPreviewTetrahedra = 0;
     m_importPreviewFields.clear();
@@ -1259,8 +1260,8 @@ bool ProjectViewModel::inspectStl(const QString& rawPath) {
 
 bool ProjectViewModel::inspectPart(const QString& rawPath) {
     const auto format = ffi::file_import_format(rawPath.trimmed().toStdString());
-    const bool isVtu = format == ffi::FileImportFormat::Vtu;
-    if (!isVtu && format != ffi::FileImportFormat::Step)
+    const bool isIndexedGrid = format == ffi::FileImportFormat::IndexedGrid;
+    if (!isIndexedGrid && format != ffi::FileImportFormat::Step)
         return inspectStl(rawPath);
     cancelImportPreview();
     clearError();
@@ -1295,8 +1296,8 @@ bool ProjectViewModel::inspectPart(const QString& rawPath) {
                     QString::fromUtf8(error.what()));
     }
     m_previewRequest = ++m_previewSequence;
-    m_importPreviewIsStep = !isVtu;
-    m_importPreviewIsVtu = isVtu;
+    m_importPreviewIsStep = !isIndexedGrid;
+    m_importPreviewIsIndexedGrid = isIndexedGrid;
     m_importPreviewPending = true;
     m_importPreviewPoll.start();
     emit importPreviewChanged();

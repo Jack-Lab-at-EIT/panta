@@ -22,7 +22,7 @@ pub(super) fn file_import_format(filename: &str) -> bridge::FileImportFormat {
     match ImportFormat::detect(Path::new(filename)) {
         Ok(ImportFormat::Stl) => bridge::FileImportFormat::Stl,
         Ok(ImportFormat::Step) => bridge::FileImportFormat::Step,
-        Ok(ImportFormat::Vtu) => bridge::FileImportFormat::Vtu,
+        Ok(ImportFormat::Vtu | ImportFormat::Vtk) => bridge::FileImportFormat::IndexedGrid,
         Ok(ImportFormat::Iges) | Err(_) => bridge::FileImportFormat::Unsupported,
     }
 }
@@ -52,6 +52,9 @@ fn prepare(
         ImportFormat::Vtu => {
             let data = backend.decode_vtu(bytes).map_err(decode_error)?;
             NativeImportPreview::Vtu(vtu_import_prepare(source, data)?)
+        }
+        ImportFormat::Vtk => {
+            NativeImportPreview::Vtu(Box::new(PreparedVtuImport(source.0.prepare_vtk()?)))
         }
         ImportFormat::Stl | ImportFormat::Iges => {
             return Err(ProjectError::ImportInvalidFile(filename.to_owned()));

@@ -353,7 +353,7 @@ mod project_bridge {
     pub enum FileImportFormat {
         Stl,
         Step,
-        Vtu,
+        IndexedGrid,
         Unsupported,
     }
 
@@ -491,6 +491,7 @@ mod project_bridge {
 
     struct ExportChoice {
         selection: ExportSelection,
+        extensions: Vec<String>,
         part_name: String,
         revision: u64,
         analysis: bool,

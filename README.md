@@ -7,7 +7,7 @@
 
 Panta 是一个规划中的 CAE 桌面平台，使用 Qt Quick/QML 构建界面，以 OpenCASCADE、Netgen 和 VTK 提供几何、网格与可视化基础；物理求解通过外部进程接入。
 
-**当前已交付：** Rust workspace、Cargo 驱动的 native 构建、Qt Quick/C++ ViewModel 桌面骨架、`.pa` parser/formatter CLI、工程与 STL/STEP/STP 导入、VTU 网格及节点和单元标量导入，以及 STEP 四面体网格生成、质量统计和 VTU 检查导出。外部物理求解接入仍在开发中。
+**当前已交付：** Rust workspace、Cargo 驱动的 native 构建、Qt Quick/C++ ViewModel 桌面骨架、`.pa` parser/formatter CLI、工程与 STL/STEP/STP 导入、VTU 网格及节点和单元标量导入，Legacy VTK 网格和标量交换，以及 STEP 四面体网格生成、质量统计和 VTU 检查导出。外部物理求解接入仍在开发中。
 
 ## 快速开始
 
@@ -47,8 +47,8 @@ Cargo 按锁定清单将 LLVM、CMake、Ninja、Qt 和 native SDK 安装到 `.to
 | `cargo run --locked -- mesh quality <工程文件.panta> <资产ID>` | 报告体积、单元数量、最差单元 ID、最小内二面角和半径比分布。 |
 | `cargo run --locked -- mesh export-vtu <工程文件.panta> <资产ID> <输出.vtu>` | 导出指定修订的四面体、区域、边界三角形及来源面 ID，供独立读取器检查。 |
 | `cargo run --locked -- export list <工程文件.panta> [--results]` | 列出可导出的已提交资产、结果作业和帧数。 |
-| `cargo run --locked -- export <step\|stl\|grid\|result> <工程文件.panta> <零件ID> <输出路径>` | 导出 B-rep 到 STEP/STP、表面到 STL、导入网格或导入结果到 VTU。 |
-| `cargo run --locked -- export mesh <工程文件.panta> <资产ID> <输出.vtu>` | 导出指定体网格修订。 |
+| `cargo run --locked -- export <step\|stl\|grid\|result> <工程文件.panta> <零件ID> <输出路径>` | 导出 B-rep 到 STEP/STP、表面到 STL、导入网格或导入结果到 VTU 或 Legacy VTK。 |
+| `cargo run --locked -- export mesh <工程文件.panta> <资产ID> <输出路径>` | 将指定体网格修订导出为 VTU 或 Legacy VTK。 |
 | `cargo run --locked -- export fill <工程文件.panta> <零件ID> <作业ID> <帧号> <输出.vtu>` | 导出历史作业的单帧 VTU，帧号从 1 开始。 |
 | `cargo run --locked -- mesh section-vtu <工程文件.panta> <资产ID> <nx> <ny> <nz> <比例> <输出.vtu>` | 以法向和投影区间的 0 到 1 比例提取平面截面，输出含原四面体和区域编号的三角网格。 |
 | `cargo panta-package` | 生成当前 profile 的可搬迁安装目录，默认位于 `target/package/<profile>`。 |

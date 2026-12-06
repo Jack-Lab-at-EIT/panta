@@ -43,6 +43,6 @@
 
 `panta-mesh` 拥有索引网格语义及 `.pmesh` 编解码。可求解的导入 Tet4 通过分析资产引用复用同一拓扑文件。新划分与导入结果各自绑定对应修订。会话在一个有字节上限的显示缓存中复用最近网格的三角面及字段映射；字段块每次按清单校验。更换工程时，新会话使用独立缓存。[任务 175](../task/175-session-vtu-display.md) · [任务 178](../task/178-polymorphic-file-exchange.md)
 
-格式模块以规范名命名。`.step` 与 `.stp` 共用 `step` 识别与 OCCT 适配。VTU 使用 `vtu`，旧版 `.vtk` 的独立 `vtk` 适配由[任务 165](../task/165-legacy-vtk-exchange.md)规划。外部格式解析所在层级取决于其现有后端和职责。
+格式模块以规范名命名。`.step` 与 `.stp` 共用 `step` 识别与 OCCT 适配。VTU 使用 `vtu` 和 VTK IOXML，旧版 `.vtk` 使用 `vtk` 和 `vtkio`。两个格式都转换为共享的外部索引网格契约。
 
 `.pbrep` v1 继续保存 STEP 的精确几何。当前工程读写器只支持 schema 5、`.pmesh` v3 和 `.presult` v2。旧版和未知版本在读取边界明确拒绝。既有 STL、STEP/STP、VTU 交换文件继续使用各自的格式契约。

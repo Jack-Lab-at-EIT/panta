@@ -179,8 +179,8 @@ description:
   tr: Import geometry, a mesh, or a result into the project.
 
 choose-file:
-  src: Choose a STEP, STP, STL, or VTU file
-  tr: Choose a STEP, STP, STL, or VTU file
+  src: Choose a STEP, STP, STL, VTU, or VTK file
+  tr: Choose a STEP, STP, STL, VTU, or VTK file
 
 asset:
   src: Asset
@@ -242,8 +242,8 @@ error-file-missing:
   tr: The selected file does not exist.
 
 error-invalid-file:
-  src: Choose a STEP, STP, STL, or VTU file.
-  tr: Choose a STEP, STP, STL, or VTU file.
+  src: Choose a STEP, STP, STL, VTU, or VTK file.
+  tr: Choose a STEP, STP, STL, VTU, or VTK file.
 
 error-parse:
   src: The selected file could not be read.
@@ -271,8 +271,8 @@ choose-title:
   tr: Choose Import File
 
 file-filter:
-  src: STEP, STL, and VTU files
-  tr: STEP, STL, and VTU files
+  src: STEP, STL, VTU, and VTK files
+  tr: STEP, STL, VTU, and VTK files
 
 [ImportDialogVtu]
 mesh:
@@ -950,8 +950,8 @@ import-file-missing:
   tr: The selected file does not exist.
 
 invalid-import-file:
-  src: Choose a STEP, STP, STL, or VTU file.
-  tr: Choose a STEP, STP, STL, or VTU file.
+  src: Choose a STEP, STP, STL, VTU, or VTK file.
+  tr: Choose a STEP, STP, STL, VTU, or VTK file.
 
 invalid-import-options:
   src: Choose valid STL import options.
@@ -2177,6 +2177,18 @@ stl-info:
 step-info:
   src: STEP writes the stored B-rep geometry in millimetres.
   tr: STEP writes the stored B-rep geometry in millimetres.
+
+vtk-result-info:
+  src: Binary VTK 4.2 writes the source grid and its point and cell fields.
+  tr: Binary VTK 4.2 writes the source grid and its point and cell fields.
+
+vtk-mesh-info:
+  src: Binary VTK 4.2 writes the selected grid in millimetres and preserves available mesh labels.
+  tr: Binary VTK 4.2 writes the selected grid in millimetres and preserves available mesh labels.
+
+vtu-static-result-info:
+  src: VTU writes the source grid and its point and cell fields.
+  tr: VTU writes the source grid and its point and cell fields.
 
 result-info:
   src: VTU includes the grid paired with these fields and this frame.

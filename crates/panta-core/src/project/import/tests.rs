@@ -60,7 +60,7 @@ fn block_executor(
 fn reopen_validates_indexed_assets_independently_of_source_format()
 -> Result<(), Box<dyn std::error::Error>> {
     use crate::project::{
-        NativeImportSource, ProjectError, VtuAssociation, VtuCell, VtuDataset, VtuField,
+        GridDataset, NativeImportSource, ProjectError, VtuAssociation, VtuCell, VtuField,
         VtuTopology,
     };
 
@@ -70,7 +70,7 @@ fn reopen_validates_indexed_assets_independently_of_source_format()
     let source = fixture.root.join("part.vtu");
     fs::write(&source, b"decoded separately by a native reader")?;
     let prepared = NativeImportSource::read(service.native_import_scope()?, &source)?.prepare_vtu(
-        VtuDataset {
+        GridDataset {
             topology: VtuTopology {
                 points: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
                 cells: vec![VtuCell::Tetrahedron([0, 1, 2, 3])],
@@ -199,7 +199,7 @@ fn reopen_validates_indexed_assets_independently_of_source_format()
 fn vtu_display_range_excludes_unused_points_but_checks_their_values()
 -> Result<(), Box<dyn std::error::Error>> {
     use crate::project::{
-        NativeImportSource, ProjectError, VtuAssociation, VtuCell, VtuDataset, VtuField,
+        GridDataset, NativeImportSource, ProjectError, VtuAssociation, VtuCell, VtuField,
         VtuTopology,
     };
     use std::io::{Seek, SeekFrom, Write};
@@ -210,7 +210,7 @@ fn vtu_display_range_excludes_unused_points_but_checks_their_values()
     let source = fixture.root.join("part.vtu");
     fs::write(&source, b"decoded separately by a native reader")?;
     let preview = NativeImportSource::read(service.native_import_scope()?, &source)?.prepare_vtu(
-        VtuDataset {
+        GridDataset {
             topology: VtuTopology {
                 points: vec![[0.; 3], [1., 0., 0.], [0., 1., 0.], [1000.; 3]],
                 cells: vec![VtuCell::Triangle([1, 2, 0])],
@@ -256,7 +256,7 @@ fn vtu_display_range_excludes_unused_points_but_checks_their_values()
 
 #[test]
 fn vtu_scaled_bounds_overflow_preserves_project() -> Result<(), Box<dyn std::error::Error>> {
-    use crate::project::{NativeImportSource, ProjectError, VtuCell, VtuDataset, VtuTopology};
+    use crate::project::{GridDataset, NativeImportSource, ProjectError, VtuCell, VtuTopology};
 
     let fixture = temp_directory::Fixture::new()?;
     let mut service = ProjectService::new();
@@ -270,7 +270,7 @@ fn vtu_scaled_bounds_overflow_preserves_project() -> Result<(), Box<dyn std::err
         .flat_map(|x| [[x, 0.0, 0.0], [x, 1.0, 0.0], [x, 0.0, 1.0]])
         .collect();
     let preview = NativeImportSource::read(service.native_import_scope()?, &source)?.prepare_vtu(
-        VtuDataset {
+        GridDataset {
             topology: VtuTopology {
                 points,
                 cells: vec![VtuCell::Triangle([0, 1, 2]), VtuCell::Triangle([3, 4, 5])],

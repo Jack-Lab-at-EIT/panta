@@ -48,6 +48,12 @@ pub(super) fn export_catalog(
                 key: row.key,
                 frame: 0,
             },
+            extensions: row
+                .kind
+                .extensions()
+                .iter()
+                .map(|extension| (*extension).to_owned())
+                .collect(),
             part_name: row.part_name,
             revision: row.revision,
             analysis: row.analysis,

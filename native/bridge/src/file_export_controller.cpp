@@ -149,6 +149,9 @@ QVariantList FileExportController::choices() const {
     QVariantList items;
     for (const auto& row : m_exchange->choices) {
         QVariantList times;
+        QVariantList extensions;
+        for (const auto& extension : row.extensions)
+            extensions.push_back(from_rust(extension));
         for (const auto time : row.times)
             times.push_back(time);
         items.push_back(QVariantMap{
@@ -158,6 +161,7 @@ QVariantList FileExportController::choices() const {
             {QStringLiteral("geometry"), row.selection.kind == ffi::ExportKind::Geometry},
             {QStringLiteral("surface"), row.selection.kind == ffi::ExportKind::Surface},
             {QStringLiteral("times"), times},
+            {QStringLiteral("extensions"), extensions},
         });
     }
     return items;

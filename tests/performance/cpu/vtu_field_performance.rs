@@ -1,6 +1,6 @@
 //! 手动测量已有网格重新打开后，由工程服务加载并投影单个结果字段的耗时。
 use panta_core::project::{
-    NativeImportSource, ProjectService, VtuAssociation, VtuCell, VtuDataset, VtuField, VtuTopology,
+    GridDataset, NativeImportSource, ProjectService, VtuAssociation, VtuCell, VtuField, VtuTopology,
 };
 use std::error::Error;
 use std::fs;
@@ -140,7 +140,7 @@ fn measure(root: &Path, volume: bool, field_count: usize) -> Result<(), Box<dyn 
                 .collect(),
         })
         .collect();
-    let dataset = VtuDataset {
+    let dataset = GridDataset {
         topology,
         fields,
         skipped_arrays: Vec::new(),

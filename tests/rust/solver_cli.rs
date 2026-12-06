@@ -9,9 +9,9 @@ use std::process::{Command, ExitCode, Output};
 use std::time::{Duration, Instant};
 
 use panta_core::project::{
-    ExportDestination, ExportKind, ExportSelection, NativeEncoder, NativeImportSource,
+    ExportDestination, ExportKind, ExportSelection, GridDataset, NativeEncoder, NativeImportSource,
     ProjectCommand, ProjectError, ProjectService, SOLID_3D_MESH_TYPE, VtuAssociation, VtuCell,
-    VtuDataset, VtuField, VtuTopology,
+    VtuField, VtuTopology,
 };
 use panta_core::solver::{
     FillHistoryRun, FillMeshPlan, FillPlanSnapshot, FillProcessOverrides, FillRun, FillStage,
@@ -239,7 +239,7 @@ fn check_fill_workflow(root: &Path, profile: &Path) -> Result<(), Box<dyn Error>
     let vtu = root.join("cavity.vtu");
     fs::write(&vtu, b"synthetic native-reader input")?;
     let input = NativeImportSource::read(project.native_import_scope()?, &vtu)?.prepare_vtu(
-        VtuDataset {
+        GridDataset {
             topology: VtuTopology {
                 points: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
                 cells: vec![VtuCell::Tetrahedron([0, 1, 2, 3])],

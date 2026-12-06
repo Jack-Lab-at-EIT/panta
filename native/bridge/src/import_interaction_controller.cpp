@@ -142,8 +142,8 @@ bool ImportInteractionController::canEdit() const {
 
 bool ImportInteractionController::canSubmit() const {
     return m_state == State::Ready && !m_project->importPending() &&
-           (!m_project->importPreviewIsVtu() || m_project->importPreviewCoordinateScale() > 0.0 ||
-            m_coordinateScale > 0.0);
+           (!m_project->importPreviewIsIndexedGrid() ||
+            m_project->importPreviewCoordinateScale() > 0.0 || m_coordinateScale > 0.0);
 }
 
 void ImportInteractionController::setUnits(const QString& value) {

@@ -74,7 +74,8 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     Q_PROPERTY(bool importPreviewPending READ importPreviewPending NOTIFY importPreviewChanged)
     Q_PROPERTY(bool importPreviewReady READ importPreviewReady NOTIFY importPreviewChanged)
     Q_PROPERTY(bool importPreviewIsStep READ importPreviewIsStep NOTIFY importPreviewChanged)
-    Q_PROPERTY(bool importPreviewIsVtu READ importPreviewIsVtu NOTIFY importPreviewChanged)
+    Q_PROPERTY(
+        bool importPreviewIsIndexedGrid READ importPreviewIsIndexedGrid NOTIFY importPreviewChanged)
     Q_PROPERTY(double importPreviewCoordinateScale READ importPreviewCoordinateScale NOTIFY
                    importPreviewChanged)
     Q_PROPERTY(
@@ -165,7 +166,7 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     [[nodiscard]] bool importPreviewPending() const;
     [[nodiscard]] bool importPreviewReady() const;
     [[nodiscard]] bool importPreviewIsStep() const { return m_importPreviewIsStep; }
-    [[nodiscard]] bool importPreviewIsVtu() const { return m_importPreviewIsVtu; }
+    [[nodiscard]] bool importPreviewIsIndexedGrid() const { return m_importPreviewIsIndexedGrid; }
     [[nodiscard]] double importPreviewCoordinateScale() const {
         return m_importPreviewCoordinateScale;
     }
@@ -508,7 +509,7 @@ class ProjectViewModel : public panta::visualization::MeshSource {
     std::optional<rust::Box<panta::ffi::NativeImportPreview>> m_nativePreview;
     bool m_importPreviewPending = false;
     bool m_importPreviewIsStep = false;
-    bool m_importPreviewIsVtu = false;
+    bool m_importPreviewIsIndexedGrid = false;
     double m_importPreviewCoordinateScale = 0.0;
     quint64 m_importPreviewTetrahedra = 0;
     QVariantList m_importPreviewFields;
