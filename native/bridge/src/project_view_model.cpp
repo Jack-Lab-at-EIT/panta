@@ -7,6 +7,7 @@
 #include "panta_ffi.h"
 #include "path_host.hpp"
 #include "project_view_model_pools.hpp"
+#include "vtu_result_controller.hpp"
 #include <QColor>
 #include <QCoreApplication>
 #include <QDir>
@@ -134,6 +135,7 @@ ProjectViewModel::ProjectViewModel(QObject* parent)
         fail(material.error);
     }
     m_importInteraction = new ImportInteractionController(this, this);
+    m_vtuResult = new VtuResultController(this, this);
     connect(this, &ProjectViewModel::activeDocumentChanged, this,
             &ProjectViewModel::refreshPlanSettings);
     connect(this, &ProjectViewModel::projectChanged, this, &ProjectViewModel::refreshPlanSettings);
@@ -146,8 +148,6 @@ ProjectViewModel::ProjectViewModel(QObject* parent)
             &ProjectViewModel::finish_metadata_confirmation);
     m_importPreviewPoll.setInterval(10);
     connect(&m_importPreviewPoll, &QTimer::timeout, this, &ProjectViewModel::finish_import_preview);
-    m_vtuResultPoll.setInterval(16);
-    connect(&m_vtuResultPoll, &QTimer::timeout, this, &ProjectViewModel::finish_vtu_result);
     m_stlImportPoll.setInterval(10);
     connect(&m_stlImportPoll, &QTimer::timeout, this, &ProjectViewModel::finish_stl_import);
     m_volumePoll.setInterval(20);
@@ -163,13 +163,17 @@ std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot>
 ProjectViewModel::mesh_snapshot() const {
     // 绘制刷新路径只读取这个本地共享快照，不能在这里跨 CXX 调 Rust。
     // Welcome / 空白 / 加载中返回空，由 placeholder_visible 区分欢迎字样与空白。
-    if (m_vtuResultMesh)
-        return m_vtuResultMesh;
+    if (const auto vtuMesh = m_vtuResult->activeMesh())
+        return vtuMesh;
     return m_volumePreview ? m_volumePreview : m_activeMesh;
 }
 
 QString ProjectViewModel::result_colormap_id() const {
-    return m_vtuResultMesh ? QStringLiteral("viridis") : QString{};
+    return m_vtuResult->activeMesh() ? QStringLiteral("viridis") : QString{};
+}
+
+void ProjectViewModel::startVtuResultWork(std::function<void()> work) {
+    native_preview_pool().start(std::move(work));
 }
 
 void ProjectViewModel::finishBackgroundWork() {

@@ -1,20 +1,25 @@
 //! 命令行宿主的工程网格适配，事务、质量和导出处置均由 core 执行。
-use crate::{bridge, mesh::tet_mesh_from_data, project::ProjectService};
+use crate::{bridge, mesh::tet_mesh_from_data};
 use panta_core::project::{self, ProjectCommand, ProjectError};
 use panta_mesh::QualityDistribution;
 use std::path::{self, Path};
 
+pub(super) struct StepMeshProject {
+    pub(crate) service: project::ProjectService,
+}
 pub(super) struct PreparedStepMesh(project::PreparedStepMesh);
 
-pub(super) fn mesh_cli_open_project(path: &str) -> Result<Box<ProjectService>, ProjectError> {
+pub(super) fn mesh_cli_open_project(path: &str) -> Result<Box<StepMeshProject>, ProjectError> {
     let path = path::absolute(path).map_err(|error| ProjectError::Io(error.to_string()))?;
     let mut service = crate::project::project_service_new();
     service.service.execute(ProjectCommand::Open { path })?;
-    Ok(service)
+    Ok(Box::new(StepMeshProject {
+        service: service.service,
+    }))
 }
 
 pub(super) fn step_mesh_prepare(
-    service: &ProjectService,
+    service: &StepMeshProject,
     source: &str,
     size_mm: &str,
 ) -> Result<Box<PreparedStepMesh>, ProjectError> {
@@ -37,7 +42,7 @@ pub(super) fn prepared_step_mesh_size(request: &PreparedStepMesh) -> f64 {
 
 #[expect(clippy::boxed_local, reason = "CXX opaque 生成请求由调用方独占移交")]
 pub(super) fn step_mesh_commit(
-    service: &mut ProjectService,
+    service: &mut StepMeshProject,
     request: Box<PreparedStepMesh>,
     data: bridge::TetMeshData,
     source_face_count: u32,
@@ -51,7 +56,7 @@ pub(super) fn step_mesh_commit(
     Ok(record.id)
 }
 
-pub(super) fn step_mesh_list(service: &ProjectService) -> Result<String, ProjectError> {
+pub(super) fn step_mesh_list(service: &StepMeshProject) -> Result<String, ProjectError> {
     let records = service.service.generated_step_meshes()?;
     let mut lines = vec!["asset_id\trevision\tsource_sha256".to_owned()];
     lines.extend(records.iter().map(|record| {
@@ -64,7 +69,7 @@ pub(super) fn step_mesh_list(service: &ProjectService) -> Result<String, Project
 }
 
 pub(super) fn step_mesh_quality(
-    service: &ProjectService,
+    service: &StepMeshProject,
     asset_id: &str,
 ) -> Result<String, ProjectError> {
     let (quality, volume, count) = service.service.generated_step_mesh_quality(asset_id)?;
@@ -84,7 +89,7 @@ pub(super) fn step_mesh_quality(
 }
 
 pub(super) fn step_mesh_export_vtu(
-    service: &ProjectService,
+    service: &StepMeshProject,
     asset_id: &str,
     output: &str,
 ) -> Result<(), ProjectError> {
@@ -94,7 +99,7 @@ pub(super) fn step_mesh_export_vtu(
 }
 
 pub(super) fn step_mesh_section_vtu(
-    service: &ProjectService,
+    service: &StepMeshProject,
     asset_id: &str,
     plane: bridge::MeshSectionPlane,
     output: &str,
@@ -135,6 +140,9 @@ mod tests {
             fixture.root.display().to_string(),
             "Step".into(),
         )?;
+        let mut service = StepMeshProject {
+            service: service.service,
+        };
         let source = fixture.root.join("part.step");
         let source_bytes = include_bytes!("../../../tests/fixtures/geometry/box_mm.step");
         fs::write(&source, source_bytes)?;

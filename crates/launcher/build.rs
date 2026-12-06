@@ -149,6 +149,7 @@ fn orchestrate() -> Result<PathBuf, String> {
         "panta_mesh_ffi.h",
         "panta_export_ffi.h",
         "panta_fill_ffi.h",
+        "panta_step_mesh_ffi.h",
     ] {
         let ffi_header = ffi_include.join(header);
         if !ffi_header.is_file() {

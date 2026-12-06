@@ -2,6 +2,7 @@
 #include "mesh_points.hpp"
 #include "panta_ffi.h"
 #include "project_view_model.hpp"
+#include "vtu_result_controller.hpp"
 #include <QCoreApplication>
 #include <QMap>
 #include <QString>
@@ -53,8 +54,7 @@ mesh::TetMeshGenerationResult generate_volume(const ffi::VolumeMeshRequest& requ
 } // namespace
 
 ProjectViewModel::~ProjectViewModel() {
-    if (m_vtuResultCancelled)
-        m_vtuResultCancelled->store(true);
+    m_vtuResult->cancelPending();
     if (m_nativePreviewCancellation)
         ffi::native_import_cancel(**m_nativePreviewCancellation);
     if (m_volumeCancellation) {

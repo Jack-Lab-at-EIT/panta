@@ -561,6 +561,7 @@ fn qml_lint_follows_qml_and_bridge_inputs_only() -> Result<(), Box<dyn Error>> {
         "native/bridge/src/project_view_model.hpp",
         "native/bridge/src/settings.hpp",
         "native/bridge/src/import_interaction_controller.hpp",
+        "native/bridge/src/vtu_result_controller.hpp",
         "native/visualization/include/panta/visualization/cae_viewport.hpp",
     ] {
         assert!(make_plan(&[path.into()], &root)?.qml_lint, "{path}");

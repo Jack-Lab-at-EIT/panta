@@ -1,6 +1,6 @@
 #include "mesh_commands.hpp"
 
-#include "panta_ffi.h"
+#include "panta_step_mesh_ffi.h"
 #include <QString>
 #include <QtCore/qcontainerfwd.h>
 #include <cstdint>
@@ -23,7 +23,7 @@ struct ScopedShape {
     ~ScopedShape() { geometry::release_shape(shape); }
 };
 
-rust::String generate(ffi::ProjectService& service, const QString& filename, const QString& size) {
+rust::String generate(ffi::StepMeshProject& service, const QString& filename, const QString& size) {
     auto request = ffi::step_mesh_prepare(service, filename.toStdString(), size.toStdString());
     const auto source = ffi::prepared_step_mesh_source(*request);
     std::istringstream snapshot(

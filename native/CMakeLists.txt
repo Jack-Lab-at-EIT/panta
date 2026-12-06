@@ -64,6 +64,7 @@ if(PANTA_ENABLE_FFI_TEST)
      OR NOT EXISTS "${PANTA_FFI_INCLUDE_DIR}/panta_mesh_ffi.h"
      OR NOT EXISTS "${PANTA_FFI_INCLUDE_DIR}/panta_export_ffi.h"
      OR NOT EXISTS "${PANTA_FFI_INCLUDE_DIR}/panta_fill_ffi.h"
+     OR NOT EXISTS "${PANTA_FFI_INCLUDE_DIR}/panta_step_mesh_ffi.h"
      OR NOT EXISTS "${PANTA_FFI_STATIC_LIB}"
      OR IS_DIRECTORY "${PANTA_FFI_STATIC_LIB}")
     message(

@@ -596,15 +596,13 @@ class ViewportModuleLoadTest final : public QObject {
         QVERIFY(viewport.perspectiveProjection());
     }
 
-    void native_refresh_and_window_lifecycle() {
+    void native_refresh_and_mesh_snapshot_lifecycle() {
         if (!qEnvironmentVariableIsSet("PANTA_TEST_NATIVE_VIEWPORT")) {
             QSKIP("Native GPU lifecycle requires PANTA_TEST_NATIVE_VIEWPORT=1 and a real desktop");
         }
         panta::test::FrameSubmissionCapture capture;
         QQuickWindow first;
-        QQuickWindow second;
         first.resize(480, 360);
-        second.resize(480, 360);
         QQuickItem parent(first.contentItem());
         panta::visualization::VtkViewport viewport(&parent);
         viewport.setSize(QSizeF(400, 300));
@@ -721,14 +719,41 @@ class ViewportModuleLoadTest final : public QObject {
 
         auto widened = std::make_shared<panta::visualization::SurfaceMeshSnapshot>(*scene.mesh);
         widened->vertices[1][0] += 1.0;
-        const std::weak_ptr<const panta::visualization::SurfaceMeshSnapshot> frame_lifetime =
-            widened;
         scene.mesh = std::move(widened);
         ++scene.revision;
         capture.reset();
         viewport.apply_state(scene);
         QTRY_VERIFY_WITH_TIMEOUT(capture.count() > 0, 10000);
         QVERIFY(panta::visualization::ViewportTestAccess::camera_position(viewport) != rotated);
+    }
+
+    void native_visibility_minimize_and_window_reparent_lifecycle() {
+        if (!qEnvironmentVariableIsSet("PANTA_TEST_NATIVE_VIEWPORT")) {
+            QSKIP("Native GPU lifecycle requires PANTA_TEST_NATIVE_VIEWPORT=1 and a real desktop");
+        }
+        panta::test::FrameSubmissionCapture capture;
+        QQuickWindow first;
+        QQuickWindow second;
+        first.resize(480, 360);
+        second.resize(480, 360);
+        QQuickItem parent(first.contentItem());
+        panta::visualization::VtkViewport viewport(&parent);
+        viewport.setSize(QSizeF(400, 300));
+        QSignalSpy initialized(&viewport, &panta::visualization::VtkViewport::sceneInitialized);
+        QCoreApplication::processEvents();
+        first.show();
+        QTRY_COMPARE_WITH_TIMEOUT(initialized.count(), 1, 10000);
+
+        panta::visualization::RenderScene scene;
+        auto snapshot = std::make_shared<panta::visualization::SurfaceMeshSnapshot>();
+        snapshot->vertices = {{{0.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {0.0, 1.0, 0.0}}};
+        const std::weak_ptr<const panta::visualization::SurfaceMeshSnapshot> frame_lifetime =
+            snapshot;
+        scene.mesh = std::move(snapshot);
+        scene.revision = 1;
+        capture.reset();
+        viewport.apply_state(scene);
+        QTRY_VERIFY_WITH_TIMEOUT(capture.count() > 0, 10000);
 
         panta::visualization::ViewportTestAccess::start_camera_transition(viewport);
         QVERIFY(panta::visualization::ViewportTestAccess::camera_transition_active(viewport));

@@ -156,14 +156,14 @@ void ProjectViewModel::refresh_workspace(bool forceActiveNotification) {
     const bool activeChanged = forceActiveNotification || m_activeDocumentId != nextActiveId;
     m_openDocuments = std::move(nextDocuments);
     if (activeChanged) {
-        clearVtuResult();
+        m_vtuResult->clear();
         resetVolumeMeshTool();
         m_activeDocumentId = nextActiveId;
         ++m_meshSelection;
         m_activeMesh.reset();
         prepareActiveMesh();
         emit activeDocumentChanged();
-        emit vtuResultChanged();
+        m_vtuResult->notifyFieldsChanged();
         emit meshChanged();
     }
     if (documentsChangedValue) {
