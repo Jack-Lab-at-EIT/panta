@@ -142,15 +142,17 @@ fn orchestrate() -> Result<PathBuf, String> {
     };
     let ffi_out = Path::new(panta_ffi::CXX_OUT_DIR);
     let ffi_include = ffi_out.join("cxxbridge/include");
-    let ffi_header = ffi_include.join("panta_ffi.h");
     let ffi_database = ffi_out.join("compile_commands.json");
-    if !ffi_header.is_file() {
-        return Err(format!("panta-ffi 生成头不存在：{}", ffi_header.display()));
+    for header in ["panta_ffi.h", "panta_platform_ffi.h"] {
+        let ffi_header = ffi_include.join(header);
+        if !ffi_header.is_file() {
+            return Err(format!("panta-ffi 生成头不存在：{}", ffi_header.display()));
+        }
+        println!("cargo:rerun-if-changed={}", ffi_header.display());
     }
     let build_script =
         std::env::current_exe().map_err(|error| format!("无法定位 launcher 构建脚本：{error}"))?;
     let ffi_staticlib = provision::panta_ffi_staticlib(&build_script)?;
-    println!("cargo:rerun-if-changed={}", ffi_header.display());
     println!("cargo:rerun-if-changed={}", ffi_database.display());
     println!("cargo:rerun-if-changed={}", ffi_staticlib.display());
 
@@ -270,15 +272,17 @@ fn orchestrate() -> Result<PathBuf, String> {
     provision::database::write(&quality_dir.join("compile_commands.json"), &owned)?;
     // 未使用函数分析需要看到 moc/CXX 生成的调用边；生成代码本身不作为告警对象。
     // Cppcheck 不解析 Objective-C++；这些平台单元由 macOS LLVM 检查覆盖。
+    let ffi_sources = ffi_out.join("cxxbridge/sources");
     let mut cppcheck: Vec<_> = owned
         .into_iter()
         .filter(|entry| entry.source().extension().is_none_or(|ext| ext != "mm"))
         .collect();
     cppcheck.extend(commands.into_iter().filter(|entry| {
-        entry
-            .file
-            .file_name()
-            .is_some_and(|name| name == "mocs_compilation.cpp" || name == "lib.rs.cc")
+        entry.file.starts_with(&ffi_sources)
+            || entry
+                .file
+                .file_name()
+                .is_some_and(|name| name == "mocs_compilation.cpp")
     }));
     provision::database::write(&quality_dir.join("cppcheck.json"), &cppcheck)?;
 

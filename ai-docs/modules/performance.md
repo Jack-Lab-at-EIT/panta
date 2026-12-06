@@ -38,7 +38,7 @@ CPU 套件还运行 `panta-core` 的 `background_execution` example（源码 `te
 
 ```sh
 PANTA_BENCH_STL=/path/to/model.stl \
-  cargo test --locked --release -p panta-mesh --test mesh_performance \
+  cargo test --locked --release -p panta-file-exchange --test mesh_performance \
   supplied_stl_and_sidecar_costs -- --ignored --nocapture
 ```
 
@@ -48,7 +48,7 @@ PANTA_BENCH_STL=/path/to/model.stl \
 
 ```sh
 PANTA_BENCH_VOLUME=/path/to/volume.pmesh \
-  cargo test --locked --release -p panta-mesh --test mesh_performance \
+  cargo test --locked --release -p panta-file-exchange --test mesh_performance \
   tetrahedron_validation_cost -- --ignored --nocapture
 ```
 
@@ -58,7 +58,7 @@ PANTA_BENCH_VOLUME=/path/to/volume.pmesh \
 cargo run --locked --release -p panta-core --example vtu_field_performance
 ```
 
-基准将已解码的 50 万 Tri3 和 93,750 个 Tet4 数据分别提交到临时工程，比较含 1 个和 8 个单元标量的四组输入。移走来源样例后，每次新建服务、重开工程，再选一个字段，单独记录两个步骤的 7 次暖缓存中位数。输出各类工程资产的磁盘字节，`pgrid_bytes` 用于对比早期 JSON 拓扑基线。字段计时覆盖读取、校验、解码和显示快照生成，不含外部 VTU 解析、FFI、Qt 或 GPU。该基准不进入每日 CPU 套件或 CI 时间门禁。
+基准将已解码的 50 万 Tri3 和 93,750 个 Tet4 数据分别提交到临时工程，比较含 1 个和 8 个单元标量的四组输入。移走来源样例后，每次新建服务、重开工程并读取字段，输出重开、首次投影和复用拓扑时的 7 次样本中位数。CSV 记录工程资产的磁盘字节，`pgrid_bytes` 用于对比早期 JSON 拓扑基线。另报告紧凑点表、三角面与字段的有效载荷字节，并对比体网格边界的展开表示与索引表示。同一已解码输入还用于对比展开坐标后求摘要与直接遍历索引的耗时和临时坐标字节。字段计时包含读取、校验、解码和显示快照生成，计量范围到 Rust 快照为止。该基准独立于每日 CPU 套件与 CI 时间门禁。
 
 ## 定位与边界
 

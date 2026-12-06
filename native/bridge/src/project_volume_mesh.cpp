@@ -1,4 +1,5 @@
 /// Mesh Tool 的后台生成、工程发布和视口快照投影。
+#include "mesh_points.hpp"
 #include "panta_ffi.h"
 #include "project_view_model.hpp"
 #include <QCoreApplication>
@@ -10,10 +11,8 @@
 #include <QtCore/qglobal.h>
 #include <QtCore/qtmetamacros.h>
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cmath>
-#include <cstddef>
 #include <exception>
 #include <future>
 #include <ios>
@@ -28,21 +27,11 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
-#include <vector>
 
 namespace panta::bridge {
 namespace {
 
 QString mesh_text(const char* message) { return QCoreApplication::translate("MeshTool", message); }
-
-std::vector<std::array<double, 3>> mesh_points(const rust::Vec<double>& coordinates) {
-    std::vector<std::array<double, 3>> points;
-    points.reserve(coordinates.size() / 3);
-    for (std::size_t index = 0; index < coordinates.size(); index += 3) {
-        points.push_back({coordinates[index], coordinates[index + 1], coordinates[index + 2]});
-    }
-    return points;
-}
 
 mesh::TetMeshGenerationResult generate_volume(const ffi::VolumeMeshRequest& request, double size) {
     const auto brep = ffi::volume_mesh_brep(request);
@@ -99,7 +88,7 @@ void ProjectViewModel::generateVolumeMesh(double sizeMm) {
         const auto& started = input->emplace(
             ffi::volume_mesh_begin(*m_service, m_activeDocumentId.toStdString(), sizeMm));
         m_volumeCancellation.emplace(ffi::volume_mesh_cancellation(*started));
-        startBackgroundWaiter([input, result, sizeMm] {
+        startBackgroundWork([input, result, sizeMm] {
             auto request = std::move(**input);
             ffi::TetMeshData data{};
             std::string error;
@@ -202,17 +191,19 @@ void ProjectViewModel::showSourceGeometry() {
 void ProjectViewModel::loadVolumeMeshPreview(const QString& asset) {
     auto result = std::make_shared<std::promise<VolumeMeshWork>>();
     try {
-        startBackgroundWaiter([project = m_currentPath, part = m_activeDocumentId, asset, result] {
+        startBackgroundWork([project = m_currentPath, part = m_activeDocumentId, asset, result] {
             VolumeMeshWork work;
             try {
                 const auto source = ffi::volume_mesh_preview(
                     project.toStdString(), part.toStdString(), asset.toStdString());
                 auto preview = std::make_shared<visualization::SurfaceMeshSnapshot>();
-                preview->project_revision = source.surface.revision;
-                preview->vertices = mesh_points(source.surface.coordinates);
+                preview->project_revision = ffi::volume_preview_revision(*source);
+                preview->geometry = indexed_mesh_geometry(ffi::volume_preview_coordinates(*source),
+                                                          ffi::volume_preview_triangles(*source));
                 preview->draw_edges = true;
                 work.preview = std::move(preview);
-                work.asset = QString::fromUtf8(source.asset);
+                const auto id = ffi::volume_preview_asset(*source);
+                work.asset = QString::fromUtf8(id.data(), static_cast<qsizetype>(id.size()));
             } catch (const std::exception& error) {
                 work.error = mesh_text(error.what());
             }
@@ -237,8 +228,8 @@ void ProjectViewModel::bindPreviewedVolumeMesh() {
     clearError();
     auto result = std::make_shared<std::promise<VolumeMeshWork>>();
     try {
-        startBackgroundWaiter([project = m_currentPath, part = m_activeDocumentId,
-                               asset = m_previewedVolumeMesh, result] {
+        startBackgroundWork([project = m_currentPath, part = m_activeDocumentId,
+                             asset = m_previewedVolumeMesh, result] {
             VolumeMeshWork work;
             try {
                 ffi::volume_mesh_bind(project.toStdString(), part.toStdString(),
@@ -281,7 +272,7 @@ void ProjectViewModel::startVolumeMeshCatalogRead() {
     auto result = std::make_shared<std::promise<VolumeMeshCatalog>>();
     m_volumeCatalogStarted = m_volumeCatalogRequest;
     try {
-        startBackgroundWaiter([path = m_volumeCatalogPath, result] {
+        startBackgroundWork([path = m_volumeCatalogPath, result] {
             VolumeMeshCatalog catalog;
             try {
                 for (const auto& part : ffi::volume_mesh_catalog(path.toStdString())) {

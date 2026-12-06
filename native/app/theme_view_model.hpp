@@ -1,13 +1,16 @@
 /// 将 Rust 已验证的主题快照转换为 QML 唯一 Theme 门面的 Qt 属性。
 #pragma once
 
-#include "panta_ffi.h"
 #include <QObject>
 #include <QStringList>
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
-#include <memory>
 #include <rust/cxx.h>
+
+namespace panta::ffi {
+struct ThemeService;
+struct ThemeSnapshot;
+} // namespace panta::ffi
 
 namespace panta::app {
 
@@ -22,6 +25,7 @@ class ThemeViewModel final : public QObject {
 
   public:
     explicit ThemeViewModel(QObject* parent = nullptr);
+    ~ThemeViewModel() override;
 
     [[nodiscard]] const QVariantMap& tokens() const { return m_tokens; }
     [[nodiscard]] const QStringList& availableThemes() const { return m_availableThemes; }

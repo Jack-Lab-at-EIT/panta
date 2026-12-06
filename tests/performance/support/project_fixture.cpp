@@ -16,6 +16,7 @@
 #include <stdexcept>
 
 using panta::test::finish_project_operation;
+using panta::test::import_stl;
 
 namespace {
 void write_u32(std::ofstream& stream, std::uint32_t value) {
@@ -64,7 +65,7 @@ int main(int argc, char* argv[]) try {
     for (std::uint32_t triangles : {10'000U, 20'000U}) {
         const auto path = directory.filePath(QStringLiteral("triangles_%1.stl").arg(triangles));
         write_stl(path, triangles);
-        if (!project.importStl(path, QStringLiteral("millimeters"), false)) {
+        if (!import_stl(project, path, QStringLiteral("millimeters"), false, 60000)) {
             throw std::runtime_error(project.error().toStdString());
         }
     }
@@ -74,7 +75,7 @@ int main(int argc, char* argv[]) try {
             throw std::invalid_argument("Representative STL file does not exist: " +
                                         path.toStdString());
         }
-        if (!project.importStl(path, QStringLiteral("millimeters"), false)) {
+        if (!import_stl(project, path, QStringLiteral("millimeters"), false, 60000)) {
             throw std::runtime_error(project.error().toStdString());
         }
     }

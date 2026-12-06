@@ -23,6 +23,7 @@
 #include <rust/cxx.h>
 #include <set>
 #include <string>
+#include <utility>
 #include <vtkCellData.h>
 #include <vtkCellType.h>
 #include <vtkDataArray.h>
@@ -154,8 +155,14 @@ class MeshCommandsTest final : public QObject {
         const QTemporaryDir temporary;
         QVERIFY(temporary.isValid());
         auto service = panta::ffi::project_service_new();
-        const auto project = panta::ffi::project_service_create(
-            *service, rust::String(temporary.path().toStdString()), rust::String("Cavity"));
+        panta::ffi::ProjectOperationInput input{};
+        input.kind = panta::ffi::ProjectOperationKind::Create;
+        input.path = rust::String(temporary.path().toStdString());
+        input.name = rust::String("Cavity");
+        auto request = panta::ffi::project_service_begin_operation(*service, std::move(input));
+        QVERIFY(panta::ffi::project_operation_accepted(*request));
+        const auto project = panta::ffi::project_service_finish_operation(
+            *service, panta::ffi::project_operation_wait(std::move(request)));
         QVERIFY2(project.error.code.empty(), std::string(project.error.detail).c_str());
         const auto path = QString::fromStdString(std::string(project.value.path));
         const auto original_manifest = read(path);

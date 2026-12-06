@@ -9,6 +9,7 @@ use super::{
 };
 use panta_mesh::SurfaceMesh;
 use std::collections::{BTreeMap, HashMap};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -23,6 +24,7 @@ pub struct ProjectService {
     pub(super) current: Option<ProjectState>,
     pub(super) import_session: StlImportSession,
     pub(super) mesh_cache: SurfaceMeshCache,
+    pub(super) vtu_display_cache: Arc<super::vtu_import::VtuDisplayCache>,
     pub(super) activation_attempts: HashMap<String, u64>,
     pub(super) activation: Arc<crate::fsm::open_saved_stl::ActivationCoordinator>,
     // 候选提交期间锁住工程元数据；Mesh 驻留和只读显示操作仍可继续。
@@ -75,6 +77,20 @@ impl ProjectService {
         Ok(())
     }
 
+    /// 在当前清单的写租约内发布旁置元数据。读取与计算在取得租约前完成。
+    pub(crate) fn publish_project_sidecar(
+        &self,
+        publish: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
+        self.ensure_project_writable().map_err(io::Error::other)?;
+        let state = self
+            .current
+            .as_ref()
+            .ok_or_else(|| io::Error::other(ProjectError::NoProject))?;
+        let _lease = super::repository::WriteLease::acquire(state).map_err(io::Error::other)?;
+        publish()
+    }
+
     #[cfg(test)]
     pub(super) fn with_mesh_cache_budget(budget_bytes: usize) -> Self {
         let mut service = Self::default();
@@ -104,6 +120,7 @@ impl ProjectService {
         self.clear_stl_preview();
         self.release_generated_step_mesh_section();
         self.mesh_cache.clear();
+        self.vtu_display_cache = Arc::default();
         self.activation_attempts.clear();
         let generation = self.activation.advance_generation();
         self.replace_runtime_context(Some(crate::runtime::RuntimeContext::new(
@@ -286,9 +303,13 @@ impl ProjectService {
 
     /// 返回当前工程中已持久化导入记录的副本。
     pub fn imports(&self) -> Result<Vec<ImportRecord>, ProjectError> {
+        self.imported_parts().map(<[ImportRecord]>::to_vec)
+    }
+
+    pub(crate) fn imported_parts(&self) -> Result<&[ImportRecord], ProjectError> {
         self.current
             .as_ref()
-            .map(|state| state.imports.clone())
+            .map(|state| state.imports.as_slice())
             .ok_or(ProjectError::NoProject)
     }
 
@@ -377,15 +398,21 @@ impl ProjectService {
         completed
     }
 
-    /// 消费工作区激活终态而不构造结果向量；Qt 通过工作区快照读取状态。
-    pub fn drain_workspace_activations(&mut self) {
-        self.consume_asset_activations(drop);
+    /// 消费工作区激活终态。有结果时宿主重新读取工作区快照。
+    pub fn drain_workspace_activations(&mut self) -> bool {
+        self.consume_asset_activations(drop)
     }
 
-    fn consume_asset_activations(&mut self, mut consume: impl FnMut(super::CompletedActivation)) {
-        for outcome in self.activation.drain() {
+    fn consume_asset_activations(
+        &mut self,
+        mut consume: impl FnMut(super::CompletedActivation),
+    ) -> bool {
+        let outcomes = self.activation.drain();
+        let has_outcomes = !outcomes.is_empty();
+        for outcome in outcomes {
             consume(self.complete_asset_activation(outcome));
         }
+        has_outcomes
     }
 
     /// 抛弃已关闭页签的 attempt，避免其迟到成功结果进入 Mesh 缓存。

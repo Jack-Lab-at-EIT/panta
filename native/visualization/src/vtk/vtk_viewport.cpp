@@ -89,8 +89,17 @@ constexpr wgpu::BackendType kDefaultAdapterProbeBackend = wgpu::BackendType::Und
 #endif
 
 bool updates_result_frame(const SurfaceMeshSnapshot* previous, const SurfaceMeshSnapshot* next) {
-    return previous != next && previous != nullptr && next != nullptr &&
-           !previous->point_scalars.empty() && !next->point_scalars.empty();
+    return previous != next && previous != nullptr && next != nullptr && previous->has_scalars() &&
+           next->has_scalars();
+}
+
+bool same_surface_geometry(const SurfaceMeshSnapshot& previous, const SurfaceMeshSnapshot& next) {
+    if (previous.geometry && next.geometry) {
+        return previous.geometry == next.geometry ||
+               (previous.geometry->points == next.geometry->points &&
+                previous.geometry->triangles == next.geometry->triangles);
+    }
+    return !previous.geometry && !next.geometry && previous.vertices == next.vertices;
 }
 
 // VTK 9.7.0 的 vtkWebGPUConfiguration::Initialize 在 RequestAdapter 失败后
@@ -353,10 +362,10 @@ void VtkViewport::apply_state(const RenderScene& state) {
     }
     const auto& previous_mesh = impl_->pending.mesh;
     const bool geometry_changed = state.mesh != previous_mesh;
-    // 仅在有待处理交互时核对顶点，防止用相同包围盒判成同一模型。
+    // 交互命令跨越同一几何的连续结果帧，坐标和连接顺序都参与比较。
     if (geometry_changed && (impl_->navigation_press || impl_->fit_reset_orientation) &&
         (!updates_result_frame(previous_mesh.get(), state.mesh.get()) ||
-         previous_mesh->vertices != state.mesh->vertices)) {
+         !same_surface_geometry(*previous_mesh, *state.mesh))) {
         impl_->navigation_press.reset();
         impl_->fit_reset_orientation.reset();
     }
@@ -576,13 +585,22 @@ bool VtkViewport::update_mesh_actor() {
 
     vtkMapper* previous_mapper = impl_->primitive_actor->GetMapper();
     const auto& scene = impl_->pending;
-    if (scene.mesh == impl_->applied_mesh &&
-        (scene.mesh || scene.primitive_visible == (previous_mapper != nullptr))) {
-        if (scene.mesh && !scene.mesh->point_scalars.empty() &&
+    const auto& previous_mesh = impl_->applied_mesh;
+    const bool already_applied =
+        scene.mesh == previous_mesh &&
+        (scene.mesh || scene.primitive_visible == (previous_mapper != nullptr));
+    const bool updated_scalars = previous_mapper != nullptr &&
+                                 updates_result_frame(previous_mesh.get(), scene.mesh.get()) &&
+                                 scene.mesh->draw_edges == previous_mesh->draw_edges &&
+                                 same_surface_geometry(*previous_mesh, *scene.mesh) &&
+                                 update_primitive_scalars(*previous_mapper, *scene.mesh);
+    if (already_applied || updated_scalars) {
+        if (previous_mapper != nullptr && scene.mesh && scene.mesh->has_scalars() &&
             scene.result_colormap_id != impl_->applied_colormap) {
             apply_result_colormap(*previous_mapper, scene.result_colormap_id, impl_->render_window);
             impl_->applied_colormap = scene.result_colormap_id;
         }
+        impl_->applied_mesh = scene.mesh;
         return false;
     }
     impl_->previous_mapper = previous_mapper;

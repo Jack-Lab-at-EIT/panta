@@ -55,8 +55,9 @@ impl FillMeshPlan {
             asset: asset.to_owned(),
             project_revision: Some(project.current().map_err(io::Error::other)?.revision),
         };
-        publish_metadata(&directory.join("mesh-plan.json"), &plan)?;
-        Ok(directory.join("mesh-plan.json"))
+        let path = directory.join("mesh-plan.json");
+        project.publish_project_sidecar(|| publish_metadata(&path, &plan))?;
+        Ok(path)
     }
 
     /// 只有显式选择 Solid 3D 的方案可使用体网格开始分析。
@@ -247,15 +248,24 @@ impl FillHistoryRun {
     /// 工程或历史根目录不可读时返回错误，损坏的单项保留诊断且不发布帧。
     pub fn load(project_path: &Path, part: &str) -> io::Result<Vec<Self>> {
         let project = open_project(project_path)?;
-        if !project
-            .imports()
+        let Some(record) = project
+            .imported_parts()
             .map_err(io::Error::other)?
             .iter()
-            .any(|record| record.id == part)
-        {
+            .find(|record| record.id == part)
+        else {
             return Ok(Vec::new());
-        }
-        let root = fill_directory(&project, part)?;
+        };
+        Self::load_from_project(&project, record)
+    }
+
+    /// 使用调用方已打开的工程校验已归档作业的来源修订。
+    pub(crate) fn load_from_project(
+        project: &ProjectService,
+        part: &crate::project::ImportRecord,
+    ) -> io::Result<Vec<Self>> {
+        let part = part.id.as_str();
+        let root = fill_directory(project, part)?;
         for parent in root.ancestors().take(3) {
             match fs::symlink_metadata(parent) {
                 Ok(metadata) if metadata.is_dir() => {}
@@ -267,7 +277,7 @@ impl FillHistoryRun {
         let mut runs: Vec<_> = fs::read_dir(root)?
             .filter_map(Result::ok)
             .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-            .filter_map(|entry| Self::read(&project, part, entry.path()))
+            .filter_map(|entry| Self::read(project, part, entry.path()))
             .collect();
         runs.sort_by(|left, right| {
             (left.started_ms, &left.update.directory)

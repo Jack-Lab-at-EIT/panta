@@ -1,6 +1,6 @@
 #include "path_host.hpp"
 
-#include "panta_ffi.h"
+#include "panta_platform_ffi.h"
 #include "rust/cxx.h"
 #include <QByteArray>
 #include <QDir>
@@ -17,6 +17,10 @@
 #include <vector>
 
 namespace panta::bridge {
+
+PathHost::PathHost() : m_service(panta::ffi::path_service_new()) {}
+
+PathHost::~PathHost() = default;
 
 std::unique_ptr<PathHost> PathHost::create(QString* error) {
     struct Location {

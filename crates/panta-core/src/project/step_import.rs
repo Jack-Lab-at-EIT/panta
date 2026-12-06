@@ -2,8 +2,9 @@
 
 use super::mesh_assets::{self, MeshAssetPublication};
 use super::native_import::{NativeImportScope, NativeImportSource};
-use super::{ImportRecord, ProjectError, ProjectService, import, resolve_asset_path};
-use panta_file_exchange::import::{ImportFormat, SourceSnapshot, source_digest};
+use super::{ImportRecord, ProjectError, ProjectService, resolve_asset_path};
+use panta_file_exchange::import::{ImportInput, SourceSnapshot, source_digest};
+use panta_file_exchange::parser::step::StepImportInput;
 use panta_mesh::{SurfaceMesh, SurfaceSummary};
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
@@ -12,14 +13,6 @@ const FORMAT_VERSION: u32 = 1;
 const PARSER_VERSION: u32 = 1;
 // pbrep v1 carries millimetre coordinates and an OCCT BinTools v4 model.
 const SIGNATURE: &[u8] = b"PANTABREP\x01";
-
-pub struct StepImportInput {
-    pub mesh: SurfaceMesh,
-    pub brep: Vec<u8>,
-    pub embedded_triangle_count: u64,
-    pub can_mesh_solid: bool,
-    pub source_units: String,
-}
 
 pub struct PreparedStepImport {
     scope: NativeImportScope,
@@ -30,26 +23,7 @@ pub struct PreparedStepImport {
 
 impl NativeImportSource {
     pub fn prepare(self, input: StepImportInput) -> Result<PreparedStepImport, ProjectError> {
-        if self.scope.cancellation().is_cancelled() {
-            return Err(import::import_cancelled());
-        }
-        if self.snapshot.format != ImportFormat::Step {
-            return Err(ProjectError::ImportInvalidFile(
-                self.snapshot.path.display().to_string(),
-            ));
-        }
-        let summary = input.mesh.summary();
-        if summary.triangle_count == 0
-            || input.embedded_triangle_count > summary.triangle_count
-            || (input.brep.is_empty()
-                && (input.can_mesh_solid
-                    || input.embedded_triangle_count != summary.triangle_count))
-            || summary.dimensions.iter().any(|value| !value.is_finite())
-        {
-            return Err(ProjectError::ImportParseFailed(
-                "invalid STEP geometry or surface".to_owned(),
-            ));
-        }
+        let summary = self.parsed_summary(ImportInput::Step(&input))?;
         Ok(PreparedStepImport {
             scope: self.scope,
             source: self.snapshot,

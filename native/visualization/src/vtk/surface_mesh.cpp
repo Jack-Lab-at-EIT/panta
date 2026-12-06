@@ -5,9 +5,13 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <numeric>
+#include <span>
 #include <vtkCellArray.h>
+#include <vtkCellData.h>
+#include <vtkDataSetAttributes.h>
 #include <vtkDoubleArray.h>
 #include <vtkFloatArray.h>
 #include <vtkMath.h>
@@ -23,76 +27,123 @@ namespace panta::visualization {
 namespace {
 
 template <typename Array>
-void set_triangle_connectivity(vtkCellArray& cells, vtkIdType point_count) {
+bool set_triangle_connectivity(vtkCellArray& cells, const SurfaceMeshGeometry* geometry,
+                               vtkIdType corner_count) {
     vtkNew<Array> connectivity;
-    connectivity->SetNumberOfValues(point_count);
-    if (point_count != 0) {
+    connectivity->SetNumberOfValues(corner_count);
+    if (corner_count > 0) {
+        using Id = typename Array::ValueType;
         auto* ids = connectivity->GetPointer(0);
-        std::iota(ids, ids + point_count, typename Array::ValueType{0});
+        if (geometry == nullptr) {
+            std::iota(ids, ids + corner_count, Id{0});
+        } else {
+            for (const auto& triangle : geometry->triangles) {
+                if (std::ranges::max(triangle) >= geometry->points.size()) {
+                    return false;
+                }
+                ids = std::ranges::transform(triangle, ids, [](std::uint32_t id) {
+                          return static_cast<Id>(id);
+                      }).out;
+            }
+        }
     }
     // 固定三个点的单元可用仿射偏移，VTK 无需为每个三角面分配偏移项。
-    cells.SetData(3, connectivity);
+    return cells.SetData(3, connectivity);
+}
+
+std::array<float, 3> triangle_normal(std::span<const std::array<double, 3>> points,
+                                     std::array<std::size_t, 3> triangle) {
+    const auto& a = points[triangle[0]];
+    const auto& b = points[triangle[1]];
+    const auto& c = points[triangle[2]];
+    double ab[3]{b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+    double ac[3]{c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+    double normal[3]{};
+    vtkMath::Cross(ab, ac, normal);
+    const double length = std::hypot(normal[0], normal[1], normal[2]);
+    if (length <= 0.0 || !std::isfinite(length)) {
+        return {};
+    }
+    return {static_cast<float>(normal[0] / length), static_cast<float>(normal[1] / length),
+            static_cast<float>(normal[2] / length)};
+}
+
+void set_scalar_array(vtkDataSetAttributes& attributes, std::span<const double> values,
+                      vtkIdType tuple_count) {
+    if (tuple_count == 0 || values.size() != static_cast<std::size_t>(tuple_count)) {
+        attributes.SetScalars(nullptr);
+        return;
+    }
+    vtkNew<vtkDoubleArray> scalars;
+    scalars->SetNumberOfValues(tuple_count);
+    std::ranges::copy(values, scalars->GetPointer(0));
+    attributes.SetScalars(scalars);
 }
 
 } // namespace
 
+void update_surface_scalars(vtkPolyData& data, const SurfaceMeshSnapshot& mesh) {
+    set_scalar_array(*data.GetPointData(), mesh.point_scalars, data.GetNumberOfPoints());
+    set_scalar_array(*data.GetCellData(), mesh.cell_scalars, data.GetNumberOfPolys());
+}
+
 vtkSmartPointer<vtkPolyData> make_surface_poly_data(const SurfaceMeshSnapshot& mesh) {
-    const auto triangle_count = static_cast<vtkIdType>(mesh.vertices.size() / 3);
-    const auto point_count = triangle_count * 3;
-    auto points = vtkSmartPointer<vtkPoints>::New();
+    const auto* geometry = mesh.geometry.get();
+    std::span<const std::array<double, 3>> vertices = geometry ? geometry->points : mesh.vertices;
+    const auto triangle_count = geometry ? geometry->triangles.size() : vertices.size() / 3;
+    constexpr auto max_tuple_count =
+        static_cast<std::size_t>(std::numeric_limits<vtkIdType>::max() / 3);
+    auto data = vtkSmartPointer<vtkPolyData>::New();
+    if (triangle_count > max_tuple_count || vertices.size() > max_tuple_count) {
+        return data;
+    }
+    const auto corner_count = static_cast<vtkIdType>(triangle_count) * 3;
+    if (geometry == nullptr) {
+        vertices = vertices.first(static_cast<std::size_t>(corner_count));
+    }
+    const auto point_count = static_cast<vtkIdType>(vertices.size());
+
+    vtkNew<vtkCellArray> cells;
+    const bool valid =
+        std::max(point_count, corner_count) <= std::numeric_limits<vtkTypeInt32>::max()
+            ? set_triangle_connectivity<vtkCellArray::AOSArray32>(*cells, geometry, corner_count)
+            : set_triangle_connectivity<vtkCellArray::AOSArray64>(*cells, geometry, corner_count);
+    if (!valid) {
+        return data;
+    }
+
     vtkNew<vtkDoubleArray> coordinates;
     coordinates->SetNumberOfComponents(3);
     coordinates->SetNumberOfTuples(point_count);
-    points->SetData(coordinates);
-    auto cells = vtkSmartPointer<vtkCellArray>::New();
-    if (point_count <= std::numeric_limits<vtkTypeInt32>::max()) {
-        set_triangle_connectivity<vtkCellArray::AOSArray32>(*cells, point_count);
-    } else {
-        set_triangle_connectivity<vtkCellArray::AOSArray64>(*cells, point_count);
-    }
-    auto normals = vtkSmartPointer<vtkFloatArray>::New();
-    normals->SetNumberOfComponents(3);
-    normals->SetNumberOfTuples(point_count);
-    // 数组尚未发布给 VTK pipeline，可直接顺序填充每个点和法线。
     auto* coordinate = point_count == 0 ? nullptr : coordinates->GetPointer(0);
-    auto* point_normal = point_count == 0 ? nullptr : normals->GetPointer(0);
-    for (vtkIdType triangle = 0; triangle < triangle_count; ++triangle) {
-        const auto vertex = static_cast<std::size_t>(triangle) * 3;
-        const auto& a = mesh.vertices[vertex];
-        const auto& b = mesh.vertices[vertex + 1];
-        const auto& c = mesh.vertices[vertex + 2];
-        double ab[3]{b[0] - a[0], b[1] - a[1], b[2] - a[2]};
-        double ac[3]{c[0] - a[0], c[1] - a[1], c[2] - a[2]};
-        double normal[3]{};
-        vtkMath::Cross(ab, ac, normal);
-        const double length = std::hypot(normal[0], normal[1], normal[2]);
-        if (length > 0.0 && std::isfinite(length)) {
-            for (double& component : normal) {
-                component /= length;
-            }
-        } else {
-            for (double& component : normal) {
-                component = 0.0;
+    vtkNew<vtkFloatArray> normals;
+    normals->SetNumberOfComponents(3);
+    normals->SetNumberOfTuples(geometry ? static_cast<vtkIdType>(triangle_count) : point_count);
+    auto* normal = triangle_count == 0 ? nullptr : normals->GetPointer(0);
+    if (geometry != nullptr) {
+        for (const auto& point : vertices) {
+            coordinate = std::ranges::copy(point, coordinate).out;
+        }
+        // 每面保留由绕序决定的法线，共享点无需为平面着色拆分。
+        for (const auto& [a, b, c] : geometry->triangles) {
+            normal = std::ranges::copy(triangle_normal(vertices, {a, b, c}), normal).out;
+        }
+        data->GetCellData()->SetNormals(normals);
+    } else {
+        for (std::size_t corner = 0; corner < vertices.size(); corner += 3) {
+            const auto value = triangle_normal(vertices, {corner, corner + 1, corner + 2});
+            for (std::size_t offset = 0; offset < 3; ++offset) {
+                coordinate = std::ranges::copy(vertices[corner + offset], coordinate).out;
+                normal = std::ranges::copy(value, normal).out;
             }
         }
-        const std::array normal_values{static_cast<float>(normal[0]), static_cast<float>(normal[1]),
-                                       static_cast<float>(normal[2])};
-        for (std::size_t corner = 0; corner < 3; ++corner) {
-            coordinate = std::ranges::copy(mesh.vertices[vertex + corner], coordinate).out;
-            point_normal = std::ranges::copy(normal_values, point_normal).out;
-        }
+        data->GetPointData()->SetNormals(normals);
     }
-    auto data = vtkSmartPointer<vtkPolyData>::New();
+    vtkNew<vtkPoints> points;
+    points->SetData(coordinates);
     data->SetPoints(points);
     data->SetPolys(cells);
-    // 当前三角面快照每面独占三个顶点，直接写面法线以避免重复三角化和拆点。
-    data->GetPointData()->SetNormals(normals);
-    if (point_count > 0 && mesh.point_scalars.size() == static_cast<std::size_t>(point_count)) {
-        vtkNew<vtkDoubleArray> scalars;
-        scalars->SetNumberOfValues(point_count);
-        std::ranges::copy(mesh.point_scalars, scalars->GetPointer(0));
-        data->GetPointData()->SetScalars(scalars);
-    }
+    update_surface_scalars(*data, mesh);
     return data;
 }
 

@@ -45,6 +45,7 @@
 | 041 | [构建产物归一与第三方缓存共享](task/041-build-artifact-consolidation.md) | 验证基础 | 004, 020 | done |
 | 079 | [清理 Netgen mesh 销毁 workaround](task/079-remove-netgen-mesh-cleanup-workaround.md) | CAE 接入基础维护 | 010, 038 | planned |
 | 130 | [工具链目录与 PR CI 收敛](task/130-toolchain-root-and-pr-ci.md) | 验证基础 | 012, 020, 041, 120 | done |
+| 180 | [升级到 Rust 1.100.1](task/180-rust-1-100-1.md) | 验证基础 | 001, 018 | ready |
 
 ## 应用平台扩展队列
 
@@ -150,6 +151,12 @@
 | 171 | [VTKHDF 大规模结果交换验证](task/171-vtkhdf-exchange-evaluation.md) | CAE 数据交换 | 164, 169 | planned |
 | 172 | [在 Mesh 中选择分析网格类型](task/172-mesh-analysis-type.md) | 应用平台扩展 | 092, 146, 147, 160, 161 | done |
 | 173 | [Home 文件交换与导出弹窗](task/173-file-exchange-export-dialog.md) | 应用平台扩展 | 163, 172 | done |
+| 174 | [Fill 后台任务和销毁路径](task/174-fill-background-lifecycle.md) | 应用平台维护 | 109, 146 | done |
+| 175 | [工程会话中的 VTU 字段切换](task/175-session-vtu-display.md) | CAE 数据交换 | 088, 161, 164 | done |
+| 176 | [工程桥接的实际操作入口](task/176-project-bridge-operation-entrypoints.md) | 应用平台维护 | 080, 109, 121 | done |
+| 177 | [网格显示数据与 CXX 头文件边界](task/177-mesh-display-bridge-boundaries.md) | 应用平台维护 | 080, 114, 164 | done |
+| 178 | [File Exchange 的统一格式分派](task/178-polymorphic-file-exchange.md) | CAE 数据交换 | 160, 163, 164, 166, 173 | done |
+| 179 | [File Exchange 和 Fill 评审整改](task/179-file-exchange-fill-review.md) | CAE 数据交换 | 174, 178 | done |
 
 ## 验证与质量扩展队列
 

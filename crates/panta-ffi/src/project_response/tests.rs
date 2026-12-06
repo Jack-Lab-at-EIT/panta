@@ -1,14 +1,59 @@
 use super::*;
 
+pub(crate) fn complete_project_operation(
+    service: &mut ProjectService,
+    kind: bridge::ProjectOperationKind,
+    path: String,
+    name: &str,
+) -> bridge::ProjectSnapshotResult {
+    let request = crate::project_service_begin_operation(
+        service,
+        bridge::ProjectOperationInput {
+            kind,
+            path,
+            name: name.into(),
+            ..bridge::ProjectOperationInput::default()
+        },
+    );
+    crate::project_service_finish_operation(service, crate::project_operation_wait(request))
+}
+
+pub(crate) fn create_test_project(
+    service: &mut ProjectService,
+    path: String,
+    name: String,
+) -> Result<bridge::ProjectSnapshot, bridge::ProjectDiagnostic> {
+    let result =
+        complete_project_operation(service, bridge::ProjectOperationKind::Create, path, &name);
+    if result.error.code.is_empty() {
+        Ok(result.value)
+    } else {
+        Err(result.error)
+    }
+}
+
+pub(crate) fn open_test_project(
+    service: &mut ProjectService,
+    path: String,
+) -> Result<bridge::ProjectSnapshot, bridge::ProjectDiagnostic> {
+    let result = complete_project_operation(service, bridge::ProjectOperationKind::Open, path, "");
+    if result.error.code.is_empty() {
+        Ok(result.value)
+    } else {
+        Err(result.error)
+    }
+}
+
 #[test]
 fn exhausted_revision_crosses_cxx_as_diagnostic_without_changing_the_project()
 -> Result<(), Box<dyn std::error::Error>> {
     let fixture = crate::temp_directory::Fixture::new()?;
     let mut service = crate::project_service_new();
-    let created = project_service_create_response(
+    let created = complete_project_operation(
         &mut service,
+        bridge::ProjectOperationKind::Create,
         fixture.root.display().to_string(),
-        "Max".into(),
+        "Max",
     );
     assert!(created.error.code.is_empty());
     let path = std::path::PathBuf::from(&created.value.path);
@@ -31,7 +76,12 @@ fn exhausted_revision_crosses_cxx_as_diagnostic_without_changing_the_project()
             .ok_or("revision value has no terminator")?;
     manifest.replace_range(value_start..value_end, &u64::MAX.to_string());
     std::fs::write(&path, &manifest)?;
-    let opened = project_service_open_response(&mut service, path.display().to_string());
+    let opened = complete_project_operation(
+        &mut service,
+        bridge::ProjectOperationKind::Open,
+        path.display().to_string(),
+        "",
+    );
     assert!(opened.error.code.is_empty());
     let result = project_service_execute_response(
         &mut service,
@@ -68,7 +118,7 @@ fn poll_preview(service: &mut ProjectService, request: u64) -> bridge::StlPrevie
     }
 }
 
-fn poll_import(service: &mut ProjectService, request: u64) -> bridge::StlImportPoll {
+pub(crate) fn poll_import(service: &mut ProjectService, request: u64) -> bridge::StlImportPoll {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
         let result = project_service_finish_stl_import_response(service, request);
@@ -83,16 +133,295 @@ fn poll_import(service: &mut ProjectService, request: u64) -> bridge::StlImportP
     }
 }
 
+pub(crate) fn preview_test_stl(
+    service: &mut ProjectService,
+    source: String,
+) -> Result<bridge::StlImportPreview, bridge::ProjectDiagnostic> {
+    let request = project_service_begin_stl_preview_response(service, source);
+    if !request.error.code.is_empty() {
+        return Err(request.error);
+    }
+    let result = poll_preview(service, request.value);
+    if result.error.code.is_empty() {
+        Ok(result.value)
+    } else {
+        Err(result.error)
+    }
+}
+
+pub(crate) fn import_test_stl(
+    service: &mut ProjectService,
+    source: String,
+    units: String,
+    show_import_log: bool,
+) -> Result<bridge::ProjectImport, bridge::ProjectDiagnostic> {
+    preview_test_stl(service, source.clone())?;
+    let request =
+        project_service_begin_stl_import_response(service, source, units, show_import_log);
+    if !request.error.code.is_empty() {
+        return Err(request.error);
+    }
+    let result = poll_import(service, request.value);
+    if result.error.code.is_empty() {
+        Ok(result.value)
+    } else {
+        Err(result.error)
+    }
+}
+
+#[test]
+fn step_snapshot_survives_source_removal_and_exports_through_cxx()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::file_export::{
+        export_cancel, export_cancellation_new, export_catalog, export_destination,
+        export_is_cancelled, export_prepare,
+    };
+    use crate::native_import::{
+        NativeImportPreview, file_import_format, native_import_bytes, native_import_cancel,
+        native_import_cancellation, native_import_preview, native_import_scope,
+        native_import_source, project_service_begin_native_import, step_import_prepare,
+    };
+    use std::fs;
+
+    let fixture = crate::temp_directory::Fixture::new()?;
+    let path = fixture.root.join("part.stp");
+    let source_bytes = b"decoded by the native STEP reader";
+    fs::write(&path, source_bytes)?;
+    let path = path.to_str().ok_or("non-UTF-8 source path")?;
+    let mut service = crate::project_service_new();
+    let project = service.service.create(&fixture.root, "STEP")?;
+    let project_path = project.path.to_str().ok_or("non-UTF-8 project path")?;
+
+    let scope = native_import_scope(&service);
+    let cancel = native_import_cancellation(&scope);
+    native_import_cancel(&cancel);
+    assert!(native_import_source(scope, path).is_err());
+    assert!(file_import_format(path) == bridge::FileImportFormat::Step);
+    assert!(export_catalog(project_path, false)?.is_empty());
+
+    let source = native_import_source(native_import_scope(&service), path)?;
+    assert_eq!(native_import_bytes(&source), source_bytes);
+    let brep = b"synthetic native geometry";
+    let step = step_import_prepare(
+        source,
+        bridge::StepImportData {
+            coordinates: vec![0., 0., 0., 2., 0., 0., 0., 3., 0.],
+            brep: brep.to_vec(),
+            embedded_triangle_count: 1,
+            can_mesh_solid: true,
+            source_units: "millimeters".into(),
+        },
+    )?;
+    let prepared = Box::new(NativeImportPreview::Step(step));
+    let preview = native_import_preview(&prepared);
+    assert_eq!(preview.surface.source_name, "part.stp");
+    assert_eq!(preview.surface.triangle_count, 1);
+    assert_eq!(preview.surface.size_y, 3.0);
+    assert_eq!(preview.source_units, "millimeters");
+    assert!(preview.has_embedded_mesh && preview.has_brep);
+
+    let request = project_service_begin_native_import(&mut service, prepared, true, 0.);
+    assert!(request.error.code.is_empty(), "{}", request.error.detail);
+    let imported = poll_import(&mut service, request.value);
+    assert!(imported.error.code.is_empty(), "{}", imported.error.detail);
+    assert_eq!(imported.value.format, "step");
+    assert!(imported.value.show_import_log);
+    fs::remove_file(path)?;
+
+    let choices = export_catalog(project_path, false)?;
+    assert!(choices.iter().any(|row| {
+        row.selection.kind == bridge::ExportKind::Surface && row.selection.part == imported.value.id
+    }));
+    let geometry = choices
+        .iter()
+        .find(|row| row.selection.kind == bridge::ExportKind::Geometry)
+        .ok_or("geometry missing in export catalog")?;
+    assert_eq!(geometry.selection.part, imported.value.id);
+    assert_eq!(geometry.part_name, imported.value.display_name);
+    assert!(geometry.revision > 0);
+
+    let destination = fixture.root.join("output.step");
+    let output = destination.to_str().ok_or("non-UTF-8 output path")?;
+    let token = export_cancellation_new();
+    let target = export_destination(project_path, geometry.selection.kind, output)?;
+    let job = export_prepare(project_path, &geometry.selection, target, false, &token)?;
+    assert!(!export_is_cancelled(&token));
+    export_cancel(&token);
+    assert!(export_is_cancelled(&token));
+    assert!(
+        job.publish(
+            &crate::test_native_encoder::TestNativeEncoder::default(),
+            || { export_is_cancelled(&token) }
+        )
+        .is_err()
+    );
+    assert!(!destination.exists());
+
+    let token = export_cancellation_new();
+    let target = export_destination(project_path, geometry.selection.kind, output)?;
+    let job = export_prepare(project_path, &geometry.selection, target, false, &token)?;
+    let encoder = crate::test_native_encoder::TestNativeEncoder {
+        step: Some(&|input| {
+            assert_eq!(input, brep);
+            Ok(b"converted STEP")
+        }),
+        ..Default::default()
+    };
+    job.publish(&encoder, || export_is_cancelled(&token))?;
+    assert_eq!(fs::read(&destination)?, b"converted STEP");
+
+    let failing_encoder = crate::test_native_encoder::TestNativeEncoder {
+        step: Some(&|_| Err(std::io::Error::other("native conversion failed"))),
+        ..Default::default()
+    };
+    let target = export_destination(project_path, geometry.selection.kind, output)?;
+    let job = export_prepare(project_path, &geometry.selection, target, true, &token)?;
+    assert!(matches!(
+        job.publish(&failing_encoder, || false),
+        Err(ProjectError::Io(_))
+    ));
+    assert_eq!(fs::read(destination)?, b"converted STEP");
+    Ok(())
+}
+
+#[test]
+fn vtu_bridge_keeps_point_and_cell_fields_separate_from_labels()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::native_import::{
+        NativeImportPreview, native_import_preview, native_import_scope, native_import_source,
+        project_service_begin_native_import,
+    };
+    use crate::vtu_import::{
+        prepare_vtu_display, project_service_vtu_display_input, project_service_vtu_fields,
+        vtu_display_coordinates, vtu_display_info, vtu_display_triangles, vtu_display_values,
+        vtu_import_prepare,
+    };
+    use std::fs;
+
+    let fixture = crate::temp_directory::Fixture::new()?;
+    let path = fixture.root.join("fields.vtu");
+    fs::write(&path, b"decoded by the native VTU reader")?;
+    let path = path.to_str().ok_or("non-UTF-8 source path")?;
+    let mut service = crate::project_service_new();
+    service.service.create(&fixture.root, "VTU")?;
+    let source = native_import_source(native_import_scope(&service), path)?;
+    let vtu = vtu_import_prepare(
+        source,
+        bridge::VtuImportData {
+            coordinates: vec![0., 0., 0., 2., 0., 0., 0., 3., 0., 0., 0., 4.],
+            cells: vec![bridge::VtuInputCell {
+                nodes: [0, 1, 2, 3],
+                tetrahedron: true,
+            }],
+            fields: vec![
+                bridge::VtuInputScalar {
+                    name: "region_id".into(),
+                    units: String::new(),
+                    values: vec![9.],
+                    point_data: false,
+                },
+                bridge::VtuInputScalar {
+                    name: "temperature".into(),
+                    units: "K".into(),
+                    values: vec![290., f64::NAN, 310., 300.],
+                    point_data: true,
+                },
+                bridge::VtuInputScalar {
+                    name: "pressure".into(),
+                    units: "Pa".into(),
+                    values: vec![17.],
+                    point_data: false,
+                },
+            ],
+            skipped_arrays: vec!["velocity".into()],
+            has_coordinate_scale: true,
+            coordinate_scale_mm: 2.,
+            has_time: true,
+            time: 1.25,
+        },
+    )?;
+    let prepared = Box::new(NativeImportPreview::Vtu(vtu));
+    let preview = native_import_preview(&prepared);
+    assert_eq!(preview.tetrahedra, 1);
+    assert_eq!(preview.surface.triangle_count, 4);
+    assert_eq!(preview.fields.len(), 2);
+    assert_eq!(preview.skipped_arrays, ["velocity"]);
+    assert_eq!(preview.coordinate_scale_mm, 2.);
+
+    let request = project_service_begin_native_import(&mut service, prepared, false, 0.);
+    assert!(request.error.code.is_empty(), "{}", request.error.detail);
+    let imported = poll_import(&mut service, request.value);
+    assert!(imported.error.code.is_empty(), "{}", imported.error.detail);
+    assert_eq!(imported.value.size_z, 8.);
+    let part = imported.value.id;
+    fs::remove_file(path)?;
+    let fields = project_service_vtu_fields(&service, &part);
+    assert_eq!(fields.len(), 2);
+    assert_eq!(
+        (
+            fields[0].name.as_str(),
+            fields[0].units.as_str(),
+            fields[0].point_data
+        ),
+        ("temperature", "K", true)
+    );
+    assert_eq!(
+        (
+            fields[1].name.as_str(),
+            fields[1].units.as_str(),
+            fields[1].point_data
+        ),
+        ("pressure", "Pa", false)
+    );
+
+    let temperature_input = project_service_vtu_display_input(&service, &part, 0)?;
+    let pressure_input = project_service_vtu_display_input(&service, &part, 1)?;
+    assert!(project_service_vtu_display_input(&service, &part, 2).is_err());
+    let (temperature, pressure) = std::thread::spawn(move || {
+        Ok::<_, panta_core::project::ProjectError>((
+            prepare_vtu_display(temperature_input)?,
+            prepare_vtu_display(pressure_input)?,
+        ))
+    })
+    .join()
+    .map_err(|_| "VTU display worker panicked")??;
+    let coordinates = vtu_display_coordinates(&temperature);
+    assert_eq!(coordinates.len(), 4 * 3);
+    assert_eq!(vtu_display_triangles(&temperature).len(), 4 * 3);
+    assert!(std::ptr::eq(
+        coordinates,
+        vtu_display_coordinates(&pressure)
+    ));
+    assert_eq!(
+        vtu_display_values(&temperature)
+            .iter()
+            .filter(|value| value.is_nan())
+            .count(),
+        1
+    );
+    assert!(!vtu_display_info(&temperature).cell_data);
+    assert!(vtu_display_info(&pressure).cell_data);
+    assert_eq!(vtu_display_info(&temperature).range, [290., 310.]);
+    assert_eq!(vtu_display_values(&pressure), [17.; 4]);
+    assert_eq!(vtu_display_info(&pressure).range, [17.; 2]);
+    assert_eq!(
+        vtu_display_info(&temperature).revision,
+        vtu_display_info(&pressure).revision
+    );
+    Ok(())
+}
+
 #[test]
 fn confirmed_import_bridge_returns_committed_record() -> Result<(), Box<dyn std::error::Error>> {
     let fixture = crate::temp_directory::Fixture::new()?;
     let source = fixture.root.join("bridge.stl");
     std::fs::write(&source, "vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n")?;
     let mut service = crate::project_service_new();
-    let project = project_service_create_response(
+    let project = complete_project_operation(
         &mut service,
+        bridge::ProjectOperationKind::Create,
         fixture.root.display().to_string(),
-        "Bridge".into(),
+        "Bridge",
     );
     assert!(project.error.code.is_empty());
     let preview =
@@ -299,7 +628,6 @@ fn all_response_shapes_distinguish_failure_from_empty_success() {
         };
     }
     check!(bridge::ProjectSnapshotResult, bridge::ProjectSnapshot);
-    check!(bridge::ProjectImportResult, bridge::ProjectImport);
     check!(bridge::ProjectImportsResult, Vec<bridge::ProjectImport>);
     check!(bridge::StlPreviewRequestResult, u64);
     check!(bridge::MaterialDefinitionResult, bridge::MaterialDefinition);
@@ -314,7 +642,12 @@ fn all_response_shapes_distinguish_failure_from_empty_success() {
 #[test]
 fn service_responses_reject_requests_without_publishing_placeholder_values() {
     let mut service = crate::project_service_new();
-    let result = project_service_create_response(&mut service, "relative".into(), "Demo".into());
+    let result = complete_project_operation(
+        &mut service,
+        bridge::ProjectOperationKind::Create,
+        "relative".into(),
+        "Demo",
+    );
     assert_eq!(result.error.code, "project.location_not_absolute");
     assert_eq!(result.error.category, "validation");
     assert_eq!(result.error.detail, "relative");
@@ -324,7 +657,14 @@ fn service_responses_reject_requests_without_publishing_placeholder_values() {
         "project.no_project"
     );
     assert_eq!(
-        project_service_save_response(&mut service).error.category,
+        complete_project_operation(
+            &mut service,
+            bridge::ProjectOperationKind::Save,
+            String::new(),
+            "",
+        )
+        .error
+        .category,
         "state"
     );
     assert_eq!(
@@ -364,25 +704,38 @@ fn service_responses_reject_requests_without_publishing_placeholder_values() {
 #[test]
 fn confirmation_responses_fail_without_a_project() {
     let mut service = crate::project_service_new();
-    let opened = project_service_open_response(&mut service, "relative".into());
+    let opened = complete_project_operation(
+        &mut service,
+        bridge::ProjectOperationKind::Open,
+        "relative".into(),
+        "",
+    );
     assert_eq!(opened.error.code, "project.file_missing");
     assert!(opened.value.path.is_empty());
 
-    let imported = project_service_import_stl_response(
+    let imported = project_service_begin_stl_import_response(
         &mut service,
         "part.stl".into(),
         "millimeters".into(),
         false,
     );
     assert_eq!(imported.error.code, "project.no_project");
-    assert!(imported.value.id.is_empty());
+    assert_eq!(imported.value, 0);
 
-    let sequence = project_service_set_analysis_sequence_response(
+    let sequence_request = crate::project_service_begin_operation(
         &mut service,
-        "/tmp/missing.panta",
-        1,
-        "import-1",
-        "sequence-1",
+        bridge::ProjectOperationInput {
+            kind: bridge::ProjectOperationKind::AnalysisSequence,
+            path: "/tmp/missing.panta".into(),
+            revision: 1,
+            import_id: "import-1".into(),
+            sequence_id: "fill".into(),
+            ..bridge::ProjectOperationInput::default()
+        },
+    );
+    let sequence = crate::project_service_finish_operation(
+        &mut service,
+        crate::project_operation_wait(sequence_request),
     );
     assert!(!sequence.error.code.is_empty());
     assert!(sequence.value.path.is_empty());

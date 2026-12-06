@@ -109,6 +109,8 @@ Mesh sidecar 的确定收益是工程保存独立于外部来源文件，并以�
 
 ## 验证计划与结果
 
+以下命令记录当时的运行环境。[178](178-polymorphic-file-exchange.md) 将 `mesh_performance` 移到 `panta-file-exchange`，复测命令见[性能测试](../modules/performance.md)。
+
 - 2026-11-30，macOS arm64 / Rust 1.99.0。Cargo 离线锁定 `zstd 0.14.3`、`zstd-safe 8.2.0`、`zstd-sys 2.1.2+zstd.1.5.7`，镜像归档的 SHA256 与 crates.io 官方索引一致。`cargo test --locked -p panta-mesh` 的 19 项测试通过，4 项性能基准按约定跳过。`cargo audit` 的 advisories、bans、licenses、sources 均通过，修复 RUSTSEC-2026-0391、0398、0403、0410。
 
 实施已覆盖功能和架构验收。真实 `cover.STL` 与 608,218 面的 `Large_Earth_Elemental.stl` 编解码及工程级激活基准均已通过；压缩后体积显著低于 STL，但大型模型的 sidecar 解码慢于 STL 解析。工程级基准测量 manifest 打开 / 保存、首次激活、缓存命中、关闭释放、包内字节、进程 CPU 时间与 RSS；具体范围和限制见 [性能测试说明](../modules/performance.md)。CPU / 磁盘性能基准不作为普通 CI 时间门禁。

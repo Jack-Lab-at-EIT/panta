@@ -67,6 +67,14 @@ fn reads_requested_field_when_another_field_is_corrupted() -> Result<(), Box<dyn
         reader.read_field(1, 1),
         Err(ProjectError::ManifestInvalid(message)) if message.contains("pressure digest")
     ));
+    let visible = reader.read_display_field(0, 3)?;
+    assert_eq!(visible[0].to_bits(), (-0.0_f64).to_bits());
+    assert!(visible[1].is_nan());
+    assert_eq!(visible[2], 330.0);
+    assert!(matches!(
+        reader.read_display_field(1, 1),
+        Err(ProjectError::ManifestInvalid(message)) if message.contains("pressure digest")
+    ));
     assert!(matches!(
         publish(&fixture.root, &mesh, &fields, &skipped, Some(0.5)),
         Err(ProjectError::ImportAssetWriteFailed(_))

@@ -287,6 +287,36 @@ impl ResultReader {
         index: usize,
         expected_count: usize,
     ) -> Result<ScalarField, ProjectError> {
+        let (field, values) =
+            self.read_field_values(index, expected_count, std::convert::identity)?;
+        Ok(ScalarField {
+            association: field.association,
+            name: field.name.clone(),
+            units: field.units.clone(),
+            values,
+        })
+    }
+
+    /// 显示不需要保留字段元数据，直接将缺失值解码为 NaN。
+    pub(super) fn read_display_field(
+        &mut self,
+        index: usize,
+        expected_count: usize,
+    ) -> Result<Vec<f64>, ProjectError> {
+        let (field, values) =
+            self.read_field_values(index, expected_count, |value| value.unwrap_or(f64::NAN))?;
+        if field.name.is_empty() {
+            return Err(invalid("Invalid mesh scalar field "));
+        }
+        Ok(values)
+    }
+
+    fn read_field_values<T>(
+        &mut self,
+        index: usize,
+        expected_count: usize,
+        mut convert: impl FnMut(Option<f64>) -> T,
+    ) -> Result<(&MeshResultField, Vec<T>), ProjectError> {
         let field = self
             .fields
             .get(index)
@@ -305,20 +335,16 @@ impl ResultReader {
             for tuple in bytes.as_chunks::<TUPLE_BYTES>().0 {
                 let bits = u64::from_le_bytes(*tuple);
                 let value = f64::from_bits(bits);
-                match bits {
-                    MISSING_VALUE => values.push(None),
-                    _ if value.is_finite() => values.push(Some(value)),
+                let decoded = match bits {
+                    MISSING_VALUE => None,
+                    _ if value.is_finite() => Some(value),
                     _ => return Err(invalid("invalid mesh result field value")),
-                }
+                };
+                values.push(convert(decoded));
             }
             Ok(())
         })?;
-        Ok(ScalarField {
-            association: field.entry.field.association,
-            name: field.entry.field.name.clone(),
-            units: field.entry.field.units.clone(),
-            values,
-        })
+        Ok((&field.entry.field, values))
     }
 }
 

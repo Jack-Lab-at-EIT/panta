@@ -39,7 +39,9 @@
 
 ## 导入和导出边界
 
-VTK 负责解码外部 VTU，向 Rust 提交拥有式坐标、连接、标签、字段和单位。`panta-file-exchange` 描述交换数据集，并从该数据集写出标准 VTU。`panta-mesh` 拥有索引网格语义及 `.pmesh` 编解码。`panta-core` 归一化单位，发布原始拓扑与结果，在重开后从资产读取并导出。可求解的导入 Tet4 通过分析资产引用复用同一拓扑文件。新划分与导入结果各自绑定对应修订。
+外部格式、GUI 入口及 Rust 与原生后端的分工见 [File Exchange 文件交换](file-exchange.md)。
+
+`panta-mesh` 拥有索引网格语义及 `.pmesh` 编解码。可求解的导入 Tet4 通过分析资产引用复用同一拓扑文件。新划分与导入结果各自绑定对应修订。会话在一个有字节上限的显示缓存中复用最近网格的三角面及字段映射；字段块每次按清单校验。更换工程时，新会话使用独立缓存。[任务 175](../task/175-session-vtu-display.md) · [任务 178](../task/178-polymorphic-file-exchange.md)
 
 格式模块以规范名命名。`.step` 与 `.stp` 共用 `step` 识别与 OCCT 适配。VTU 使用 `vtu`，旧版 `.vtk` 的独立 `vtk` 适配由[任务 165](../task/165-legacy-vtk-exchange.md)规划。外部格式解析所在层级取决于其现有后端和职责。
 

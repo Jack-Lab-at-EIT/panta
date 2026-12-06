@@ -60,11 +60,12 @@ if(PANTA_ENABLE_FFI_TEST)
     message(FATAL_ERROR "PANTA_ENABLE_FFI_TEST requires BUILD_TESTING=ON")
   endif()
   if(NOT EXISTS "${PANTA_FFI_INCLUDE_DIR}/panta_ffi.h"
+     OR NOT EXISTS "${PANTA_FFI_INCLUDE_DIR}/panta_platform_ffi.h"
      OR NOT EXISTS "${PANTA_FFI_STATIC_LIB}"
      OR IS_DIRECTORY "${PANTA_FFI_STATIC_LIB}")
     message(
       FATAL_ERROR
-        "PANTA_ENABLE_FFI_TEST requires existing PANTA_FFI_INCLUDE_DIR/panta_ffi.h and PANTA_FFI_STATIC_LIB; build via Cargo"
+        "PANTA_ENABLE_FFI_TEST requires the generated CXX headers and PANTA_FFI_STATIC_LIB; build via Cargo"
     )
   endif()
 endif()

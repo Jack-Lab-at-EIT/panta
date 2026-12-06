@@ -11,12 +11,20 @@
 ///   不让异常越过 Qt 事件回调（standards/cxx.md）。
 #pragma once
 
-#include "panta_ffi.h"
 #include <QString>
 #include <QUrl>
+#include <cstdint>
 #include <functional>
 #include <memory>
+#include <rust/cxx.h>
+#include <string>
 #include <vector>
+
+namespace panta::ffi {
+enum class PathRootKind : std::uint8_t;
+struct PathRef;
+struct PathService;
+} // namespace panta::ffi
 
 namespace panta::bridge {
 
@@ -29,6 +37,8 @@ struct StandardRoot {
 
 class PathHost {
   public:
+    ~PathHost();
+
     /// 创建并注入标准目录（user-config→AppConfigLocation、
     /// app-data→AppDataLocation、cache→CacheLocation、
     /// session→TempLocation）。注入时确保目录存在（缺失即创建，首次
@@ -63,7 +73,7 @@ class PathHost {
     [[nodiscard]] static bool toBoundaryUtf8(const QString& text, std::string* out, QString* error);
 
   private:
-    PathHost() = default;
+    PathHost();
 
     /// 统一的调用入口：捕获 rust::Error 并把错误码文本写回 error。
     [[nodiscard]] QString
@@ -71,7 +81,7 @@ class PathHost {
                 const std::function<QString(const panta::ffi::PathRef&)>& resolver,
                 QString* error) const;
 
-    rust::Box<panta::ffi::PathService> m_service = panta::ffi::path_service_new();
+    rust::Box<panta::ffi::PathService> m_service;
 };
 
 } // namespace panta::bridge

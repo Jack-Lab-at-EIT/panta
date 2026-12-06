@@ -1,7 +1,6 @@
 /// QML 设置入口：把 Rust 拥有的 locale 状态与 Qt 平台偏好适配为稳定属性。
 #pragma once
 
-#include "panta_ffi.h"
 #include <QObject>
 #include <QSize>
 #include <QStringList>
@@ -11,6 +10,11 @@
 #include <memory>
 #include <panta/qt_adapter/user_settings_store.hpp>
 #include <rust/cxx.h>
+
+namespace panta::ffi {
+struct UserSettingsService;
+struct UserSettingsSnapshot;
+} // namespace panta::ffi
 
 namespace panta::qt_adapter {
 class SystemMotionPreference;

@@ -1,15 +1,122 @@
 //! 工程服务和 STL 导入的行为回归。
 use panta_core::project::{
-    FillSettings, IMPORT_RECORD_VERSION, PROJECT_SCHEMA_VERSION, ProjectCommand, ProjectError,
-    ProjectService, STL_IMPORT_PARSER_VERSION,
+    ExportDestination, ExportKind, ExportSelection, FillSettings, IMPORT_RECORD_VERSION,
+    NativeEncoder, NativeImportSource, PROJECT_SCHEMA_VERSION, ProjectCommand, ProjectError,
+    ProjectService, STL_IMPORT_PARSER_VERSION, StepImportInput,
 };
 use panta_core::runtime::RuntimeValue;
 use std::fs;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 #[path = "../support/rust/temp_directory.rs"]
 mod temp_directory;
 use temp_directory::Fixture;
+
+#[path = "../support/rust/test_native_encoder.rs"]
+mod test_native_encoder;
+
+#[test]
+fn step_import_rechecks_source_and_reopens_verified_geometry()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = Fixture::new()?;
+    let mut project = ProjectService::new();
+    let created = project.create(&fixture.root, "STEP geometry")?;
+    let source = fixture.root.join("cavity.stp");
+    let brep = b"opaque geometry from a synthetic native reader";
+    let native_input = || StepImportInput {
+        mesh: panta_mesh::SurfaceMesh {
+            triangles: vec![[[0.0; 3], [10.0, 0.0, 0.0], [0.0, 20.0, 0.0]]],
+        },
+        brep: brep.to_vec(),
+        embedded_triangle_count: 0,
+        can_mesh_solid: true,
+        source_units: "millimetres".to_owned(),
+    };
+    let prepare = |project: &ProjectService| {
+        NativeImportSource::read(project.native_import_scope()?, &source)?.prepare(native_input())
+    };
+    let finish = |project: &mut ProjectService, request| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(imported) = project.finish_stl_import(request)? {
+                return Ok(imported);
+            }
+            assert!(Instant::now() < deadline, "STEP import timed out");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+
+    fs::write(&source, b"first native reader input")?;
+    let preview = prepare(&project)?;
+    assert!(preview.has_brep());
+    assert!(!preview.has_embedded_mesh());
+    assert_eq!(preview.source_units(), "millimetres");
+    assert_eq!(preview.summary().dimensions, [10.0, 20.0, 0.0]);
+    fs::write(&source, b"modified before confirmation")?;
+    let request = project.begin_step_import(preview, false)?;
+    assert!(matches!(
+        finish(&mut project, request),
+        Err(ProjectError::ImportSourceChanged(_))
+    ));
+    assert_eq!(project.current()?.revision, created.revision);
+    assert!(project.imports()?.is_empty());
+
+    let preview = prepare(&project)?;
+    let request = project.begin_step_import(preview, true)?;
+    assert!(project.imports()?.is_empty());
+    let imported = finish(&mut project, request)?;
+    assert_eq!(imported.format, "step");
+    assert!(imported.show_import_log);
+    fs::remove_file(source)?;
+
+    let mut reopened = ProjectService::new();
+    reopened.open(&created.path)?;
+    assert_eq!(reopened.imports()?, std::slice::from_ref(&imported));
+    let choices = reopened.export_choices(false)?;
+    assert!(
+        choices
+            .iter()
+            .any(|choice| choice.part == imported.id && choice.kind == ExportKind::Geometry)
+    );
+    let output = fixture.root.join("cavity-export.step");
+    let export = || {
+        reopened.prepare_export(
+            ExportSelection {
+                kind: ExportKind::Geometry,
+                part: &imported.id,
+                key: "",
+                frame: 0,
+            },
+            ExportDestination::capture(&created.path, ExportKind::Geometry, &output)?,
+            false,
+            || false,
+        )
+    };
+    let encoder = test_native_encoder::TestNativeEncoder {
+        step: Some(&|input| {
+            assert_eq!(input, brep);
+            Ok(b"encoded geometry")
+        }),
+        ..Default::default()
+    };
+    export()?.publish(&encoder, || false)?;
+    assert_eq!(fs::read(&output)?, b"encoded geometry");
+    fs::remove_file(&output)?;
+
+    let geometry_dir = created
+        .path
+        .parent()
+        .ok_or("missing project root")?
+        .join("assets/geometry");
+    let mut assets = fs::read_dir(geometry_dir)?;
+    let geometry = assets.next().ok_or("missing persisted geometry")??.path();
+    assert!(assets.next().is_none());
+    fs::write(geometry, b"corrupted geometry")?;
+    assert!(matches!(export(), Err(ProjectError::ManifestInvalid(_))));
+    assert!(!output.exists());
+    Ok(())
+}
 
 #[test]
 fn create_command_save_open_and_model_command_round_trip() -> Result<(), Box<dyn std::error::Error>>

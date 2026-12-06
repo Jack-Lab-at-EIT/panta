@@ -447,8 +447,10 @@ fn scan_cppcheck() -> Result<(), Box<dyn Error>> {
             "--quiet",
             "--check-level=exhaustive",
             "--suppress=missingIncludeSystem",
-            // CXX Slice 迭代器的类型擦除被 Cppcheck 误判；仅排除其固定生成头。
+            // CXX 1.0.202 将 Slice 实现展开到平台桥接源中，同一迭代器构造
+            // 被 Cppcheck 误判为无效访问。升级工具时复查这两个生成文件的规则。
             "--suppress=eraseDereference:*cxxbridge/include/rust/cxx.h",
+            "--suppress=eraseDereference:*cxxbridge/sources/panta-ffi/src/platform_bridge.rs.cc",
         ]);
     command.arg(format!(
         "--library=qt,googletest,{}",

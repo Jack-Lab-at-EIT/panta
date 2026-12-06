@@ -24,7 +24,7 @@ Rust Solver Client → 进程协议 → [External] MoldSolver
 
 | 层级 | 当前成员 | 允许的仓库内依赖 | 说明 |
 |---|---|---|---|
-| Rust L1：基础与叶子库 | `panta-foundation`、`panta-build`、`panta-dsl-core`、`panta-mesh` | 不依赖其他 workspace crate | 基础设施、构建工具、DSL 核心与网格 IR/解析 |
+| Rust L1：基础与叶子库 | `panta-foundation`、`panta-build`、`panta-dsl-core`、`panta-mesh` | 不依赖其他 workspace crate | 基础设施、构建工具、DSL 核心、网格 IR 与内部资产 |
 | Rust L2：领域适配与工具入口 | `panta-file-exchange`、`panta-dslc` | `panta-file-exchange → panta-mesh`；`panta-dslc → panta-dsl-core` | 外部文件交换与 DSL 命令行工具 |
 | Rust L3：应用 / 工程服务 | `panta-core` | `panta-core → panta-file-exchange, panta-mesh, panta-dsl-core, panta-foundation` | 编排工程状态、资产和领域服务 |
 | Rust L4：语言边界 | `panta-ffi` | `panta-ffi → panta-core, panta-mesh, panta-foundation, panta-build` | DTO、错误、句柄转换与服务转发，不承载领域算法 |
@@ -60,14 +60,14 @@ Cargo 表覆盖 workspace manifest 中声明的正常、build 与 dev 依赖；C
 - 领域 crate 不依赖 Qt、VTK、CXX 或 `panta-ffi`；业务通过注入的后端接口使用 native 能力。禁止 `panta-core → panta-ffi → panta-core`，也禁止新增领域 crate 与 core 双向依赖；规划依赖图见架构文档。
 - `panta-core` 内的 project/path/runtime/FSM 与存储实现保持安全 Rust。通用平台进程和文件发布原语归 `panta-foundation`，求解协议专用的作业生命周期归 `panta-core::solver`。`panta-core` 与 `panta-ffi` 通过安全接口使用平台原语。操作调度与求解边界分别见[应用与存储架构](../architecture/application-and-storage.md)和[求解器架构](../architecture/solver-integration.md)。
 
-## Rust 导入职责（067）
+## Rust 导入职责（067、178）
 
-- `panta-file-exchange` 按格式固定来源快照、组织预览和导入选项，并写出 STL 和 VTU。当前支持 STL、STEP / STP 与 VTU 导入。IGES 保留格式识别入口。
-- `panta-mesh` 拥有表面 / 体 Mesh IR、STL 字节解析、网格领域校验及总体积摘要。它不管理工程包、Qt、VTK 或 OCCT；STL 不被冒充为 B-rep。
+- `panta-file-exchange` 固定来源快照，解析 STL 字节，组织预览和导入选项，并写出 STL 和 VTU。当前支持 STL、STEP / STP 与 VTU 导入。IGES 保留格式识别入口。
+- `panta-mesh` 拥有表面 / 体 Mesh IR、内部资产编解码、网格领域校验及总体积摘要。
 - `panta-core` 拥有工程清单、资产写入、修订和原子提交。它调用 `panta-file-exchange` 取得已验证的输入，提交成功才替换当前网格。工程包事务不由格式解析器自行完成。
 - 运行期 `SurfaceMesh` 的预算、LRU、驻留 ID 和按页签关闭释放由 `panta-core::ProjectService` 管理；其 `DocumentWorkspace` 已按 117 拥有打开页签、活动 ID、加载状态、重排与关闭回退。ViewModel 转发粗粒度意图并批量投影工作区快照，只保留当前活动显示 DTO，不能另建页签选择权威或按文档维护 Mesh 缓存。
 - 展开 Mesh 字节估算由 `panta-mesh` 根据编码布局提供，导入提醒策略由 `panta-file-exchange` 随预览返回；GUI / CLI 不重复公式或阈值。2 GiB 仅为非阻断提醒，不是导入或存储上限。
-- 后续 `panta-geom` 拥有 Shape / Face / Edge 的领域身份及 STEP / IGES 结果契约；C++ OCCT adapter 真正执行这两种几何格式的读取、转换与所需底层算法。`panta-file-exchange` 负责分发，不在 Rust 复制 OCCT 解析器。
+- `panta-file-exchange` 分发 STEP / STP 导入，C++ OCCT adapter 执行解码和几何转换。IGES reader 与 `panta-geom` 的 Shape / Face / Edge 领域身份仍在规划中。
 - 依赖方向为 `panta-core → panta-file-exchange → panta-mesh`；`panta-core` 在持有网格快照时可直接依赖 `panta-mesh`。`panta-ffi → panta-core / panta-mesh` 负责跨语言 DTO。反向依赖禁止。未来 `panta-file-exchange → panta-geom` 只在 STEP / IGES 服务接入时添加。
 - 公共导入结果应保留格式、数据类别、单位、来源修订与诊断；共享导入编排不抹平 STL 表面网格和 STEP / IGES B-rep 的语义。新增格式需要实际后端和端到端消费者，不为统一名称创建空 parser。
 
@@ -76,7 +76,7 @@ Cargo 表覆盖 workspace manifest 中声明的正常、build 与 dev 依赖；C
 - QML 表达用户意图，经 ViewModel / 原生视口提交；不得直接操作重库。ViewModel 负责 Qt 属性、信号与参数转换，不解析几何 / 网格文件或实现工程提交。
 - VTK C++ 后端负责渲染对象缓存、投影与控件命中、相机插值、输入、定时器、窗口和 GPU 资源；Rust `ProjectService` 管领域 `SurfaceMesh` 缓存。`MeshSource::mesh_snapshot()` 只返回本地活动显示 DTO；导入、激活等粗粒度状态变化才跨 CXX 获取数据，渲染刷新与逐帧路径不得形成 QML → C++ → Rust → C++ → VTK 往返。
 - Rust 管理可持久化的显示配置、字段语义、选择引用及工程相机书签；C++ `RenderScene` 是显示快照和可恢复 CPU 状态，不成为第二份工程领域模型。临时鼠标导航留在 C++，确需保存时提交快照。
-- 几何解析与资产提交不放进 VTK 显示后端；067 已删除 VTK STL parser，由 Rust 网格后端解码，VTK 只构造显示对象。历史差异与审计依据见 066 / 067。
+- 几何解析与资产提交不放进 VTK 显示后端；067 已删除 VTK STL parser，STL 由 Rust 文件交换模块解码，VTK 只构造显示对象。历史差异与审计依据见 066 / 067。
 - 数据按资产 / 修订批量跨边界，不逐点、逐单元调用 FFI。借用缓冲区必须证明有效期；异步工作拥有快照，先确保所有权再按测量优化复制。第三方缓冲区和借用不能逃逸到 QML。
 - 大 Mesh 显示准备应先捕获 `Arc<SurfaceMesh>` 及其身份，在后台展开并构造拥有式 C++ DTO；最多一个在途准备，完成时按最新选择与 generation/revision 丢弃迟到结果。GUI 只发布有效快照，Qt / VTK / GPU 对象仍在原线程创建和释放，不新增完成轮询器。旧同步路径的历史性能记录不能替代 127 的异步路径验收。
 - 长任务不阻塞 GUI。每个 native 操作明确线程、串行 / 并行与取消阶段；不能为跨线程转移句柄盲目声明 Send/Sync。工程关闭或修订改变后拒绝迟到结果，失败 / 取消不覆盖有效资产。

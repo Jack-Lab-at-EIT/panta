@@ -14,3 +14,7 @@ sha2.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "mesh_performance"
+path = "../../tests/performance/cpu/mesh_performance.rs"

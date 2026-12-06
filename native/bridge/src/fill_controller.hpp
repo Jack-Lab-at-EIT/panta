@@ -1,9 +1,6 @@
 /// Qt 侧投影充填任务、日志和结果，并拥有后台作业句柄。
 #pragma once
 
-#include "panta_ffi.h"
-#include <QDateTime>
-#include <QElapsedTimer>
 #include <QHash>
 #include <QSet>
 #include <QString>
@@ -14,9 +11,16 @@
 #include <cstdint>
 #include <functional>
 #include <future>
-#include <list>
+#include <memory>
 #include <optional>
 #include <panta/visualization/mesh_source.hpp>
+#include <type_traits>
+#include <utility>
+
+namespace panta::ffi {
+enum class FillStage : std::uint8_t;
+struct FillGatePoint;
+} // namespace panta::ffi
 
 namespace panta::bridge {
 
@@ -55,6 +59,9 @@ class FillController : public visualization::MeshSource {
     explicit FillController(QObject* parent = nullptr);
     ~FillController() override;
 
+    /// QML 引擎退出后等待后台工作和求解器进程回收，此时 Qt 应用仍存活。
+    static void finishBackgroundWork();
+
     Q_INVOKABLE void bindPlan(const QString& project, const QVariantMap& plan,
                               const QString& activeDocument);
     /// 工程成功创建或重开后重新校验磁盘作业，保留在途及仅存在于本窗口的日志。
@@ -79,20 +86,18 @@ class FillController : public visualization::MeshSource {
     Q_INVOKABLE void recordVolumeMeshFinish(const QString& message);
 
     [[nodiscard]] bool busy() const;
-    [[nodiscard]] bool meshChangeAllowed() const {
-        return !m_run && !m_gateWork.valid() && !m_gateEditing;
-    }
+    [[nodiscard]] bool meshChangeAllowed() const;
     [[nodiscard]] bool meshGenerationBusy() const { return m_meshGenerationBusy; }
     void setMeshGenerationBusy(bool busy);
     [[nodiscard]] bool canAnalyze() const;
-    [[nodiscard]] bool hasVolumeMesh() const { return m_plan.meshAvailable; }
+    [[nodiscard]] bool hasVolumeMesh() const;
     [[nodiscard]] bool canEditGate() const;
     [[nodiscard]] bool gateEditing() const { return m_gateEditing; }
-    [[nodiscard]] bool reviewingGateCandidates() const { return !m_candidates.isEmpty(); }
+    [[nodiscard]] bool reviewingGateCandidates() const;
     [[nodiscard]] int gateCandidateCount() const;
     [[nodiscard]] int selectedGateCandidate() const;
     [[nodiscard]] bool gateSaving() const;
-    [[nodiscard]] bool gateConfirmed() const { return m_plan.gateReady; }
+    [[nodiscard]] bool gateConfirmed() const;
     [[nodiscard]] QString gateError() const { return m_gateError; }
     [[nodiscard]] QVariantList gateMarkers() const;
     [[nodiscard]] QString reason() const;
@@ -119,47 +124,12 @@ class FillController : public visualization::MeshSource {
     void resultColormapsChanged();
 
   protected:
-    /// 在独立线程执行只读查询。回调只持有输入快照，控制器销毁不会等待文件读取。
-    virtual void startMeshPlanWaiter(std::function<void()> work);
+    /// 将只持有输入快照的工作交给后台；控制器销毁不会等待完成。
+    virtual void startBackgroundWork(std::function<void()> work);
 
   private:
-    struct MeshPlan {
-        QString asset;
-        quint64 meshRevision = 0;
-        bool meshAvailable = false;
-        bool hasGate = false;
-        bool gateReady = false;
-        bool runtimeAvailable = false;
-        ffi::FillGatePoint gate{};
-    };
-    struct Frame {
-        QString path;
-        double time = 0;
-    };
-    struct Run {
-        QString id;
-        QString context;
-        QString status;
-        QString directory;
-        QString log;
-        QString historyError;
-        quint64 meshRevision = 0;
-        QList<Frame> frames;
-        QString gateAsset;
-        QList<ffi::FillGatePoint> candidates;
-        bool volumeMesh = false;
-        bool archived = false;
-        QDateTime startedAt;
-        QDateTime finishedAt;
-        QElapsedTimer clock;
-        qint64 durationMs = 0;
-    };
-    struct MeshPlanRead {
-        MeshPlan plan;
-        QString error;
-        QList<Run> restoredRuns;
-        bool historyLoaded = false;
-    };
+    struct Run;
+    struct FfiState;
     struct FrameRead {
         std::shared_ptr<const visualization::SurfaceMeshSnapshot> mesh;
         QString field;
@@ -167,10 +137,6 @@ class FillController : public visualization::MeshSource {
         bool invalidFrame = false;
     };
     enum class GateOperation : std::uint8_t { Generate, Save };
-    struct GateResult {
-        QString error;
-        QList<ffi::FillGatePoint> candidates;
-    };
 
     [[nodiscard]] static QString profilePath();
     [[nodiscard]] static QString statusText(ffi::FillStage stage);
@@ -181,8 +147,11 @@ class FillController : public visualization::MeshSource {
     void requestMeshPlan();
     void startMeshPlanRead();
     void pollMeshPlan();
+    void startHistoryRead();
+    void pollHistory();
     void poll();
     void pollRun();
+    void retireRun();
     void startFrameRead();
     void resetResult();
     bool generateGates();
@@ -191,18 +160,23 @@ class FillController : public visualization::MeshSource {
     void resetGateSelection();
     void pollGateWork();
 
+    template <typename Work> auto startBackgroundTask(Work work) {
+        auto task =
+            std::make_shared<std::packaged_task<std::invoke_result_t<Work>()>>(std::move(work));
+        auto completion = task->get_future();
+        startBackgroundWork([task] { (*task)(); });
+        return completion;
+    }
+
+    std::unique_ptr<FfiState> m_ffi;
     QTimer m_poll;
     QTimer m_playback;
     QTimer m_logClock;
-    MeshPlan m_plan;
-    // 在途作业引用各自的日志。刷新或重排磁盘记录时，这些引用保持有效。
-    std::list<Run> m_history;
     QSet<QString> m_loadedHistories;
     QHash<QString, QString> m_localRunIds;
     std::uint64_t m_nextRunId = 1;
     Run* m_analysisRun = nullptr;
     Run* m_volumeMeshRun = nullptr;
-    std::optional<rust::Box<ffi::FillRun>> m_run;
     std::optional<std::future<QString>> m_resultValidation;
     bool m_canStop = false;
     QString m_context;
@@ -210,16 +184,12 @@ class FillController : public visualization::MeshSource {
     QString m_part;
     QString m_meshType;
     QString m_sequence;
-    ffi::FillOverrides m_process{};
     QString m_meshError;
     std::uint64_t m_planRequest = 0;
     std::uint64_t m_startedPlanRequest = 0;
-    std::future<MeshPlanRead> m_planRead;
-    QList<ffi::FillGatePoint> m_candidates;
     QString m_gateError;
     QString m_gateContext;
     GateOperation m_gateOperation = GateOperation::Generate;
-    std::future<GateResult> m_gateWork;
     int m_gateCount = 1;
     bool m_gateEditing = false;
     bool m_meshGenerationBusy = false;

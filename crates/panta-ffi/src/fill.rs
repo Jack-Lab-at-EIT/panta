@@ -9,6 +9,12 @@ use std::path::Path;
 
 pub(super) struct FillRun(panta_core::solver::FillRun);
 
+// Qt 将 FillRun 的所有权移到后台线程，由该线程完成析构和求解器回收。
+const _: fn() = || {
+    fn assert_send<T: Send>() {}
+    assert_send::<FillRun>();
+};
+
 pub(super) fn fill_load_mesh_plan(
     project_path: &str,
     part: &str,
@@ -189,7 +195,7 @@ pub(super) fn fill_complete_validation(run: &FillRun, error: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::fill_load_mesh_plan;
+    use super::*;
     use crate::temp_directory::Fixture;
     use panta_core::project::ProjectService;
     use std::fs;
@@ -216,6 +222,160 @@ mod tests {
         assert!(plan.has_gate);
         assert!(!plan.mesh_available);
         assert!(!plan.gate_ready);
+        Ok(())
+    }
+
+    #[test]
+    fn fill_bridge_preserves_the_archived_mesh_identity_and_exports_selected_frame()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::file_export::{
+            export_cancellation_new, export_catalog, export_destination, export_prepare,
+        };
+        use panta_core::project::{NativeImportSource, VtuCell, VtuDataset, VtuTopology};
+        use std::time::{Duration, Instant};
+
+        let fixture = Fixture::new()?;
+        let source = fixture.root.join("tet.vtu");
+        fs::write(&source, b"decoded by the native reader")?;
+        let mut service = ProjectService::new();
+        service.create(&fixture.root, "Fill archive")?;
+        let prepared = NativeImportSource::read(service.native_import_scope()?, &source)?
+            .prepare_vtu(VtuDataset {
+                topology: VtuTopology {
+                    points: vec![[0.; 3], [2., 0., 0.], [0., 2., 0.], [0., 0., 2.]],
+                    cells: vec![VtuCell::Tetrahedron([0, 1, 2, 3])],
+                    labels: Vec::new(),
+                },
+                fields: Vec::new(),
+                skipped_arrays: Vec::new(),
+                millimetres_per_unit: Some(1.),
+                time: None,
+            })?;
+        let request = service.begin_vtu_import(prepared, false, None)?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let part = loop {
+            if let Some(record) = service.finish_stl_import(request)? {
+                break record.id;
+            }
+            assert!(Instant::now() < deadline, "volume import timed out");
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        let project = service.current()?;
+        let project_path = project.path.to_str().ok_or("non-UTF-8 project path")?;
+        service.set_analysis_mesh_type(&project.path, project.revision, &part, "solid-3d")?;
+        let (asset, _) = service
+            .generated_volume_for_import(&part)
+            .ok_or("no volume mesh")?;
+        let (revision, digest) = service
+            .generated_volume_provenance(&asset)
+            .ok_or("no mesh provenance")?;
+        let candidates = fill_generate_gate_candidates(project_path, &part, &asset)?;
+        let gate = candidates.into_iter().next().ok_or("no candidate")?;
+        assert!(gate.generated && gate.area > 0.);
+        let center = [gate.x, gate.y, gate.z];
+        fill_confirm_gate(project_path, &part, &asset, gate)?;
+        let plan = fill_load_mesh_plan(project_path, &part, "")?;
+        assert!(plan.has_gate && plan.gate_ready && plan.mesh_available);
+        assert_eq!(plan.asset, asset);
+        assert_eq!(plan.mesh_revision, revision);
+        assert_eq!([plan.gate.x, plan.gate.y, plan.gate.z], center);
+
+        let run_name = "run-42-1234000000-0";
+        let parent = project.path.parent().ok_or("no project directory")?;
+        let archive = parent.join("runs/fill").join(&part).join(run_name);
+        let results = archive.join("run/results");
+        fs::create_dir_all(&results)?;
+        fs::write(
+            archive.join("mesh-provenance.json"),
+            format!(
+                r#"{{"asset_id":"{asset}","mesh_revision":{revision},"source_digest":"{digest}","requires_terminal_state":true}}"#
+            ),
+        )?;
+        fs::write(
+            archive.join("job-state.json"),
+            br#"{"stage":"completed_with_warnings","detail":"Iteration limit","finished_ms":2000}"#,
+        )?;
+        fs::write(results.join("run-summary.json"), br#"{"schema":"test-fill","completed":true,"status":"completed_with_iteration_limits","all_accepted_steps_converged":false,"final":{"time_s":0.5,"geometric_fill_fraction":0.75}}"#)?;
+        let final_frame = results.join("final.vtu");
+        fs::write(&final_frame, b"frame supplied to native conversion")?;
+
+        let history = fill_load_history(project_path, &part)?;
+        assert_eq!(history.len(), 1);
+        let entry = &history[0];
+        assert_eq!(entry.started_ms, 1234);
+        assert_eq!(entry.finished_ms, 2000);
+        assert_eq!(entry.mesh_revision, revision);
+        assert!(entry.unavailable_reason.is_empty());
+        assert!(entry.update.terminal && entry.update.archived);
+        assert!(entry.update.stage == bridge::FillStage::CompletedWithWarnings);
+        assert_eq!(entry.update.detail, "Iteration limit");
+        assert_eq!(entry.update.fill_fraction, 0.75);
+        assert_eq!(entry.update.progress_text, "0.500 s · 75.0%");
+        assert_eq!(entry.update.frames[0].path, final_frame.to_string_lossy());
+
+        let catalog = export_catalog(project_path, true)?;
+        let choice = &catalog[0];
+        assert!(choice.selection.kind == bridge::ExportKind::FillFrame);
+        assert_eq!(choice.selection.key, run_name);
+        assert_eq!(choice.selection.part, part);
+        assert_eq!(choice.revision, revision);
+        assert_eq!(choice.times, [0.5]);
+        let destination = fixture.root.join("frame.vtu");
+        let target = export_destination(
+            project_path,
+            choice.selection.kind,
+            destination.to_str().ok_or("non-UTF-8 output path")?,
+        )?;
+        let token = export_cancellation_new();
+        let job = export_prepare(project_path, &choice.selection, target, false, &token)?;
+        let encoder = crate::test_native_encoder::TestNativeEncoder {
+            fill_vtu: Some(&|source, time_s, mesh_revision| {
+                assert_eq!(source, b"frame supplied to native conversion");
+                assert_eq!(mesh_revision, revision);
+                assert_eq!(time_s, 0.5);
+                Ok(b"exported frame with provenance")
+            }),
+            ..Default::default()
+        };
+        job.publish(&encoder, || false)?;
+        assert_eq!(fs::read(destination)?, b"exported frame with provenance");
+        Ok(())
+    }
+
+    #[test]
+    fn rejected_fill_stays_terminal_across_polls() -> Result<(), Box<dyn std::error::Error>> {
+        use std::time::{Duration, Instant};
+
+        let fixture = Fixture::new()?;
+        let project = ProjectService::new().create(&fixture.root, "Fill rejection")?;
+        let run = fill_start(
+            "",
+            project.path.to_str().ok_or("non-UTF-8 project path")?,
+            "unknown-part",
+            "unknown-mesh",
+            bridge::FillOverrides {
+                enabled: false,
+                mold_celsius: 0.,
+                melt_celsius: 0.,
+                flow_cm3_s: 0.,
+                target_percent: 0.,
+            },
+        )?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let terminal = loop {
+            let update = fill_poll(&run);
+            if update.terminal {
+                break update;
+            }
+            assert!(Instant::now() < deadline, "Fill validation timed out");
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        assert!(terminal.stage == bridge::FillStage::Failed);
+        assert!(terminal.detail.contains("Choose Solid 3D"));
+        assert!(terminal.frames.is_empty());
+        assert!(!terminal.archived);
+        assert!(!fill_cancel(&run));
+        assert_eq!(fill_poll(&run).detail, terminal.detail);
         Ok(())
     }
 }

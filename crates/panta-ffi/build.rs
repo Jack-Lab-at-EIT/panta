@@ -7,6 +7,7 @@ use panta_build as provision;
 
 fn main() -> Result<(), io::Error> {
     println!("cargo:rerun-if-changed=src/lib.rs");
+    println!("cargo:rerun-if-changed=src/platform_bridge.rs");
     println!("cargo:rerun-if-changed=src/ffi_support.cc");
     println!("cargo:rerun-if-changed=include/panta/ffi.hpp");
     println!("cargo:rerun-if-env-changed=PANTA_USE_SYSTEM_TOOLS");
@@ -31,7 +32,7 @@ fn main() -> Result<(), io::Error> {
         _ => &llvm.clangxx,
     };
 
-    let mut builder = cxx_build::bridge("src/lib.rs");
+    let mut builder = cxx_build::bridges(["src/lib.rs", "src/platform_bridge.rs"]);
     let cxx_standard_flag = if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         "/std:c++20"
     } else {
@@ -94,43 +95,39 @@ fn main() -> Result<(), io::Error> {
     let database = out_dir.join("compile_commands.json");
     provision::database::write(&database, &commands).map_err(io::Error::other)?;
 
-    let generated_header = find_generated_header(&out_dir).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::NotFound,
-            format!(
-                "cxx-build did not generate panta FFI header in {}",
-                out_dir.display()
-            ),
-        )
-    })?;
-    let cxx_include = out_dir.join("cxxbridge").join("include");
-    let public_header = cxx_include.join("panta_ffi.h");
-    fs::copy(&generated_header, &public_header).map_err(|error| {
-        io::Error::new(
-            error.kind(),
-            format!(
-                "copy generated CXX header {} to {}: {error}",
-                generated_header.display(),
-                public_header.display()
-            ),
-        )
-    })?;
+    let cxx_include = out_dir.join("cxxbridge/include");
+    let generated_include = cxx_include.join(env!("CARGO_PKG_NAME")).join("src");
+    for (generated, published) in [
+        ("lib.rs.h", "panta_ffi.h"),
+        ("platform_bridge.rs.h", "panta_platform_ffi.h"),
+    ] {
+        publish_header(
+            &generated_include.join(generated),
+            &cxx_include.join(published),
+        )?;
+    }
 
     Ok(())
 }
 
-fn find_generated_header(root: &Path) -> Option<PathBuf> {
-    let mut directories = vec![root.to_owned()];
-    while let Some(directory) = directories.pop() {
-        let entries = fs::read_dir(&directory).ok()?;
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                directories.push(path);
-            } else if path.file_name().is_some_and(|name| name == "lib.rs.h") {
-                return Some(path);
-            }
-        }
+fn publish_header(generated: &Path, published: &Path) -> io::Result<()> {
+    let contents = fs::read(generated).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!("read generated CXX header {}: {error}", generated.display()),
+        )
+    })?;
+    // Ninja 按生成头的修改时间判断是否重编译，内容相同则保留原文件。
+    if fs::read(published).is_ok_and(|current| current == contents) {
+        return Ok(());
     }
-    None
+    fs::write(published, contents).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!(
+                "publish generated CXX header {}: {error}",
+                published.display()
+            ),
+        )
+    })
 }

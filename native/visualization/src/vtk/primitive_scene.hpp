@@ -17,6 +17,10 @@ void style_surface_material(vtkActor& actor, bool neutral);
 /// 更换色图并保留 CPU 数据。已显示的 mapper 传入所属窗口，首次设置传空。
 void apply_result_colormap(vtkMapper& mapper, const QString& id, vtkRenderWindow* window);
 
+/// GUI 线程调用。调用方保证几何相同，mapper 保留点、面和法线，只替换标量数组。
+/// 无 vtkPolyData 输入时返回 false，由调用方重建 mapper。
+bool update_primitive_scalars(vtkMapper& mapper, const SurfaceMeshSnapshot& mesh);
+
 /// GUI 线程调用，actor 非空，window 可空。有窗口时先释放旧 mapper 的图形资源。
 /// 空 mesh 仅在 show_welcome 为真时创建欢迎几何。
 void replace_primitive_geometry(vtkActor* actor, vtkRenderWindow* window,

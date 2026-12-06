@@ -6,6 +6,11 @@
 /// 窗口生命周期归 QML（ApplicationWindow visible: true），退出走关闭事件。
 
 #include "file_export_commands.hpp"
+#ifdef PANTA_ENABLE_BRIDGE_MODULE
+#include "file_export_controller.hpp"
+#include "fill_controller.hpp"
+#include "project_view_model.hpp"
+#endif
 #include "mesh_commands.hpp"
 #include "panta_ffi.h"
 #include <QCoreApplication>
@@ -45,9 +50,16 @@ constexpr int kExitUsage = 64;
 /// UI 资源加载失败退出码（EX_UNAVAILABLE）。
 constexpr int kExitUnavailable = 69;
 
-/// 比 QML 引擎先构造、后销毁；等待 Rust 写入时事件循环与工程服务均已退出。
-struct BackgroundWriteDrain {
-    ~BackgroundWriteDrain() { panta::ffi::finish_background_writes(); }
+/// 比 QML 引擎先构造、后销毁；等待工程写入和求解器回收时 Qt 应用仍存活。
+struct BackgroundWorkDrain {
+    ~BackgroundWorkDrain() {
+#ifdef PANTA_ENABLE_BRIDGE_MODULE
+        panta::bridge::ProjectViewModel::finishBackgroundWork();
+        panta::bridge::FileExportController::finishBackgroundWork();
+        panta::bridge::FillController::finishBackgroundWork();
+#endif
+        panta::ffi::finish_background_writes();
+    }
 };
 
 void print_version() {
@@ -137,7 +149,7 @@ int main(int argc, char* argv[]) {
     // 定制需 Basic/Fusion 等）；固定 Basic 保证三平台观感一致，测试同源。
     QQuickStyle::setStyle(QStringLiteral("Basic"));
 
-    const BackgroundWriteDrain write_drain;
+    const BackgroundWorkDrain work_drain;
     QQmlApplicationEngine engine;
     panta::install_icon_provider(engine);
     QObject::connect(

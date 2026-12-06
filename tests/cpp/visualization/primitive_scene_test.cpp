@@ -13,12 +13,18 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <memory>
 #include <panta/visualization/mesh_source.hpp>
 #include <panta/visualization/result_surface.hpp>
+#include <stdexcept>
 #include <vtkAbstractMapper.h>
 #include <vtkActor.h>
 #include <vtkCamera.h>
+#include <vtkCellArray.h>
+#include <vtkCellData.h>
+#include <vtkCellPicker.h>
 #include <vtkDataArray.h>
 #include <vtkLookupTable.h>
 #include <vtkMapper.h>
@@ -28,8 +34,31 @@
 #include <vtkPolyDataMapper.h>
 #include <vtkProperty.h>
 #include <vtkType.h>
+#include <vtkUnsignedCharArray.h>
 #include <vtkWeakPointer.h>
 #include <vtkWebGPURenderer.h>
+
+namespace {
+
+constexpr auto fixture_source_limit = std::uint64_t{64} * 1024;
+
+QByteArray fill_frame() {
+    return R"(<VTKFile type="UnstructuredGrid" version="0.1" byte_order="LittleEndian">
+<UnstructuredGrid><Piece NumberOfPoints="5" NumberOfCells="2">
+<CellData>
+<DataArray type="Float64" Name="fill_fraction" format="ascii">0.25 0.75</DataArray>
+<DataArray type="Float64" Name="pressure_gauge_Pa" format="ascii">1000000 3000000</DataArray>
+<DataArray type="Float64" Name="temperature_K" format="ascii">293.15 333.15</DataArray>
+</CellData>
+<Points><DataArray type="Float64" NumberOfComponents="3" format="ascii">0 0 0 0.01 0 0 0 0.01 0 0 0 0.01 0 0 -0.01</DataArray></Points>
+<Cells>
+<DataArray type="Int32" Name="connectivity" format="ascii">0 1 2 3 0 2 1 4</DataArray>
+<DataArray type="Int32" Name="offsets" format="ascii">4 8</DataArray>
+<DataArray type="UInt8" Name="types" format="ascii">10 10</DataArray>
+</Cells></Piece></UnstructuredGrid></VTKFile>)";
+}
+
+} // namespace
 
 class PrimitiveSceneTest final : public QObject {
     Q_OBJECT
@@ -64,25 +93,101 @@ class PrimitiveSceneTest final : public QObject {
         QVERIFY(actor->GetMapper() != nullptr);
         QCOMPARE(actor->GetOrientation()[1], -18.0);
     }
+    void updates_indexed_mesh_scalars_without_replacing_geometry() {
+        using panta::visualization::SurfaceMeshGeometry;
+        using panta::visualization::SurfaceMeshSnapshot;
+        auto geometry = std::make_shared<SurfaceMeshGeometry>();
+        geometry->points = {{{0, 0, 0}}, {{1, 0, 0}}, {{0, 1, 0}}, {{0, 0, 1}}};
+        geometry->triangles = {{{2, 1, 0}}, {{0, 3, 1}}};
+        auto points_field = std::make_shared<SurfaceMeshSnapshot>();
+        points_field->geometry = geometry;
+        constexpr auto nan = std::numeric_limits<double>::quiet_NaN();
+        points_field->point_scalars = {4.0, 5.0, nan, 6.0};
+        points_field->scalar_range = {4.0, 6.0};
+
+        vtkNew<vtkActor> actor;
+        vtkNew<vtkWebGPURenderer> renderer;
+        panta::visualization::replace_primitive_geometry(actor, nullptr, points_field, false,
+                                                         QStringLiteral("Blues"));
+        renderer->AddActor(actor);
+        auto* mapper = vtkPolyDataMapper::SafeDownCast(actor->GetMapper());
+        QVERIFY(mapper != nullptr);
+        auto* data = mapper->GetInput();
+        QVERIFY(data != nullptr);
+        QCOMPARE(data->GetNumberOfPoints(), vtkIdType{4});
+        QCOMPARE(data->GetNumberOfPolys(), vtkIdType{2});
+        auto* points = data->GetPoints();
+        auto* polygons = data->GetPolys();
+        auto* normals = data->GetCellData()->GetNormals();
+        QVERIFY(normals != nullptr);
+        QVERIFY(data->GetPointData()->GetNormals() == nullptr);
+        QCOMPARE(normals->GetNumberOfTuples(), vtkIdType{2});
+        QCOMPARE(normals->GetComponent(0, 2), -1.0);
+        QCOMPARE(normals->GetComponent(1, 1), 1.0);
+        for (vtkIdType cell = 0; cell < data->GetNumberOfPolys(); ++cell) {
+            vtkIdType count = 0;
+            const vtkIdType* corners = nullptr;
+            polygons->GetCellAtId(cell, count, corners);
+            QCOMPARE(count, vtkIdType{3});
+            for (std::size_t corner = 0; corner < 3; ++corner) {
+                QCOMPARE(corners[corner],
+                         static_cast<vtkIdType>(geometry->triangles[cell][corner]));
+            }
+        }
+        QCOMPARE(mapper->GetScalarMode(), VTK_SCALAR_MODE_USE_POINT_DATA);
+        QVERIFY(mapper->GetInterpolateScalarsBeforeMapping());
+        auto* scalars = data->GetPointData()->GetScalars();
+        QVERIFY(scalars != nullptr);
+        QCOMPARE(scalars->GetNumberOfTuples(), vtkIdType{4});
+        QVERIFY(std::isnan(scalars->GetComponent(2, 0)));
+        QVERIFY(data->GetCellData()->GetScalars() == nullptr);
+
+        SurfaceMeshSnapshot cells_field;
+        cells_field.geometry = geometry;
+        cells_field.cell_scalars = {nan, 9.0};
+        cells_field.scalar_range = {3.0, 9.0};
+        QVERIFY(panta::visualization::update_primitive_scalars(*mapper, cells_field));
+        QCOMPARE(actor->GetMapper(), mapper);
+        QCOMPARE(mapper->GetInput(), data);
+        QCOMPARE(data->GetPoints(), points);
+        QCOMPARE(data->GetPolys(), polygons);
+        QCOMPARE(data->GetCellData()->GetNormals(), normals);
+        QCOMPARE(mapper->GetScalarMode(), VTK_SCALAR_MODE_USE_CELL_DATA);
+        QVERIFY(!mapper->GetInterpolateScalarsBeforeMapping());
+        QCOMPARE(mapper->GetScalarRange()[0], 3.0);
+        QCOMPARE(mapper->GetScalarRange()[1], 9.0);
+        QVERIFY(data->GetPointData()->GetScalars() == nullptr);
+        scalars = data->GetCellData()->GetScalars();
+        QVERIFY(scalars != nullptr);
+        QCOMPARE(scalars->GetNumberOfTuples(), vtkIdType{2});
+        QVERIFY(std::isnan(scalars->GetComponent(0, 0)));
+        QCOMPARE(scalars->GetComponent(1, 0), 9.0);
+        auto* colors = mapper->MapScalars(1.0);
+        QVERIFY(colors != nullptr);
+        QCOMPARE(colors->GetNumberOfTuples(), vtkIdType{2});
+        QCOMPARE(colors->GetTypedComponent(0, 0), 191);
+        QVERIFY(colors->GetTypedComponent(0, 0) != colors->GetTypedComponent(1, 0));
+
+        vtkNew<vtkCellPicker> picker;
+        double origin[]{0.25, 0.25, 2.0};
+        double target[]{0.25, 0.25, -2.0};
+        QVERIFY(picker->Pick3DPoint(origin, target, renderer));
+        QCOMPARE(picker->GetCellId(), vtkIdType{0});
+        QCOMPARE(picker->GetPickPosition()[0], 0.25);
+        QCOMPARE(picker->GetPickPosition()[1], 0.25);
+        QCOMPARE(picker->GetPickPosition()[2], 0.0);
+
+        QVERIFY(panta::visualization::update_primitive_scalars(*mapper, *points_field));
+        QVERIFY(data->GetCellData()->GetScalars() == nullptr);
+        QCOMPARE(data->GetCellData()->GetNormals(), normals);
+        QCOMPARE(mapper->GetScalarMode(), VTK_SCALAR_MODE_USE_POINT_DATA);
+    }
     void interpolates_fill_result_fields_across_shared_edges() {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
         QFile frame(directory.filePath(QStringLiteral("result.vtu")));
         QVERIFY(frame.open(QIODevice::WriteOnly));
-        const QByteArray contents =
-            R"(<VTKFile type="UnstructuredGrid" version="0.1" byte_order="LittleEndian">
-<UnstructuredGrid><Piece NumberOfPoints="5" NumberOfCells="2">
-<CellData>
-<DataArray type="Float64" Name="fill_fraction" format="ascii">0.25 0.75</DataArray>
-<DataArray type="Float64" Name="pressure_gauge_Pa" format="ascii">1000000 3000000</DataArray>
-<DataArray type="Float64" Name="temperature_K" format="ascii">293.15 333.15</DataArray>
-</CellData>
-<Points><DataArray type="Float64" NumberOfComponents="3" format="ascii">0 0 0 0.01 0 0 0 0.01 0 0 0 0.01 0 0 -0.01</DataArray></Points>
-<Cells>
-<DataArray type="Int32" Name="connectivity" format="ascii">0 1 2 3 0 2 1 4</DataArray>
-<DataArray type="Int32" Name="offsets" format="ascii">4 8</DataArray>
-<DataArray type="UInt8" Name="types" format="ascii">10 10</DataArray>
-</Cells></Piece></UnstructuredGrid></VTKFile>)";
+        const auto contents = fill_frame();
         QCOMPARE(frame.write(contents), contents.size());
         frame.close();
         using panta::visualization::FillField;
@@ -101,10 +206,12 @@ class PrimitiveSceneTest final : public QObject {
         };
         vtkNew<vtkActor> actor;
         for (const auto& field : fields) {
-            const auto mesh =
-                panta::visualization::read_result_surface(frame.fileName(), field.name);
-            QCOMPARE(mesh->vertices.size(), std::size_t{18});
-            QCOMPARE(mesh->point_scalars.size(), mesh->vertices.size());
+            const auto mesh = panta::visualization::read_result_surface(
+                frame.fileName(), field.name, fixture_source_limit);
+            QVERIFY(mesh->geometry != nullptr);
+            QCOMPARE(mesh->geometry->triangles.size(), std::size_t{6});
+            QCOMPARE(mesh->geometry->points.size(), std::size_t{5});
+            QCOMPARE(mesh->point_scalars.size(), mesh->geometry->points.size());
             QCOMPARE(mesh->scalar_range[0], field.range[0]);
             QCOMPARE(mesh->scalar_range[1], field.range[1]);
             panta::visualization::replace_primitive_geometry(actor, nullptr, mesh, false,
@@ -128,9 +235,9 @@ class PrimitiveSceneTest final : public QObject {
             QCOMPARE(colors->GetNanColor()[0], 0.75);
             auto* scalars = mapper->GetInput()->GetPointData()->GetScalars();
             QVERIFY(scalars != nullptr);
-            QCOMPARE(scalars->GetNumberOfTuples(), vtkIdType{18});
-            for (std::size_t index = 0; index < mesh->vertices.size(); ++index) {
-                const auto z = mesh->vertices[index][2];
+            QCOMPARE(scalars->GetNumberOfTuples(), vtkIdType{5});
+            for (std::size_t index = 0; index < mesh->geometry->points.size(); ++index) {
+                const auto z = mesh->geometry->points[index][2];
                 double expected = field.shared;
                 if (z > 0.0) {
                     expected = field.upper;
@@ -148,16 +255,19 @@ class PrimitiveSceneTest final : public QObject {
         QCOMPARE(frame.write(partially_filled), partially_filled.size());
         frame.close();
         for (const auto& field : fields) {
-            const auto mesh =
-                panta::visualization::read_result_surface(frame.fileName(), field.name);
+            const auto mesh = panta::visualization::read_result_surface(
+                frame.fileName(), field.name, fixture_source_limit);
             if (field.name != FillField::Fraction) {
                 QCOMPARE(mesh->scalar_range, (std::array{field.lower, field.lower}));
             }
-            for (std::size_t face = 0; face < mesh->vertices.size(); face += 3) {
-                const bool dry = mesh->vertices[face][2] > 0.0 ||
-                                 mesh->vertices[face + 1][2] > 0.0 ||
-                                 mesh->vertices[face + 2][2] > 0.0;
-                for (std::size_t corner = face; corner < face + 3; ++corner) {
+            QVERIFY(mesh->geometry != nullptr);
+            const auto& geometry = *mesh->geometry;
+            QCOMPARE(geometry.triangles.size(), std::size_t{6});
+            QCOMPARE(geometry.points.size(), std::size_t{8});
+            for (const auto& [a, b, c] : geometry.triangles) {
+                const bool dry = geometry.points[a][2] > 0.0 || geometry.points[b][2] > 0.0 ||
+                                 geometry.points[c][2] > 0.0;
+                for (auto corner : {a, b, c}) {
                     if (dry) {
                         QVERIFY(std::isnan(mesh->point_scalars[corner]));
                     } else {
@@ -165,6 +275,73 @@ class PrimitiveSceneTest final : public QObject {
                     }
                 }
             }
+        }
+    }
+    void distinguishes_unavailable_fields_from_invalid_fill_frames() {
+        using panta::visualization::FillField;
+        using panta::visualization::FillFieldError;
+        using panta::visualization::read_result_surface;
+        using panta::visualization::validate_result_surface;
+
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QFile frame(directory.filePath(QStringLiteral("result.vtu")));
+        auto contents = fill_frame();
+        contents.replace("Name=\"pressure_gauge_Pa\"", "Name=\"unused_pressure\"");
+        QVERIFY(frame.open(QIODevice::WriteOnly));
+        QCOMPARE(frame.write(contents), contents.size());
+        frame.close();
+
+        validate_result_surface(frame.fileName(), fixture_source_limit);
+        try {
+            validate_result_surface(frame.fileName(), 1);
+            QFAIL("Frame larger than the supplied limit was accepted.");
+        } catch (const std::runtime_error& error) {
+            QCOMPARE(QString::fromUtf8(error.what()),
+                     QStringLiteral("The result frame cannot be opened."));
+        }
+        try {
+            static_cast<void>(
+                read_result_surface(frame.fileName(), FillField::Pressure, fixture_source_limit));
+            QFAIL("Missing pressure field was accepted.");
+        } catch (const FillFieldError& error) {
+            QCOMPARE(QString::fromUtf8(error.what()),
+                     QStringLiteral("The selected result field is unavailable."));
+        }
+        QVERIFY(read_result_surface(frame.fileName(), FillField::Temperature, fixture_source_limit)
+                    ->geometry);
+
+        contents.replace("Name=\"fill_fraction\"", "Name=\"unused_fraction\"");
+        QVERIFY(frame.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(frame.write(contents), contents.size());
+        frame.close();
+        try {
+            static_cast<void>(
+                read_result_surface(frame.fileName(), FillField::Pressure, fixture_source_limit));
+            QFAIL("Missing fill fraction was accepted.");
+        } catch (const FillFieldError&) {
+            QFAIL("Missing fill fraction was classified as an optional field error.");
+        } catch (const std::runtime_error& error) {
+            QCOMPARE(QString::fromUtf8(error.what()),
+                     QStringLiteral("The selected result field is unavailable."));
+        }
+    }
+    void rejects_fill_geometry_overflow_during_validation() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QFile frame(directory.filePath(QStringLiteral("result.vtu")));
+        auto contents = fill_frame();
+        contents.replace("-0.01", "1e306");
+        QVERIFY(frame.open(QIODevice::WriteOnly));
+        QCOMPARE(frame.write(contents), contents.size());
+        frame.close();
+
+        try {
+            panta::visualization::validate_result_surface(frame.fileName(), fixture_source_limit);
+            QFAIL("Coordinates overflowing during conversion to millimetres were accepted.");
+        } catch (const std::runtime_error& error) {
+            QCOMPARE(QString::fromUtf8(error.what()),
+                     QStringLiteral("The result frame contains invalid coordinates."));
         }
     }
     void fits_camera_to_aspect_and_margin() {

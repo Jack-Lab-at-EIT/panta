@@ -1,12 +1,12 @@
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-struct Fixture {
-    root: PathBuf,
+pub(crate) struct Fixture {
+    pub(crate) root: PathBuf,
 }
 
 impl Fixture {
-    fn new() -> Result<Self, Box<dyn std::error::Error>> {
+    pub(crate) fn new() -> Result<Self, Box<dyn std::error::Error>> {
         static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         let root =
@@ -24,23 +24,6 @@ impl Drop for Fixture {
 }
 
 #[test]
-fn recognizes_current_and_future_import_formats() {
-    assert_eq!(
-        detect_format(Path::new("a.STL")).ok(),
-        Some(ImportFormat::Stl)
-    );
-    assert_eq!(
-        detect_format(Path::new("a.stp")).ok(),
-        Some(ImportFormat::Step)
-    );
-    assert_eq!(
-        detect_format(Path::new("a.IGS")).ok(),
-        Some(ImportFormat::Iges)
-    );
-    assert!(detect_format(Path::new("a.txt")).is_err());
-}
-
-#[test]
 fn display_name_strips_only_the_declared_format_extension() {
     assert_eq!(default_display_name("part.stl", "stl"), "part");
     assert_eq!(default_display_name("Case.STL", "stl"), "Case");
@@ -49,224 +32,6 @@ fn display_name_strips_only_the_declared_format_extension() {
     assert_eq!(default_display_name("part.stl.bak", "stl"), "part.stl.bak");
     assert_eq!(default_display_name("part.step", "step"), "part");
     assert_eq!(default_display_name("part.stl", "step"), "part.stl");
-}
-
-#[test]
-fn preview_reports_expanded_asset_cost_without_rejecting_large_counts() {
-    let preview = |triangle_count| {
-        StlImportPreview::from_summary(
-            "model.stl".to_owned(),
-            SurfaceSummary {
-                triangle_count,
-                dimensions: [1.0; 3],
-            },
-        )
-    };
-    assert_eq!(preview(1).expanded_mesh_bytes, 136);
-    let below = preview(29_826_160);
-    assert_eq!(below.expanded_mesh_bytes, 2_147_483_584);
-    assert!(!below.large_mesh_warning);
-    let above = preview(29_826_161);
-    assert_eq!(above.expanded_mesh_bytes, 2_147_483_656);
-    assert!(above.large_mesh_warning);
-    let overflowing = preview(u64::MAX);
-    assert_eq!(overflowing.expanded_mesh_bytes, u64::MAX);
-    assert!(overflowing.large_mesh_warning);
-    assert_eq!(overflowing.triangle_count, u64::MAX);
-}
-
-#[test]
-fn preview_cancellation_before_read_and_after_parse_does_not_publish_a_snapshot()
--> Result<(), Box<dyn std::error::Error>> {
-    let fixture = Fixture::new()?;
-    let path = fixture.root.join("preview.stl");
-    fs::write(&path, "vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n")?;
-    let mut session = StlImportSession::default();
-    assert!(matches!(
-        session.preview_checked(&path, || true),
-        Err(CheckedReadError::Cancelled(_))
-    ));
-    assert!(session.preview.is_none());
-    let checks = AtomicUsize::new(0);
-    // 小文件经过两次读检查（数据、EOF），第三次位于解析后发布前。
-    assert!(matches!(
-        session.preview_checked(&path, || checks.fetch_add(1, Ordering::Relaxed) >= 2),
-        Err(CheckedReadError::Cancelled(_))
-    ));
-    assert!(session.preview.is_none());
-    assert_eq!(session.preview(&path)?.triangle_count, 1);
-    Ok(())
-}
-
-#[test]
-fn import_options_records_and_unit_scaling_are_consistent() -> Result<(), Box<dyn std::error::Error>>
-{
-    let fixture = Fixture::new()?;
-    let source = fixture.root.join("part.stl");
-    fs::write(
-        &source,
-        b"solid part\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 2 0\nendsolid\n",
-    )?;
-
-    let millimeters = ImportOptions::new("millimeters", false)?;
-    let centimeters = ImportOptions::new("centimeters", true)?;
-    let inches = ImportOptions::new("inches", false)?;
-    assert!(matches!(
-        ImportOptions::new("metres", false),
-        Err(ImportError::UnsupportedUnits(units)) if units == "metres"
-    ));
-    assert_eq!(
-        ImportError::CoordinateOverflow.to_string(),
-        "CoordinateOverflow"
-    );
-
-    let mut session = StlImportSession::default();
-    let preview = session.preview(&source)?;
-    assert_eq!(preview.source_name, "part.stl");
-    assert_eq!(preview.triangle_count, 1);
-    assert_eq!(preview.dimensions, [1.0, 2.0, 0.0]);
-    assert_eq!(preview.expanded_mesh_bytes, 136);
-    assert!(!preview.large_mesh_warning);
-
-    let prepared = session.prepare(&source)?;
-    assert_eq!(prepared.summary().dimensions, preview.dimensions);
-    let record = prepared.record(7, centimeters);
-    assert_eq!(record.record_version, IMPORT_RECORD_VERSION);
-    assert_eq!(record.parser_version, STL_IMPORT_PARSER_VERSION);
-    assert_eq!(record.id, "import-7");
-    assert_eq!(record.display_name, "part");
-    assert_eq!(
-        record.source_digest,
-        Some(format!("sha256:{:x}", Sha256::digest(fs::read(&source)?)))
-    );
-    assert_eq!(record.mesh_asset_id, "mesh-import-7");
-    assert_eq!(record.source_path, source.to_string_lossy());
-    assert_eq!(record.source_size_bytes, fs::metadata(&source)?.len());
-    assert_eq!(record.mesh_type, "solid-3d");
-    assert_eq!(record.units, "centimeters");
-    assert!(record.show_import_log);
-    assert_eq!(record.triangle_count, 1);
-    assert_eq!(record.dimensions, [1.0, 2.0, 0.0]);
-
-    let mut millimeter_mesh = prepared;
-    millimeter_mesh.scale_mesh_mm(millimeters)?;
-    assert_eq!(millimeter_mesh.summary().dimensions, [1.0, 2.0, 0.0]);
-    let mut inch_mesh = session.prepare(&source)?;
-    inch_mesh.scale_mesh_mm(inches)?;
-    assert_eq!(inch_mesh.summary().dimensions, [25.4, 50.8, 0.0]);
-
-    session.preview(&source)?;
-    session.clear();
-    let cleared = session.prepare(&source)?;
-    assert_eq!(cleared.summary().dimensions, [1.0, 2.0, 0.0]);
-    Ok(())
-}
-
-#[test]
-fn source_reads_and_previews_reject_invalid_or_changed_inputs()
--> Result<(), Box<dyn std::error::Error>> {
-    let fixture = Fixture::new()?;
-    let source = fixture.root.join("part.stl");
-    let original = b"vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n";
-    fs::write(&source, original)?;
-
-    assert!(matches!(
-        detect_format(Path::new("extensionless")),
-        Err(ImportError::UnsupportedFormat(_))
-    ));
-    assert!(matches!(
-        read_source(Path::new("relative.stl")),
-        Err(ImportError::Missing(_))
-    ));
-    assert!(matches!(
-        read_source(&fixture.root.join("missing.stl")),
-        Err(ImportError::Missing(_))
-    ));
-    let unsupported = fixture.root.join("part.txt");
-    fs::write(&unsupported, b"text")?;
-    assert!(matches!(
-        read_source(&unsupported),
-        Err(ImportError::UnsupportedFormat(_))
-    ));
-
-    let non_stl = SourceSnapshot {
-        path: fixture.root.join("part.step"),
-        source_name: "part.step".to_owned(),
-        format: ImportFormat::Step,
-        bytes: original.to_vec(),
-        modified_unix_ms: None,
-    };
-    assert!(matches!(
-        parse_stl_snapshot(&non_stl),
-        Err(ImportError::UnsupportedFormat(_))
-    ));
-    let non_stl_path = fixture.root.join("part.step");
-    fs::write(&non_stl_path, original)?;
-    assert!(matches!(
-        StlImportSession::default().prepare(&non_stl_path),
-        Err(ImportError::UnsupportedFormat(_))
-    ));
-
-    let mut session = StlImportSession::default();
-    session.preview(&source)?;
-    fs::write(&source, b"vertex 0 0 0\nvertex 3 0 0\nvertex 0 4 0\n")?;
-    assert!(matches!(
-        session.prepare(&source),
-        Err(ImportError::SourceChanged(_))
-    ));
-    session.clear();
-    let updated = session.prepare(&source)?;
-    assert_eq!(updated.summary().dimensions, [3.0, 4.0, 0.0]);
-
-    fs::write(&source, b"invalid stl")?;
-    assert!(matches!(
-        session.preview(&source),
-        Err(ImportError::Parse(_))
-    ));
-    fs::write(&source, original)?;
-    let reread = session.prepare(&source)?;
-    assert_eq!(reread.summary().dimensions, [1.0, 1.0, 0.0]);
-    Ok(())
-}
-
-#[test]
-fn load_asset_scales_units_and_reports_coordinate_overflow()
--> Result<(), Box<dyn std::error::Error>> {
-    let fixture = Fixture::new()?;
-    let source = fixture.root.join("part.stl");
-    fs::write(&source, b"vertex 0 0 0\nvertex 2 0 0\nvertex 0 3 0\n")?;
-    let centimeters = ImportOptions::new("centimeters", false)?;
-    let mut mesh = StlImportSession::default().prepare(&source)?;
-    mesh.scale_mesh_mm(centimeters)?;
-    assert_eq!(mesh.summary().dimensions, [20.0, 30.0, 0.0]);
-    assert!(matches!(
-        ImportOptions::new("yards", false),
-        Err(ImportError::UnsupportedUnits(units)) if units == "yards"
-    ));
-
-    fs::write(
-        &source,
-        format!(
-            "vertex 0 0 0\nvertex {} 0 0\nvertex 0 1 0\n",
-            f64::MAX / 2.0
-        ),
-    )?;
-    let mut scaled_mesh = StlImportSession::default().prepare(&source)?;
-    let inches = ImportOptions::new("inches", false)?;
-    assert!(matches!(
-        scaled_mesh.scale_mesh_mm(inches),
-        Err(ImportError::CoordinateOverflow)
-    ));
-
-    // 有限坐标本身仍可能让包围盒的 max - min 溢出。
-    let mut wide_mesh = SurfaceMesh {
-        triangles: vec![[[-f64::MAX, 0.0, 0.0], [f64::MAX, 0.0, 0.0], [0.0, 1.0, 0.0]]],
-    };
-    assert!(matches!(
-        scale_mesh_mm(&mut wide_mesh, LengthUnit::Millimeters),
-        Err(ImportError::CoordinateOverflow)
-    ));
-    Ok(())
 }
 
 #[test]
@@ -298,7 +63,7 @@ fn checked_read_supports_cancellation_checkpoints() -> Result<(), Box<dyn std::e
         read_source_checked(&fixture.root.join("absent.stl"), || false),
         Err(CheckedReadError::Failed(ImportError::Missing(_)))
     ));
-    // 未登记扩展名在读取前即拒绝（与 read_source 同一契约）；
+    // 未登记扩展名在读取前即拒绝；
     // .step 能通过格式识别，拒绝发生在解析层，不属读取边界。
     let unknown = fixture.root.join("part.obj");
     fs::write(&unknown, b"anything")?;
@@ -347,5 +112,171 @@ fn checked_read_supports_cancellation_checkpoints() -> Result<(), Box<dyn std::e
     assert!(cancelled.to_string().contains("Cancelled"));
     let failed = CheckedReadError::Failed(ImportError::Missing(source.display().to_string()));
     assert!(failed.to_string().contains("Missing"));
+    Ok(())
+}
+
+#[test]
+fn verifies_source_content_length_and_cancellation_across_chunks()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = Fixture::new()?;
+    let path = fixture.root.join("part.vtu");
+    let mut content = vec![b'a'; READ_CHUNK_BYTES + 1];
+    fs::write(&path, &content)?;
+    let source = read_native_source_checked(&path, || false)?;
+    assert_eq!(
+        verify_source_unchanged(&path, &source.bytes, || false)?,
+        source.modified_unix_ms
+    );
+
+    let checkpoints = AtomicUsize::new(0);
+    assert!(matches!(
+        verify_source_unchanged(&path, &source.bytes, || {
+            checkpoints.fetch_add(1, Ordering::Relaxed) == 1
+        }),
+        Err(CheckedReadError::Cancelled(cancelled)) if cancelled == path.to_string_lossy()
+    ));
+    assert_eq!(checkpoints.load(Ordering::Relaxed), 2);
+
+    content[READ_CHUNK_BYTES] = b'b';
+    for changed in [
+        &content[..],
+        &source.bytes[..READ_CHUNK_BYTES],
+        &[source.bytes.as_slice(), b"b"].concat(),
+    ] {
+        fs::write(&path, changed)?;
+        assert!(matches!(
+            verify_source_unchanged(&path, &source.bytes, || false),
+            Err(CheckedReadError::Failed(ImportError::SourceChanged(source_path)))
+                if source_path == path.to_string_lossy()
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn recognizes_current_and_future_import_formats() {
+    assert_eq!(
+        ImportFormat::detect(Path::new("a.STL")).ok(),
+        Some(ImportFormat::Stl)
+    );
+    assert_eq!(
+        ImportFormat::detect(Path::new("a.stp")).ok(),
+        Some(ImportFormat::Step)
+    );
+    assert_eq!(
+        ImportFormat::detect(Path::new("a.IGS")).ok(),
+        Some(ImportFormat::Iges)
+    );
+    assert!(ImportFormat::detect(Path::new("a.txt")).is_err());
+}
+
+#[test]
+fn decoder_dispatch_requires_matching_supported_format() -> Result<(), Box<dyn std::error::Error>> {
+    use panta_mesh::SurfaceMesh;
+    use parser::step::StepImportInput;
+    use parser::vtu::{VtuCell, VtuDataset, VtuTopology};
+
+    let fixture = Fixture::new()?;
+    let source = |name: &str| -> Result<SourceSnapshot, Box<dyn std::error::Error>> {
+        let path = fixture.root.join(name);
+        fs::write(&path, b"native reader input")?;
+        Ok(read_native_source_checked(&path, || false)?)
+    };
+    let step = source("model.StP")?;
+    let vtu = source("model.VTU")?;
+    let planned = fixture.root.join("model.IGES");
+    fs::write(&planned, b"native reader input")?;
+    assert!(matches!(
+        read_native_source_checked(&planned, || false),
+        Err(CheckedReadError::Failed(ImportError::UnsupportedFormat(_)))
+    ));
+
+    let points = [[0.0; 3], [2.0, 0.0, 0.0], [0.0, 3.0, 0.0]];
+    let mut shape = StepImportInput {
+        mesh: SurfaceMesh {
+            triangles: vec![points],
+        },
+        brep: Vec::new(),
+        embedded_triangle_count: 1,
+        can_mesh_solid: false,
+        source_units: "millimeters".to_owned(),
+    };
+    let mut dataset = VtuDataset {
+        topology: VtuTopology {
+            points: points.to_vec(),
+            cells: vec![VtuCell::Triangle([0, 1, 2])],
+            labels: Vec::new(),
+        },
+        fields: Vec::new(),
+        skipped_arrays: Vec::new(),
+        time: None,
+        millimetres_per_unit: Some(1.0),
+    };
+    for (source, input) in [
+        (&step, ImportInput::Step(&shape)),
+        (&vtu, ImportInput::Vtu(&dataset)),
+    ] {
+        assert!(
+            matches!(parse(source, input), Ok(ParsedImport::Native(summary))
+            if summary.triangle_count == 1 && summary.dimensions == [2.0, 3.0, 0.0])
+        );
+    }
+    assert!(
+        matches!(parse(&step, ImportInput::Vtu(&dataset)), Err(ImportError::UnsupportedFormat(path))
+        if path == step.path.to_string_lossy())
+    );
+    assert!(
+        matches!(parse(&vtu, ImportInput::Stl), Err(ImportError::UnsupportedFormat(path))
+        if path == vtu.path.to_string_lossy())
+    );
+
+    shape.mesh.triangles[0][0][0] = f64::NAN;
+    dataset.topology.cells[0] = VtuCell::Triangle([0, 1, 10]);
+    assert!(matches!(
+        parse(&step, ImportInput::Step(&shape)),
+        Err(ImportError::Decode(_))
+    ));
+    assert!(matches!(
+        parse(&vtu, ImportInput::Vtu(&dataset)),
+        Err(ImportError::Decode(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn rejects_oversized_vtu_before_reading_on_both_import_and_export_paths()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = Fixture::new()?;
+    let path = fixture.root.join("large.VTU");
+    fs::File::create(&path)?.set_len(MAX_VTU_SOURCE_BYTES + 1)?;
+    assert!(matches!(
+        read_source_checked(&path, || false),
+        Err(CheckedReadError::Failed(ImportError::Decode(detail))) if detail.contains("import limit")
+    ));
+    assert!(matches!(
+        read_native_source_checked(&path, || false),
+        Err(CheckedReadError::Failed(ImportError::Decode(detail))) if detail.contains("import limit")
+    ));
+    assert!(matches!(
+        read_native_source_checked(&path, || true),
+        Err(CheckedReadError::Cancelled(cancelled)) if cancelled == path.to_string_lossy()
+    ));
+
+    struct UnreadablePayload;
+    impl Read for UnreadablePayload {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            panic!("oversized VTU payload was read");
+        }
+    }
+    assert!(matches!(
+        read_snapshot_bytes(
+            &path,
+            &mut UnreadablePayload,
+            MAX_VTU_SOURCE_BYTES + 1,
+            Some(MAX_VTU_SOURCE_BYTES),
+            || false,
+        ),
+        Err(CheckedReadError::Failed(ImportError::Decode(detail))) if detail.contains("import limit")
+    ));
     Ok(())
 }

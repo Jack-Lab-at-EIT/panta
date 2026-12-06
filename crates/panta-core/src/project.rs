@@ -3,7 +3,7 @@
 //! 工程目录由宿主选择，工程模型和清单事务由 Rust 持有。Qt/QML 只通过
 //! CXX adapter 传递 UTF-8 路径、名称和命令，不直接读写清单文件。
 
-use panta_file_exchange::import::StlImportSession;
+use panta_file_exchange::import::stl::StlImportSession;
 mod activation_result;
 mod error;
 pub use activation_result::CompletedActivation;
@@ -17,11 +17,15 @@ pub use error::ProjectError;
 use mesh_cache::SurfaceMeshCache;
 pub use model::{ProjectCommand, ProjectSnapshot};
 use model::{ProjectManifest, ProjectState};
+pub use panta_file_exchange::import::stl::StlImportPreview;
 pub use panta_file_exchange::import::{
-    IMPORT_RECORD_VERSION, ImportRecord, STL_IMPORT_PARSER_VERSION, StlImportPreview,
-    default_display_name,
+    IMPORT_RECORD_VERSION, ImportFormat, ImportRecord, default_display_name,
 };
-pub use panta_file_exchange::vtu::{VtuAssociation, VtuCell, VtuDataset, VtuField, VtuTopology};
+pub use panta_file_exchange::parser::step::StepImportInput;
+pub use panta_file_exchange::parser::stl::STL_IMPORT_PARSER_VERSION;
+pub use panta_file_exchange::parser::vtu::{
+    VtuAssociation, VtuCell, VtuDataset, VtuField, VtuTopology,
+};
 pub(crate) use service::resolve_asset_path;
 pub use service::{ProjectService, VariableDocumentError};
 pub use variable_document::{VariableDocumentCompletion, VariableDocumentRequest};
@@ -54,15 +58,17 @@ pub use material::{MaterialDefinition, MaterialProperty, default_material};
 mod file_export;
 mod import;
 pub use file_export::{ExportChoice, ExportDestination, ExportJob, ExportKind, ExportSelection};
+pub use panta_file_exchange::export::NativeEncoder;
+pub use panta_file_exchange::parser::vtu::MAX_SOURCE_BYTES as MAX_VTU_SOURCE_BYTES;
 mod import_volume_mesh;
 pub use import_volume_mesh::PreparedImportVolumeMesh;
 mod mesh_assets;
 mod native_import;
 pub use native_import::{NativeImportCancellation, NativeImportScope, NativeImportSource};
 mod step_import;
-pub use step_import::{PreparedStepImport, StepImportInput};
+pub use step_import::PreparedStepImport;
 mod vtu_import;
-pub use vtu_import::PreparedVtuImport;
+pub use vtu_import::{ImportedVtuDisplay, PreparedVtuImport, VtuDisplayInput};
 mod mesh_results;
 mod step_mesh;
 pub use mesh_results::MeshResultField;

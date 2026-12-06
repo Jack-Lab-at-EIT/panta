@@ -1,11 +1,13 @@
 //! VTU 的原生读取参数、工程事务和结果显示快照映射。
 
-use crate::{ProjectService, bridge, mesh, step_import::NativeImportSource};
+use crate::{ProjectService, bridge, native_import::NativeImportSource};
 use panta_core::project::{
     self, ProjectError, VtuAssociation, VtuCell, VtuDataset, VtuField, VtuTopology,
 };
 
 pub struct PreparedVtuImport(project::PreparedVtuImport);
+pub struct VtuDisplayInput(project::VtuDisplayInput);
+pub struct VtuDisplay(project::ImportedVtuDisplay);
 
 #[expect(clippy::boxed_local, reason = "CXX opaque 来源快照由调用方独占移交")]
 pub(super) fn vtu_import_prepare(
@@ -80,15 +82,16 @@ fn field_item(field: project::MeshResultField) -> bridge::VtuFieldItem {
     }
 }
 
-pub(super) fn vtu_import_preview(preview: &PreparedVtuImport) -> bridge::VtuImportPreview {
+pub(super) fn vtu_import_preview(preview: &PreparedVtuImport) -> bridge::NativeImportPreviewInfo {
     let surface =
         project::StlImportPreview::from_summary(preview.0.name().to_owned(), preview.0.summary());
-    bridge::VtuImportPreview {
+    bridge::NativeImportPreviewInfo {
         surface: crate::stl_import_preview(surface),
         tetrahedra: preview.0.tetrahedra() as u64,
         fields: preview.0.fields().map(field_item).collect(),
         skipped_arrays: preview.0.skipped_arrays().to_vec(),
         coordinate_scale_mm: preview.0.coordinate_scale_mm().unwrap_or_default(),
+        ..Default::default()
     }
 }
 
@@ -120,18 +123,39 @@ pub(super) fn project_service_vtu_fields(
         .collect()
 }
 
-pub(super) fn project_service_vtu_display(
-    project: &str,
+pub(super) fn project_service_vtu_display_input(
+    service: &ProjectService,
     part: &str,
     field: usize,
-) -> Result<bridge::ImportedVtuDisplay, ProjectError> {
-    let service = crate::step_mesh::mesh_cli_open_project(project)?;
-    let display = service.service.read_imported_vtu_display(part, field)?;
-    Ok(bridge::ImportedVtuDisplay {
-        coordinates: mesh::mesh_coordinates(&display.mesh).map_err(ProjectError::CommandInvalid)?,
-        point_values: display.point_values,
-        minimum: display.range[0],
-        maximum: display.range[1],
-        revision: display.revision,
-    })
+) -> Result<Box<VtuDisplayInput>, ProjectError> {
+    service
+        .service
+        .vtu_display_input(part, field)
+        .map(|input| Box::new(VtuDisplayInput(input)))
+}
+
+pub(super) fn prepare_vtu_display(
+    input: Box<VtuDisplayInput>,
+) -> Result<Box<VtuDisplay>, ProjectError> {
+    input.0.read().map(|display| Box::new(VtuDisplay(display)))
+}
+
+pub(super) fn vtu_display_coordinates(display: &VtuDisplay) -> &[f64] {
+    display.0.mesh().points.as_flattened()
+}
+
+pub(super) fn vtu_display_triangles(display: &VtuDisplay) -> &[u32] {
+    display.0.mesh().triangles.as_flattened()
+}
+
+pub(super) fn vtu_display_values(display: &VtuDisplay) -> &[f64] {
+    &display.0.values
+}
+
+pub(super) fn vtu_display_info(display: &VtuDisplay) -> bridge::VtuDisplayInfo {
+    bridge::VtuDisplayInfo {
+        range: display.0.range,
+        revision: display.0.revision,
+        cell_data: display.0.association == VtuAssociation::Cell,
+    }
 }

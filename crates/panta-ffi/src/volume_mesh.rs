@@ -7,6 +7,12 @@ use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub struct VolumeMeshPreview {
+    asset: String,
+    revision: u64,
+    surface: panta_mesh::IndexedSurface,
+}
+
 pub struct VolumeMeshRequest(project::PreparedImportVolumeMesh);
 pub struct VolumeMeshCancellation(Arc<AtomicBool>);
 
@@ -57,7 +63,7 @@ pub(super) fn volume_mesh_preview(
     project_path: &str,
     part: &str,
     selected_asset: &str,
-) -> io::Result<bridge::VolumeMeshPreview> {
+) -> io::Result<Box<VolumeMeshPreview>> {
     let service =
         crate::step_mesh::mesh_cli_open_project(project_path).map_err(io::Error::other)?;
     let project = &service.service;
@@ -65,22 +71,28 @@ pub(super) fn volume_mesh_preview(
     let mesh = project
         .read_generated_volume_mesh(&asset)
         .map_err(io::Error::other)?;
-    let mut coordinates = Vec::new();
-    coordinates
-        .try_reserve_exact(mesh.boundary.len().saturating_mul(9))
-        .map_err(io::Error::other)?;
-    for face in &mesh.boundary {
-        for node in face.nodes {
-            coordinates.extend_from_slice(&mesh.nodes[node as usize]);
-        }
-    }
-    Ok(bridge::VolumeMeshPreview {
+    let surface = mesh.indexed_surface().map_err(io::Error::other)?;
+    Ok(Box::new(VolumeMeshPreview {
         asset,
-        surface: bridge::SurfaceMeshSnapshot {
-            coordinates,
-            revision,
-        },
-    })
+        revision,
+        surface,
+    }))
+}
+
+pub(super) fn volume_preview_asset(preview: &VolumeMeshPreview) -> &str {
+    &preview.asset
+}
+
+pub(super) fn volume_preview_revision(preview: &VolumeMeshPreview) -> u64 {
+    preview.revision
+}
+
+pub(super) fn volume_preview_coordinates(preview: &VolumeMeshPreview) -> &[f64] {
+    preview.surface.points.as_flattened()
+}
+
+pub(super) fn volume_preview_triangles(preview: &VolumeMeshPreview) -> &[u32] {
+    preview.surface.triangles.as_flattened()
 }
 
 pub(super) fn volume_mesh_catalog(project_path: &str) -> io::Result<Vec<bridge::PartVolumeMeshes>> {
@@ -122,8 +134,9 @@ pub(super) fn volume_mesh_bind(project_path: &str, part: &str, asset: &str) -> i
 mod tests {
     use super::*;
     use crate::{
-        project_service_create, project_service_finish_operation, project_service_import_stl,
-        project_service_new, temp_directory::Fixture,
+        project_response::{create_test_project, import_test_stl},
+        project_service_finish_operation, project_service_new,
+        temp_directory::Fixture,
     };
     use std::error::Error;
     use std::fs;
@@ -136,12 +149,12 @@ mod tests {
         let source = fixture.root.join("part.stl");
         fs::write(&source, "vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n")?;
         let mut service = project_service_new();
-        let project = project_service_create(
+        let project = create_test_project(
             &mut service,
             fixture.root.display().to_string(),
             "Volume".into(),
         )?;
-        let part = project_service_import_stl(
+        let part = import_test_stl(
             &mut service,
             source.display().to_string(),
             "millimeters".into(),
@@ -195,7 +208,8 @@ mod tests {
         assert_eq!(version.tetrahedra, 1);
         let preview = volume_mesh_preview(&project.path, &part.id, "")?;
         assert_eq!(preview.asset, version.asset);
-        assert_eq!(preview.surface.coordinates.len(), 4 * 9);
+        assert_eq!(volume_preview_coordinates(&preview).len(), 4 * 3);
+        assert_eq!(volume_preview_triangles(&preview).len(), 4 * 3);
 
         let request = volume_mesh_begin(&mut service, &part.id, 1.5)?;
         let success =
@@ -209,10 +223,8 @@ mod tests {
             version.asset
         );
         assert_eq!(
-            volume_mesh_preview(&project.path, &part.id, &latest.asset)?
-                .surface
-                .revision,
-            latest.surface.revision
+            volume_mesh_preview(&project.path, &part.id, &latest.asset)?.revision,
+            latest.revision
         );
         let manifest = fs::read(&project.path)?;
 

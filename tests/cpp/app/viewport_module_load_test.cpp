@@ -29,6 +29,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <panta/visualization/cae_viewport.hpp>
 #include <panta/visualization/render_scene.hpp>
@@ -224,10 +225,12 @@ class ViewportModuleLoadTest final : public QObject {
             qobject_cast<panta::visualization::VtkViewport*>(viewport.childItems().value(0));
         QVERIFY(backend);
         QSignalSpy submitted(backend, &panta::visualization::VtkViewport::frameSubmitted);
+        auto geometry = std::make_shared<panta::visualization::SurfaceMeshGeometry>();
+        geometry->points = {{{-1, -1, 0}}, {{1, -1, 0}}, {{1, 1, 0}}, {{-1, 1, 0}}};
+        geometry->triangles = {{{0, 1, 2}}, {{0, 2, 3}}};
         auto mesh = std::make_shared<panta::visualization::SurfaceMeshSnapshot>();
-        mesh->vertices = {{{-1, -1, 0}}, {{1, -1, 0}}, {{1, 1, 0}},
-                          {{-1, -1, 0}}, {{1, 1, 0}},  {{-1, 1, 0}}};
-        mesh->point_scalars = {0, 1, 1, 0, 1, 0};
+        mesh->geometry = geometry;
+        mesh->point_scalars = {0, 1, 1, 0};
         mesh->scalar_range = {0, 1};
         TestMeshSource source;
         source.snapshot = std::move(mesh);
@@ -258,6 +261,44 @@ class ViewportModuleLoadTest final : public QObject {
         QVERIFY2(changed[1].red() > changed[1].green() + 20, qPrintable(changed[1].name()));
         QVERIFY2(changed[0].blue() > changed[0].red() + 20, qPrintable(changed[0].name()));
         QVERIFY(changed[0] != initial[0] && changed[1] != initial[1]);
+
+        constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+        auto cells = std::make_shared<panta::visualization::SurfaceMeshSnapshot>();
+        cells->geometry = geometry;
+        cells->cell_scalars = {1, nan};
+        cells->scalar_range = {0, 1};
+        source.snapshot = std::move(cells);
+        submitted.clear();
+        emit source.meshChanged();
+        QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
+        const auto cell_colors = samples();
+        QVERIFY2(std::abs(cell_colors[0].red() - cell_colors[0].blue()) < 12,
+                 qPrintable(cell_colors[0].name()));
+        QVERIFY2(cell_colors[1].red() > cell_colors[1].blue() + 20,
+                 qPrintable(cell_colors[1].name()));
+
+        auto next_frame =
+            std::make_shared<panta::visualization::SurfaceMeshSnapshot>(*source.snapshot);
+        next_frame->cell_scalars = {0, nan};
+        source.snapshot = std::move(next_frame);
+        submitted.clear();
+        emit source.meshChanged();
+        QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
+        const auto updated_cells = samples();
+        QCOMPARE(updated_cells[0], cell_colors[0]);
+        QVERIFY2(updated_cells[1].blue() > updated_cells[1].red() + 20,
+                 qPrintable(updated_cells[1].name()));
+
+        QSignalSpy picked(&viewport, &panta::visualization::CaeViewport::surfacePicked);
+        viewport.setGatePicking(true);
+        const auto pixels = panta::visualization::ViewportTestAccess::applied_pixel_size(*backend);
+        const QPoint on_surface(qRound(pixels.width() * 0.63), pixels.height() / 2);
+        panta::visualization::ViewportTestAccess::click(*backend, on_surface);
+        QCOMPARE(picked.count(), 1);
+        const auto hit = picked.takeFirst();
+        QVERIFY(hit[0].toDouble() > 0.0 && hit[0].toDouble() < 1.0);
+        QVERIFY(std::abs(hit[1].toDouble()) < 0.03);
+        QCOMPARE(hit[2].toDouble(), 0.0);
     }
 
     void native_floating_navigation_draws_and_routes_clicks() {
@@ -478,8 +519,11 @@ class ViewportModuleLoadTest final : public QObject {
         auto* backend = qobject_cast<VtkViewport*>(viewport.childItems().value(0));
         QVERIFY(backend);
         QSignalSpy submitted(backend, &VtkViewport::frameSubmitted);
+        auto geometry = std::make_shared<panta::visualization::SurfaceMeshGeometry>();
+        geometry->points = {{{-3, -1, 0}}, {{3, -1, 0}}, {{0, 1, 0}}};
+        geometry->triangles = {{{0, 1, 2}}};
         auto mesh = std::make_shared<panta::visualization::SurfaceMeshSnapshot>();
-        mesh->vertices = {{{-3, -1, 0}}, {{3, -1, 0}}, {{0, 1, 0}}};
+        mesh->geometry = geometry;
         mesh->point_scalars = {0.25, 0.5, 0.75};
         mesh->scalar_range = {0.0, 1.0};
         TestMeshSource source;
@@ -542,7 +586,10 @@ class ViewportModuleLoadTest final : public QObject {
         ViewportTestAccess::left_button(*backend, orthographic_button, true);
         auto replacement =
             std::make_shared<panta::visualization::SurfaceMeshSnapshot>(*source.snapshot);
-        replacement->vertices.back()[0] = 0.25;
+        auto changed_geometry =
+            std::make_shared<panta::visualization::SurfaceMeshGeometry>(*replacement->geometry);
+        changed_geometry->points.back()[0] = 0.25;
+        replacement->geometry = std::move(changed_geometry);
         source.snapshot = std::move(replacement);
         emit source.meshChanged();
         ViewportTestAccess::left_button(*backend, orthographic_button, false);
