@@ -150,11 +150,7 @@ if(BUILD_TESTING)
   if(PANTA_ENABLE_BRIDGE_MODULE)
     add_executable(panta_mesh_commands_test ../../tests/cpp/app/mesh_commands_test.cpp)
     panta_native_defaults(panta_mesh_commands_test)
-    target_include_directories(
-      panta_mesh_commands_test PRIVATE "${PANTA_FFI_INCLUDE_DIR}"
-                                       "${CMAKE_SOURCE_DIR}/../crates/panta-ffi/include")
-    target_link_libraries(panta_mesh_commands_test PRIVATE ${PANTA_FFI_LINK_LIBRARIES} Qt6::Test
-                                                           VTK::IOXML)
+    target_link_libraries(panta_mesh_commands_test PRIVATE Qt6::Test VTK::IOXML)
     add_dependencies(panta_mesh_commands_test panta_native_app)
     add_test(NAME App.MeshCommands COMMAND panta_mesh_commands_test)
     set_tests_properties(
