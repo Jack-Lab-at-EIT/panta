@@ -22,11 +22,19 @@ struct GridScalar {
     bool point_data = false;
 };
 
+struct SkippedGridArray {
+    std::string name;
+    bool point_data;
+    bool integer_precision;
+};
+
 struct GridImportData {
     std::vector<std::array<double, 3>> points;
     std::vector<GridCell> cells;
     std::vector<GridScalar> fields;
-    std::vector<std::string> skipped_arrays;
+    std::vector<SkippedGridArray> skipped_arrays;
+    std::string point_id_array;
+    std::string cell_id_array;
     std::optional<double> millimetres_per_unit;
     std::optional<double> time;
 };

@@ -92,7 +92,9 @@ ffi::GridImportData grid_import_data(const vtk_io::GridImportData& asset) {
         input.fields.push_back(std::move(data));
     }
     for (const auto& field : asset.skipped_arrays)
-        input.skipped_arrays.push_back(rust::String(field));
+        input.skipped_arrays.push_back({field.name, field.point_data, field.integer_precision});
+    input.point_id_array = asset.point_id_array;
+    input.cell_id_array = asset.cell_id_array;
     input.has_coordinate_scale = asset.millimetres_per_unit.has_value();
     input.coordinate_scale_mm = asset.millimetres_per_unit.value_or(0.0);
     input.has_time = asset.time.has_value();

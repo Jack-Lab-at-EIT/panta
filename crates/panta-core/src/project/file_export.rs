@@ -1,8 +1,11 @@
 //! 按稳定资产身份捕获已提交数据并原子发布外部文件。
 
+mod fill_series;
+
 use super::step_mesh::decode_digest;
 use super::{GridDataset, ProjectError, ProjectService, mesh_assets, resolve_asset_path};
 use crate::solver::FillHistoryRun;
+use fill_series::FillSeries;
 use panta_file_exchange::export::{
     self, NativeEncoder, Output, VtkOutput, VtuOutput, VtuProvenance,
 };
@@ -30,7 +33,7 @@ impl ExportKind {
             Self::Geometry => &["step", "stp"],
             Self::Surface => &["stl"],
             Self::Volume | Self::Grid | Self::ImportedResult => &["vtu", "vtk"],
-            Self::FillFrame => &["vtu"],
+            Self::FillFrame => &["vtu", "pvd"],
         }
     }
 }
@@ -39,6 +42,7 @@ pub struct ExportSelection<'a> {
     pub kind: ExportKind,
     pub part: &'a str,
     pub key: &'a str,
+    /// 单帧导出的零基帧序号。PVD 使用已归档作业的全部帧。
     pub frame: usize,
 }
 
@@ -51,6 +55,18 @@ pub struct ExportChoice {
     pub analysis: bool,
     pub started_ms: i64,
     pub times: Vec<f64>,
+    fill_series_available: bool,
+}
+
+impl ExportChoice {
+    /// 此资产当前可写出的扩展名，第一项为默认值。
+    pub fn extensions(&self) -> &'static [&'static str] {
+        if self.kind == ExportKind::FillFrame && !self.fill_series_available {
+            &["vtu"]
+        } else {
+            self.kind.extensions()
+        }
+    }
 }
 
 enum Input {
@@ -59,6 +75,7 @@ enum Input {
     Volume(TetMesh, Vec<u32>, [u8; 32]),
     Grid(GridDataset),
     FillFrame { bytes: Vec<u8>, time_s: f64 },
+    FillSeries(FillSeries),
 }
 
 pub struct ExportJob {
@@ -97,6 +114,33 @@ impl ExportDestination {
     pub fn exists(&self) -> bool {
         self.existing.is_some()
     }
+
+    fn has_extension(&self, expected: &str) -> bool {
+        self.path
+            .extension()
+            .and_then(|value| value.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case(expected))
+    }
+
+    fn publish(
+        &self,
+        write: impl FnOnce(&mut io::BufWriter<&mut fs::File>) -> io::Result<()>,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<(), ProjectError> {
+        let before_publish = || {
+            check_cancelled(cancelled)?;
+            if output_stamp(&self.path)? == self.existing {
+                Ok(())
+            } else {
+                Err(invalid("The export destination changed. Choose it again."))
+            }
+        };
+        if self.exists() {
+            mesh_assets::publish_file(&self.path, write, before_publish)
+        } else {
+            mesh_assets::publish_new_file(&self.path, write, before_publish)
+        }
+    }
 }
 
 #[derive(PartialEq, Eq)]
@@ -116,55 +160,50 @@ impl ExportJob {
         cancelled: impl Fn() -> bool,
     ) -> Result<(), ProjectError> {
         check_cancelled(&cancelled)?;
-        let legacy = self
-            .destination
-            .path
-            .extension()
-            .and_then(|value| value.to_str())
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("vtk"));
-        let write = |writer: &mut io::BufWriter<&mut fs::File>| {
-            let mut writer = Cancellable {
-                writer,
-                cancelled: &cancelled,
-            };
-            let output = match &self.input {
-                Input::Surface(mesh) => Output::Stl(mesh),
-                Input::Volume(mesh, face_ids, _) if legacy => {
-                    Output::Vtk(VtkOutput::Tetrahedral(mesh, face_ids))
-                }
-                Input::Volume(mesh, face_ids, source_sha256) => {
-                    Output::Vtu(VtuOutput::Tetrahedral(
-                        mesh,
-                        VtuProvenance {
-                            mesh_revision: self.revision,
-                            source_sha256,
-                            boundary_group_face_ids: face_ids,
+        let legacy = self.destination.has_extension("vtk");
+        let publish = |output| {
+            self.destination.publish(
+                |writer| {
+                    export::write(
+                        &mut Cancellable {
+                            writer,
+                            cancelled: &cancelled,
                         },
-                    ))
-                }
-                Input::Grid(dataset) if legacy => Output::Vtk(VtkOutput::Indexed(dataset)),
-                Input::Grid(dataset) => Output::Vtu(VtuOutput::Indexed(dataset, self.revision)),
-                Input::Geometry(brep) => Output::Step(brep),
-                Input::FillFrame { bytes, time_s } => Output::FillFrame {
-                    source: bytes,
-                    time_s: *time_s,
-                    mesh_revision: self.revision,
+                        output,
+                        encoder,
+                    )
                 },
-            };
-            export::write(&mut writer, output, encoder)
+                &cancelled,
+            )
         };
-        let before_publish = || {
-            check_cancelled(&cancelled)?;
-            if output_stamp(&self.destination.path)? == self.destination.existing {
-                Ok(())
-            } else {
-                Err(invalid("The export destination changed. Choose it again."))
+        match &self.input {
+            Input::Surface(mesh) => publish(Output::Stl(mesh)),
+            Input::Volume(mesh, face_ids, _) if legacy => {
+                publish(Output::Vtk(VtkOutput::Tetrahedral(mesh, face_ids)))
             }
-        };
-        if self.destination.exists() {
-            mesh_assets::publish_file(&self.destination.path, write, before_publish)
-        } else {
-            mesh_assets::publish_new_file(&self.destination.path, write, before_publish)
+            Input::Volume(mesh, face_ids, source_sha256) => {
+                publish(Output::Vtu(VtuOutput::Tetrahedral(
+                    mesh,
+                    VtuProvenance {
+                        mesh_revision: self.revision,
+                        source_sha256,
+                        boundary_group_face_ids: face_ids,
+                    },
+                )))
+            }
+            Input::Grid(dataset) if legacy => publish(Output::Vtk(VtkOutput::Indexed(dataset))),
+            Input::Grid(dataset) => {
+                publish(Output::Vtu(VtuOutput::Indexed(dataset, self.revision)))
+            }
+            Input::Geometry(brep) => publish(Output::Step(brep)),
+            Input::FillFrame { bytes, time_s } => publish(Output::FillFrame {
+                source: bytes,
+                time_s: *time_s,
+                mesh_revision: self.revision,
+            }),
+            Input::FillSeries(series) => {
+                series.publish(&self.destination, self.revision, encoder, &cancelled)
+            }
         }
     }
 }
@@ -204,18 +243,18 @@ impl ProjectService {
                 analysis: false,
                 started_ms: 0,
                 times: Vec::new(),
+                fill_series_available: false,
             };
             if results {
                 if surface
                     .indexed_import
                     .as_ref()
-                    .is_some_and(|refs| !refs.fields.is_empty())
+                    .is_some_and(|refs| !refs.fields.is_empty() || refs.series.is_some())
                 {
-                    choices.push(choice(
-                        ExportKind::ImportedResult,
-                        String::new(),
-                        surface.revision,
-                    ));
+                    let mut row =
+                        choice(ExportKind::ImportedResult, String::new(), surface.revision);
+                    row.times = self.imported_vtu_times(&part.id);
+                    choices.push(row);
                 }
                 let runs = FillHistoryRun::load_from_project(self, part)
                     .map_err(|error| ProjectError::Io(error.to_string()))?;
@@ -234,6 +273,7 @@ impl ProjectService {
                     );
                     row.started_ms = run.started_ms;
                     row.times = run.update.frames.iter().map(|frame| frame.time_s).collect();
+                    row.fill_series_available = FillSeries::is_exportable(&run);
                     choices.push(row);
                 }
                 continue;
@@ -278,6 +318,7 @@ impl ProjectService {
                     analysis: false,
                     started_ms: 0,
                     times: Vec::new(),
+                    fill_series_available: false,
                 });
             }
         }
@@ -334,11 +375,14 @@ impl ProjectService {
                 (asset.revision, input)
             }
             ExportKind::Volume => self.export_volume(selection.part, selection.key)?,
-            ExportKind::Grid | ExportKind::ImportedResult => {
-                let (revision, dataset) = self.read_imported_vtu_dataset(
-                    selection.part,
-                    selection.kind == ExportKind::ImportedResult,
-                )?;
+            ExportKind::Grid => {
+                let (revision, dataset) =
+                    self.read_imported_vtu_dataset_frame(selection.part, false, 0)?;
+                (revision, Input::Grid(dataset))
+            }
+            ExportKind::ImportedResult => {
+                let (revision, dataset) =
+                    self.read_imported_vtu_dataset_frame(selection.part, true, selection.frame)?;
                 (revision, Input::Grid(dataset))
             }
             ExportKind::FillFrame => {
@@ -358,21 +402,25 @@ impl ProjectService {
                             .is_some_and(|name| name == selection.key)
                     })
                     .ok_or_else(|| invalid("The selected Fill job does not exist."))?;
-                let frame = run
-                    .update
-                    .frames
-                    .get(selection.frame)
-                    .ok_or_else(|| invalid("The selected Fill frame is unavailable."))?;
-                let source = read_source_checked(&frame.path, &cancelled)
-                    .map_err(|_| invalid("The selected Fill frame could not be read."))?;
-                (
-                    run.mesh_revision
-                        .ok_or_else(|| invalid("The job has no mesh revision."))?,
+                let revision = run
+                    .mesh_revision
+                    .ok_or_else(|| invalid("The job has no mesh revision."))?;
+                let input = if destination.has_extension("pvd") {
+                    Input::FillSeries(FillSeries::capture(run, &cancelled)?)
+                } else {
+                    let frame = run
+                        .update
+                        .frames
+                        .get(selection.frame)
+                        .ok_or_else(|| invalid("The selected Fill frame is unavailable."))?;
+                    let source = read_source_checked(&frame.path, &cancelled)
+                        .map_err(|_| invalid("The selected Fill frame could not be read."))?;
                     Input::FillFrame {
                         bytes: source.bytes,
                         time_s: frame.time_s,
-                    },
-                )
+                    }
+                };
+                (revision, input)
             }
         };
         check_cancelled(&cancelled)?;

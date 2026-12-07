@@ -557,6 +557,171 @@ TEST(ProjectViewModelExternalSyncTest, VtpSurfaceAndFieldsSurviveSourceRemovalAn
     EXPECT_EQ(roundTrip.fields[2].values, (std::vector<double>{101, 202, 303}));
 }
 
+TEST(ProjectViewModelExternalSyncTest, PvdPlaysSharedMeshAfterReopenAndExportsSelectedFrame) {
+    QTemporaryDir fixture;
+    ASSERT_TRUE(fixture.isValid());
+    const auto index = fixture.filePath(QStringLiteral("series.PVD"));
+    ASSERT_TRUE(write_fixture_file(index, R"xml(<VTKFile type="Collection"><Collection>
+<DataSet timestep="0" file="first.vtu"/>
+<DataSet timestep="0.0001" file="next.vtu"/>
+<DataSet timestep="0.0002" file="missing-pressure.vtu"/>
+<DataSet timestep="1.5" file="last.vtu"/>
+</Collection></VTKFile>)xml"));
+    const auto frame_xml = QStringLiteral(R"xml(
+<VTKFile type="UnstructuredGrid" byte_order="LittleEndian"><UnstructuredGrid>
+<Piece NumberOfPoints="4" NumberOfCells="1">
+<PointData GlobalIds="node_ids">
+<DataArray type="Int64" Name="node_ids" format="ascii">10 11 12 13</DataArray>
+<DataArray type="Float64" Name="temperature" format="ascii">280 290 300 310</DataArray>
+</PointData>
+<CellData><DataArray type="Float64" Name="pressure" format="ascii">%1</DataArray></CellData>
+<Points><DataArray type="Float64" NumberOfComponents="3" format="ascii">0 0 0 1 0 0 0 1 0 0 0 1</DataArray></Points>
+<Cells>
+<DataArray type="Int64" Name="connectivity" format="ascii">0 1 2 3</DataArray>
+<DataArray type="Int64" Name="offsets" format="ascii">4</DataArray>
+<DataArray type="UInt8" Name="types" format="ascii">10</DataArray>
+</Cells></Piece></UnstructuredGrid></VTKFile>)xml");
+    const auto first = fixture.filePath(QStringLiteral("first.vtu"));
+    const auto next = fixture.filePath(QStringLiteral("next.vtu"));
+    const auto missing = fixture.filePath(QStringLiteral("missing-pressure.vtu"));
+    const auto last = fixture.filePath(QStringLiteral("last.vtu"));
+    ASSERT_TRUE(write_fixture_file(first, frame_xml.arg(100).toUtf8()));
+    ASSERT_TRUE(write_fixture_file(next, frame_xml.arg(200).toUtf8()));
+    auto missing_pressure = frame_xml.arg(3);
+    missing_pressure.replace(QStringLiteral(R"(Name="pressure")"),
+                             QStringLiteral(R"(Name="stress")"));
+    missing_pressure.replace(QStringLiteral(R"(Name="temperature")"),
+                             QStringLiteral(R"(Name="pressure")"));
+    ASSERT_TRUE(write_fixture_file(missing, missing_pressure.toUtf8()));
+    ASSERT_TRUE(write_fixture_file(last, frame_xml.arg(300).toUtf8()));
+
+    ProjectViewModel model;
+    ASSERT_TRUE(finish_project_operation(
+        model, model.createProject(QStringLiteral("PVD"), fixture.path())));
+    auto* interaction = model.importInteraction();
+    ASSERT_TRUE(interaction->open());
+    QTRY_VERIFY(interaction->canEdit());
+    auto invalid_numbering = frame_xml.arg(200);
+    invalid_numbering.replace(QStringLiteral(R"( GlobalIds="node_ids")"), QString());
+    invalid_numbering.replace(QStringLiteral(R"(Name="node_ids")"),
+                              QStringLiteral(R"(Name="GlobalNodeId")"));
+    invalid_numbering.replace(QStringLiteral("10 11 12 13"),
+                              QStringLiteral("9007199254740992 9007199254740993 12 13"));
+    ASSERT_TRUE(write_fixture_file(next, invalid_numbering.toUtf8()));
+    ASSERT_TRUE(interaction->previewFile(index));
+    QTRY_COMPARE(model.errorCode(), QStringLiteral("project.import_parse_failed"));
+    EXPECT_TRUE(model.errorDetail().contains(
+        QStringLiteral("PVD frame 0.0001 (next.vtu): unsupported identity array GlobalNodeId")));
+    EXPECT_TRUE(model.importedPartIds().isEmpty());
+    QTRY_VERIFY(interaction->canEdit());
+
+    ASSERT_TRUE(write_fixture_file(next, frame_xml.arg(200).toUtf8()));
+    ASSERT_TRUE(interaction->previewFile(index));
+    QTRY_VERIFY(model.importPreviewReady());
+    EXPECT_TRUE(model.importPreviewIsIndexedGrid());
+    EXPECT_FALSE(interaction->canSubmit());
+    interaction->setCoordinateScale(25.4);
+    ASSERT_TRUE(interaction->submit());
+    const auto part = QStringLiteral("import-1");
+    QTRY_COMPARE(model.importedPartIds(), QStringList{part});
+    ASSERT_TRUE(wait_for_active_mesh(model, part));
+    for (const auto& path : {index, first, next, missing, last})
+        ASSERT_TRUE(QFile::remove(path));
+
+    const QDir assets(
+        QFileInfo(model.currentPath()).absoluteDir().filePath(QStringLiteral("assets")));
+    EXPECT_EQ(QDir(assets.filePath(QStringLiteral("meshes")))
+                  .entryList({QStringLiteral("*.pmesh")}, QDir::Files)
+                  .size(),
+              1);
+    EXPECT_EQ(QDir(assets.filePath(QStringLiteral("results")))
+                  .entryList({QStringLiteral("*.presult")}, QDir::Files)
+                  .size(),
+              4);
+    HeldBackgroundViewModel reopened;
+    ASSERT_TRUE(finish_project_operation(reopened, reopened.openProject(model.currentPath())));
+    reopened.openImportRecord(part);
+    ASSERT_TRUE(wait_for_active_mesh(reopened, part));
+    auto* const result = reopened.vtuResult();
+    EXPECT_EQ(result->times(), (QVariantList{0.0, 0.0001, 0.0002, 1.5}));
+    EXPECT_EQ(result->frame(), 0);
+    const auto catalog = result->fields();
+    const auto pressure = std::ranges::find_if(catalog, [](const auto& field) {
+        return field.toMap().value(QStringLiteral("name")).toString() == QStringLiteral("pressure");
+    });
+    ASSERT_NE(pressure, catalog.end());
+    const auto field_index = static_cast<int>(pressure - catalog.begin());
+    result->show(field_index);
+    QTRY_COMPARE(result->selectedField(), field_index);
+    const auto first_snapshot = reopened.mesh_snapshot();
+    const auto geometry = first_snapshot->geometry;
+    const auto first_scale = result->scale();
+    EXPECT_EQ(first_snapshot->cell_scalars, (std::vector<double>{100, 100, 100, 100}));
+
+    reopened.holdVtuWork = true;
+    result->selectFrame(1);
+    ASSERT_EQ(reopened.held.size(), 1U);
+    EXPECT_EQ(result->frame(), 0);
+    EXPECT_EQ(result->selectedField(), field_index);
+    EXPECT_EQ(result->scale(), first_scale);
+    EXPECT_EQ(reopened.mesh_snapshot(), first_snapshot);
+
+    // 旧请求仍在执行。跳到最后一帧时，结果及色阶只发布最新请求。
+    result->selectFrame(3);
+    ASSERT_EQ(reopened.held.size(), 1U);
+    reopened.releaseFirst();
+    QTRY_COMPARE(reopened.held.size(), 1U);
+    EXPECT_EQ(result->frame(), 0);
+    EXPECT_EQ(reopened.mesh_snapshot(), first_snapshot);
+    reopened.releaseFirst();
+    QTRY_COMPARE(result->frame(), 3);
+    EXPECT_EQ(reopened.mesh_snapshot()->cell_scalars, (std::vector<double>{300, 300, 300, 300}));
+    EXPECT_EQ(reopened.mesh_snapshot()->geometry, geometry);
+    reopened.holdVtuWork = false;
+
+    // 缺少的是单元场。即使出现同名点场，也要保留原先的压力字段选择。
+    result->selectFrame(2);
+    QCOMPARE(result->frame(), 2);
+    EXPECT_EQ(result->selectedField(), -1);
+    EXPECT_EQ(result->unavailableField(), QStringLiteral("pressure"));
+    EXPECT_EQ(reopened.mesh_snapshot()->geometry, geometry);
+    EXPECT_FALSE(reopened.mesh_snapshot()->has_scalars());
+    EXPECT_TRUE(result->scale().isEmpty());
+
+    result->togglePlayback();
+    QVERIFY(result->playing());
+    QTRY_VERIFY(!result->playing());
+    EXPECT_EQ(result->frame(), 3);
+    EXPECT_EQ(result->selectedField(), field_index);
+    EXPECT_TRUE(result->unavailableField().isEmpty());
+    EXPECT_EQ(reopened.mesh_snapshot()->geometry, geometry);
+    EXPECT_EQ(reopened.mesh_snapshot()->cell_scalars, (std::vector<double>{300, 300, 300, 300}));
+
+    result->selectFrame(1);
+    QTRY_COMPARE(result->frame(), 1);
+    EXPECT_EQ(result->selectedField(), field_index);
+    EXPECT_EQ(reopened.mesh_snapshot()->cell_scalars, (std::vector<double>{200, 200, 200, 200}));
+
+    const auto output = fixture.filePath(QStringLiteral("middle.vtu"));
+    const auto cancellation = panta::ffi::export_cancellation_new();
+    panta::bridge::run_file_export(reopened.currentPath(),
+                                   {panta::ffi::ExportKind::ImportedResult, "import-1", "", 1},
+                                   output, false, *cancellation);
+    QFile exported(output);
+    ASSERT_TRUE(exported.open(QIODevice::ReadOnly));
+    const auto grid = panta::vtk_io::read_vtu(exported.readAll().toStdString(),
+                                              panta::ffi::vtu_source_byte_limit());
+    EXPECT_EQ(grid.time, 0.0001);
+    EXPECT_EQ(grid.millimetres_per_unit, 1.0);
+    ASSERT_GE(grid.points.size(), 2U);
+    EXPECT_EQ(grid.points[1], (std::array<double, 3>{25.4, 0.0, 0.0}));
+    const auto exported_pressure = std::ranges::find_if(
+        grid.fields, [](const auto& field) { return field.name == "pressure"; });
+    ASSERT_NE(exported_pressure, grid.fields.end());
+    EXPECT_FALSE(exported_pressure->point_data);
+    EXPECT_EQ(exported_pressure->values, (std::vector<double>{200}));
+}
+
 TEST(ProjectViewModelExternalSyncTest,
      LegacyVtkKeepsIndexedGridAndResultsAfterBothSourcesAreRemoved) {
     QTemporaryDir fixture;

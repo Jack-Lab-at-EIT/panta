@@ -116,7 +116,7 @@ void read_fields(vtkFieldData& arrays, vtkIdType size, bool point_data, std::siz
             throw std::runtime_error(std::string(kind) + " has the wrong tuple count for " +
                                      (name ? name : "an unnamed field"));
         if (!data || !name || !*name || data->GetNumberOfComponents() != 1) {
-            result.skipped_arrays.emplace_back(name && *name ? name : "Unnamed array");
+            result.skipped_arrays.push_back({name ? name : "", point_data, false});
             continue;
         }
         const auto count = static_cast<std::size_t>(size);
@@ -138,7 +138,7 @@ void read_fields(vtkFieldData& arrays, vtkIdType size, bool point_data, std::siz
             field.values.push_back(value);
         }
         if (field.values.size() != count) {
-            result.skipped_arrays.emplace_back(std::string(name) + " (integer precision)");
+            result.skipped_arrays.push_back({name, point_data, true});
             continue;
         }
         result.fields.push_back(std::move(field));
@@ -241,6 +241,10 @@ GridImportData collect_grid(auto& grid, const char* kind, auto read_cell) {
     std::size_t remaining = max_scalar_values;
     vtkPointData& point_data = *grid.GetPointData();
     vtkCellData& cell_data = *grid.GetCellData();
+    if (auto* ids = point_data.GetGlobalIds(); ids && ids->GetName())
+        result.point_id_array = ids->GetName();
+    if (auto* ids = cell_data.GetGlobalIds(); ids && ids->GetName())
+        result.cell_id_array = ids->GetName();
     read_fields(point_data, point_count, true, remaining, result, kind);
     read_fields(cell_data, cell_count, false, remaining, result, kind);
     result.millimetres_per_unit = metadata_scalar(*grid.GetFieldData(), "panta_mm_per_unit", kind);

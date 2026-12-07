@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 
 pub mod stl;
 
+pub use crate::parser::pvd::{Frame as PvdFrame, parse_pvd_index};
+
 #[derive(Debug)]
 pub enum ImportError {
     Missing(String),
@@ -84,6 +86,7 @@ pub enum ImportFormat {
     Vtu,
     Vtp,
     Vtk,
+    Pvd,
     Step,
     Iges,
 }
@@ -95,6 +98,7 @@ impl ImportFormat {
             Self::Vtu => "vtu",
             Self::Vtp => "vtp",
             Self::Vtk => "vtk",
+            Self::Pvd => "pvd",
             Self::Step => "step",
             Self::Iges => "iges",
         }
@@ -116,6 +120,7 @@ impl ImportFormat {
             ("vtu", Self::Vtu),
             ("vtp", Self::Vtp),
             ("vtk", Self::Vtk),
+            ("pvd", Self::Pvd),
             ("step", Self::Step),
             ("stp", Self::Step),
             ("iges", Self::Iges),
@@ -226,6 +231,7 @@ pub fn read_native_source_checked(
             | ImportFormat::Vtu
             | ImportFormat::Vtp
             | ImportFormat::Vtk
+            | ImportFormat::Pvd
     ) {
         return Err(CheckedReadError::Failed(ImportError::UnsupportedFormat(
             path.display().to_string(),
@@ -281,11 +287,11 @@ fn read_snapshot(
 ) -> Result<SourceSnapshot, CheckedReadError> {
     let source_name = source_name(path).map_err(CheckedReadError::Failed)?;
     let (mut file, metadata) = open_source(path)?;
-    let max_bytes = matches!(
-        format,
-        ImportFormat::Vtu | ImportFormat::Vtp | ImportFormat::Vtk
-    )
-    .then_some(MAX_SOURCE_BYTES);
+    let max_bytes = match format {
+        ImportFormat::Vtu | ImportFormat::Vtp | ImportFormat::Vtk => Some(MAX_SOURCE_BYTES),
+        ImportFormat::Pvd => Some(crate::parser::pvd::MAX_INDEX_BYTES),
+        ImportFormat::Stl | ImportFormat::Step | ImportFormat::Iges => None,
+    };
     let bytes = read_snapshot_bytes(path, &mut file, metadata.len(), max_bytes, is_cancelled)?;
     Ok(SourceSnapshot {
         path: path.to_path_buf(),

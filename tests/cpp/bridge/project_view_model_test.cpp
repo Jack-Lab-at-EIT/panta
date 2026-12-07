@@ -98,24 +98,41 @@ int simulate_fill_process(const QStringList& arguments) {
 <DataArray type="Int32" Name="offsets" format="ascii">4</DataArray>
 <DataArray type="UInt8" Name="types" format="ascii">10</DataArray>
 </Cells></Piece></UnstructuredGrid></VTKFile>)";
-    if (testCase.contains("iteration-limit"))
+    const bool warns = testCase.contains("iteration-limit");
+    const bool series = testCase.contains("fixed-grid-series");
+    if (warns)
         vtu.replace("0.01", "0.02");
+    if (series) {
+        vtu.replace(
+            "<CellData>",
+            R"(<PointData><DataArray type="Float64" Name="surface_marker" format="ascii">1 2 3 4</DataArray></PointData><CellData>)");
+    }
     const auto frame = testCase.contains("invalid-frame") ? QByteArray("invalid VTU") : vtu;
     auto summaryText = QByteArray(
         R"({"schema":"example.result.v1","status":"completed","completed":true,"all_accepted_steps_converged":true,"final":{"time_s":1.5,"geometric_fill_fraction":0.75}})");
-    if (testCase.contains("iteration-limit")) {
+    if (warns || series) {
+        auto initial = vtu;
+        auto middle = vtu;
+        middle.replace("5000000", "2000000");
+        if (series) {
+            initial.replace(">0.75<", ">0<");
+            middle.replace(">0.75<", ">0.25<");
+        }
+        if (!write_fixture_file(output.filePath(QStringLiteral("initial.vtu")), initial) ||
+            !write_fixture_file(output.filePath(QStringLiteral("middle.vtu")), middle) ||
+            !write_fixture_file(output.filePath(QStringLiteral("frames.jsonl")),
+                                R"({"file":"middle.vtu","time_s":0.75})")) {
+            return 1;
+        }
+    }
+    if (warns) {
         QByteArray history;
         for (const int step : {1, 2, 3, 4, 5, 15}) {
             history += R"({"accepted":true,"physical_fields":{"time_s":)" +
                        QByteArray::number(step / 10.0) + R"(,"geometric_fill_fraction":0.75}})" +
                        '\n';
         }
-        if (!write_fixture_file(output.filePath(QStringLiteral("history.jsonl")), history) ||
-            !write_fixture_file(output.filePath(QStringLiteral("initial.vtu")), vtu) ||
-            !write_fixture_file(output.filePath(QStringLiteral("middle.vtu")),
-                                QByteArray(vtu).replace("5000000", "2000000")) ||
-            !write_fixture_file(output.filePath(QStringLiteral("frames.jsonl")),
-                                R"({"file":"middle.vtu","time_s":0.75})")) {
+        if (!write_fixture_file(output.filePath(QStringLiteral("history.jsonl")), history)) {
             return 1;
         }
         std::fputs("Fixture solver diagnostic\n", stderr);

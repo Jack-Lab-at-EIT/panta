@@ -1,5 +1,6 @@
 //! 合成求解进程的 CLI 测试。将当前测试程序复制为子进程，无需 shell 或外部制品。
 
+use std::cell::Cell;
 use std::error::Error;
 use std::ffi::OsString;
 use std::fs;
@@ -402,6 +403,15 @@ fn check_fill_workflow(root: &Path, profile: &Path) -> Result<(), Box<dyn Error>
     };
     job.publish(&encoder, || false)?;
     assert_eq!(fs::read(destination)?, b"converted frame");
+    assert_eq!(selected_run.extensions(), ["vtu", "pvd"]);
+    check_fill_series_exports(
+        root,
+        &project_path,
+        &project,
+        &part,
+        run_key,
+        plan.mesh_revision.ok_or("missing mesh revision")?,
+    )?;
 
     let cancelled = start()?;
     let awaiting = await_fill(&cancelled, |stage| stage == FillStage::Validating);
@@ -442,6 +452,116 @@ fn check_fill_workflow(root: &Path, profile: &Path) -> Result<(), Box<dyn Error>
             .iter()
             .all(|choice| choice.kind != ExportKind::FillFrame)
     );
+    Ok(())
+}
+
+fn check_fill_series_exports(
+    root: &Path,
+    project_path: &Path,
+    project: &ProjectService,
+    part: &str,
+    run: &str,
+    revision: u64,
+) -> Result<(), Box<dyn Error>> {
+    let directory = root.join("pending export");
+    fs::create_dir(&directory)?;
+    let output = directory.join("history.pvd");
+    let prepare = |overwrite| {
+        project.prepare_export(
+            ExportSelection {
+                kind: ExportKind::FillFrame,
+                part,
+                key: run,
+                frame: usize::MAX,
+            },
+            ExportDestination::capture(project_path, ExportKind::FillFrame, &output)?,
+            overwrite,
+            || false,
+        )
+    };
+    let encode = |bytes: &[u8], time_s, mesh_revision| -> io::Result<&'static [u8]> {
+        assert_eq!(mesh_revision, revision);
+        assert!(
+            !output.exists(),
+            "index was visible during frame conversion"
+        );
+        Ok(match (bytes, time_s) {
+            (b"initial frame", 0.0) => b"encoded initial",
+            (b"intermediate frame", 0.5) => b"encoded intermediate",
+            (b"synthetic frame", 1.5) => b"encoded final",
+            _ => panic!("unexpected Fill source or time: {bytes:?}, {time_s}"),
+        })
+    };
+    prepare(false)?.publish(
+        &TestNativeEncoder {
+            fill_vtu: Some(&encode),
+            ..Default::default()
+        },
+        || false,
+    )?;
+    let valid_index = fs::read_to_string(&output)?;
+    let mut indexed_files = Vec::new();
+    for (line, (time, bytes)) in valid_index
+        .lines()
+        .filter(|line| line.contains("<DataSet "))
+        .zip([
+            ("0", b"encoded initial".as_slice()),
+            ("0.5", b"encoded intermediate".as_slice()),
+            ("1.5", b"encoded final".as_slice()),
+        ])
+    {
+        assert!(line.contains(&format!("timestep=\"{time}\"")));
+        let (_, attribute) = line.split_once("file=\"").ok_or("missing frame path")?;
+        let (name, _) = attribute.split_once('"').ok_or("invalid frame path")?;
+        let relative = Path::new(name);
+        assert!(relative.is_relative());
+        indexed_files.push((relative, bytes));
+    }
+    assert_eq!(valid_index.matches("<DataSet ").count(), 3);
+    assert_eq!(indexed_files.len(), 3);
+
+    let failure = TestNativeEncoder {
+        fill_vtu: Some(&|_, time_s, _| {
+            if time_s > 0.0 {
+                return Err(io::Error::other("simulated failure after the initial VTU"));
+            }
+            Ok(b"replacement frame")
+        }),
+        ..Default::default()
+    };
+    let error = prepare(true)?
+        .publish(&failure, || false)
+        .err()
+        .ok_or("failing encoder published a PVD")?;
+    assert!(error.to_string().contains("simulated failure"));
+    assert_eq!(fs::read_to_string(&output)?, valid_index);
+    assert_eq!(fs::read_dir(&directory)?.count(), 2);
+
+    let cancelled = Cell::new(false);
+    let cancellation = TestNativeEncoder {
+        fill_vtu: Some(&|_, time_s, _| {
+            if time_s > 0.0 {
+                cancelled.set(true);
+            }
+            Ok(b"replacement frame")
+        }),
+        ..Default::default()
+    };
+    assert!(
+        prepare(true)?
+            .publish(&cancellation, || cancelled.get())
+            .is_err()
+    );
+    assert!(cancelled.get());
+    assert_eq!(fs::read_to_string(&output)?, valid_index);
+    assert_eq!(fs::read_dir(&directory)?.count(), 2);
+
+    let moved = root.join("moved export");
+    fs::rename(directory, &moved)?;
+    assert_eq!(fs::read_to_string(moved.join("history.pvd"))?, valid_index);
+    for (file, bytes) in indexed_files {
+        assert_eq!(fs::read(moved.join(file))?, bytes);
+    }
     Ok(())
 }
 

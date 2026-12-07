@@ -169,7 +169,8 @@ ProjectViewModel::mesh_snapshot() const {
 }
 
 QString ProjectViewModel::result_colormap_id() const {
-    return m_vtuResult->activeMesh() ? QStringLiteral("viridis") : QString{};
+    const auto mesh = m_vtuResult->activeMesh();
+    return mesh && mesh->has_scalars() ? QStringLiteral("viridis") : QString{};
 }
 
 void ProjectViewModel::startVtuResultWork(std::function<void()> work) {

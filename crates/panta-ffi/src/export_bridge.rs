@@ -21,6 +21,7 @@ pub mod bridge {
         kind: ExportKind,
         part: String,
         key: String,
+        /// 单帧导出的零基序号。PVD 通过输出扩展名选择整个作业。
         frame: usize,
     }
 

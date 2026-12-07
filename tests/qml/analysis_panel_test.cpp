@@ -357,6 +357,52 @@ class AnalysisPanelTest final : public QObject {
         QVERIFY(information->property("visible").toBool());
         QVERIFY(!mesh_tool->property("visible").toBool());
     }
+    void imported_result_frame_control_distinguishes_times_and_waits_for_presentation() {
+        QQmlEngine engine;
+        panta::install_icon_provider(engine);
+        QObject owner;
+        auto* panel = qobject_cast<QQuickItem*>(create_component(
+            engine, QStringLiteral("qrc:/qt/qml/Panta/Shell/Panels/SidebarPanel.qml"), owner));
+        QVERIFY(panel);
+        auto* frames = visual_item(panel, QStringLiteral("importedVtuFrame"));
+        auto* mesh = visual_item(panel, QStringLiteral("importedVtuMesh"));
+        QVERIFY(frames && mesh);
+
+        QVERIFY(panel->setProperty("vtuResultTimes", QVariantList{0.0, 0.0001, 0.0002}));
+        QCOMPARE(frames->property("count").toInt(), 3);
+        QString near_first;
+        QString near_second;
+        QVERIFY(QMetaObject::invokeMethod(frames, "textAt", Q_RETURN_ARG(QString, near_first),
+                                          Q_ARG(int, 1)));
+        QVERIFY(QMetaObject::invokeMethod(frames, "textAt", Q_RETURN_ARG(QString, near_second),
+                                          Q_ARG(int, 2)));
+        QVERIFY(!near_first.isEmpty() && !near_second.isEmpty());
+        QVERIFY(near_first != near_second);
+
+        QSignalSpy seek(panel, SIGNAL(vtuFrameSelected(int)));
+        QVERIFY(seek.isValid());
+        QVERIFY(frames->setProperty("currentIndex", 2));
+        QVERIFY(QMetaObject::invokeMethod(frames, "activated", Q_ARG(int, 2)));
+        QCOMPARE(seek.size(), 1);
+        QCOMPARE(seek.at(0).at(0).toInt(), 2);
+        QCOMPARE(frames->property("currentIndex").toInt(), 0);
+        QVERIFY(panel->setProperty("vtuResultFrame", 2));
+        QCOMPARE(frames->property("currentIndex").toInt(), 2);
+        QCOMPARE(frames->property("currentText").toString(), near_second);
+
+        QVERIFY(panel->setProperty("unavailableVtuField", QStringLiteral("pressure")));
+        QVERIFY(mesh->property("text").toString().contains(QStringLiteral("pressure")));
+
+        // 静态导出的历史帧可以有相同时间，标签仍可用于区分帧。
+        QVERIFY(panel->setProperty("vtuResultTimes", QVariantList{0.0, 0.0}));
+        QString duplicate_first;
+        QString duplicate_second;
+        QVERIFY(QMetaObject::invokeMethod(frames, "textAt", Q_RETURN_ARG(QString, duplicate_first),
+                                          Q_ARG(int, 0)));
+        QVERIFY(QMetaObject::invokeMethod(frames, "textAt", Q_RETURN_ARG(QString, duplicate_second),
+                                          Q_ARG(int, 1)));
+        QVERIFY(duplicate_first != duplicate_second);
+    }
     void sidebar_tabs_match_empty_and_open_project_states() {
         QQmlEngine engine;
         panta::install_icon_provider(engine);

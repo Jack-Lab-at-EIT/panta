@@ -333,7 +333,13 @@ fn vtu_bridge_keeps_point_and_cell_fields_separate_from_labels()
                     point_data: false,
                 },
             ],
-            skipped_arrays: vec!["velocity".into()],
+            skipped_arrays: vec![bridge::GridSkippedArray {
+                name: "velocity".into(),
+                point_data: true,
+                integer_precision: false,
+            }],
+            point_id_array: String::new(),
+            cell_id_array: String::new(),
             has_coordinate_scale: true,
             coordinate_scale_mm: 2.,
             has_time: true,
@@ -355,7 +361,7 @@ fn vtu_bridge_keeps_point_and_cell_fields_separate_from_labels()
     assert_eq!(imported.value.size_z, 8.);
     let part = imported.value.id;
     fs::remove_file(path)?;
-    let fields = project_service_vtu_fields(&service, &part);
+    let fields = project_service_vtu_fields(&service, &part, 0);
     assert_eq!(fields.len(), 2);
     assert_eq!(
         (
@@ -374,9 +380,9 @@ fn vtu_bridge_keeps_point_and_cell_fields_separate_from_labels()
         ("pressure", "Pa", false)
     );
 
-    let temperature_input = project_service_vtu_display_input(&service, &part, 0)?;
-    let pressure_input = project_service_vtu_display_input(&service, &part, 1)?;
-    assert!(project_service_vtu_display_input(&service, &part, 2).is_err());
+    let temperature_input = project_service_vtu_display_input(&service, &part, 0, 0)?;
+    let pressure_input = project_service_vtu_display_input(&service, &part, 0, 1)?;
+    assert!(project_service_vtu_display_input(&service, &part, 0, 2).is_err());
     let (temperature, pressure) = std::thread::spawn(move || {
         Ok::<_, panta_core::project::ProjectError>((
             prepare_vtu_display(temperature_input)?,

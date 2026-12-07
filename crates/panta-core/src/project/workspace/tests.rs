@@ -269,7 +269,7 @@ fn project_error_codes_map_to_stable_translation_sources() {
         ),
         (
             "project.import_invalid_file",
-            "Choose a STEP, IGES, STL, VTU, VTP, or VTK file.",
+            "Choose a STEP, IGES, STL, VTU, VTP, VTK, or PVD file.",
         ),
         (
             "project.import_unsupported_units",

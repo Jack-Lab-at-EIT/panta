@@ -1,9 +1,12 @@
 //! 索引网格的导入事务、结果绑定及工程内读取。
 
 use super::mesh_assets::{self, MeshAssetPublication};
-use super::mesh_results::{self, IndexedImport, MeshResultField};
+use super::mesh_results::{
+    self, IndexedImport, IndexedResultFrame, MeshResultField, ResultRef, SeriesResultFrame,
+};
 use super::model::MeshAssetRef;
 use super::native_import::NativeImportSource;
+use super::series_import::{PreparedSeriesImport, SeriesFramePayload};
 use super::{ImportRecord, ProjectError, ProjectService, resolve_asset_path};
 use panta_file_exchange::import::{ImportInput, ParsedImport, source_digest};
 use panta_file_exchange::parser::grid::{GridDataset, validate_surface_summary};
@@ -18,14 +21,16 @@ const FORMAT_VERSION: u32 = 1;
 const VTU_DISPLAY_CACHE_BYTES: usize = 96 * 1024 * 1024;
 
 pub struct PreparedIndexedImport {
-    source: NativeImportSource,
-    data: GridDataset,
-    summary: SurfaceSummary,
+    pub(super) source: NativeImportSource,
+    pub(super) data: GridDataset,
+    pub(super) summary: SurfaceSummary,
+    pub(super) series: Option<PreparedSeriesImport>,
 }
 
 pub(super) struct IndexedPayload {
     data: GridDataset,
     coordinate_scale_mm: f64,
+    series: Option<Vec<SeriesFramePayload>>,
 }
 
 /// 一次字段读取持有共享的显示几何和独立的标量值。
@@ -47,6 +52,9 @@ impl ImportedVtuDisplay {
 pub struct VtuDisplayInput {
     root: PathBuf,
     asset: MeshAssetRef,
+    results: ResultRef,
+    fields: Vec<MeshResultField>,
+    time: Option<f64>,
     field: usize,
     cache: Arc<VtuDisplayCache>,
 }
@@ -101,6 +109,7 @@ impl NativeImportSource {
             source: self,
             data,
             summary,
+            series: None,
         })
     }
 
@@ -114,6 +123,7 @@ impl NativeImportSource {
             source: self,
             data,
             summary,
+            series: None,
         })
     }
 }
@@ -145,7 +155,15 @@ impl PreparedIndexedImport {
     }
 
     pub fn coordinate_scale_mm(&self) -> Option<f64> {
-        self.data.millimetres_per_unit
+        if self
+            .series
+            .as_ref()
+            .is_some_and(PreparedSeriesImport::requires_coordinate_scale)
+        {
+            None
+        } else {
+            self.data.millimetres_per_unit
+        }
     }
 
     pub(super) fn verify_scope(&self, service: &ProjectService) -> Result<(), ProjectError> {
@@ -161,11 +179,26 @@ impl PreparedIndexedImport {
     ) -> Result<(ImportRecord, SurfaceMesh, IndexedPayload), ProjectError> {
         let format = self.source.format().id();
         let source = self.source.snapshot;
-        super::native_import::verify_source(&source, cancelled)?;
-        let coordinate_scale_mm = self
-            .data
-            .normalize_coordinates(requested_scale)
-            .map_err(ProjectError::ImportUnsupportedUnits)?;
+        super::native_import::verify_source(&source, &cancelled)?;
+        let coordinate_scale_mm =
+            self.data
+                .normalize_coordinates(requested_scale)
+                .map_err(|error| match &self.series {
+                    Some(series) => series.first_units_error(&error),
+                    None => ProjectError::ImportUnsupportedUnits(error),
+                })?;
+        let series = self
+            .series
+            .take()
+            .map(|series| {
+                series.prepare_commit(
+                    &source.path,
+                    &self.data.topology,
+                    requested_scale,
+                    cancelled,
+                )
+            })
+            .transpose()?;
         let (mesh, volume) = self
             .data
             .topology
@@ -205,6 +238,7 @@ impl PreparedIndexedImport {
             IndexedPayload {
                 data: self.data,
                 coordinate_scale_mm,
+                series,
             },
         ))
     }
@@ -221,6 +255,7 @@ impl IndexedPayload {
         surface: &mut MeshAssetRef,
         record: &ImportRecord,
         revision: u64,
+        check_cancel: impl Fn() -> Result<(), ProjectError>,
     ) -> Result<(Vec<MeshAssetPublication>, Option<MeshAssetRef>), ProjectError> {
         let GridDataset {
             topology,
@@ -231,18 +266,52 @@ impl IndexedPayload {
         } = self.data;
         drop(topology);
         let mut publications = Vec::new();
-        let results = if fields.is_empty() && skipped_arrays.is_empty() && time.is_none() {
-            None
-        } else {
-            let (reference, publication) =
-                mesh_results::publish(root, surface, &fields, &skipped_arrays, time)?;
-            publications.push(publication);
-            Some(reference)
+        let (results, fields, series) = match self.series {
+            Some(frames) => {
+                let first = SeriesFramePayload {
+                    time_s: time.ok_or_else(|| invalid("missing indexed mesh result time"))?,
+                    fields,
+                    skipped_arrays,
+                };
+                let results = std::iter::once(first)
+                    .chain(frames)
+                    .map(|frame| {
+                        check_cancel()?;
+                        let (results, publication) = mesh_results::publish(
+                            root,
+                            surface,
+                            &frame.fields,
+                            &frame.skipped_arrays,
+                            Some(frame.time_s),
+                        )?;
+                        publications.push(publication);
+                        Ok(SeriesResultFrame {
+                            time_s: frame.time_s,
+                            results,
+                            fields: frame.fields.iter().map(MeshResultField::from).collect(),
+                        })
+                    })
+                    .collect::<Result<_, ProjectError>>()?;
+                (None, Vec::new(), Some(results))
+            }
+            None => {
+                let results = if fields.is_empty() && skipped_arrays.is_empty() && time.is_none() {
+                    None
+                } else {
+                    let (reference, publication) =
+                        mesh_results::publish(root, surface, &fields, &skipped_arrays, time)?;
+                    publications.push(publication);
+                    Some(reference)
+                };
+                let fields = fields.iter().map(MeshResultField::from).collect();
+                (results, fields, None)
+            }
         };
         surface.indexed_import = Some(IndexedImport {
             results,
-            fields: fields.iter().map(MeshResultField::from).collect(),
+            fields,
             coordinate_scale_mm: self.coordinate_scale_mm,
+            series,
         });
         // 导入的分析入口与零件共用索引网格载荷，保留各自的工程身份。
         let volume = (record.mesh_type == "solid-3d").then(|| MeshAssetRef {
@@ -262,9 +331,25 @@ impl IndexedPayload {
 
 impl ProjectService {
     pub fn imported_vtu_fields(&self, part: &str) -> Vec<MeshResultField> {
+        self.imported_vtu_fields_at(part, 0)
+    }
+
+    /// 返回该零件 PVD 的时间轴，单位为秒。
+    pub fn imported_vtu_times(&self, part: &str) -> Vec<f64> {
         self.vtu_part(part)
             .ok()
-            .map_or_else(Vec::new, |(_, _, refs)| refs.fields.clone())
+            .and_then(|(_, _, refs)| refs.series.as_ref())
+            .map_or_else(Vec::new, |frames| {
+                frames.iter().map(|frame| frame.time_s).collect()
+            })
+    }
+
+    /// 读取指定零起帧的字段目录。已有的单文件结果使用帧零。
+    pub fn imported_vtu_fields_at(&self, part: &str, frame: usize) -> Vec<MeshResultField> {
+        self.vtu_part(part)
+            .ok()
+            .and_then(|(_, _, refs)| refs.frame(frame).ok())
+            .map_or_else(Vec::new, |frame| frame.fields.to_vec())
     }
 
     pub fn read_imported_vtu_display(
@@ -281,32 +366,62 @@ impl ProjectService {
         part: &str,
         field: usize,
     ) -> Result<VtuDisplayInput, ProjectError> {
+        self.vtu_display_input_at(part, 0, field)
+    }
+
+    /// 捕获所选零起帧和字段。读取请求只持有所选帧的结果引用及目录。
+    pub fn vtu_display_input_at(
+        &self,
+        part: &str,
+        frame: usize,
+        field: usize,
+    ) -> Result<VtuDisplayInput, ProjectError> {
         let (root, asset, refs) = self.vtu_part(part)?;
-        if field >= refs.fields.len() {
+        let frame = refs.frame(frame)?;
+        if field >= frame.fields.len() {
             return Err(invalid("unknown VTU scalar field"));
         }
+        // 播放时每个请求只复制目标帧的目录和共享拓扑的身份。
+        let asset = MeshAssetRef {
+            id: asset.id.clone(),
+            revision: asset.revision,
+            format_version: asset.format_version,
+            kind: asset.kind.clone(),
+            relative_path: asset.relative_path.clone(),
+            digest: asset.digest.clone(),
+            units: asset.units.clone(),
+            source_revision: asset.source_revision.clone(),
+            step_generation: None,
+            volume_import: None,
+            geometry: None,
+            indexed_import: None,
+        };
         Ok(VtuDisplayInput {
             root: root.to_path_buf(),
-            asset: asset.clone(),
+            asset,
+            results: frame
+                .results
+                .cloned()
+                .ok_or_else(|| invalid("no VTU results"))?,
+            fields: frame.fields.to_vec(),
+            time: frame.time,
             field,
             cache: Arc::clone(&self.vtu_display_cache),
         })
     }
 
-    pub(super) fn read_imported_vtu_dataset(
+    pub(super) fn read_imported_vtu_dataset_frame(
         &self,
         part: &str,
         include_results: bool,
+        frame: usize,
     ) -> Result<(u64, GridDataset), ProjectError> {
         let (root, mesh, assets) = self.vtu_part(part)?;
+        let frame = assets.frame(frame)?;
         let topology = read_topology(root, mesh)?;
         let (fields, skipped_arrays, time) = if include_results {
-            let mut results = assets
-                .results
-                .as_ref()
-                .ok_or_else(|| invalid("no VTU results"))?
-                .open(root, mesh, &assets.fields)?;
-            let fields = assets
+            let mut results = frame.open(root, mesh)?;
+            let fields = frame
                 .fields
                 .iter()
                 .enumerate()
@@ -356,19 +471,15 @@ impl VtuDisplayInput {
     ///
     /// 资产、字段块或拓扑校验失败，以及读取出错时返回工程诊断。
     pub fn read(self) -> Result<ImportedVtuDisplay, ProjectError> {
-        let refs = self
-            .asset
-            .indexed_import
-            .as_ref()
-            .ok_or_else(|| invalid("missing VTU asset references"))?;
-        let results = refs
-            .results
-            .as_ref()
-            .ok_or_else(|| invalid("no VTU results"))?;
+        let frame = IndexedResultFrame {
+            results: Some(&self.results),
+            fields: &self.fields,
+            time: self.time,
+        };
         let projection = self.cache.projection(&self.root, &self.asset)?;
-        let association = refs.fields[self.field].association;
-        let source = results
-            .open(&self.root, &self.asset, &refs.fields)?
+        let association = self.fields[self.field].association;
+        let source = frame
+            .open(&self.root, &self.asset)?
             .read_display_field(self.field, projection.value_count(association))?;
         let (values, range) = projection
             .project_display_values(association, source)

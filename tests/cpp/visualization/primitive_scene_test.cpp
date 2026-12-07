@@ -149,7 +149,8 @@ class PrimitiveSceneTest final : public QObject {
         cells_field.geometry = geometry;
         cells_field.cell_scalars = {nan, 9.0};
         cells_field.scalar_range = {3.0, 9.0};
-        QVERIFY(panta::visualization::update_primitive_scalars(*mapper, cells_field));
+        QVERIFY(panta::visualization::update_primitive_scalars(*mapper, cells_field,
+                                                               QStringLiteral("viridis")));
         QCOMPARE(actor->GetMapper(), mapper);
         QCOMPARE(mapper->GetInput(), data);
         QCOMPARE(data->GetPoints(), points);
@@ -180,7 +181,20 @@ class PrimitiveSceneTest final : public QObject {
         QCOMPARE(picker->GetPickPosition()[1], 0.25);
         QCOMPARE(picker->GetPickPosition()[2], 0.0);
 
-        QVERIFY(panta::visualization::update_primitive_scalars(*mapper, *points_field));
+        SurfaceMeshSnapshot without_field;
+        without_field.geometry = geometry;
+        QVERIFY(panta::visualization::update_primitive_scalars(*mapper, without_field, {}));
+        QVERIFY(!mapper->GetScalarVisibility());
+        QVERIFY(data->GetPointData()->GetScalars() == nullptr);
+        QVERIFY(data->GetCellData()->GetScalars() == nullptr);
+        QCOMPARE(mapper->GetInput(), data);
+        QCOMPARE(data->GetPoints(), points);
+        QCOMPARE(data->GetPolys(), polygons);
+
+        QVERIFY(panta::visualization::update_primitive_scalars(*mapper, *points_field,
+                                                               QStringLiteral("viridis")));
+        QVERIFY(mapper->GetScalarVisibility());
+        QCOMPARE(actor->GetMapper(), mapper);
         QVERIFY(data->GetCellData()->GetScalars() == nullptr);
         QCOMPARE(data->GetCellData()->GetNormals(), normals);
         QCOMPARE(mapper->GetScalarMode(), VTK_SCALAR_MODE_USE_POINT_DATA);

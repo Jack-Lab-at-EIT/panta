@@ -375,6 +375,10 @@ ApplicationWindow {
                     gateResultRun: resultHistoryContext && viewportPane.selectedLogRun?.gateHistory ? viewportPane.selectedLogRun : null
                     vtuResultFields: projectViewModel.vtuResult.fields
                     selectedVtuField: projectViewModel.vtuResult.selectedField
+                    unavailableVtuField: projectViewModel.vtuResult.unavailableField
+                    vtuResultTimes: projectViewModel.vtuResult.times
+                    vtuResultFrame: projectViewModel.vtuResult.frame
+                    vtuResultPlaying: projectViewModel.vtuResult.playing
                     fillModel: fillController
                     meshActionsAvailable: fillController.meshChangeAllowed && projectViewModel.planSettings.importId === projectViewModel.activeDocumentId && meshType === "solid-3d" && canGenerateVolumeMesh && !projectViewModel.projectOperationPending
                     canSelectSolid3d: fillController.meshChangeAllowed && projectViewModel.planSettings.importId === projectViewModel.activeDocumentId && (projectViewModel.planSettings.canSelectSolid3d ?? false)
@@ -437,6 +441,14 @@ ApplicationWindow {
                             projectViewModel.vtuResult.clear();
                         else
                             projectViewModel.vtuResult.show(field);
+                    }
+                    onVtuFrameSelected: frame => {
+                        fillController.showGeometry();
+                        projectViewModel.vtuResult.selectFrame(frame);
+                    }
+                    onVtuPlaybackRequested: {
+                        fillController.showGeometry();
+                        projectViewModel.vtuResult.togglePlayback();
                     }
                     onLogsRequested: viewportPane.logsOpen = !viewportPane.logsOpen
                     importedPartNames: projectViewModel.importedPartNames
