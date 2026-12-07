@@ -14,7 +14,7 @@ fn mesh() -> MeshAssetRef {
         source_revision: None,
         step_generation: None,
         volume_import: None,
-        step_geometry: None,
+        geometry: None,
         indexed_import: None,
     }
 }

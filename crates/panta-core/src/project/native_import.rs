@@ -99,7 +99,7 @@ impl NativeImportSource {
         match self.parse(input)? {
             ParsedImport::Native(summary) => Ok(summary),
             ParsedImport::Stl(_) | ParsedImport::Vtk(..) => {
-                unreachable!("STEP and VTU imports require decoded input")
+                unreachable!("geometry and VTU imports require decoded input")
             }
         }
     }

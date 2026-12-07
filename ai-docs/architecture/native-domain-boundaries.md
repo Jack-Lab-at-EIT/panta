@@ -52,7 +52,7 @@ Rust 服务和领域操作失败时应通过结构化错误 DTO 返回稳定错�
 | 内容 | 责任 | 不允许 |
 |---|---|---|
 | Qt Quick / QML 界面、窗口、输入、场景图渲染及 Qt 工具链 | Qt / QML 提供平台集成、事件循环、控件、布局、即时图形能力和开发检查工具；C++ ViewModel 适配 QObject 属性、信号和 Rust 值 DTO | Rust 依赖 Qt；ViewModel 或 QML 承担工程持久化、导入 / 几何解析、领域校验或重库算法；为迁移语言重写 Qt 已提供的图形 / 工具能力；无任务论证而新增 Qt 运行时模块 |
-| STEP 读取、拓扑操作、几何修复、几何三角化 | C++ adapter 调用 OCCT；Rust 决定领域操作选项和是否提交，C++ 映射 OCCT 专属参数 | 适配层重写几何修复算法或自行决定领域提交 |
+| STEP 与 IGES 读取、拓扑操作、几何修复、几何三角化 | C++ adapter 调用 OCCT；Rust 决定领域操作选项和是否提交，C++ 映射 OCCT 专属参数 | 适配层重写几何修复算法或自行决定领域提交 |
 | 网格生成、库提供的网格优化 | C++ adapter 调用 Netgen；Rust 选择领域参数、输入修订与任务策略，C++ 映射 Netgen 参数 | 适配层维护独立于领域层的网格有效性规则 |
 | 异常归一化、类型转换、数组展开、索引起点与单元节点顺序转换 | C++ adapter，属于接口语义转换 | 对外泄漏 OCCT/Netgen 类型或未声明所有权的指针 |
 | 工程网格有效性、应用质量阈值、区域 / 边界引用、资产失效 | Rust 领域层；边界仍保留必要长度 / 溢出 / 范围检查 | Rust 重写重库的几何修复或网格生成算法 |
@@ -101,7 +101,7 @@ Rust 工作区由 `panta-file-exchange` 承担统一的**导入服务契约**。
 |---|---|---|---|
 | STL | `panta-file-exchange` 解析，`panta-mesh` 持有领域网格 | Rust STL reader 解码 binary / ASCII 表面三角网格 | `SurfaceMesh`、原始单位解释、摘要与解析诊断 |
 | STEP / STP | `panta-file-exchange` 识别格式并读取来源快照，`panta-core` 提交 `.pbrep` 几何和 `.pmesh` 表面 | C++ OCCT STEP reader / translator；当前保留精确几何与附着面片 | 按内容返回 B-rep 几何、表面网格或两者，附单位、来源与诊断。纯三角化数据按表面网格保存。 |
-| IGES | `panta-file-exchange` 分发，`panta-geom`（规划）持有几何 | C++ OCCT IGES reader / translator；实测后再确定修复与实体支持范围 | 与 STEP 同一几何领域契约，但保留格式特有诊断 |
+| IGES / IGS | `panta-file-exchange` 读取来源快照，`panta-core` 复用几何及表面资产发布 | C++ OCCT IGES reader 将坐标归一为毫米，转移失败报告源目录项 | 精确 B-rep 与显示表面，保留来源单位。开放曲面和单个闭合实体沿用各自的操作能力。 |
 | VTU | `panta-file-exchange` 校验来源网格与字段，`panta-core` 发布网格、结果和绑定 | C++ VTK IOXML 解码；Fill reader 继续负责作业帧显示 | 保留 Tet4、Tri3 及适用的边界，点和单元标量绑定原网格。入口、限制与验证见 [161](../task/161-mesh-and-result-import.md) |
 | Legacy VTK | `panta-file-exchange` 按格式读写，`panta-core` 发布网格与结果 | Rust `vtkio` Legacy codec | 保留原点、原单元、点与单元标量及适用网格标签。 |
 
@@ -142,7 +142,7 @@ Rust 工作区由 `panta-file-exchange` 承担统一的**导入服务契约**。
 
 | crate | 拥有的内容 | 领域依赖上限 | 创建触发条件 |
 |---|---|---|---|
-| `panta-file-exchange`（067、178） | 外部格式的来源识别、解码或解码验证和导出 | `panta-mesh` | 已接入 STL 字节解析、STEP 和 VTU 的原生解码结果验证及 STL、VTU、Legacy VTK 写出。工程资产由 `panta-core` 持有 |
+| `panta-file-exchange`（067、178） | 外部格式的来源识别、解码或解码验证和导出 | `panta-mesh` | 已接入 STL 字节解析、STEP、IGES 和 VTU 的原生解码结果验证及 STL、VTU、Legacy VTK 写出。工程资产由 `panta-core` 持有 |
 | `panta-geom`（规划） | Shape/Face/Edge ID、几何修订、单位、导入请求与摘要、拓扑引用有效性、后端操作契约 | 无 | 实现 STEP 导入到工程资产的完整通路；不存 `TopoDS_Shape` |
 | `panta-mesh`（067） | 表面 / 体 Mesh IR、连接关系、分组、来源几何修订、体网格校验与总体积摘要 | `panta-geom`，仅当实际需要来源几何契约时 | 提供 STL 导入后的网格模型及显示数据，并承接 Netgen DTO 校验 |
 | `panta-material`（规划） | 材料定义、属性及单位、来源版本、表格数据和校验 | 无 | 首次材料编辑 / 持久化功能；不实现外部求解器的本构计算 |
@@ -158,7 +158,7 @@ Rust 工作区由 `panta-file-exchange` 承担统一的**导入服务契约**。
 ```text
 panta-ffi（组装后端实现、DTO 转换） → Rust 应用服务
 Rust 应用服务（当前 panta-core） → import / mesh；未来 → geom / material / bc / visualization
-import → mesh；STEP / IGES 接入后 → geom
+import → mesh；后续独立几何领域 crate 落地后 → geom（规划）
 mesh → geom（仅来源几何契约）
 bc → geom / mesh（仅目标引用契约）
 visualization → geom / mesh（仅显示来源契约）
@@ -172,5 +172,5 @@ geom、material → 无其他上述领域 crate
 ## 实施顺序与门槛
 
 1. [067](../task/067-rust-mesh-domain-migration.md) 已统一 Rust STL 解析并返回表面 Mesh，通过一次批量快照交付给 C++ VTK 转换；Rust `panta-mesh` 拥有体网格 IR、规则校验和总体积计算，native Netgen DTO 不重复承载领域规则。
-2. STEP 工程导入和 Netgen 已复用 native shape 所有者。稳定的工程几何引用和取消、失败保留旧资产与过期修订拒绝由 `panta-core` 管理。更广的拓扑编辑和引用能力按需要引入几何领域 crate。
+2. 工程内保存的 STEP 与 IGES 几何通过同一 native shape 仓库交给 Netgen。稳定的工程几何引用和取消、失败保留旧资产与过期修订拒绝由 `panta-core` 管理。更广的拓扑编辑和引用能力按需要引入几何领域 crate。
 3. 随材料 / Study 边界和字段显示功能分别建立余下三个 crate。每次迁移包含实现、旧代码删除、测试、构建和规则同步，不保留双权威模型或空包装层。

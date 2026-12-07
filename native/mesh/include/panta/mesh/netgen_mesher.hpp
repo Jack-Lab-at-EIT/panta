@@ -9,7 +9,7 @@
 
 #include <array>
 #include <cstdint>
-#include <panta/geometry/step_import.hpp>
+#include <panta/geometry/geometry_import.hpp>
 #include <panta/mesh/mesh_ir.hpp>
 #include <span>
 #include <string>

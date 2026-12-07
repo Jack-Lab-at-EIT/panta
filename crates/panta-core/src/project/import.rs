@@ -1,7 +1,7 @@
 //! 表面导入的工程事务；预览和解析由对应的文件适配器负责。
 use super::model::{MeshAssetRef, next_revision};
 use super::{
-    ImportRecord, ProjectError, ProjectService, StlImportPreview, mesh_assets, step_import,
+    ImportRecord, ProjectError, ProjectService, StlImportPreview, geometry_import, mesh_assets,
     vtu_import,
 };
 use panta_file_exchange::import::stl::{ImportOptions, StlImportSession};
@@ -18,7 +18,7 @@ const IMPORT_CANCELLED: u8 = 2;
 const IMPORT_COMMITTED: u8 = 3;
 
 enum ImportAttachment {
-    Step(step_import::GeometryPayload),
+    Geometry(geometry_import::GeometryPayload),
     Vtu(Box<vtu_import::VtuPayload>),
 }
 
@@ -57,10 +57,10 @@ impl Drop for PendingImport {
 }
 
 impl ProjectService {
-    /// 确认后台预览，只接收仍属于当前工程会话的 STEP 快照。
-    pub fn begin_step_import(
+    /// 确认后台预览，只接收仍属于当前工程会话的 几何来源快照。
+    pub fn begin_geometry_import(
         &mut self,
-        preview: step_import::PreparedStepImport,
+        preview: geometry_import::PreparedGeometryImport,
         show_import_log: bool,
     ) -> Result<u64, ProjectError> {
         self.ensure_project_writable()?;
@@ -70,7 +70,7 @@ impl ProjectService {
                 preview.prepare_commit(number, show_import_log, || {
                     phase.load(Ordering::Acquire) == IMPORT_CANCELLED
                 })?;
-            Ok((record, mesh, geometry.map(ImportAttachment::Step)))
+            Ok((record, mesh, geometry.map(ImportAttachment::Geometry)))
         })
     }
 
@@ -321,9 +321,9 @@ fn commit_surface_import(
     };
     ensure_import_running(phase)?;
     let mut related_publications = match attachment {
-        Some(ImportAttachment::Step(geometry)) => {
+        Some(ImportAttachment::Geometry(geometry)) => {
             let (reference, publication) = geometry.publish(project_root, &asset_reference.id)?;
-            asset_reference.step_geometry = Some(reference);
+            asset_reference.geometry = Some(reference);
             vec![publication]
         }
         Some(ImportAttachment::Vtu(vtu)) => {
@@ -489,7 +489,7 @@ fn new_import_asset_ref(record: &ImportRecord, mesh: Payload<'_>) -> MeshAssetRe
         source_revision: record.source_digest.clone(),
         step_generation: None,
         volume_import: None,
-        step_geometry: None,
+        geometry: None,
         indexed_import: None,
     }
 }

@@ -1,10 +1,4 @@
-/// STEP 导入冒烟的公共几何契约（任务 009，architecture/geometry.md 导入流程
-/// 的最小可验证边界）。公共头只含自有类型与标准库；OCCT 类型限定在适配器
-/// 内部（standards/occt.md）。坐标与包围盒一律毫米：源文件单位经读取器
-/// 换算，摘要同时记录源单位与其到毫米的系数。
-///
-/// 冒烟采用 STEPControl 基础路径：装配结构、名称、颜色等 XDE 附属元数据
-/// 不保留；完整导入产品流程另建业务任务。
+/// 原生几何的自有类型。OCCT 只在适配器内部可见。
 #pragma once
 
 #include <array>
@@ -39,7 +33,7 @@ enum class ShapeRepositoryStatus : std::uint8_t {
     kInternalFailure,
 };
 
-/// STEP 文件声明的长度单位；kUnknown 表示文件未声明或名称未被适配器识别。
+/// 来源文件声明的长度单位；kUnknown 表示文件未声明或名称未被适配器识别。
 /// 坐标无论如何都由读取器转换为毫米，kUnknown 只影响换算元数据。
 /// 显式基础类型固定取值域宽度，避免公共枚举的 ABI 尺寸随实现漂移。
 enum class LengthUnit : std::uint8_t {
@@ -47,6 +41,7 @@ enum class LengthUnit : std::uint8_t {
     kMillimetre,
     kCentimetre,
     kMetre,
+    kKilometre,
     kMicron,
     kInch,
     kFoot,
@@ -57,9 +52,9 @@ enum class LengthUnit : std::uint8_t {
 
 /// 导入结果分类；kNone 表示成功。失败时 summary 仅用于诊断，不得当作
 /// 有效导入结果提交工程。
-enum class StepImportStatus : std::uint8_t {
+enum class GeometryImportStatus : std::uint8_t {
     kNone,
-    /// 文件不可读或不是可识别的 STEP 输入。
+    /// 文件不可读或读取器拒绝输入。
     kFileUnreadable,
     /// 文件已读取但无法解析出可用的模型内容。
     kParseFailed,
@@ -76,7 +71,7 @@ enum class StepImportStatus : std::uint8_t {
 };
 
 /// 一次成功导入的自有摘要：单位、包围盒与去重拓扑计数。
-struct StepImportSummary {
+struct GeometrySummary {
     /// 源文件长度单位。
     LengthUnit source_unit = LengthUnit::kUnknown;
     /// 源单位到毫米的换算系数（如 Inch=25.4）；kUnknown 时为 0，坐标仍为
@@ -98,23 +93,23 @@ struct StepImportSummary {
     std::uint32_t roots_transferred = 0;
 };
 
-struct StepImportResult {
-    StepImportStatus status = StepImportStatus::kNone;
+struct GeometryImportResult {
+    GeometryImportStatus status = GeometryImportStatus::kNone;
     /// 面向日志的英文诊断上下文（OCCT 消息原文或失败阶段），不直接展示给
     /// 最终用户；用户可读文案由后续业务任务与 022 的语言字典承接。
     std::string detail;
-    StepImportSummary summary;
+    GeometrySummary summary;
     /// 成功导入后可用于查询或网格生成的进程内句柄。
     ShapeRef shape;
 };
 
 using SurfaceTriangle = std::array<std::array<double, 3>, 3>;
 
-/// 从 STEP 中得到的工程载荷。坐标为毫米；三角面可由来源提供或从精确面生成。
-struct StepProjectAsset {
-    StepImportStatus status = StepImportStatus::kNone;
+/// 从交换格式得到的工程载荷。坐标为毫米；三角面可由来源提供或从精确面生成。
+struct GeometryProjectAsset {
+    GeometryImportStatus status = GeometryImportStatus::kNone;
     std::string detail;
-    StepImportSummary summary;
+    GeometrySummary summary;
     std::vector<SurfaceTriangle> triangles;
     std::string brep;
     std::uint64_t embedded_triangle_count = 0;
@@ -133,7 +128,7 @@ struct ShapeFaceSummary {
 struct ShapeSummaryResult {
     ShapeRepositoryStatus status = ShapeRepositoryStatus::kNone;
     std::string detail;
-    StepImportSummary summary;
+    GeometrySummary summary;
 };
 
 struct ShapeFacesResult {
@@ -151,16 +146,20 @@ struct ShapeFacesResult {
 /// ShapeRef 必须由调用方显式释放；shape 和其 FaceId 仅在该句柄 revision
 /// 内有效。释放与内部借用由同一把锁串行，释放返回时已完成先前借用且句柄已移除。
 /// 所有 OCCT 访问由适配器串行化。
-StepImportResult import_step(const std::filesystem::path& file);
+GeometryImportResult import_step(const std::filesystem::path& file);
 
 /// 从冻结的 STEP 内容读取单个有效实体，返回由调用方释放的 shape。
-StepImportResult import_step_solid(std::istream& source);
+GeometryImportResult import_step_solid(std::istream& source);
 
 /// 读取冻结的工程外 STEP 字节，生成预览与可选的 OCCT BinTools v4 几何。
-StepProjectAsset prepare_step_asset(std::istream& source);
+GeometryProjectAsset prepare_step_asset(std::istream& source);
+
+/// 读取调用方冻结到临时文件的 IGES 来源，生成精确 B-rep 和毫米显示网格。
+/// 文件路径使用 UTF-8，临时文件的所有权留在调用方。
+GeometryProjectAsset prepare_iges_asset(std::string_view snapshot_path);
 
 /// 从工程内核对过的 BinTools v4 载荷恢复一个由调用方释放的 shape。
-StepImportResult restore_brep(std::istream& source);
+GeometryImportResult restore_brep(std::istream& source);
 
 /// 按完整句柄查询已缓存的形状摘要，不重新遍历几何。已释放或未知 ID 返回
 /// kNotFound，旧 revision 返回 kRevisionMismatch；查询不转移仓库所有权。

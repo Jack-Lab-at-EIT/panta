@@ -88,6 +88,22 @@ pub enum ImportFormat {
 }
 
 impl ImportFormat {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Stl => "stl",
+            Self::Vtu => "vtu",
+            Self::Vtk => "vtk",
+            Self::Step => "step",
+            Self::Iges => "iges",
+        }
+    }
+
+    pub fn is_geometry_id(id: &str) -> bool {
+        [Self::Step, Self::Iges]
+            .into_iter()
+            .any(|format| format.id() == id)
+    }
+
     pub fn detect(path: &Path) -> Result<ImportFormat, ImportError> {
         let extension = path
             .extension()
@@ -111,7 +127,7 @@ impl ImportFormat {
 /// STL 使用来源字节。原生格式交接解码后的数据，由 Rust 复核。
 pub enum ImportInput<'a> {
     Stl,
-    Step(&'a parser::step::StepImportInput),
+    Geometry(&'a parser::geometry::GeometryImportInput),
     Vtu(&'a GridDataset),
     Vtk,
 }
@@ -128,9 +144,11 @@ pub fn parse(source: &SourceSnapshot, input: ImportInput<'_>) -> Result<ParsedIm
         (ImportFormat::Stl, ImportInput::Stl) => parser::stl::parse_stl(&source.bytes)
             .map(ParsedImport::Stl)
             .map_err(ImportError::Parse),
-        (ImportFormat::Step, ImportInput::Step(data)) => parser::step::validate(data)
-            .map(ParsedImport::Native)
-            .map_err(ImportError::Decode),
+        (format @ (ImportFormat::Step | ImportFormat::Iges), ImportInput::Geometry(data)) => {
+            parser::geometry::validate(data, format)
+                .map(ParsedImport::Native)
+                .map_err(ImportError::Decode)
+        }
         (ImportFormat::Vtu, ImportInput::Vtu(data)) => parser::vtu::validate(data)
             .map(ParsedImport::Native)
             .map_err(ImportError::Decode),
@@ -187,7 +205,7 @@ pub fn read_native_source_checked(
     let format = ImportFormat::detect(path).map_err(CheckedReadError::Failed)?;
     if !matches!(
         format,
-        ImportFormat::Step | ImportFormat::Vtu | ImportFormat::Vtk
+        ImportFormat::Step | ImportFormat::Iges | ImportFormat::Vtu | ImportFormat::Vtk
     ) {
         return Err(CheckedReadError::Failed(ImportError::UnsupportedFormat(
             path.display().to_string(),

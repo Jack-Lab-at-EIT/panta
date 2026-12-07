@@ -11,7 +11,8 @@ namespace panta::bridge {
 /// GUI 与无窗口入口共用的 OCCT / VTK 后端，每次操作持有自己的实例。
 class NativeFileExchangeBackend final : public ffi::FileExchangeBackend {
   public:
-    ffi::StepImportData decode_step(rust::Slice<const std::uint8_t> bytes) const override;
+    ffi::GeometryImportData decode_step(rust::Slice<const std::uint8_t> bytes) const override;
+    ffi::GeometryImportData decode_iges(rust::Slice<const std::uint8_t> bytes) const override;
     ffi::VtuImportData decode_vtu(rust::Slice<const std::uint8_t> bytes) const override;
     std::unique_ptr<std::string> encode_step(rust::Slice<const std::uint8_t> brep) const override;
     std::unique_ptr<std::string> encode_fill_vtu(rust::Slice<const std::uint8_t> bytes, double time,

@@ -10,10 +10,10 @@ use std::path::Path;
 pub struct NativeImportScope(Result<project::NativeImportScope, ProjectError>);
 pub struct NativeImportCancellation(Option<project::NativeImportCancellation>);
 pub struct NativeImportSource(pub(super) project::NativeImportSource);
-pub struct PreparedStepImport(project::PreparedStepImport);
+pub struct PreparedGeometryImport(project::PreparedGeometryImport);
 
 pub enum NativeImportPreview {
-    Step(Box<PreparedStepImport>),
+    Geometry(Box<PreparedGeometryImport>),
     Vtu(Box<PreparedVtuImport>),
     Failed(ProjectError),
 }
@@ -21,9 +21,9 @@ pub enum NativeImportPreview {
 pub(super) fn file_import_format(filename: &str) -> bridge::FileImportFormat {
     match ImportFormat::detect(Path::new(filename)) {
         Ok(ImportFormat::Stl) => bridge::FileImportFormat::Stl,
-        Ok(ImportFormat::Step) => bridge::FileImportFormat::Step,
+        Ok(ImportFormat::Step | ImportFormat::Iges) => bridge::FileImportFormat::Geometry,
         Ok(ImportFormat::Vtu | ImportFormat::Vtk) => bridge::FileImportFormat::IndexedGrid,
-        Ok(ImportFormat::Iges) | Err(_) => bridge::FileImportFormat::Unsupported,
+        Err(_) => bridge::FileImportFormat::Unsupported,
     }
 }
 
@@ -47,7 +47,11 @@ fn prepare(
     let preview = match source.0.format() {
         ImportFormat::Step => {
             let data = backend.decode_step(bytes).map_err(decode_error)?;
-            NativeImportPreview::Step(step_import_prepare(source, data)?)
+            NativeImportPreview::Geometry(geometry_import_prepare(source, data)?)
+        }
+        ImportFormat::Iges => {
+            let data = backend.decode_iges(bytes).map_err(decode_error)?;
+            NativeImportPreview::Geometry(geometry_import_prepare(source, data)?)
         }
         ImportFormat::Vtu => {
             let data = backend.decode_vtu(bytes).map_err(decode_error)?;
@@ -56,7 +60,7 @@ fn prepare(
         ImportFormat::Vtk => {
             NativeImportPreview::Vtu(Box::new(PreparedVtuImport(source.0.prepare_vtk()?)))
         }
-        ImportFormat::Stl | ImportFormat::Iges => {
+        ImportFormat::Stl => {
             return Err(ProjectError::ImportInvalidFile(filename.to_owned()));
         }
     };
@@ -67,7 +71,7 @@ pub(super) fn native_import_preview(
     preview: &NativeImportPreview,
 ) -> bridge::NativeImportPreviewInfo {
     match preview {
-        NativeImportPreview::Step(preview) => step_import_preview(preview),
+        NativeImportPreview::Geometry(preview) => geometry_import_preview(preview),
         NativeImportPreview::Vtu(preview) => vtu_import_preview(preview),
         NativeImportPreview::Failed(error) => bridge::NativeImportPreviewInfo {
             error: error.into(),
@@ -84,8 +88,8 @@ pub(super) fn project_service_begin_native_import(
     requested_scale: f64,
 ) -> bridge::StlPreviewRequestResult {
     match *preview {
-        NativeImportPreview::Step(preview) => {
-            project_service_begin_step_import(service, preview, show_import_log)
+        NativeImportPreview::Geometry(preview) => {
+            project_service_begin_geometry_import(service, preview, show_import_log)
         }
         NativeImportPreview::Vtu(preview) => {
             project_service_begin_vtu_import(service, preview, show_import_log, requested_scale)
@@ -136,14 +140,14 @@ pub(super) fn native_import_bytes(source: &NativeImportSource) -> &[u8] {
 }
 
 #[expect(clippy::boxed_local, reason = "CXX opaque 来源快照由调用方独占移交")]
-pub(super) fn step_import_prepare(
+pub(super) fn geometry_import_prepare(
     source: Box<NativeImportSource>,
-    input: bridge::StepImportData,
-) -> Result<Box<PreparedStepImport>, ProjectError> {
+    input: bridge::GeometryImportData,
+) -> Result<Box<PreparedGeometryImport>, ProjectError> {
     let (triangles, remainder) = input.coordinates.as_chunks::<9>();
     if !remainder.is_empty() {
         return Err(ProjectError::ImportParseFailed(
-            "invalid STEP triangle buffer".to_owned(),
+            "invalid geometry triangle buffer".to_owned(),
         ));
     }
     let mut surface = panta_mesh::SurfaceMesh {
@@ -162,17 +166,17 @@ pub(super) fn step_import_prepare(
     }));
     source
         .0
-        .prepare(project::StepImportInput {
+        .prepare_geometry(project::GeometryImportInput {
             mesh: surface,
             brep: input.brep,
             embedded_triangle_count: input.embedded_triangle_count,
             can_mesh_solid: input.can_mesh_solid,
             source_units: input.source_units,
         })
-        .map(|preview| Box::new(PreparedStepImport(preview)))
+        .map(|preview| Box::new(PreparedGeometryImport(preview)))
 }
 
-fn step_import_preview(preview: &PreparedStepImport) -> bridge::NativeImportPreviewInfo {
+fn geometry_import_preview(preview: &PreparedGeometryImport) -> bridge::NativeImportPreviewInfo {
     let summary =
         project::StlImportPreview::from_summary(preview.0.name().to_owned(), *preview.0.summary());
     bridge::NativeImportPreviewInfo {
@@ -184,13 +188,13 @@ fn step_import_preview(preview: &PreparedStepImport) -> bridge::NativeImportPrev
     }
 }
 
-pub(super) fn project_service_begin_step_import(
+pub(super) fn project_service_begin_geometry_import(
     service: &mut ProjectService,
-    preview: Box<PreparedStepImport>,
+    preview: Box<PreparedGeometryImport>,
     show_import_log: bool,
 ) -> bridge::StlPreviewRequestResult {
     service
         .service
-        .begin_step_import(preview.0, show_import_log)
+        .begin_geometry_import(preview.0, show_import_log)
         .into()
 }

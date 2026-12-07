@@ -62,13 +62,13 @@ Cargo 表覆盖 workspace manifest 中声明的正常、build 与 dev 依赖；C
 
 ## Rust 导入职责（067、178）
 
-- `panta-file-exchange` 固定来源快照，解析 STL 字节，组织预览和导入选项，并写出 STL 和 VTU。当前支持 STL、STEP / STP 与 VTU 导入。IGES 保留格式识别入口。
+- `panta-file-exchange` 固定来源快照，解析 STL 和 Legacy VTK 字节，验证 STEP、IGES、VTU 的原生解码数据，并组织预览、导入选项与格式写出。
 - `panta-mesh` 拥有表面 / 体 Mesh IR、内部资产编解码、网格领域校验及总体积摘要。
 - `panta-core` 拥有工程清单、资产写入、修订和原子提交。它调用 `panta-file-exchange` 取得已验证的输入，提交成功才替换当前网格。工程包事务不由格式解析器自行完成。
 - 运行期 `SurfaceMesh` 的预算、LRU、驻留 ID 和按页签关闭释放由 `panta-core::ProjectService` 管理；其 `DocumentWorkspace` 已按 117 拥有打开页签、活动 ID、加载状态、重排与关闭回退。ViewModel 转发粗粒度意图并批量投影工作区快照，只保留当前活动显示 DTO，不能另建页签选择权威或按文档维护 Mesh 缓存。
 - 展开 Mesh 字节估算由 `panta-mesh` 根据编码布局提供，导入提醒策略由 `panta-file-exchange` 随预览返回；GUI / CLI 不重复公式或阈值。2 GiB 仅为非阻断提醒，不是导入或存储上限。
-- `panta-file-exchange` 分发 STEP / STP 导入，C++ OCCT adapter 执行解码和几何转换。IGES reader 与 `panta-geom` 的 Shape / Face / Edge 领域身份仍在规划中。
-- 依赖方向为 `panta-core → panta-file-exchange → panta-mesh`；`panta-core` 在持有网格快照时可直接依赖 `panta-mesh`。`panta-ffi → panta-core / panta-mesh` 负责跨语言 DTO。反向依赖禁止。未来 `panta-file-exchange → panta-geom` 只在 STEP / IGES 服务接入时添加。
+- C++ OCCT adapter 分别解码 STEP 和 IGES，向 Rust 交付共用几何数据。工程几何引用当前由 `panta-core` 持有，独立几何领域 crate 仍在规划。
+- 依赖方向为 `panta-core → panta-file-exchange → panta-mesh`；`panta-core` 在持有网格快照时可直接依赖 `panta-mesh`。`panta-ffi → panta-core / panta-mesh` 负责跨语言 DTO。反向依赖禁止。
 - 公共导入结果应保留格式、数据类别、单位、来源修订与诊断；共享导入编排不抹平 STL 表面网格和 STEP / IGES B-rep 的语义。新增格式需要实际后端和端到端消费者，不为统一名称创建空 parser。
 
 ## 显示与数据

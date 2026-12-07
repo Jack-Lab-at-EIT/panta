@@ -6,6 +6,7 @@ use super::storage::write_manifest;
 use super::{
     ImportRecord, ProjectError, ProjectManifest, ProjectService, ProjectSnapshot, ProjectState,
 };
+use panta_file_exchange::import::ImportFormat;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -63,8 +64,10 @@ pub(super) fn mesh_source<'a>(
     };
     match (record.format.as_str(), source.kind.as_str()) {
         ("stl", "surface") => MeshSource::Generatable,
-        ("step", "surface")
-            if record.mesh_type == SOLID_3D_MESH_TYPE && source.step_geometry.is_some() =>
+        (format, "surface")
+            if ImportFormat::is_geometry_id(format)
+                && record.mesh_type == SOLID_3D_MESH_TYPE
+                && source.geometry.is_some() =>
         {
             MeshSource::Generatable
         }

@@ -4,7 +4,7 @@
 #include <fstream>
 #include <gtest/gtest.h>
 #include <ios>
-#include <panta/geometry/step_import.hpp>
+#include <panta/geometry/geometry_import.hpp>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -18,6 +18,7 @@ namespace fs = std::filesystem;
 #define PANTA_STRINGIFY(value) (PANTA_STRINGIFY_(value))
 #endif
 
+using panta::geometry::GeometryImportStatus;
 using panta::geometry::import_step;
 using panta::geometry::LengthUnit;
 using panta::geometry::query_shape_faces;
@@ -25,7 +26,6 @@ using panta::geometry::query_shape_summary;
 using panta::geometry::release_shape;
 using panta::geometry::ShapeRef;
 using panta::geometry::ShapeRepositoryStatus;
-using panta::geometry::StepImportStatus;
 
 const fs::path& fixture_dir() {
     // 夹具根经编译定义注入裸路径，这里统一字符串化并缓存。
@@ -51,7 +51,7 @@ struct BoxExpectation {
 /// 通用断言：单位、系数、包围盒角点与拓扑计数逐一核对（毫米坐标）。
 /// 包围盒是含形状公差（≈1e-7 mm，见公共头契约）的保守包络，断言容差取
 /// 1e-6 mm；名义值与容差策略记录在 tests/fixtures/geometry/README.md。
-void expect_summary(const panta::geometry::StepImportSummary& summary, LengthUnit unit,
+void expect_summary(const panta::geometry::GeometrySummary& summary, LengthUnit unit,
                     double unit_to_mm, const BoxExpectation& expected) {
     EXPECT_EQ(summary.source_unit, unit);
     EXPECT_DOUBLE_EQ(summary.source_unit_to_mm, unit_to_mm);
@@ -71,7 +71,7 @@ void expect_summary(const panta::geometry::StepImportSummary& summary, LengthUni
 TEST(StepImport, MillimetreBoxMatchesFixtureExpectations) {
     const auto result = import_step(fixture_dir() / "box_mm.step");
     ShapeGuard guard{result.shape};
-    ASSERT_EQ(result.status, StepImportStatus::kNone) << result.detail;
+    ASSERT_EQ(result.status, GeometryImportStatus::kNone) << result.detail;
     ASSERT_NE(result.shape.id, 0u);
     expect_summary(result.summary, LengthUnit::kMillimetre, 1.0,
                    {{0.0, 0.0, 0.0}, {10.0, 20.0, 30.0}});
@@ -86,14 +86,14 @@ TEST(StepImport, MillimetreBoxMatchesFixtureExpectations) {
 TEST(StepImport, MetreSourceConvertsToMillimetreCoordinates) {
     const auto result = import_step(fixture_dir() / "box_metre.step");
     ShapeGuard guard{result.shape};
-    ASSERT_EQ(result.status, StepImportStatus::kNone) << result.detail;
+    ASSERT_EQ(result.status, GeometryImportStatus::kNone) << result.detail;
     expect_summary(result.summary, LengthUnit::kMetre, 1000.0,
                    {{0.0, 0.0, 0.0}, {1000.0, 1000.0, 1000.0}});
 }
 
 TEST(StepImport, MissingFileReturnsStructuredError) {
     const auto result = import_step(fixture_dir() / "does_not_exist.step");
-    EXPECT_EQ(result.status, StepImportStatus::kFileUnreadable);
+    EXPECT_EQ(result.status, GeometryImportStatus::kFileUnreadable);
     EXPECT_FALSE(result.detail.empty());
     EXPECT_FALSE(result.summary.has_geometry);
 }
@@ -102,22 +102,22 @@ TEST(StepImport, TextualGarbageDoesNotCrashAndIsRejected) {
     // 实测 OCCT 对可读但非法的输入返回 RetFail（解析运行后失败），
     // 同时向 stderr 输出 StepFile 解析错误（已知行为，任务 009 记录）。
     const auto result = import_step(fixture_dir() / "invalid_text.step");
-    EXPECT_EQ(result.status, StepImportStatus::kParseFailed);
+    EXPECT_EQ(result.status, GeometryImportStatus::kParseFailed);
     EXPECT_FALSE(result.summary.has_geometry);
 }
 
 TEST(StepImport, EmptyFileIsRejected) {
     const auto result = import_step(fixture_dir() / "empty.step");
-    EXPECT_EQ(result.status, StepImportStatus::kParseFailed);
+    EXPECT_EQ(result.status, GeometryImportStatus::kParseFailed);
     EXPECT_FALSE(result.summary.has_geometry);
 }
 
 TEST(StepImport, FailedImportThenValidImportIsUncorrupted) {
     const auto failed = import_step(fixture_dir() / "invalid_text.step");
-    ASSERT_NE(failed.status, StepImportStatus::kNone);
+    ASSERT_NE(failed.status, GeometryImportStatus::kNone);
     const auto recovered = import_step(fixture_dir() / "box_mm.step");
     ShapeGuard guard{recovered.shape};
-    ASSERT_EQ(recovered.status, StepImportStatus::kNone) << recovered.detail;
+    ASSERT_EQ(recovered.status, GeometryImportStatus::kNone) << recovered.detail;
     expect_summary(recovered.summary, LengthUnit::kMillimetre, 1.0,
                    {{0.0, 0.0, 0.0}, {10.0, 20.0, 30.0}});
 }
@@ -126,7 +126,7 @@ TEST(StepImport, RepeatedValidImportsAreStable) {
     for (int round = 0; round < 2; ++round) {
         const auto result = import_step(fixture_dir() / "box_mm.step");
         ShapeGuard guard{result.shape};
-        ASSERT_EQ(result.status, StepImportStatus::kNone) << "round " << round;
+        ASSERT_EQ(result.status, GeometryImportStatus::kNone) << "round " << round;
         EXPECT_EQ(result.summary.faces, 6u);
     }
 }
@@ -136,8 +136,8 @@ TEST(StepImport, ShapeIdsAreUniqueAndStaleRevisionsAreRejected) {
     ShapeGuard first_guard{first.shape};
     const auto second = import_step(fixture_dir() / "box_mm.step");
     ShapeGuard second_guard{second.shape};
-    ASSERT_EQ(first.status, StepImportStatus::kNone) << first.detail;
-    ASSERT_EQ(second.status, StepImportStatus::kNone) << second.detail;
+    ASSERT_EQ(first.status, GeometryImportStatus::kNone) << first.detail;
+    ASSERT_EQ(second.status, GeometryImportStatus::kNone) << second.detail;
     EXPECT_NE(first.shape.id, second.shape.id);
 
     ShapeRef stale = first.shape;
@@ -149,7 +149,7 @@ TEST(StepImport, ShapeIdsAreUniqueAndStaleRevisionsAreRejected) {
 
 TEST(StepImport, ReleasedShapeCannotBeQueriedOrReleasedAgain) {
     const auto result = import_step(fixture_dir() / "box_mm.step");
-    ASSERT_EQ(result.status, StepImportStatus::kNone) << result.detail;
+    ASSERT_EQ(result.status, GeometryImportStatus::kNone) << result.detail;
     ASSERT_EQ(release_shape(result.shape), ShapeRepositoryStatus::kNone);
     EXPECT_EQ(query_shape_summary(result.shape).status, ShapeRepositoryStatus::kNotFound);
     EXPECT_EQ(query_shape_faces(result.shape).status, ShapeRepositoryStatus::kNotFound);
@@ -161,14 +161,14 @@ TEST(StepImport, ProjectAssetsUseMillimetrePreviewAndRestoreExactTopology) {
         SCOPED_TRACE(fixture);
         std::ifstream source(fixture_dir() / fixture, std::ios::binary);
         const auto imported = panta::geometry::prepare_step_asset(source);
-        ASSERT_EQ(imported.status, StepImportStatus::kNone) << imported.detail;
+        ASSERT_EQ(imported.status, GeometryImportStatus::kNone) << imported.detail;
         EXPECT_EQ(imported.embedded_triangle_count, 0u);
         EXPECT_EQ(imported.triangles.size(), 12u);
         EXPECT_TRUE(imported.can_mesh_solid);
         std::istringstream archive(imported.brep, std::ios::binary);
         const auto restored = panta::geometry::restore_brep(archive);
         const ShapeGuard guard{restored.shape};
-        ASSERT_EQ(restored.status, StepImportStatus::kNone) << restored.detail;
+        ASSERT_EQ(restored.status, GeometryImportStatus::kNone) << restored.detail;
         EXPECT_EQ(restored.summary.solids, 1u);
         EXPECT_EQ(restored.summary.faces, 6u);
         EXPECT_NEAR(restored.summary.bbox_max[0], imported.summary.bbox_max[0], 1e-6);
@@ -180,7 +180,7 @@ TEST(StepImport, ProjectAssetsUseMillimetrePreviewAndRestoreExactTopology) {
 TEST(StepImport, ProjectAssetsKeepBothAttachedAndDiscreteAp242Triangulations) {
     std::ifstream combined(fixture_dir() / "box_ap242_tessellated.step", std::ios::binary);
     const auto cad = panta::geometry::prepare_step_asset(combined);
-    ASSERT_EQ(cad.status, StepImportStatus::kNone) << cad.detail;
+    ASSERT_EQ(cad.status, GeometryImportStatus::kNone) << cad.detail;
     EXPECT_TRUE(cad.can_mesh_solid);
     EXPECT_FALSE(cad.brep.empty());
     EXPECT_EQ(cad.triangles.size(), 12u);
@@ -197,7 +197,7 @@ TEST(StepImport, ProjectAssetsKeepBothAttachedAndDiscreteAp242Triangulations) {
 
     std::ifstream faceted(fixture_dir() / "triangle_ap242.step", std::ios::binary);
     const auto surface = panta::geometry::prepare_step_asset(faceted);
-    ASSERT_EQ(surface.status, StepImportStatus::kNone) << surface.detail;
+    ASSERT_EQ(surface.status, GeometryImportStatus::kNone) << surface.detail;
     EXPECT_FALSE(surface.can_mesh_solid);
     EXPECT_TRUE(surface.brep.empty());
     ASSERT_EQ(surface.triangles.size(), 1u);
@@ -209,7 +209,7 @@ TEST(StepImport, ProjectAssetsKeepBothAttachedAndDiscreteAp242Triangulations) {
 TEST(StepImport, InvalidBinaryBRepReturnsStructuredError) {
     std::istringstream invalid("invalid B-rep");
     const auto result = panta::geometry::restore_brep(invalid);
-    EXPECT_NE(result.status, StepImportStatus::kNone);
+    EXPECT_NE(result.status, GeometryImportStatus::kNone);
     EXPECT_EQ(result.shape.id, 0u);
 }
 
@@ -223,7 +223,7 @@ TEST(StepImport, MalformedEmbeddedTriangleRejectsTheWholeSourceSurface) {
     source.insert(index, "    (1,1,2),\n");
     std::istringstream invalid(source);
     const auto result = panta::geometry::prepare_step_asset(invalid);
-    EXPECT_EQ(result.status, StepImportStatus::kParseFailed);
+    EXPECT_EQ(result.status, GeometryImportStatus::kParseFailed);
     EXPECT_EQ(result.detail, "invalid triangle in the embedded STEP surface mesh");
 }
 
@@ -238,7 +238,7 @@ TEST(StepImport, AttachedMeshOutsideItsExactFaceIsRejected) {
     source.replace(index, vertex.size(), "COORDINATES_LIST('',4,((100.,0.,0.)");
     std::istringstream invalid(source);
     const auto result = panta::geometry::prepare_step_asset(invalid);
-    EXPECT_EQ(result.status, StepImportStatus::kParseFailed);
+    EXPECT_EQ(result.status, GeometryImportStatus::kParseFailed);
     EXPECT_EQ(result.detail, "invalid triangle in the embedded STEP surface mesh");
 }
 

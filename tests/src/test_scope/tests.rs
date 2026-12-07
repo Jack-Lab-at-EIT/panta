@@ -197,6 +197,7 @@ fn file_exchange_rename_selects_consumers_and_retired_paths_fall_back() -> Resul
         "crates/panta-file-exchange/src/import/stl/tests.rs",
         "crates/panta-file-exchange/src/parser/stl.rs",
         "crates/panta-file-exchange/src/parser/step.rs",
+        "crates/panta-file-exchange/src/parser/geometry.rs",
         "crates/panta-file-exchange/src/parser/vtu.rs",
         "crates/panta-file-exchange/src/import/parser/vtu.rs",
         "crates/panta-file-exchange/src/vtu.rs",
@@ -401,6 +402,9 @@ fn step_mesh_changes_select_cli_round_trip() -> Result<(), Box<dyn Error>> {
     for path in [
         "native/app/mesh_commands.cpp",
         "native/geometry/src/occt/step_reader.cpp",
+        "native/geometry/src/occt/geometry_asset.cpp",
+        "native/geometry/src/occt/iges_reader.cpp",
+        "native/geometry/src/occt/shape_repository.cpp",
         "native/mesh/src/netgen/netgen_mesher.cpp",
         "crates/panta-core/src/project/step_mesh.rs",
         "crates/panta-ffi/src/step_mesh.rs",

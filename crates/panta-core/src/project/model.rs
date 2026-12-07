@@ -77,8 +77,13 @@ pub(super) struct MeshAssetRef {
     pub(super) step_generation: Option<super::step_mesh::StepGeneration>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) volume_import: Option<super::import_volume_mesh::VolumeImport>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) step_geometry: Option<super::step_import::StepGeometry>,
+    // Schema 5 沿用已提交工程的 JSON 字段名。
+    #[serde(
+        default,
+        rename = "step_geometry",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(super) geometry: Option<super::geometry_import::GeometryAsset>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) indexed_import: Option<super::mesh_results::IndexedImport>,
 }

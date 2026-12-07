@@ -304,7 +304,7 @@ mod project_bridge {
         pub size_z: f64,
     }
 
-    pub struct StepImportData {
+    pub struct GeometryImportData {
         pub coordinates: Vec<f64>,
         pub brep: Vec<u8>,
         pub embedded_triangle_count: u64,
@@ -343,7 +343,7 @@ mod project_bridge {
 
     pub enum FileImportFormat {
         Stl,
-        Step,
+        Geometry,
         IndexedGrid,
         Unsupported,
     }
@@ -539,7 +539,8 @@ mod project_bridge {
         type TetMeshData = crate::mesh_bridge::bridge::TetMeshData;
         fn cpp_prefix() -> String;
         type FileExchangeBackend;
-        fn decode_step(self: &FileExchangeBackend, bytes: &[u8]) -> Result<StepImportData>;
+        fn decode_step(self: &FileExchangeBackend, bytes: &[u8]) -> Result<GeometryImportData>;
+        fn decode_iges(self: &FileExchangeBackend, bytes: &[u8]) -> Result<GeometryImportData>;
         fn decode_vtu(self: &FileExchangeBackend, bytes: &[u8]) -> Result<VtuImportData>;
         fn encode_step(self: &FileExchangeBackend, brep: &[u8]) -> Result<UniquePtr<CxxString>>;
         fn encode_fill_vtu(

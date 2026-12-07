@@ -27,8 +27,9 @@ Rust 拥有导入业务、几何身份与修订；C++ adapter 实际调用 OCCT 
 ## 集成验证与消费约定（009 落地）
 
 - 消费统一走 `panta_require_sdk("occt")`：下载/SHA256 校验/原子发布 staging 后执行 `find_package(OpenCASCADE CONFIG)` 并断言 required targets。OCCT targets 无命名空间（`TKernel`、`TKDESTEP` 等）；imported targets 为目录作用域——跨目录消费需在消费目录重新 `panta_require_sdk("occt")`（缓存 marker 命中，不重复下载）。
-- OCCT 8 起句柄类型为 `occ::handle<T>`；自有公共契约（`panta/geometry/step_import.hpp`）不出现任何 OCCT 类型，第三方库一律 PRIVATE 链接（静态库符号经 LINK_ONLY 传播）。
+- OCCT 8 起句柄类型为 `occ::handle<T>`；自有公共契约（`panta/geometry/geometry_import.hpp`）不出现任何 OCCT 类型，第三方库一律 PRIVATE 链接（静态库符号经 LINK_ONLY 传播）。
 - 单位契约：坐标与包围盒一律毫米。源文件单位用 `STEPControl_Reader::FileUnits()` 识别（小写 ISO 名，如 `millimetre`）；该接口在损坏文件上会段错误，只在 `ReadFile == RetDone` 后调用。`StepModel::LocalLengthUnit`/`IsInitializedUnit` 是转移目标单位（恒 mm、转移前未初始化），不代表源单位。
+- IGES 使用 OCCT 8.0.1 的 `IGESControl_Reader`。适配器按全局段的长度标志保留来源单位，将转换目标设为毫米。IGES 读取和根转移使用现有进程级锁。源目录项编号用于转移失败诊断。 [OCCT IGES Translator](https://occt3d.com/dev/doc/overview/html/occt_user_guides__iges.html)
 - 包围盒：`BRepBndLib::Add` + `Bnd_Box::Get` 返回含形状公差 gap 的保守包络（典型 `Precision::Confusion` ≈ 1e-7 mm）；对外报告该包络并在契约注明，不通过调大公差掩盖坏模型。
 - 异常边界：OCCT 异常（`Standard_Failure` 等）在适配器边界捕获转结构化错误状态；实测缺失文件为 `RetError`，垃圾/空文件为 `RetFail` 并伴随 StepFile 解析错误直接输出 stderr（上游 printer 行为）。
 - 运行库定位：macOS/Linux 的 dylib/so 为 `@rpath` 安装名，CMake 构建 rpath 自动解析；Windows DLL 在嵌套 `win64/vc14/bin/`，测试进程经 `native_test_env` 递归收集 bin 目录注入 PATH。模块单测如需夹具路径宏，注入裸路径 + 代码内字符串化（编译数据库中的引号转义会被 cppcheck 误读）。

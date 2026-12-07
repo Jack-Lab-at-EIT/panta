@@ -321,7 +321,7 @@ pub(super) fn prepare_open(path: &Path) -> Result<PreparedReplacement, ProjectEr
         .ok_or_else(|| ProjectError::Io("project has no package directory".to_owned()))?;
     for asset in manifest.mesh_assets.values() {
         resolve_asset_path(project_root, &asset.relative_path)?;
-        if let Some(geometry) = &asset.step_geometry {
+        if let Some(geometry) = &asset.geometry {
             resolve_asset_path(project_root, &geometry.relative_path)?;
         }
         if let Some(indexed) = &asset.indexed_import {

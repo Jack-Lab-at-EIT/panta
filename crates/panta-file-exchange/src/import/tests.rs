@@ -154,7 +154,7 @@ fn verifies_source_content_length_and_cancellation_across_chunks()
 }
 
 #[test]
-fn recognizes_current_and_future_import_formats() {
+fn recognizes_supported_import_formats() {
     assert_eq!(
         ImportFormat::detect(Path::new("a.STL")).ok(),
         Some(ImportFormat::Stl)
@@ -177,7 +177,7 @@ fn recognizes_current_and_future_import_formats() {
 #[test]
 fn decoder_dispatch_requires_matching_supported_format() -> Result<(), Box<dyn std::error::Error>> {
     use panta_mesh::SurfaceMesh;
-    use parser::step::StepImportInput;
+    use parser::geometry::GeometryImportInput;
     use parser::vtu::{VtuCell, VtuTopology};
 
     let fixture = Fixture::new()?;
@@ -188,15 +188,11 @@ fn decoder_dispatch_requires_matching_supported_format() -> Result<(), Box<dyn s
     };
     let step = source("model.StP")?;
     let vtu = source("model.VTU")?;
-    let planned = fixture.root.join("model.IGES");
-    fs::write(&planned, b"native reader input")?;
-    assert!(matches!(
-        read_native_source_checked(&planned, || false),
-        Err(CheckedReadError::Failed(ImportError::UnsupportedFormat(_)))
-    ));
+    let iges = source("model.IGES")?;
+    assert_eq!(iges.format(), ImportFormat::Iges);
 
     let points = [[0.0; 3], [2.0, 0.0, 0.0], [0.0, 3.0, 0.0]];
-    let mut shape = StepImportInput {
+    let mut shape = GeometryImportInput {
         mesh: SurfaceMesh {
             triangles: vec![points],
         },
@@ -217,7 +213,7 @@ fn decoder_dispatch_requires_matching_supported_format() -> Result<(), Box<dyn s
         millimetres_per_unit: Some(1.0),
     };
     for (source, input) in [
-        (&step, ImportInput::Step(&shape)),
+        (&step, ImportInput::Geometry(&shape)),
         (&vtu, ImportInput::Vtu(&dataset)),
     ] {
         assert!(
@@ -234,10 +230,20 @@ fn decoder_dispatch_requires_matching_supported_format() -> Result<(), Box<dyn s
         if path == vtu.path.to_string_lossy())
     );
 
+    assert!(matches!(
+        parse(&iges, ImportInput::Geometry(&shape)),
+        Err(ImportError::Decode(detail)) if detail == "IGES contains no exact B-rep"
+    ));
+    shape.brep = vec![1];
+    shape.embedded_triangle_count = 0;
+    assert!(matches!(
+        parse(&iges, ImportInput::Geometry(&shape)),
+        Ok(ParsedImport::Native(summary)) if summary.dimensions == [2.0, 3.0, 0.0]
+    ));
     shape.mesh.triangles[0][0][0] = f64::NAN;
     dataset.topology.cells[0] = VtuCell::Triangle([0, 1, 10]);
     assert!(matches!(
-        parse(&step, ImportInput::Step(&shape)),
+        parse(&step, ImportInput::Geometry(&shape)),
         Err(ImportError::Decode(_))
     ));
     assert!(matches!(

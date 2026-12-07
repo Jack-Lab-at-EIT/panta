@@ -815,7 +815,7 @@ pub(super) fn validate_mesh_assets(
                     || Path::new(&asset.relative_path)
                         .extension()
                         .is_none_or(|extension| extension != "pmesh"))
-            || asset.step_geometry.as_ref().is_some_and(|geometry| {
+            || asset.geometry.as_ref().is_some_and(|geometry| {
                 asset.kind != "surface"
                     || !imports
                         .iter()

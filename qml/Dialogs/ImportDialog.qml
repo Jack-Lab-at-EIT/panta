@@ -17,7 +17,7 @@ DialogWindow {
     minimumHeight: Theme.fileExchangeDialogMinimumHeight
     title: qsTranslate("UiCommon", "Import")
 
-    readonly property bool stepSelected: projectModel.importPreviewIsStep
+    readonly property bool geometrySelected: projectModel.importPreviewIsGeometry
     readonly property bool vtuSelected: projectModel.importPreviewIsIndexedGrid
     readonly property var unitValues: ["millimeters", "centimeters", "inches"]
     readonly property var coordinateScales: [0, 1, 1000, 25.4]
@@ -60,7 +60,7 @@ DialogWindow {
         if (projectModel.errorCode === "project.import_file_missing")
             return qsTranslate("ImportDialogErrors", "The selected file does not exist.");
         if (projectModel.errorCode === "project.import_invalid_file")
-            return qsTranslate("ImportDialogErrors", "Choose a STEP, STP, STL, VTU, or VTK file.");
+            return qsTranslate("ImportDialogErrors", "Choose a STEP, IGES, STL, VTU, or VTK file.");
         if (projectModel.errorCode === "project.import_parse_failed") {
             const message = qsTranslate("ImportDialogErrors", "The selected file could not be read.");
             return vtuSelected && projectModel.errorDetail.length > 0 ? message + "\n" + projectModel.errorDetail : message;
@@ -72,7 +72,7 @@ DialogWindow {
         return qsTranslate("ImportDialogErrors", "The import operation could not be completed.");
     }
 
-    function stepAssetText() {
+    function geometryAssetText() {
         if (!projectModel.importPreviewReady)
             return "—";
         if (!projectModel.importPreviewHasBrep)
@@ -130,7 +130,7 @@ DialogWindow {
                         Layout.preferredHeight: Theme.controlHeight
                         text: dialog.projectModel.importInteraction.sourcePath
                         readOnly: true
-                        placeholderText: qsTranslate("ImportDialogForm", "Choose a STEP, STP, STL, VTU, or VTK file")
+                        placeholderText: qsTranslate("ImportDialogForm", "Choose a STEP, IGES, STL, VTU, or VTK file")
                         Accessible.name: qsTranslate("UiCommon", "File")
                     }
                     ThemedButton {
@@ -146,13 +146,13 @@ DialogWindow {
                 }
 
                 ThemedLabel {
-                    visible: !dialog.stepSelected && !dialog.vtuSelected
+                    visible: !dialog.geometrySelected && !dialog.vtuSelected
                     text: qsTranslate("ImportDialogForm", "Units")
                     textSize: Theme.fontBody
                 }
                 ThemedComboBox {
                     id: unitsCombo
-                    visible: !dialog.stepSelected && !dialog.vtuSelected
+                    visible: !dialog.geometrySelected && !dialog.vtuSelected
                     Layout.fillWidth: true
                     enabled: dialog.projectModel.importInteraction.canEdit
                     model: [qsTranslate("UiCommonUnitMillimeters", "Millimeters"), qsTranslate("UiCommonUnitCentimeters", "Centimeters"), qsTranslate("UiCommonUnitInches", "Inches")]
@@ -162,24 +162,24 @@ DialogWindow {
                 }
 
                 ThemedLabel {
-                    visible: dialog.stepSelected
+                    visible: dialog.geometrySelected
                     text: qsTranslate("ImportDialogForm", "Asset")
                     textSize: Theme.fontBody
                 }
                 ThemedLabel {
-                    visible: dialog.stepSelected
+                    visible: dialog.geometrySelected
                     Layout.fillWidth: true
-                    text: dialog.stepAssetText()
+                    text: dialog.geometryAssetText()
                     textColor: Theme.colorTextMuted
                     wrapMode: Text.Wrap
                 }
                 ThemedLabel {
-                    visible: dialog.stepSelected
+                    visible: dialog.geometrySelected
                     text: qsTranslate("ImportDialogForm", "Source units")
                     textSize: Theme.fontBody
                 }
                 ThemedLabel {
-                    visible: dialog.stepSelected
+                    visible: dialog.geometrySelected
                     Layout.fillWidth: true
                     text: dialog.projectModel.importPreviewSourceUnits || "—"
                     textColor: Theme.colorTextMuted
@@ -240,7 +240,7 @@ DialogWindow {
                     text: {
                         if (dialog.vtuSelected)
                             return dialog.projectModel.importPreviewReady && dialog.vtuScale > 0 ? dialog.projectModel.vtuPreviewDimensions(dialog.vtuScale) : "—";
-                        return dialog.projectModel.importPreviewReady ? dialog.projectModel.importPreviewDimensions + " " + (dialog.stepSelected ? "mm" : unitsCombo.currentText.toLowerCase()) : qsTranslate("ImportDialogStatus", "Select a file");
+                        return dialog.projectModel.importPreviewReady ? dialog.projectModel.importPreviewDimensions + " " + (dialog.geometrySelected ? "mm" : unitsCombo.currentText.toLowerCase()) : qsTranslate("ImportDialogStatus", "Select a file");
                     }
                     textSize: Theme.fontBody
                     textColor: Theme.colorTextMuted
@@ -350,7 +350,7 @@ DialogWindow {
         objectName: "importFileDialog"
         title: qsTranslate("ImportDialogFile", "Choose Import File")
         fileMode: FileDialog.OpenFile
-        nameFilters: [qsTranslate("ImportDialogFile", "STEP, STL, VTU, and VTK files") + " (*.step *.stp *.stl *.vtu *.vtk *.STEP *.STP *.STL *.VTU *.VTK)"]
+        nameFilters: [qsTranslate("ImportDialogFile", "STEP, IGES, STL, VTU, and VTK files") + " (*.step *.stp *.iges *.igs *.stl *.vtu *.vtk *.STEP *.STP *.IGES *.IGS *.STL *.VTU *.VTK)"]
         onAccepted: {
             if (!dialog.visible)
                 return;

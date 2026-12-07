@@ -1,8 +1,8 @@
 //! 工程服务和 STL 导入的行为回归。
 use panta_core::project::{
-    ExportDestination, ExportKind, ExportSelection, FillSettings, IMPORT_RECORD_VERSION,
-    NativeEncoder, NativeImportSource, PROJECT_SCHEMA_VERSION, ProjectCommand, ProjectError,
-    ProjectService, STL_IMPORT_PARSER_VERSION, StepImportInput,
+    ExportDestination, ExportKind, ExportSelection, FillSettings, GeometryImportInput,
+    IMPORT_RECORD_VERSION, NativeEncoder, NativeImportSource, PROJECT_SCHEMA_VERSION,
+    ProjectCommand, ProjectError, ProjectService, STL_IMPORT_PARSER_VERSION,
 };
 use panta_core::runtime::RuntimeValue;
 use std::fs;
@@ -24,7 +24,7 @@ fn step_import_rechecks_source_and_reopens_verified_geometry()
     let created = project.create(&fixture.root, "STEP geometry")?;
     let source = fixture.root.join("cavity.stp");
     let brep = b"opaque geometry from a synthetic native reader";
-    let native_input = || StepImportInput {
+    let native_input = || GeometryImportInput {
         mesh: panta_mesh::SurfaceMesh {
             triangles: vec![[[0.0; 3], [10.0, 0.0, 0.0], [0.0, 20.0, 0.0]]],
         },
@@ -34,7 +34,8 @@ fn step_import_rechecks_source_and_reopens_verified_geometry()
         source_units: "millimetres".to_owned(),
     };
     let prepare = |project: &ProjectService| {
-        NativeImportSource::read(project.native_import_scope()?, &source)?.prepare(native_input())
+        NativeImportSource::read(project.native_import_scope()?, &source)?
+            .prepare_geometry(native_input())
     };
     let finish = |project: &mut ProjectService, request| {
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -54,7 +55,7 @@ fn step_import_rechecks_source_and_reopens_verified_geometry()
     assert_eq!(preview.source_units(), "millimetres");
     assert_eq!(preview.summary().dimensions, [10.0, 20.0, 0.0]);
     fs::write(&source, b"modified before confirmation")?;
-    let request = project.begin_step_import(preview, false)?;
+    let request = project.begin_geometry_import(preview, false)?;
     assert!(matches!(
         finish(&mut project, request),
         Err(ProjectError::ImportSourceChanged(_))
@@ -63,7 +64,7 @@ fn step_import_rechecks_source_and_reopens_verified_geometry()
     assert!(project.imports()?.is_empty());
 
     let preview = prepare(&project)?;
-    let request = project.begin_step_import(preview, true)?;
+    let request = project.begin_geometry_import(preview, true)?;
     assert!(project.imports()?.is_empty());
     let imported = finish(&mut project, request)?;
     assert_eq!(imported.format, "step");

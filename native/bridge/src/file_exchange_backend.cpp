@@ -2,9 +2,13 @@
 
 #include "panta_export_ffi.h"
 #include "panta_ffi.h"
+#include <QByteArray>
+#include <QDir>
+#include <QString>
+#include <QTemporaryFile>
 #include <cstdint>
 #include <memory>
-#include <panta/geometry/step_import.hpp>
+#include <panta/geometry/geometry_import.hpp>
 #include <panta/vtk_io/vtu_import.hpp>
 #include <rust/cxx.h>
 #include <sstream>
@@ -16,7 +20,7 @@
 namespace panta::bridge {
 namespace {
 
-const char* step_unit(geometry::LengthUnit unit) {
+const char* unit_symbol(geometry::LengthUnit unit) {
     using enum geometry::LengthUnit;
     switch (unit) {
     case kMillimetre:
@@ -25,6 +29,8 @@ const char* step_unit(geometry::LengthUnit unit) {
         return "cm";
     case kMetre:
         return "m";
+    case kKilometre:
+        return "km";
     case kMicron:
         return "µm";
     case kInch:
@@ -43,17 +49,11 @@ const char* step_unit(geometry::LengthUnit unit) {
     return "";
 }
 
-} // namespace
-
-ffi::StepImportData
-NativeFileExchangeBackend::decode_step(rust::Slice<const std::uint8_t> bytes) const {
-    std::istringstream snapshot(
-        std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
-    const auto asset = geometry::prepare_step_asset(snapshot);
-    if (asset.status != geometry::StepImportStatus::kNone)
+ffi::GeometryImportData geometry_import_data(const geometry::GeometryProjectAsset& asset) {
+    if (asset.status != geometry::GeometryImportStatus::kNone)
         throw std::runtime_error(asset.detail);
 
-    ffi::StepImportData input;
+    ffi::GeometryImportData input;
     input.coordinates.reserve(asset.triangles.size() * 9);
     for (const auto& triangle : asset.triangles) {
         for (const auto& point : triangle) {
@@ -66,8 +66,34 @@ NativeFileExchangeBackend::decode_step(rust::Slice<const std::uint8_t> bytes) co
         input.brep.push_back(static_cast<std::uint8_t>(byte));
     input.embedded_triangle_count = asset.embedded_triangle_count;
     input.can_mesh_solid = asset.can_mesh_solid;
-    input.source_units = step_unit(asset.summary.source_unit);
+    input.source_units = unit_symbol(asset.summary.source_unit);
     return input;
+}
+
+} // namespace
+
+ffi::GeometryImportData
+NativeFileExchangeBackend::decode_step(rust::Slice<const std::uint8_t> bytes) const {
+    std::istringstream snapshot(
+        std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+    return geometry_import_data(geometry::prepare_step_asset(snapshot));
+}
+
+ffi::GeometryImportData
+NativeFileExchangeBackend::decode_iges(rust::Slice<const std::uint8_t> bytes) const {
+    // OCCT 8.0.1 的 IGES reader 需要路径。临时文件只包含 Rust 已读取的来源快照。
+    QTemporaryFile snapshot(QDir::temp().filePath(QStringLiteral("panta-iges-XXXXXX.igs")));
+    if (!snapshot.open())
+        throw std::runtime_error("Could not create IGES snapshot: " +
+                                 snapshot.errorString().toStdString());
+    const auto size = static_cast<qint64>(bytes.size());
+    if (snapshot.write(reinterpret_cast<const char*>(bytes.data()), size) != size ||
+        !snapshot.flush())
+        throw std::runtime_error("Could not write IGES snapshot: " +
+                                 snapshot.errorString().toStdString());
+    const auto path = snapshot.fileName().toUtf8();
+    snapshot.close();
+    return geometry_import_data(geometry::prepare_iges_asset(path.toStdString()));
 }
 
 ffi::VtuImportData
