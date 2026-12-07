@@ -1,6 +1,6 @@
 # 184 — 架构、结构与性能全面优化
 
-- 状态：in-progress
+- 状态：done
 - 阶段：应用平台与验证维护
 - 依赖：[183](183-brooks-health-polish.md)
 - 优先级：P1
@@ -51,7 +51,7 @@
 - [x] `ViewportGateOverlay`、`fill_log_formatter` 与 `fill_run/{plan,history}.rs` 拆分完成。
 - [x] `fill_controller_test.cpp` 534 行 Eager Test 拆分为 4 个聚焦用例，`VtkViewport` 改用 `adapter_probe` seam，新增 `indexed_tet_boundary_and_encode_cost` 微基准。
 - [x] `cargo format && cargo verify-changed`、非沙箱 `QtAdapter.UserSettingsStore` 复验及独立只读评审通过。
-- [ ] Windows workspace 和 ASan 均通过 Fill 历史回归，覆盖求解诊断、归档目录查找和缺失终态。
+- [x] Windows workspace 和 ASan 均通过 Fill 历史回归，覆盖求解诊断、归档目录查找和缺失终态。
 
 ## 验证计划与结果
 
@@ -63,7 +63,8 @@
 | 2026-12-06 | 独立只读代码评审（subagent）+ 评审修复后复验 | 核查线程安全、绕序、头文件自包含与文档一致性 | 采纳全部 4 项发现并修复（`result_surface.cpp` 改为缓存纯 C++ 不可变 `ExtractedFrameSurface` 消除 `vtkCellArray::InitTraversal` 并发竞争与 VTK 静态析构风险、修正基准中心四面体绕序、补充 `fill_log_formatter.hpp` 的 `<cstdint>`、同步任务文档 A3/T3 描述），复验通过 |
 | 2026-12-07 | macOS arm64，`cargo test-plan`、`cargo verify-changed`、`git diff HEAD --check` | 验证 Windows Nightly 修复的受影响范围 | 选择 app、bridge、qml 标签。格式、两处 C++ 翻译单元的 LLVM 检查、适用 lint 和 71/71 项 CTest 通过 |
 | 2026-12-07 | macOS arm64，`QT_LOGGING_RULES='*.warning=false'` 下定向运行 Fill 历史 CTest | 关闭 Qt warning 后仍能捕获夹具诊断 | 修复前 4 个诊断断言失败（包含归档恢复），修复后 1/1 项通过 |
-| 2026-12-07 | 独立只读评审 | 核对诊断输出、归档路径比较、原断言覆盖与 Miri 范围 | 无需修正。Windows workspace 与 ASan 待修复提交的远端复验 |
+| 2026-12-07 | 独立只读评审 | 核对诊断输出、归档路径比较、原断言覆盖与 Miri 范围 | 无需修正 |
+| 2026-12-07 | [PR #143 首轮 CI](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/47730883072) 与 [Windows 专项 Nightly](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/47730887036)，提交 `c1ad939` | 复验 Ubuntu 质量门禁及原失败的 Windows 普通与 ASan 测试 | Ubuntu 构建、受影响测试、格式和 C++ lint 均通过。Windows workspace CTest 110/110，ASan 99/99，两个作业均包含并通过 Fill 历史回归 |
 
 ## 决策与工作记录
 
