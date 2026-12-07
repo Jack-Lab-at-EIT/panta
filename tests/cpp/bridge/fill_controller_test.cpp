@@ -34,7 +34,7 @@
 #include <future>
 #include <gtest/gtest.h>
 #include <memory>
-#include <panta/vtk_io/vtu_import.hpp>
+#include <panta/vtk_io/xml_grid_import.hpp>
 #include <qtestsupport_core.h>
 #include <thread>
 #include <utility>

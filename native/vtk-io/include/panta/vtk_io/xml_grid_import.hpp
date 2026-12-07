@@ -10,29 +10,32 @@
 
 namespace panta::vtk_io {
 
-struct VtuCell {
+struct GridCell {
     std::array<std::uint32_t, 4> nodes{};
     bool tetrahedron = false;
 };
 
-struct VtuScalar {
+struct GridScalar {
     std::string name;
     std::string units;
     std::vector<double> values;
     bool point_data = false;
 };
 
-struct VtuImportData {
+struct GridImportData {
     std::vector<std::array<double, 3>> points;
-    std::vector<VtuCell> cells;
-    std::vector<VtuScalar> fields;
+    std::vector<GridCell> cells;
+    std::vector<GridScalar> fields;
     std::vector<std::string> skipped_arrays;
     std::optional<double> millimetres_per_unit;
     std::optional<double> time;
 };
 
 /// 解码来源快照。调用方选择允许读取的最大字节数，适配器另检查 VTK 接口范围。
-VtuImportData read_vtu(std::string_view bytes, std::uint64_t max_source_bytes);
+GridImportData read_vtu(std::string_view bytes, std::uint64_t max_source_bytes);
+
+/// 解码一个 PolyData Piece 的三角表面，保留源拓扑和字段顺序。
+GridImportData read_vtp(std::string_view bytes, std::uint64_t max_source_bytes);
 
 struct FillVtuMetadata {
     double time_s = 0;

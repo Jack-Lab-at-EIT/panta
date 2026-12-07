@@ -69,8 +69,8 @@ fn reopen_validates_indexed_assets_independently_of_source_format()
     let project = service.create(&fixture.root, "Indexed import")?;
     let source = fixture.root.join("part.vtu");
     fs::write(&source, b"decoded separately by a native reader")?;
-    let prepared = NativeImportSource::read(service.native_import_scope()?, &source)?.prepare_vtu(
-        GridDataset {
+    let prepared = NativeImportSource::read(service.native_import_scope()?, &source)?
+        .prepare_xml_grid(GridDataset {
             topology: VtuTopology {
                 points: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
                 cells: vec![VtuCell::Tetrahedron([0, 1, 2, 3])],
@@ -99,9 +99,8 @@ fn reopen_validates_indexed_assets_independently_of_source_format()
             skipped_arrays: Vec::new(),
             time: None,
             millimetres_per_unit: Some(1.0),
-        },
-    )?;
-    let request = service.begin_vtu_import(prepared, false, None)?;
+        })?;
+    let request = service.begin_indexed_import(prepared, false, None)?;
     let record = finish_import(&mut service, request)?;
     drop(service);
     fs::remove_file(source)?;
@@ -209,8 +208,8 @@ fn vtu_display_range_excludes_unused_points_but_checks_their_values()
     let project = service.create(&fixture.root, "Display range")?;
     let source = fixture.root.join("part.vtu");
     fs::write(&source, b"decoded separately by a native reader")?;
-    let preview = NativeImportSource::read(service.native_import_scope()?, &source)?.prepare_vtu(
-        GridDataset {
+    let preview = NativeImportSource::read(service.native_import_scope()?, &source)?
+        .prepare_xml_grid(GridDataset {
             topology: VtuTopology {
                 points: vec![[0.; 3], [1., 0., 0.], [0., 1., 0.], [1000.; 3]],
                 cells: vec![VtuCell::Triangle([1, 2, 0])],
@@ -225,9 +224,8 @@ fn vtu_display_range_excludes_unused_points_but_checks_their_values()
             skipped_arrays: Vec::new(),
             time: None,
             millimetres_per_unit: Some(1.0),
-        },
-    )?;
-    let request = service.begin_vtu_import(preview, false, None)?;
+        })?;
+    let request = service.begin_indexed_import(preview, false, None)?;
     let record = finish_import(&mut service, request)?;
     let display = service.read_imported_vtu_display(&record.id, 0)?;
     assert_eq!(display.range, [-10.0, 7.0]);
@@ -269,8 +267,8 @@ fn vtu_scaled_bounds_overflow_preserves_project() -> Result<(), Box<dyn std::err
         .into_iter()
         .flat_map(|x| [[x, 0.0, 0.0], [x, 1.0, 0.0], [x, 0.0, 1.0]])
         .collect();
-    let preview = NativeImportSource::read(service.native_import_scope()?, &source)?.prepare_vtu(
-        GridDataset {
+    let preview = NativeImportSource::read(service.native_import_scope()?, &source)?
+        .prepare_xml_grid(GridDataset {
             topology: VtuTopology {
                 points,
                 cells: vec![VtuCell::Triangle([0, 1, 2]), VtuCell::Triangle([3, 4, 5])],
@@ -280,10 +278,9 @@ fn vtu_scaled_bounds_overflow_preserves_project() -> Result<(), Box<dyn std::err
             skipped_arrays: Vec::new(),
             time: None,
             millimetres_per_unit: Some(2.0),
-        },
-    )?;
+        })?;
     assert_eq!(preview.summary().dimensions, [1e308, 1., 1.]);
-    let request = service.begin_vtu_import(preview, false, None)?;
+    let request = service.begin_indexed_import(preview, false, None)?;
     assert!(
         finish_import(&mut service, request).is_err_and(|error| matches!(
             error.downcast_ref::<ProjectError>(),

@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <gtest/gtest.h>
 #include <limits>
-#include <panta/vtk_io/vtu_import.hpp>
+#include <panta/vtk_io/xml_grid_import.hpp>
 #include <stdexcept>
 #include <string>
 #include <string_view>

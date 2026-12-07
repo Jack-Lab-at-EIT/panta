@@ -30,7 +30,7 @@
 #include <cstdint>
 #include <gtest/gtest.h>
 #include <panta/geometry/geometry_import.hpp>
-#include <panta/vtk_io/vtu_import.hpp>
+#include <panta/vtk_io/xml_grid_import.hpp>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -44,14 +44,21 @@ using panta::test::bridge::write_fixture_file;
 
 namespace {
 
-QString geometry_fixture(const QString& name) {
 #define PANTA_BRIDGE_STRINGIFY_IMPL(path) #path
 #define PANTA_BRIDGE_STRINGIFY(path) PANTA_BRIDGE_STRINGIFY_IMPL(path)
+
+QString geometry_fixture(const QString& name) {
     const auto fixtures = QString::fromUtf8(PANTA_BRIDGE_STRINGIFY(PANTA_BRIDGE_GEOMETRY_FIXTURES));
-#undef PANTA_BRIDGE_STRINGIFY
-#undef PANTA_BRIDGE_STRINGIFY_IMPL
     return QDir(fixtures).filePath(name);
 }
+
+QString indexed_surface_fixture() {
+    const auto fixtures = QString::fromUtf8(PANTA_BRIDGE_STRINGIFY(PANTA_BRIDGE_VTK_IO_FIXTURES));
+    return QDir(fixtures).filePath(QStringLiteral("indexed_surface.vtp"));
+}
+
+#undef PANTA_BRIDGE_STRINGIFY
+#undef PANTA_BRIDGE_STRINGIFY_IMPL
 
 } // namespace
 
@@ -451,6 +458,103 @@ TEST(ProjectViewModelExternalSyncTest, VtuImportRetainsMeshAndBothScalarAssociat
     EXPECT_EQ(grid.fields[0].values[3], 320);
     EXPECT_FALSE(grid.fields[1].point_data);
     EXPECT_EQ(grid.fields[1].values, (std::vector<double>{125.0}));
+}
+
+TEST(ProjectViewModelExternalSyncTest, VtpSurfaceAndFieldsSurviveSourceRemovalAndVtuExport) {
+    QTemporaryDir fixture;
+    ASSERT_TRUE(fixture.isValid());
+    const auto source = fixture.filePath(QStringLiteral("surface.VTP"));
+    ASSERT_TRUE(QFile::copy(indexed_surface_fixture(), source));
+    ProjectViewModel model;
+    ASSERT_TRUE(finish_project_operation(
+        model, model.createProject(QStringLiteral("VTP"), fixture.path())));
+    auto* interaction = model.importInteraction();
+    ASSERT_TRUE(interaction->open());
+    QTRY_VERIFY(interaction->canEdit());
+    ASSERT_TRUE(interaction->previewFile(source));
+    QTRY_VERIFY(model.importPreviewReady());
+    EXPECT_TRUE(model.importPreviewIsIndexedGrid());
+    EXPECT_EQ(model.importPreviewTriangleCount(), 3U);
+    EXPECT_EQ(model.importPreviewTetrahedra(), 0U);
+    EXPECT_EQ(model.importPreviewFields().size(), 2);
+    EXPECT_FALSE(interaction->canSubmit());
+    interaction->setCoordinateScale(25.4);
+    ASSERT_TRUE(interaction->submit());
+    const auto part = QStringLiteral("import-1");
+    QTRY_COMPARE(model.importedPartIds(), QStringList{part});
+    ASSERT_TRUE(wait_for_active_mesh(model, part));
+    ASSERT_TRUE(QFile::remove(source));
+
+    QFile manifest(model.currentPath());
+    ASSERT_TRUE(manifest.open(QIODevice::ReadOnly));
+    const auto imports = QJsonDocument::fromJson(manifest.readAll())
+                             .object()
+                             .value(QStringLiteral("imports"))
+                             .toArray();
+    manifest.close();
+    ASSERT_EQ(imports.size(), 1);
+    EXPECT_EQ(imports.at(0).toObject().value(QStringLiteral("format")).toString(),
+              QStringLiteral("vtp"));
+    const QDir assets(
+        QFileInfo(model.currentPath()).absoluteDir().filePath(QStringLiteral("assets")));
+    EXPECT_EQ(QDir(assets.filePath(QStringLiteral("meshes")))
+                  .entryList({QStringLiteral("*.pmesh")}, QDir::Files)
+                  .size(),
+              1);
+    EXPECT_EQ(QDir(assets.filePath(QStringLiteral("results")))
+                  .entryList({QStringLiteral("*.presult")}, QDir::Files)
+                  .size(),
+              1);
+
+    ProjectViewModel reopened;
+    ASSERT_TRUE(finish_project_operation(reopened, reopened.openProject(model.currentPath())));
+    reopened.openImportRecord(part);
+    ASSERT_TRUE(wait_for_active_mesh(reopened, part));
+    const auto settings = reopened.planSettings();
+    EXPECT_FALSE(settings.value(QStringLiteral("canSelectSolid3d")).toBool());
+    EXPECT_FALSE(settings.value(QStringLiteral("canGenerateVolumeMesh")).toBool());
+    reopened.vtuResult()->show(0);
+    QTRY_COMPARE(reopened.vtuResult()->selectedField(), 0);
+    const auto points = reopened.mesh_snapshot();
+    ASSERT_NE(points->geometry, nullptr);
+    ASSERT_EQ(points->geometry->points.size(), 6U);
+    EXPECT_EQ(points->geometry->points[0], points->geometry->points[4]);
+    ASSERT_EQ(points->point_scalars.size(), 6U);
+    EXPECT_TRUE(std::isnan(points->point_scalars[0]));
+    EXPECT_EQ(points->point_scalars[4], 330);
+    reopened.vtuResult()->show(1);
+    QTRY_COMPARE(reopened.vtuResult()->selectedField(), 1);
+    EXPECT_EQ(reopened.mesh_snapshot()->cell_scalars, (std::vector<double>{101, 202, 303}));
+
+    const auto output = fixture.filePath(QStringLiteral("surface-results.vtu"));
+    const auto cancellation = panta::ffi::export_cancellation_new();
+    panta::bridge::run_file_export(reopened.currentPath(),
+                                   {panta::ffi::ExportKind::ImportedResult, "import-1", "", 0},
+                                   output, false, *cancellation);
+    QFile exported(output);
+    ASSERT_TRUE(exported.open(QIODevice::ReadOnly));
+    const auto roundTrip = panta::vtk_io::read_vtu(exported.readAll().toStdString(),
+                                                   panta::ffi::vtu_source_byte_limit());
+    ASSERT_EQ(roundTrip.points.size(), 6U);
+    EXPECT_EQ(roundTrip.points[0], roundTrip.points[4]);
+    EXPECT_EQ(roundTrip.points[5], (std::array<double, 3>{50.8, 0.0, 0.0}));
+    ASSERT_EQ(roundTrip.cells.size(), 3U);
+    EXPECT_EQ(roundTrip.cells[0].nodes, (std::array<std::uint32_t, 4>{0, 1, 2, 0}));
+    EXPECT_EQ(roundTrip.cells[1].nodes, (std::array<std::uint32_t, 4>{1, 3, 2, 0}));
+    EXPECT_EQ(roundTrip.cells[2].nodes, (std::array<std::uint32_t, 4>{4, 5, 3, 0}));
+    EXPECT_EQ(roundTrip.millimetres_per_unit, 1.0);
+    EXPECT_EQ(roundTrip.time, 1.25);
+    ASSERT_EQ(roundTrip.fields.size(), 3U);
+    EXPECT_TRUE(roundTrip.fields[0].point_data);
+    EXPECT_EQ(roundTrip.fields[0].units, "K");
+    ASSERT_EQ(roundTrip.fields[0].values.size(), 6U);
+    EXPECT_TRUE(std::isnan(roundTrip.fields[0].values[0]));
+    EXPECT_EQ(roundTrip.fields[0].values[4], 330);
+    EXPECT_EQ(roundTrip.fields[1].name, "source_face_id");
+    EXPECT_EQ(roundTrip.fields[1].values, (std::vector<double>{7, 9, 11}));
+    EXPECT_FALSE(roundTrip.fields[2].point_data);
+    EXPECT_EQ(roundTrip.fields[2].units, "Pa");
+    EXPECT_EQ(roundTrip.fields[2].values, (std::vector<double>{101, 202, 303}));
 }
 
 TEST(ProjectViewModelExternalSyncTest,

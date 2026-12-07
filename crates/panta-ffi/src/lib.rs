@@ -89,10 +89,15 @@ mod mesh;
 use mesh::mesh_coordinates;
 mod file_export;
 mod fill;
+mod indexed_import;
 mod native_import;
 mod step_mesh;
 mod volume_mesh;
-mod vtu_import;
+use indexed_import::{
+    VtuDisplay, VtuDisplayInput, prepare_vtu_display, project_service_vtu_display_input,
+    project_service_vtu_fields, vtu_display_coordinates, vtu_display_info, vtu_display_triangles,
+    vtu_display_values,
+};
 use native_import::{
     NativeImportCancellation, NativeImportPreview, NativeImportScope, file_import_format,
     native_import_cancel, native_import_cancellation, native_import_prepare, native_import_preview,
@@ -104,11 +109,6 @@ use volume_mesh::{
     volume_mesh_catalog, volume_mesh_finish, volume_mesh_preview, volume_mesh_source,
     volume_preview_asset, volume_preview_coordinates, volume_preview_revision,
     volume_preview_triangles,
-};
-use vtu_import::{
-    VtuDisplay, VtuDisplayInput, prepare_vtu_display, project_service_vtu_display_input,
-    project_service_vtu_fields, vtu_display_coordinates, vtu_display_info, vtu_display_triangles,
-    vtu_display_values,
 };
 
 const MAX_REPEAT: u32 = 8;
@@ -312,22 +312,22 @@ mod project_bridge {
         pub source_units: String,
     }
 
-    pub struct VtuInputCell {
+    pub struct GridInputCell {
         pub nodes: [u32; 4],
         pub tetrahedron: bool,
     }
 
-    pub struct VtuInputScalar {
+    pub struct GridInputScalar {
         pub name: String,
         pub units: String,
         pub values: Vec<f64>,
         pub point_data: bool,
     }
 
-    pub struct VtuImportData {
+    pub struct GridImportData {
         pub coordinates: Vec<f64>,
-        pub cells: Vec<VtuInputCell>,
-        pub fields: Vec<VtuInputScalar>,
+        pub cells: Vec<GridInputCell>,
+        pub fields: Vec<GridInputScalar>,
         pub skipped_arrays: Vec<String>,
         pub has_coordinate_scale: bool,
         pub coordinate_scale_mm: f64,
@@ -541,7 +541,8 @@ mod project_bridge {
         type FileExchangeBackend;
         fn decode_step(self: &FileExchangeBackend, bytes: &[u8]) -> Result<GeometryImportData>;
         fn decode_iges(self: &FileExchangeBackend, bytes: &[u8]) -> Result<GeometryImportData>;
-        fn decode_vtu(self: &FileExchangeBackend, bytes: &[u8]) -> Result<VtuImportData>;
+        fn decode_vtu(self: &FileExchangeBackend, bytes: &[u8]) -> Result<GridImportData>;
+        fn decode_vtp(self: &FileExchangeBackend, bytes: &[u8]) -> Result<GridImportData>;
         fn encode_step(self: &FileExchangeBackend, brep: &[u8]) -> Result<UniquePtr<CxxString>>;
         fn encode_fill_vtu(
             self: &FileExchangeBackend,

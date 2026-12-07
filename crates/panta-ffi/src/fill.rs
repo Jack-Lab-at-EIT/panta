@@ -240,7 +240,7 @@ mod tests {
         let mut service = ProjectService::new();
         service.create(&fixture.root, "Fill archive")?;
         let prepared = NativeImportSource::read(service.native_import_scope()?, &source)?
-            .prepare_vtu(GridDataset {
+            .prepare_xml_grid(GridDataset {
                 topology: VtuTopology {
                     points: vec![[0.; 3], [2., 0., 0.], [0., 2., 0.], [0., 0., 2.]],
                     cells: vec![VtuCell::Tetrahedron([0, 1, 2, 3])],
@@ -251,7 +251,7 @@ mod tests {
                 millimetres_per_unit: Some(1.),
                 time: None,
             })?;
-        let request = service.begin_vtu_import(prepared, false, None)?;
+        let request = service.begin_indexed_import(prepared, false, None)?;
         let deadline = Instant::now() + Duration::from_secs(5);
         let part = loop {
             if let Some(record) = service.finish_stl_import(request)? {

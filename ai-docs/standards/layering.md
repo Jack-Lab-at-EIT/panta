@@ -35,7 +35,7 @@ Rust Solver Client → 进程协议 → [External] MoldSolver
 
 | 层级 | 当前成员 | 允许的 Native target 依赖 | 跨语言边界 |
 |---|---|---|---|
-| Native L1：适配与基础服务 | `panta_foundation`、`panta_geometry`、`panta_qt_adapter`、`panta_i18n`、`panta_vtk_io`、`panta_visualization` | 各自依赖职责范围内的 Qt、OCCT、Netgen、VTK 或平台库；`panta_vtk_io` 仅链接 `VTK::IOXML` / `VTK::IOXMLParser`（无 Qt / WebGPU） | 无 Rust/C++ 依赖逆转 |
+| Native L1：适配与基础服务 | `panta_foundation`、`panta_geometry`、`panta_qt_adapter`、`panta_i18n`、`panta_vtk_io`、`panta_visualization` | 各自依赖职责范围内的 Qt、OCCT、Netgen、VTK 或平台库。`panta_vtk_io` 私有链接 `VTK::IOXML`、`VTK::IOXMLParser`、`VTK::FiltersGeometry`，用于 XML 文件交换和结果表面提取（无 Qt / WebGPU） | 无 Rust/C++ 依赖逆转 |
 | Native L2：领域适配与 UI bridge | `panta_mesh`、`panta_bridge` / `panta::bridge`、`panta_shell` / `Panta.Shell` | Mesh → `panta::geometry`；Bridge → `panta::visualization`、`panta::vtk_io`、`panta::qt_adapter`、`panta::geometry`（STEP 预览和恢复）、`panta::mesh`（后台生成 DTO）；Shell 主题 ViewModel → Rust FFI staticlib；QML module 启用 Bridge 时 → `panta_bridge`、`panta_visualization` | `panta_mesh`、Bridge 和 Shell 主题 ViewModel 通过 Rust FFI staticlib 调用 Rust；QML 只经 ViewModel 使用服务 |
 | Native L3：应用组合根 | `panta_native_app` | → `panta::foundation`、`panta::shell`、`panta_shellplugin`、`panta::i18n`、`panta::mesh`；启用 Bridge 时还 → `panta::bridge`、`panta::visualization`、Bridge/Visualization plugins | 桌面和无窗口命令共享导出适配；网格命令调用 Mesh adapter |
 | 测试与性能（生产层外） | native test、benchmark targets | 可依赖被测生产 target，不进入生产依赖图 | 性能基准由单独入口运行 |
@@ -62,7 +62,7 @@ Cargo 表覆盖 workspace manifest 中声明的正常、build 与 dev 依赖；C
 
 ## Rust 导入职责（067、178）
 
-- `panta-file-exchange` 固定来源快照，解析 STL 和 Legacy VTK 字节，验证 STEP、IGES、VTU 的原生解码数据，并组织预览、导入选项与格式写出。
+- `panta-file-exchange` 固定来源快照，解析 STL 和 Legacy VTK 字节，验证 STEP、IGES、VTU、VTP 的原生解码数据，并组织预览、导入选项与格式写出。XML 和 Legacy VTK 的拓扑标签与结果字段由共享索引网格契约分类。
 - `panta-mesh` 拥有表面 / 体 Mesh IR、内部资产编解码、网格领域校验及总体积摘要。
 - `panta-core` 拥有工程清单、资产写入、修订和原子提交。它调用 `panta-file-exchange` 取得已验证的输入，提交成功才替换当前网格。工程包事务不由格式解析器自行完成。
 - 运行期 `SurfaceMesh` 的预算、LRU、驻留 ID 和按页签关闭释放由 `panta-core::ProjectService` 管理；其 `DocumentWorkspace` 已按 117 拥有打开页签、活动 ID、加载状态、重排与关闭回退。ViewModel 转发粗粒度意图并批量投影工作区快照，只保留当前活动显示 DTO，不能另建页签选择权威或按文档维护 Mesh 缓存。

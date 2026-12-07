@@ -145,7 +145,7 @@
 | 165 | [旧版 VTK `.vtk` 网格与结果导入导出](task/165-legacy-vtk-exchange.md) | CAE 数据交换 | 164 | done |
 | 166 | [注塑工程与外部文件交换路线](task/166-cae-import-formats.md) | CAE 数据交换 | 160, 162, 163, 164, 169 | planned |
 | 167 | [IGES 精确几何导入](task/167-iges-geometry-import.md) | CAE 数据交换 | 160, 164 | done |
-| 168 | [VTP 表面网格与结果导入](task/168-vtp-surface-import.md) | CAE 数据交换 | 164 | planned |
+| 168 | [VTP 表面网格与结果导入](task/168-vtp-surface-import.md) | CAE 数据交换 | 164 | done |
 | 169 | [PVD 固定网格结果序列导入导出](task/169-pvd-result-series-import.md) | CAE 数据交换 | 162, 163, 164 | planned |
 | 170 | [并行 VTK 分块导入](task/170-parallel-vtk-import.md) | CAE 数据交换 | 164, 168 | planned |
 | 171 | [VTKHDF 大规模结果交换验证](task/171-vtkhdf-exchange-evaluation.md) | CAE 数据交换 | 164, 169 | planned |

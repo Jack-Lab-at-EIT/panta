@@ -1,11 +1,11 @@
-//! VTU 导入的网格事务、结果绑定及工程内读取。
+//! 索引网格的导入事务、结果绑定及工程内读取。
 
 use super::mesh_assets::{self, MeshAssetPublication};
 use super::mesh_results::{self, IndexedImport, MeshResultField};
 use super::model::MeshAssetRef;
 use super::native_import::NativeImportSource;
 use super::{ImportRecord, ProjectError, ProjectService, resolve_asset_path};
-use panta_file_exchange::import::{ImportFormat, ImportInput, ParsedImport, source_digest};
+use panta_file_exchange::import::{ImportInput, ParsedImport, source_digest};
 use panta_file_exchange::parser::grid::{GridDataset, validate_surface_summary};
 use panta_file_exchange::parser::vtu::{VtuAssociation, VtuCell};
 use panta_mesh::{
@@ -17,13 +17,13 @@ use std::sync::{Arc, Mutex};
 const FORMAT_VERSION: u32 = 1;
 const VTU_DISPLAY_CACHE_BYTES: usize = 96 * 1024 * 1024;
 
-pub struct PreparedVtuImport {
+pub struct PreparedIndexedImport {
     source: NativeImportSource,
     data: GridDataset,
     summary: SurfaceSummary,
 }
 
-pub(super) struct VtuPayload {
+pub(super) struct IndexedPayload {
     data: GridDataset,
     coordinate_scale_mm: f64,
 }
@@ -89,24 +89,28 @@ impl VtuDisplayCache {
 }
 
 impl NativeImportSource {
-    /// 准备与 VTU 共用工程存储的 Legacy 网格预览。
+    /// 准备 Legacy VTK 索引网格预览。
     ///
     /// # Errors
     /// 来源格式不匹配、索引网格无效或预览取消时返回诊断。
-    pub fn prepare_vtk(self) -> Result<PreparedVtuImport, ProjectError> {
+    pub fn prepare_vtk(self) -> Result<PreparedIndexedImport, ProjectError> {
         let ParsedImport::Vtk(data, summary) = self.parse(ImportInput::Vtk)? else {
             unreachable!("Legacy VTK parses into an indexed dataset");
         };
-        Ok(PreparedVtuImport {
+        Ok(PreparedIndexedImport {
             source: self,
             data,
             summary,
         })
     }
 
-    pub fn prepare_vtu(self, data: GridDataset) -> Result<PreparedVtuImport, ProjectError> {
-        let summary = self.parsed_summary(ImportInput::Vtu(&data))?;
-        Ok(PreparedVtuImport {
+    /// 复核原生解码得到的 VTU 或 VTP 数据，准备索引网格预览。
+    pub fn prepare_xml_grid(
+        self,
+        data: GridDataset,
+    ) -> Result<PreparedIndexedImport, ProjectError> {
+        let summary = self.parsed_summary(ImportInput::XmlGrid(&data))?;
+        Ok(PreparedIndexedImport {
             source: self,
             data,
             summary,
@@ -114,7 +118,7 @@ impl NativeImportSource {
     }
 }
 
-impl PreparedVtuImport {
+impl PreparedIndexedImport {
     pub fn name(&self) -> &str {
         &self.source.snapshot.source_name
     }
@@ -154,12 +158,8 @@ impl PreparedVtuImport {
         show_import_log: bool,
         requested_scale: Option<f64>,
         cancelled: impl Fn() -> bool,
-    ) -> Result<(ImportRecord, SurfaceMesh, VtuPayload), ProjectError> {
-        let format = match self.source.format() {
-            ImportFormat::Vtu => "vtu",
-            ImportFormat::Vtk => "vtk",
-            _ => unreachable!("Only indexed grid formats reach this commit path"),
-        };
+    ) -> Result<(ImportRecord, SurfaceMesh, IndexedPayload), ProjectError> {
+        let format = self.source.format().id();
         let source = self.source.snapshot;
         super::native_import::verify_source(&source, cancelled)?;
         let coordinate_scale_mm = self
@@ -202,7 +202,7 @@ impl PreparedVtuImport {
         Ok((
             record,
             mesh,
-            VtuPayload {
+            IndexedPayload {
                 data: self.data,
                 coordinate_scale_mm,
             },
@@ -210,7 +210,7 @@ impl PreparedVtuImport {
     }
 }
 
-impl VtuPayload {
+impl IndexedPayload {
     pub(super) fn topology(&self) -> &IndexedMesh {
         &self.data.topology
     }

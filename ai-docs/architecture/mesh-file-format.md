@@ -43,6 +43,6 @@
 
 `panta-mesh` 拥有索引网格语义及 `.pmesh` 编解码。可求解的导入 Tet4 通过分析资产引用复用同一拓扑文件。新划分与导入结果各自绑定对应修订。会话在一个有字节上限的显示缓存中复用最近网格的三角面及字段映射；字段块每次按清单校验。更换工程时，新会话使用独立缓存。[任务 175](../task/175-session-vtu-display.md) · [任务 178](../task/178-polymorphic-file-exchange.md)
 
-格式模块以规范名命名。`.step` 与 `.stp` 共用 `step`，`.igs` 与 `.iges` 共用 `iges`。两类来源分别由 OCCT 读取，共用工程几何数据契约。VTU 使用 `vtu` 和 VTK IOXML，旧版 `.vtk` 使用 `vtk` 和 `vtkio`。两个格式都转换为共享的外部索引网格契约。
+格式模块以规范名命名。`.step` 与 `.stp` 共用 `step`，`.igs` 与 `.iges` 共用 `iges`。两类来源分别由 OCCT 读取，共用工程几何数据契约。VTU 和 VTP 分别使用 `vtu` 和 `vtp`，由 VTK IOXML 解码。旧版 `.vtk` 使用 `vtk` 和 `vtkio`。三种网格格式都转换为共享的外部索引网格契约，VTP 的字段与标签按原点和原单元顺序随工程资产保存。
 
 `.pbrep` v1 保存 STEP 和 IGES 的精确几何。Schema 5 中几何引用的 JSON 字段 `step_geometry` 沿用既有名称，来源格式记录在 `ImportRecord.format`。当前工程读写器只支持 schema 5、`.pmesh` v3 和 `.presult` v2。旧版和未知版本在读取边界明确拒绝。既有 STL、STEP/STP、VTU 交换文件继续使用各自的格式契约。

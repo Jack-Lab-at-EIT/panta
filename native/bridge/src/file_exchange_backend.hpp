@@ -13,7 +13,8 @@ class NativeFileExchangeBackend final : public ffi::FileExchangeBackend {
   public:
     ffi::GeometryImportData decode_step(rust::Slice<const std::uint8_t> bytes) const override;
     ffi::GeometryImportData decode_iges(rust::Slice<const std::uint8_t> bytes) const override;
-    ffi::VtuImportData decode_vtu(rust::Slice<const std::uint8_t> bytes) const override;
+    ffi::GridImportData decode_vtu(rust::Slice<const std::uint8_t> bytes) const override;
+    ffi::GridImportData decode_vtp(rust::Slice<const std::uint8_t> bytes) const override;
     std::unique_ptr<std::string> encode_step(rust::Slice<const std::uint8_t> brep) const override;
     std::unique_ptr<std::string> encode_fill_vtu(rust::Slice<const std::uint8_t> bytes, double time,
                                                  std::uint64_t revision) const override;

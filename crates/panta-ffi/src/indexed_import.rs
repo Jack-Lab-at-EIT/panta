@@ -1,23 +1,23 @@
-//! VTU 的原生读取参数、工程事务和结果显示快照映射。
+//! 索引网格的原生数据、工程事务和结果显示快照映射。
 
 use crate::{ProjectService, bridge, native_import::NativeImportSource};
 use panta_core::project::{
     self, GridDataset, ProjectError, VtuAssociation, VtuCell, VtuField, VtuTopology,
 };
 
-pub struct PreparedVtuImport(pub(super) project::PreparedVtuImport);
+pub struct PreparedIndexedImport(pub(super) project::PreparedIndexedImport);
 pub struct VtuDisplayInput(project::VtuDisplayInput);
 pub struct VtuDisplay(project::ImportedVtuDisplay);
 
 #[expect(clippy::boxed_local, reason = "CXX opaque 来源快照由调用方独占移交")]
-pub(super) fn vtu_import_prepare(
+pub(super) fn xml_grid_import_prepare(
     source: Box<NativeImportSource>,
-    data: bridge::VtuImportData,
-) -> Result<Box<PreparedVtuImport>, ProjectError> {
+    data: bridge::GridImportData,
+) -> Result<Box<PreparedIndexedImport>, ProjectError> {
     let (coordinates, rest) = data.coordinates.as_chunks::<3>();
     if !rest.is_empty() {
         return Err(ProjectError::ImportParseFailed(
-            "invalid VTU point buffer".to_owned(),
+            "invalid indexed grid point buffer".to_owned(),
         ));
     }
     let cells = data
@@ -32,10 +32,21 @@ pub(super) fn vtu_import_prepare(
             }
         })
         .collect();
-    let (labels, fields) = data
-        .fields
-        .into_iter()
-        .map(|field| VtuField {
+    let mut dataset = GridDataset {
+        topology: VtuTopology {
+            points: coordinates.to_vec(),
+            cells,
+            labels: Vec::new(),
+        },
+        fields: Vec::new(),
+        skipped_arrays: data.skipped_arrays,
+        millimetres_per_unit: data
+            .has_coordinate_scale
+            .then_some(data.coordinate_scale_mm),
+        time: data.has_time.then_some(data.time),
+    };
+    for field in data.fields {
+        dataset.add_scalar_field(VtuField {
             association: if field.point_data {
                 VtuAssociation::Point
             } else {
@@ -48,30 +59,12 @@ pub(super) fn vtu_import_prepare(
                 .into_iter()
                 .map(|value| (!value.is_nan()).then_some(value))
                 .collect(),
-        })
-        .partition(|field| {
-            field.association == VtuAssociation::Cell
-                && matches!(
-                    field.name.as_str(),
-                    "region_id" | "boundary_group_id" | "source_face_id"
-                )
         });
+    }
     source
         .0
-        .prepare_vtu(GridDataset {
-            topology: VtuTopology {
-                points: coordinates.to_vec(),
-                cells,
-                labels,
-            },
-            fields,
-            skipped_arrays: data.skipped_arrays,
-            millimetres_per_unit: data
-                .has_coordinate_scale
-                .then_some(data.coordinate_scale_mm),
-            time: data.has_time.then_some(data.time),
-        })
-        .map(|preview| Box::new(PreparedVtuImport(preview)))
+        .prepare_xml_grid(dataset)
+        .map(|preview| Box::new(PreparedIndexedImport(preview)))
 }
 
 fn field_item(field: project::MeshResultField) -> bridge::VtuFieldItem {
@@ -82,7 +75,9 @@ fn field_item(field: project::MeshResultField) -> bridge::VtuFieldItem {
     }
 }
 
-pub(super) fn vtu_import_preview(preview: &PreparedVtuImport) -> bridge::NativeImportPreviewInfo {
+pub(super) fn indexed_import_preview(
+    preview: &PreparedIndexedImport,
+) -> bridge::NativeImportPreviewInfo {
     let surface =
         project::StlImportPreview::from_summary(preview.0.name().to_owned(), preview.0.summary());
     bridge::NativeImportPreviewInfo {
@@ -95,15 +90,15 @@ pub(super) fn vtu_import_preview(preview: &PreparedVtuImport) -> bridge::NativeI
     }
 }
 
-pub(super) fn project_service_begin_vtu_import(
+pub(super) fn project_service_begin_indexed_import(
     service: &mut ProjectService,
-    preview: Box<PreparedVtuImport>,
+    preview: Box<PreparedIndexedImport>,
     show_import_log: bool,
     requested_scale: f64,
 ) -> bridge::StlPreviewRequestResult {
     service
         .service
-        .begin_vtu_import(
+        .begin_indexed_import(
             preview.0,
             show_import_log,
             (requested_scale != 0.0).then_some(requested_scale),

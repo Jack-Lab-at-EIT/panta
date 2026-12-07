@@ -103,6 +103,7 @@ Rust 工作区由 `panta-file-exchange` 承担统一的**导入服务契约**。
 | STEP / STP | `panta-file-exchange` 识别格式并读取来源快照，`panta-core` 提交 `.pbrep` 几何和 `.pmesh` 表面 | C++ OCCT STEP reader / translator；当前保留精确几何与附着面片 | 按内容返回 B-rep 几何、表面网格或两者，附单位、来源与诊断。纯三角化数据按表面网格保存。 |
 | IGES / IGS | `panta-file-exchange` 读取来源快照，`panta-core` 复用几何及表面资产发布 | C++ OCCT IGES reader 将坐标归一为毫米，转移失败报告源目录项 | 精确 B-rep 与显示表面，保留来源单位。开放曲面和单个闭合实体沿用各自的操作能力。 |
 | VTU | `panta-file-exchange` 校验来源网格与字段，`panta-core` 发布网格、结果和绑定 | C++ VTK IOXML 解码；Fill reader 继续负责作业帧显示 | 保留 Tet4、Tri3 及适用的边界，点和单元标量绑定原网格。入口、限制与验证见 [161](../task/161-mesh-and-result-import.md) |
+| VTP | 复用 VTU 的索引拓扑校验、结果绑定和工程发布 | C++ VTK IOXML 解码一个 PolyData 块，沿用原编号 | 保留 Tri3、原节点与单元标量，复用索引结果显示与 VTU 导出。见 [168](../task/168-vtp-surface-import.md) |
 | Legacy VTK | `panta-file-exchange` 按格式读写，`panta-core` 发布网格与结果 | Rust `vtkio` Legacy codec | 保留原点、原单元、点与单元标量及适用网格标签。 |
 
 跨格式共享导入编排和工程资产元数据。STEP/IGES 的 B-rep 由 C++ adapter 的 native shape 所有者管理并释放，Rust 保存稳定领域 ID、修订、来源和持久化引用。跨 FFI 通过 ID 寻址，修订不匹配则拒绝操作。可视化三角化是派生数据，精确几何有独立载荷。STL 作为表面网格直接显示，也可由独立的 Netgen 任务生成体网格。

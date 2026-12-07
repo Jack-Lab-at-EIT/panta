@@ -24,7 +24,7 @@ pub struct ProjectService {
     pub(super) current: Option<ProjectState>,
     pub(super) import_session: StlImportSession,
     pub(super) mesh_cache: SurfaceMeshCache,
-    pub(super) vtu_display_cache: Arc<super::vtu_import::VtuDisplayCache>,
+    pub(super) vtu_display_cache: Arc<super::indexed_import::VtuDisplayCache>,
     pub(super) activation_attempts: HashMap<String, u64>,
     pub(super) activation: Arc<crate::fsm::open_saved_stl::ActivationCoordinator>,
     // 候选提交期间锁住工程元数据；Mesh 驻留和只读显示操作仍可继续。

@@ -4,13 +4,15 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
-#include <panta/vtk_io/vtu_import.hpp>
+#include <panta/vtk_io/xml_grid_import.hpp>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vtkAbstractArray.h>
 #include <vtkCallbackCommand.h>
+#include <vtkCellArray.h>
 #include <vtkCellData.h>
 #include <vtkCellType.h>
 #include <vtkCommand.h>
@@ -21,12 +23,14 @@
 #include <vtkNew.h>
 #include <vtkObject.h>
 #include <vtkPointData.h>
+#include <vtkPolyData.h>
 #include <vtkSmartPointer.h>
 #include <vtkType.h>
 #include <vtkUnsignedLongLongArray.h>
 #include <vtkUnstructuredGrid.h>
 #include <vtkXMLDataElement.h>
 #include <vtkXMLDataParser.h>
+#include <vtkXMLPolyDataReader.h>
 #include <vtkXMLUnstructuredGridReader.h>
 #include <vtkXMLUnstructuredGridWriter.h>
 
@@ -36,18 +40,18 @@ namespace {
 constexpr vtkIdType max_entities = 10'000'000;
 constexpr std::size_t max_scalar_values = 32'000'000;
 
-std::optional<double> metadata_scalar(vtkFieldData& fields, const char* name) {
+std::optional<double> metadata_scalar(vtkFieldData& fields, const char* name, const char* format) {
     auto* array = fields.GetAbstractArray(name);
     if (!array)
         return std::nullopt;
     auto* data = vtkDataArray::SafeDownCast(array);
     if (!data || data->GetNumberOfComponents() != 1 || data->GetNumberOfTuples() != 1)
-        throw std::runtime_error(std::string("Invalid VTU field metadata: ") + name);
+        throw std::runtime_error(std::string("Invalid ") + format + " field metadata: " + name);
     return data->GetTuple1(0);
 }
 
 void validate_array_lengths(std::string_view bytes, vtkXMLDataElement* group, vtkIdType tuples,
-                            std::size_t& remaining) {
+                            std::size_t& remaining, const char* kind) {
     if (!group)
         return;
     for (int index = 0; index < group->GetNumberOfNestedElements(); ++index) {
@@ -55,8 +59,8 @@ void validate_array_lengths(std::string_view bytes, vtkXMLDataElement* group, vt
         if (std::string_view(array->GetName()) != "DataArray")
             continue;
         const char* name = array->GetAttribute("Name");
-        const std::string message =
-            std::string("VTU has the wrong tuple count for ") + (name ? name : "an unnamed field");
+        const std::string message = std::string(kind) + " has the wrong tuple count for " +
+                                    (name ? name : "an unnamed field");
         vtkTypeInt64 declared = 0;
         if (array->GetAttribute("NumberOfTuples") &&
             (!array->GetScalarAttribute("NumberOfTuples", declared) || declared != tuples)) {
@@ -70,7 +74,7 @@ void validate_array_lengths(std::string_view bytes, vtkXMLDataElement* group, vt
         const auto component_count = static_cast<std::size_t>(components);
         const auto tuple_count = static_cast<std::size_t>(tuples);
         if (tuple_count > remaining / component_count)
-            throw std::runtime_error("VTU field arrays exceed the import limit");
+            throw std::runtime_error(std::string(kind) + " field arrays exceed the import limit");
         const auto expected = tuple_count * component_count;
         remaining -= expected;
         const char* format = array->GetAttribute("format");
@@ -103,13 +107,13 @@ void validate_array_lengths(std::string_view bytes, vtkXMLDataElement* group, vt
 }
 
 void read_fields(vtkFieldData& arrays, vtkIdType size, bool point_data, std::size_t& remaining,
-                 VtuImportData& result) {
+                 GridImportData& result, const char* kind) {
     for (int index = 0; index < arrays.GetNumberOfArrays(); ++index) {
         auto* array = arrays.GetAbstractArray(index);
         const char* name = array->GetName();
         auto* data = vtkDataArray::SafeDownCast(array);
         if (data && data->GetNumberOfTuples() != size)
-            throw std::runtime_error(std::string("VTU has the wrong tuple count for ") +
+            throw std::runtime_error(std::string(kind) + " has the wrong tuple count for " +
                                      (name ? name : "an unnamed field"));
         if (!data || !name || !*name || data->GetNumberOfComponents() != 1) {
             result.skipped_arrays.emplace_back(name && *name ? name : "Unnamed array");
@@ -117,9 +121,9 @@ void read_fields(vtkFieldData& arrays, vtkIdType size, bool point_data, std::siz
         }
         const auto count = static_cast<std::size_t>(size);
         if (count > remaining)
-            throw std::runtime_error("VTU scalar arrays exceed the import limit");
+            throw std::runtime_error(std::string(kind) + " scalar arrays exceed the import limit");
         remaining -= count;
-        VtuScalar field;
+        GridScalar field;
         field.name = name;
         field.point_data = point_data;
         if (const char* units = data->GetInformation()->Get(vtkDataArray::UNITS_LABEL()))
@@ -141,99 +145,140 @@ void read_fields(vtkFieldData& arrays, vtkIdType size, bool point_data, std::siz
     }
 }
 
-vtkSmartPointer<vtkUnstructuredGrid> read_grid(std::string_view bytes,
-                                               std::uint64_t max_source_bytes) {
+template <typename Reader>
+auto read_grid(std::string_view bytes, std::uint64_t max_source_bytes, const char* kind,
+               const char* dataset_name) {
     if (bytes.empty() || bytes.size() > max_source_bytes ||
         bytes.size() > std::numeric_limits<int>::max())
-        throw std::runtime_error("VTU size is outside the import limit");
+        throw std::runtime_error(std::string(kind) + " size is outside the import limit");
 
     bool failed = false;
     vtkNew<vtkCallbackCommand> errors;
     errors->SetClientData(&failed);
     errors->SetCallback(
         [](vtkObject*, unsigned long, void* client, void*) { *static_cast<bool*>(client) = true; });
-    vtkNew<vtkXMLUnstructuredGridReader> reader;
+    vtkNew<Reader> reader;
     reader->AddObserver(vtkCommand::ErrorEvent, errors);
     reader->ReadFromInputStringOn();
     reader->SetBinaryInputString(bytes.data(), static_cast<int>(bytes.size()));
     reader->UpdateInformation();
     if (failed || reader->GetNumberOfPieces() != 1)
-        throw std::runtime_error("VTU must contain one unstructured-grid piece");
+        throw std::runtime_error(std::string(kind) + " must contain one " + dataset_name +
+                                 " piece");
+    vtkXMLDataParser* parser = reader->GetXMLParser();
+    auto* document = parser ? parser->GetRootElement() : nullptr;
+    auto* dataset = document ? document->FindNestedElementWithName(dataset_name) : nullptr;
+    auto* piece = dataset ? dataset->FindNestedElementWithName("Piece") : nullptr;
+    if (!piece)
+        throw std::runtime_error(std::string(kind) + " has no " + dataset_name + " piece");
+    if constexpr (std::is_same_v<Reader, vtkXMLPolyDataReader>) {
+        // 先拒绝会改变单元字段索引的拓扑，再让 VTK 计算并分配单元总量。
+        for (const auto* name : {"NumberOfVerts", "NumberOfLines", "NumberOfStrips"}) {
+            vtkTypeInt64 count = 0;
+            if (piece->GetAttribute(name) &&
+                (!piece->GetScalarAttribute(name, count) || count != 0))
+                throw std::runtime_error(std::string("VTP supports triangle polygons only: ") +
+                                         name);
+        }
+    }
     reader->SetupUpdateExtent(0, 1, 0);
     const auto point_count = reader->GetNumberOfPoints();
     const auto cell_count = reader->GetNumberOfCells();
     if (failed || point_count <= 0 || cell_count <= 0 || point_count > max_entities ||
         cell_count > max_entities) {
-        throw std::runtime_error(
-            "VTU must contain one nonempty unstructured grid within the import limits");
+        throw std::runtime_error(std::string(kind) + " must contain one nonempty " + dataset_name +
+                                 " within the import limits");
     }
-    auto* document = reader->GetXMLParser()->GetRootElement();
-    auto* dataset = document ? document->FindNestedElementWithName("UnstructuredGrid") : nullptr;
-    auto* piece = dataset ? dataset->FindNestedElementWithName("Piece") : nullptr;
-    if (!piece)
-        throw std::runtime_error("VTU has no unstructured grid piece");
     std::size_t declared_values = max_scalar_values;
     validate_array_lengths(bytes, piece->FindNestedElementWithName("PointData"), point_count,
-                           declared_values);
+                           declared_values, kind);
     validate_array_lengths(bytes, piece->FindNestedElementWithName("CellData"), cell_count,
-                           declared_values);
+                           declared_values, kind);
     reader->Update();
     auto* grid = reader->GetOutput();
     if (failed || grid->GetNumberOfPoints() != point_count ||
         grid->GetNumberOfCells() != cell_count)
-        throw std::runtime_error("VTU could not be decoded completely");
+        throw std::runtime_error(std::string(kind) + " could not be decoded completely");
 
-    return grid;
+    return vtkSmartPointer{grid};
 }
 
-VtuCell read_cell(vtkUnstructuredGrid& grid, vtkIdType index) {
-    const int type = grid.GetCellType(index);
-    if (type != VTK_TRIANGLE && type != VTK_TETRA)
-        throw std::runtime_error("Unsupported VTU cell type " + std::to_string(type));
-    VtuCell cell;
-    cell.tetrahedron = type == VTK_TETRA;
-    vtkIdType size = 0;
-    const vtkIdType* nodes = nullptr;
-    grid.GetCellPoints(index, size, nodes);
-    if (size != (cell.tetrahedron ? 4 : 3))
-        throw std::runtime_error("VTU cell connectivity length does not match its type");
+GridCell checked_cell(vtkIdType point_count, const vtkIdType* nodes, vtkIdType size,
+                      bool tetrahedron, const char* kind) {
+    if (size != (tetrahedron ? 4 : 3))
+        throw std::runtime_error(std::string(kind) +
+                                 " cell connectivity length does not match its type");
+    GridCell cell{.tetrahedron = tetrahedron};
     for (vtkIdType node = 0; node < size; ++node) {
-        if (nodes[node] < 0 || nodes[node] >= grid.GetNumberOfPoints())
-            throw std::runtime_error("VTU cell node lies outside the point array");
+        if (nodes[node] < 0 || nodes[node] >= point_count)
+            throw std::runtime_error(std::string(kind) + " cell node lies outside the point array");
         cell.nodes[static_cast<std::size_t>(node)] = static_cast<std::uint32_t>(nodes[node]);
     }
     return cell;
 }
 
-} // namespace
+GridCell read_vtu_cell(vtkUnstructuredGrid& grid, vtkIdType index) {
+    const int type = grid.GetCellType(index);
+    if (type != VTK_TRIANGLE && type != VTK_TETRA)
+        throw std::runtime_error("Unsupported VTU cell type " + std::to_string(type) + " at cell " +
+                                 std::to_string(index));
+    vtkIdType size = 0;
+    const vtkIdType* nodes = nullptr;
+    grid.GetCellPoints(index, size, nodes);
+    return checked_cell(grid.GetNumberOfPoints(), nodes, size, type == VTK_TETRA, "VTU");
+}
 
-VtuImportData read_vtu(std::string_view bytes, std::uint64_t max_source_bytes) {
-    const auto grid = read_grid(bytes, max_source_bytes);
-    const auto point_count = grid->GetNumberOfPoints();
-    const auto cell_count = grid->GetNumberOfCells();
-    VtuImportData result;
+GridImportData collect_grid(auto& grid, const char* kind, auto read_cell) {
+    const auto point_count = grid.GetNumberOfPoints();
+    const auto cell_count = grid.GetNumberOfCells();
+    GridImportData result;
     result.points.resize(static_cast<std::size_t>(point_count));
     for (vtkIdType index = 0; index < point_count; ++index)
-        grid->GetPoint(index, result.points[static_cast<std::size_t>(index)].data());
+        grid.GetPoint(index, result.points[static_cast<std::size_t>(index)].data());
     result.cells.reserve(static_cast<std::size_t>(cell_count));
     for (vtkIdType index = 0; index < cell_count; ++index)
-        result.cells.push_back(read_cell(*grid, index));
+        result.cells.push_back(read_cell(index));
     std::size_t remaining = max_scalar_values;
-    vtkPointData& point_data = *grid->GetPointData();
-    vtkCellData& cell_data = *grid->GetCellData();
-    read_fields(point_data, point_count, true, remaining, result);
-    read_fields(cell_data, cell_count, false, remaining, result);
-    result.millimetres_per_unit = metadata_scalar(*grid->GetFieldData(), "panta_mm_per_unit");
-    result.time = metadata_scalar(*grid->GetFieldData(), "TimeValue");
+    vtkPointData& point_data = *grid.GetPointData();
+    vtkCellData& cell_data = *grid.GetCellData();
+    read_fields(point_data, point_count, true, remaining, result, kind);
+    read_fields(cell_data, cell_count, false, remaining, result, kind);
+    result.millimetres_per_unit = metadata_scalar(*grid.GetFieldData(), "panta_mm_per_unit", kind);
+    result.time = metadata_scalar(*grid.GetFieldData(), "TimeValue", kind);
     return result;
+}
+
+} // namespace
+
+GridImportData read_vtu(std::string_view bytes, std::uint64_t max_source_bytes) {
+    const auto grid =
+        read_grid<vtkXMLUnstructuredGridReader>(bytes, max_source_bytes, "VTU", "UnstructuredGrid");
+    return collect_grid(*grid, "VTU",
+                        [&grid](vtkIdType index) { return read_vtu_cell(*grid, index); });
+}
+
+GridImportData read_vtp(std::string_view bytes, std::uint64_t max_source_bytes) {
+    const auto grid = read_grid<vtkXMLPolyDataReader>(bytes, max_source_bytes, "VTP", "PolyData");
+    if (grid->GetNumberOfCells() != grid->GetNumberOfPolys())
+        throw std::runtime_error("VTP supports triangle polygons only");
+    // 仅含多边形时，其行号就是源单元号。直接读取可避免 VTK 建立全局单元索引。
+    auto& polygons = *grid->GetPolys();
+    const auto point_count = grid->GetNumberOfPoints();
+    return collect_grid(*grid, "VTP", [&polygons, point_count](vtkIdType index) {
+        vtkIdType size = 0;
+        const vtkIdType* nodes = nullptr;
+        polygons.GetCellAtId(index, size, nodes);
+        return checked_cell(point_count, nodes, size, false, "VTP");
+    });
 }
 
 std::string write_fill_vtu(std::string_view bytes, FillVtuMetadata frame,
                            std::uint64_t max_source_bytes) {
-    const auto grid = read_grid(bytes, max_source_bytes);
+    const auto grid =
+        read_grid<vtkXMLUnstructuredGridReader>(bytes, max_source_bytes, "VTU", "UnstructuredGrid");
     bool has_volume = false;
     for (vtkIdType index = 0; index < grid->GetNumberOfCells(); ++index)
-        has_volume |= read_cell(*grid, index).tetrahedron;
+        has_volume |= read_vtu_cell(*grid, index).tetrahedron;
     if (!has_volume || !std::isfinite(frame.time_s))
         throw std::runtime_error("The Fill frame has no valid volume or time");
     for (vtkIdType index = 0; index < grid->GetNumberOfPoints(); ++index) {

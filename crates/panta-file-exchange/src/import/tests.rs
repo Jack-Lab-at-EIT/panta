@@ -171,6 +171,10 @@ fn recognizes_supported_import_formats() {
         ImportFormat::detect(Path::new("a.VtK")).ok(),
         Some(ImportFormat::Vtk)
     );
+    assert_eq!(
+        ImportFormat::detect(Path::new("a.VtP")).ok(),
+        Some(ImportFormat::Vtp)
+    );
     assert!(ImportFormat::detect(Path::new("a.txt")).is_err());
 }
 
@@ -188,6 +192,7 @@ fn decoder_dispatch_requires_matching_supported_format() -> Result<(), Box<dyn s
     };
     let step = source("model.StP")?;
     let vtu = source("model.VTU")?;
+    let vtp = source("model.VTP")?;
     let iges = source("model.IGES")?;
     assert_eq!(iges.format(), ImportFormat::Iges);
 
@@ -214,7 +219,8 @@ fn decoder_dispatch_requires_matching_supported_format() -> Result<(), Box<dyn s
     };
     for (source, input) in [
         (&step, ImportInput::Geometry(&shape)),
-        (&vtu, ImportInput::Vtu(&dataset)),
+        (&vtu, ImportInput::XmlGrid(&dataset)),
+        (&vtp, ImportInput::XmlGrid(&dataset)),
     ] {
         assert!(
             matches!(parse(source, input), Ok(ParsedImport::Native(summary))
@@ -222,7 +228,7 @@ fn decoder_dispatch_requires_matching_supported_format() -> Result<(), Box<dyn s
         );
     }
     assert!(
-        matches!(parse(&step, ImportInput::Vtu(&dataset)), Err(ImportError::UnsupportedFormat(path))
+        matches!(parse(&step, ImportInput::XmlGrid(&dataset)), Err(ImportError::UnsupportedFormat(path))
         if path == step.path.to_string_lossy())
     );
     assert!(
@@ -241,13 +247,23 @@ fn decoder_dispatch_requires_matching_supported_format() -> Result<(), Box<dyn s
         Ok(ParsedImport::Native(summary)) if summary.dimensions == [2.0, 3.0, 0.0]
     ));
     shape.mesh.triangles[0][0][0] = f64::NAN;
+    dataset.topology.points.push([0.0, 0.0, 4.0]);
+    dataset.topology.cells[0] = VtuCell::Tetrahedron([0, 1, 2, 3]);
+    assert!(matches!(
+        parse(&vtu, ImportInput::XmlGrid(&dataset)),
+        Ok(ParsedImport::Native(_))
+    ));
+    assert!(
+        matches!(parse(&vtp, ImportInput::XmlGrid(&dataset)), Err(ImportError::Decode(detail))
+        if detail.contains("triangle polygons"))
+    );
     dataset.topology.cells[0] = VtuCell::Triangle([0, 1, 10]);
     assert!(matches!(
         parse(&step, ImportInput::Geometry(&shape)),
         Err(ImportError::Decode(_))
     ));
     assert!(matches!(
-        parse(&vtu, ImportInput::Vtu(&dataset)),
+        parse(&vtu, ImportInput::XmlGrid(&dataset)),
         Err(ImportError::Decode(_))
     ));
     Ok(())

@@ -351,12 +351,7 @@ fn add_field(
         dataset.skipped_arrays.push(name);
         return Ok(());
     }
-    let is_label = association == FieldAssociation::Cell
-        && matches!(
-            name.as_str(),
-            "region_id" | "boundary_group_id" | "source_face_id"
-        );
-    let field = ScalarField {
+    dataset.add_scalar_field(ScalarField {
         association,
         name,
         units: units.unwrap_or_default(),
@@ -364,12 +359,7 @@ fn add_field(
             .into_iter()
             .map(|value| (!value.is_nan()).then_some(value))
             .collect(),
-    };
-    if is_label {
-        dataset.topology.labels.push(field);
-    } else {
-        dataset.fields.push(field);
-    }
+    });
     Ok(())
 }
 

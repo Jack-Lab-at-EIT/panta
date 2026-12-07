@@ -1,7 +1,8 @@
 //! 原生格式的来源快照、解码分派和工程导入的 CXX 适配。
 
-use crate::vtu_import::{
-    PreparedVtuImport, project_service_begin_vtu_import, vtu_import_prepare, vtu_import_preview,
+use crate::indexed_import::{
+    PreparedIndexedImport, indexed_import_preview, project_service_begin_indexed_import,
+    xml_grid_import_prepare,
 };
 use crate::{ProjectService, bridge};
 use panta_core::project::{self, ImportFormat, ProjectError};
@@ -14,7 +15,7 @@ pub struct PreparedGeometryImport(project::PreparedGeometryImport);
 
 pub enum NativeImportPreview {
     Geometry(Box<PreparedGeometryImport>),
-    Vtu(Box<PreparedVtuImport>),
+    Indexed(Box<PreparedIndexedImport>),
     Failed(ProjectError),
 }
 
@@ -22,7 +23,9 @@ pub(super) fn file_import_format(filename: &str) -> bridge::FileImportFormat {
     match ImportFormat::detect(Path::new(filename)) {
         Ok(ImportFormat::Stl) => bridge::FileImportFormat::Stl,
         Ok(ImportFormat::Step | ImportFormat::Iges) => bridge::FileImportFormat::Geometry,
-        Ok(ImportFormat::Vtu | ImportFormat::Vtk) => bridge::FileImportFormat::IndexedGrid,
+        Ok(ImportFormat::Vtu | ImportFormat::Vtp | ImportFormat::Vtk) => {
+            bridge::FileImportFormat::IndexedGrid
+        }
         Err(_) => bridge::FileImportFormat::Unsupported,
     }
 }
@@ -55,10 +58,14 @@ fn prepare(
         }
         ImportFormat::Vtu => {
             let data = backend.decode_vtu(bytes).map_err(decode_error)?;
-            NativeImportPreview::Vtu(vtu_import_prepare(source, data)?)
+            NativeImportPreview::Indexed(xml_grid_import_prepare(source, data)?)
+        }
+        ImportFormat::Vtp => {
+            let data = backend.decode_vtp(bytes).map_err(decode_error)?;
+            NativeImportPreview::Indexed(xml_grid_import_prepare(source, data)?)
         }
         ImportFormat::Vtk => {
-            NativeImportPreview::Vtu(Box::new(PreparedVtuImport(source.0.prepare_vtk()?)))
+            NativeImportPreview::Indexed(Box::new(PreparedIndexedImport(source.0.prepare_vtk()?)))
         }
         ImportFormat::Stl => {
             return Err(ProjectError::ImportInvalidFile(filename.to_owned()));
@@ -72,7 +79,7 @@ pub(super) fn native_import_preview(
 ) -> bridge::NativeImportPreviewInfo {
     match preview {
         NativeImportPreview::Geometry(preview) => geometry_import_preview(preview),
-        NativeImportPreview::Vtu(preview) => vtu_import_preview(preview),
+        NativeImportPreview::Indexed(preview) => indexed_import_preview(preview),
         NativeImportPreview::Failed(error) => bridge::NativeImportPreviewInfo {
             error: error.into(),
             ..Default::default()
@@ -91,8 +98,8 @@ pub(super) fn project_service_begin_native_import(
         NativeImportPreview::Geometry(preview) => {
             project_service_begin_geometry_import(service, preview, show_import_log)
         }
-        NativeImportPreview::Vtu(preview) => {
-            project_service_begin_vtu_import(service, preview, show_import_log, requested_scale)
+        NativeImportPreview::Indexed(preview) => {
+            project_service_begin_indexed_import(service, preview, show_import_log, requested_scale)
         }
         NativeImportPreview::Failed(error) => Err(error).into(),
     }

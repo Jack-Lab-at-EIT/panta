@@ -702,6 +702,18 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
             }
             continue;
         }
+        if path.starts_with("tests/fixtures/vtk-io/")
+            && matches!(
+                Path::new(path).extension().and_then(|ext| ext.to_str()),
+                Some("vtp")
+            )
+            && let Some((_, labels)) = NATIVE_LABELS.iter().find(|(module, _)| *module == "vtk-io")
+        {
+            plan.native = true;
+            plan.native_labels
+                .extend(labels.iter().map(|label| (*label).to_owned()));
+            continue;
+        }
         if path.starts_with("tests/fixtures/") || path.starts_with("tests/support/") {
             plan.full = true;
             plan.rust = true;
