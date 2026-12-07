@@ -57,6 +57,31 @@ Q_IMPORT_QML_PLUGIN(Panta_BridgePlugin)
 #include "qml_component_test_helpers.hpp"
 using namespace panta::test::qml;
 
+struct DocumentTabMetrics {
+    QColor hover;
+    QColor closePressed;
+    qreal spacingTiny = 0;
+    qreal tabWidth = 0;
+
+    [[nodiscard]] qreal slotX(int index) const {
+        return spacingTiny + index * (tabWidth + spacingTiny);
+    }
+};
+
+DocumentTabMetrics document_tab_metrics(QQmlEngine& engine) {
+    QObject* theme =
+        engine.singletonInstance<QObject*>(QStringLiteral("Panta.Shell"), QStringLiteral("Theme"));
+    DocumentTabMetrics metrics;
+    if (theme == nullptr) {
+        return metrics;
+    }
+    metrics.hover = theme->property("colorHover").value<QColor>();
+    metrics.closePressed = theme->property("colorDocumentClosePressed").value<QColor>();
+    metrics.spacingTiny = theme->property("spacingTiny").toReal();
+    metrics.tabWidth = theme->property("documentTabWidth").toReal();
+    return metrics;
+}
+
 class DocumentTabBarTest final : public QObject {
     Q_OBJECT
 
@@ -70,6 +95,10 @@ class DocumentTabBarTest final : public QObject {
             &engine, QUrl(QStringLiteral(
                          "qrc:/qt/qml/Panta/Shell/Components/Composites/DocumentTabBar.qml")));
         QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        const DocumentTabMetrics tabs = document_tab_metrics(engine);
+        QVERIFY(tabs.tabWidth > 0);
+        QVERIFY(tabs.hover.isValid());
+        QVERIFY(tabs.closePressed.isValid());
 
         QVariantList documents;
         documents.append(QVariantMap{{QStringLiteral("id"), QStringLiteral("welcome")},
@@ -143,11 +172,9 @@ class DocumentTabBarTest final : public QObject {
         QQuickItem* importClose = visual_item(importTab, QStringLiteral("documentTabClose"));
         QVERIFY(importClose != nullptr);
         QTest::mouseMove(&window, QPoint(251, 20));
-        QTRY_COMPARE(importClose->property("color").value<QColor>(),
-                     QColor(QStringLiteral("#e5f1fb")));
+        QTRY_COMPARE(importClose->property("color").value<QColor>(), tabs.hover);
         QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, QPoint(251, 20));
-        QTRY_COMPARE(importClose->property("color").value<QColor>(),
-                     QColor(QStringLiteral("#d5e3ef")));
+        QTRY_COMPARE(importClose->property("color").value<QColor>(), tabs.closePressed);
         QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, QPoint(251, 20));
         QTest::mouseMove(&window, QPoint(350, 20));
         QTRY_COMPARE(importClose->property("color").value<QColor>(), Qt::transparent);
@@ -157,11 +184,9 @@ class DocumentTabBarTest final : public QObject {
         QQuickItem* welcomeClose = visual_item(welcomeTab, QStringLiteral("documentTabClose"));
         QVERIFY(welcomeClose != nullptr);
         QTest::mouseMove(&window, QPoint(119, 20));
-        QTRY_COMPARE(welcomeClose->property("color").value<QColor>(),
-                     QColor(QStringLiteral("#e5f1fb")));
+        QTRY_COMPARE(welcomeClose->property("color").value<QColor>(), tabs.hover);
         QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, QPoint(119, 20));
-        QTRY_COMPARE(welcomeClose->property("color").value<QColor>(),
-                     QColor(QStringLiteral("#d5e3ef")));
+        QTRY_COMPARE(welcomeClose->property("color").value<QColor>(), tabs.closePressed);
         QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, QPoint(119, 20));
         QTest::mouseMove(&window, QPoint(350, 20));
         QTRY_COMPARE(welcomeClose->property("color").value<QColor>(), Qt::transparent);
@@ -174,11 +199,11 @@ class DocumentTabBarTest final : public QObject {
         QVERIFY(dragArea != nullptr);
         bar->setProperty("order",
                          QStringList{QStringLiteral("import-1"), QStringLiteral("welcome")});
-        QTRY_VERIFY_WITH_TIMEOUT(qAbs(welcomeTab->x() - 134.0) < 0.1, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(qAbs(welcomeTab->x() - tabs.slotX(1)) < 0.1, 10000);
 
         bar->setProperty("order",
                          QStringList{QStringLiteral("welcome"), QStringLiteral("import-1")});
-        QTRY_VERIFY_WITH_TIMEOUT(qAbs(welcomeTab->x() - 2.0) < 0.1, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(qAbs(welcomeTab->x() - tabs.slotX(0)) < 0.1, 10000);
 
         // 垂直手势不开始拖动，也不改变显示顺序。
         QSignalSpy moved(bar, SIGNAL(moveDocument(int, int)));
@@ -211,12 +236,12 @@ class DocumentTabBarTest final : public QObject {
         QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, QPoint(20, 20));
         QTest::mouseMove(&window, QPoint(40, 20));
         QTRY_COMPARE(bar->property("draggedId").toString(), QStringLiteral("welcome"));
-        QVERIFY(welcomeTab->x() > 2.0);
+        QVERIFY(welcomeTab->x() > tabs.slotX(0));
         QCOMPARE(dragArea->property("cursorShape").toInt(), int(Qt::ClosedHandCursor));
         QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, QPoint(40, 20));
         QCOMPARE(bar->property("draggedId").toString(), QString{});
         QCOMPARE(dragArea->property("cursorShape").toInt(), int(Qt::OpenHandCursor));
-        QTRY_VERIFY_WITH_TIMEOUT(qAbs(welcomeTab->x() - 2.0) < 0.1, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(qAbs(welcomeTab->x() - tabs.slotX(0)) < 0.1, 10000);
         QCOMPARE(bar->property("order").toStringList(), initialOrder);
         QCOMPARE(activated.count(), 1);
         QCOMPARE(activated.takeFirst().at(0).toString(), QStringLiteral("welcome"));
@@ -235,15 +260,15 @@ class DocumentTabBarTest final : public QObject {
         QCOMPARE(moved.takeFirst(), (QList<QVariant>{0, 1}));
         QVariantList reordered{documents[1], documents[0]};
         bar->setProperty("documents", reordered);
-        QTRY_VERIFY_WITH_TIMEOUT(qAbs(welcomeTab->x() - 134.0) < 0.1, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(qAbs(welcomeTab->x() - tabs.slotX(1)) < 0.1, 10000);
 
         bar->setProperty("reducedMotion", true);
         bar->setProperty("order",
                          QStringList{QStringLiteral("welcome"), QStringLiteral("import-1")});
-        QCOMPARE(welcomeTab->x(), 2.0);
+        QCOMPARE(welcomeTab->x(), tabs.slotX(0));
         bar->setProperty("order",
                          QStringList{QStringLiteral("import-1"), QStringLiteral("welcome")});
-        QCOMPARE(welcomeTab->x(), 134.0);
+        QCOMPARE(welcomeTab->x(), tabs.slotX(1));
     }
     void welcome_document_tab_retranslates_visible_and_accessible_titles() {
         QQmlEngine engine;
@@ -309,6 +334,8 @@ class DocumentTabBarTest final : public QObject {
             &engine, QUrl(QStringLiteral(
                          "qrc:/qt/qml/Panta/Shell/Components/Composites/DocumentTabBar.qml")));
         QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        const DocumentTabMetrics tabs = document_tab_metrics(engine);
+        QVERIFY(tabs.tabWidth > 0);
 
         const auto document = [](const QString& id, const QString& kind, const QString& title,
                                  int ordinal = 1, int count = 1) {
@@ -349,9 +376,9 @@ class DocumentTabBarTest final : public QObject {
         QQuickItem* secondTitle = visual_item(secondTab, QStringLiteral("documentTabTitle"));
         QVERIFY(firstTitle != nullptr);
         QVERIFY(secondTitle != nullptr);
-        QCOMPARE(firstTab->width(), 130.0);
-        QTRY_VERIFY_WITH_TIMEOUT(qAbs(firstTab->x() - 134.0) < 0.1, 10000);
-        QTRY_VERIFY_WITH_TIMEOUT(qAbs(secondTab->x() - 266.0) < 0.1, 10000);
+        QCOMPARE(firstTab->width(), tabs.tabWidth);
+        QTRY_VERIFY_WITH_TIMEOUT(qAbs(firstTab->x() - tabs.slotX(1)) < 0.1, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(qAbs(secondTab->x() - tabs.slotX(2)) < 0.1, 10000);
         QCOMPARE(firstTitle->property("text").toString(), QStringLiteral("1 · ") + longTitle);
         QCOMPARE(secondTitle->property("text").toString(), QStringLiteral("2 · ") + longTitle);
         QTRY_VERIFY(firstTitle->property("truncated").toBool());
@@ -439,6 +466,8 @@ class DocumentTabBarTest final : public QObject {
             &engine, QUrl(QStringLiteral(
                          "qrc:/qt/qml/Panta/Shell/Components/Composites/DocumentTabBar.qml")));
         QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        const DocumentTabMetrics tabs = document_tab_metrics(engine);
+        QVERIFY(tabs.tabWidth > 0);
 
         const auto document = [](const QString& id) {
             return QVariantMap{{QStringLiteral("id"), id},
@@ -481,7 +510,8 @@ class DocumentTabBarTest final : public QObject {
         QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, QPoint(20, 20));
         QTest::mouseMove(&window, QPoint(200, 20));
         QTRY_COMPARE(bar->property("draggedId").toString(), QStringLiteral("doc-1"));
-        QTRY_VERIFY_WITH_TIMEOUT(qAbs(draggedTab->x() - 182.0) < 0.1, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(qAbs(draggedTab->x() - (200.0 - (20.0 - tabs.slotX(0)))) < 0.1,
+                                 10000);
         QCOMPARE(draggedTab->opacity(), 1.0);
         QCOMPARE(activated.count(), 1);
         QCOMPARE(activated.takeFirst().at(0).toString(), QStringLiteral("doc-1"));
@@ -491,11 +521,12 @@ class DocumentTabBarTest final : public QObject {
         QTRY_COMPARE(bar->property("order").toStringList(),
                      (QStringList{QStringLiteral("doc-2"), QStringLiteral("doc-3"),
                                   QStringLiteral("doc-4"), QStringLiteral("doc-1")}));
-        QTRY_VERIFY_WITH_TIMEOUT(qAbs(draggedTab->x() - 470.0) < 0.1, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(qAbs(draggedTab->x() - (bar->width() - tabs.tabWidth)) < 0.1,
+                                 10000);
         QCOMPARE(draggedTab->y(), 3.0);
         QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, QPoint(520, 20));
         QCOMPARE(bar->property("draggedId").toString(), QString{});
-        QTRY_VERIFY_WITH_TIMEOUT(qAbs(draggedTab->x() - 398.0) < 0.1, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(qAbs(draggedTab->x() - tabs.slotX(3)) < 0.1, 10000);
         QCOMPARE(moved.count(), 1);
         QCOMPARE(moved.takeFirst(), (QList<QVariant>{0, 3}));
 
@@ -503,7 +534,7 @@ class DocumentTabBarTest final : public QObject {
         bar->setProperty("documents", reordered);
         QQuickItem* movedTab = visual_item(bar, QStringLiteral("documentTab-doc-1"));
         QVERIFY(movedTab != nullptr);
-        QTRY_VERIFY_WITH_TIMEOUT(qAbs(movedTab->x() - 398.0) < 0.1, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(qAbs(movedTab->x() - tabs.slotX(3)) < 0.1, 10000);
         QVERIFY(movedTab->property("isActive").toBool());
         QQuickItem* previousActiveTab = visual_item(bar, QStringLiteral("documentTab-doc-4"));
         QVERIFY(previousActiveTab != nullptr);
@@ -517,6 +548,8 @@ class DocumentTabBarTest final : public QObject {
             &engine, QUrl(QStringLiteral(
                          "qrc:/qt/qml/Panta/Shell/Components/Composites/DocumentTabBar.qml")));
         QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        const DocumentTabMetrics tabs = document_tab_metrics(engine);
+        QVERIFY(tabs.tabWidth > 0);
 
         const auto document = [](const QString& id, const QString& kind, const QString& title) {
             return QVariantMap{{QStringLiteral("id"), id},
@@ -573,7 +606,8 @@ class DocumentTabBarTest final : public QObject {
         scroller->setProperty("contentX", endContentX);
         QTRY_VERIFY(qAbs(scroller->property("contentX").toReal() - endContentX) < 0.1);
         const QPointF lastTabPosition = lastTab->mapToItem(bar, 0, 0);
-        QVERIFY(qAbs(lastTabPosition.x() + lastTab->width() - 232.0) < 0.1);
+        QVERIFY(qAbs(lastTabPosition.x() + lastTab->width() -
+                     (tabs.slotX(2) - endContentX + tabs.tabWidth)) < 0.1);
 
         const QImage lastImage = grab();
         QCOMPARE(lastImage.size(), QSize(240, 39));

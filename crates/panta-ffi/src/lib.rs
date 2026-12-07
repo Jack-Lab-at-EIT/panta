@@ -50,9 +50,11 @@ mod project;
 mod step_mesh_bridge;
 pub use project::{ProjectService, VariableDocumentCompletion, VariableDocumentRequest};
 use project::{
-    analysis_sequence_catalog, default_material, format_project_dimensions, mesh_type_catalog,
-    project_error_message_key, project_service_activate_mesh_document,
-    project_service_begin_asset_activation, project_service_begin_fill_settings_confirmation,
+    analysis_sequence_catalog, default_material, format_project_dimensions,
+    import_dialog_filter_source, import_file_globs, import_file_placeholder_source,
+    import_invalid_file_source, mesh_type_catalog, project_error_message_key,
+    project_service_activate_mesh_document, project_service_begin_asset_activation,
+    project_service_begin_fill_settings_confirmation,
     project_service_begin_gate_location_settings_confirmation,
     project_service_begin_material_confirmation,
     project_service_begin_stl_import as begin_stl_import, project_service_begin_variable_document,
@@ -650,6 +652,10 @@ mod project_bridge {
         fn project_service_workspace_close(service: &mut ProjectService, document_id: &str);
         fn project_service_workspace_move(service: &mut ProjectService, from: u64, to: u64);
         fn project_error_message_key(code: &str) -> String;
+        fn import_dialog_filter_source() -> String;
+        fn import_file_placeholder_source() -> String;
+        fn import_invalid_file_source() -> String;
+        fn import_file_globs() -> String;
         fn format_project_dimensions(size_x: f64, size_y: f64, size_z: f64, unit: &str) -> String;
         fn analysis_sequence_catalog() -> Vec<ChoiceDefinition>;
         fn mesh_type_catalog() -> Vec<ChoiceDefinition>;

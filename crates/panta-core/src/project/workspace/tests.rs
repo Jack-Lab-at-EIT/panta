@@ -268,10 +268,6 @@ fn project_error_codes_map_to_stable_translation_sources() {
             "The selected file does not exist.",
         ),
         (
-            "project.import_invalid_file",
-            "Choose a STEP, IGES, STL, VTU, VTP, VTK, or PVD file.",
-        ),
-        (
             "project.import_unsupported_units",
             "Choose valid STL import options.",
         ),
@@ -290,8 +286,12 @@ fn project_error_codes_map_to_stable_translation_sources() {
         ("unknown", "The project operation could not be completed."),
     ];
     for (code, expected) in cases {
-        assert_eq!(project_error_message_key(code), expected, "{code}");
+        assert_eq!(project_error_message_key(code).as_ref(), expected, "{code}");
     }
+    assert_eq!(
+        project_error_message_key("project.import_invalid_file").as_ref(),
+        panta_file_exchange::import::import_invalid_file_source()
+    );
     let activation_cases = [
         (
             "project.asset_missing",

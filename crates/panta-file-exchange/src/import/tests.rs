@@ -179,6 +179,54 @@ fn recognizes_supported_import_formats() {
 }
 
 #[test]
+fn dialog_projection_uses_the_detect_catalog() {
+    let suffixes = import_file_suffixes();
+    assert_eq!(
+        suffixes,
+        [
+            "step", "stp", "iges", "igs", "stl", "vtu", "vtp", "vtk", "pvd"
+        ]
+    );
+    let mut globs = Vec::new();
+    for suffix in &suffixes {
+        globs.push(format!("*.{suffix}"));
+    }
+    for suffix in &suffixes {
+        globs.push(format!("*.{}", suffix.to_ascii_uppercase()));
+    }
+    assert_eq!(import_file_globs(), globs.join(" "));
+    for suffix in &suffixes {
+        assert!(
+            ImportFormat::detect(Path::new(&format!("part.{suffix}"))).is_ok(),
+            "{suffix}"
+        );
+        assert!(
+            ImportFormat::detect(Path::new(&format!("part.{}", suffix.to_ascii_uppercase())))
+                .is_ok(),
+            "{suffix}"
+        );
+    }
+
+    let sources = [
+        (import_dialog_filter_source(), 1),
+        (import_file_placeholder_source(), 1),
+        (import_invalid_file_source(), 2),
+    ];
+    for dictionary in [
+        include_str!("../../../../resources/i18n/panta-en.pa"),
+        include_str!("../../../../resources/i18n/panta-cn.pa"),
+    ] {
+        for (source, count) in &sources {
+            let matches = dictionary
+                .lines()
+                .filter(|line| line.trim() == format!("src: {source}"))
+                .count();
+            assert_eq!(matches, *count, "{source}");
+        }
+    }
+}
+
+#[test]
 fn decoder_dispatch_requires_matching_supported_format() -> Result<(), Box<dyn std::error::Error>> {
     use panta_mesh::SurfaceMesh;
     use parser::geometry::GeometryImportInput;

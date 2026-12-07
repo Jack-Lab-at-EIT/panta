@@ -209,6 +209,22 @@ const QString& ProjectViewModel::errorCategory() const { return m_errorCategory;
 
 const QString& ProjectViewModel::errorDetail() const { return m_errorDetail; }
 
+QString ProjectViewModel::importFileFilterSource() const {
+    return QString::fromUtf8(panta::ffi::import_dialog_filter_source());
+}
+
+QString ProjectViewModel::importFileGlobs() const {
+    return QString::fromUtf8(panta::ffi::import_file_globs());
+}
+
+QString ProjectViewModel::importFilePlaceholderSource() const {
+    return QString::fromUtf8(panta::ffi::import_file_placeholder_source());
+}
+
+QString ProjectViewModel::importInvalidFileSource() const {
+    return QString::fromUtf8(panta::ffi::import_invalid_file_source());
+}
+
 const QString& ProjectViewModel::currentPath() const { return m_currentPath; }
 
 const QString& ProjectViewModel::currentName() const { return m_currentName; }

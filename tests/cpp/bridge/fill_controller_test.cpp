@@ -398,16 +398,37 @@ TEST(ProjectViewModelExternalSyncTest,
     EXPECT_FALSE(fill.gateConfirmed());
 }
 
-TEST(ProjectViewModelExternalSyncTest, FillExportsAndRestoresArchivedHistoryAcrossMeshRevisions) {
-    FillWorkspaceFixture workspace;
-    ASSERT_TRUE(workspace.init(
-        R"({"version":1,"mesh_schema":"example.mesh.v1","case_template":{"mode":"invalid-frame"}})"));
+namespace {
+
+struct ExpectedFrame {
+    double size_m;
+    double time_s;
+    double pressure_pa;
+    double fill = 0.75;
+    bool point_field = false;
+};
+
+struct ArchivedFillHistory {
+    QString invalidFrameRun;
+    QString seriesRun;
+    QString warningRun;
+    QString warningSummary;
+    QString invalidInputRun;
+    QString stoppedRun;
+    QString failedRun;
+    QString unresolvedRun;
+    quint64 firstRevision = 0;
+    quint64 secondRevision = 0;
+    QByteArray firstFrameBytes;
+    QString volumeMeshAssetId;
+};
+
+// 导出和重开各自建一份归档。色图与损坏帧不走这条长夹具。
+void prepare_archived_fill_history(FillWorkspaceFixture& workspace,
+                                   panta::bridge::FillController& fill,
+                                   ArchivedFillHistory* history) {
     auto& model = workspace.model;
     const auto& part = workspace.part;
-    const auto defaultColormaps = default_fill_colormaps();
-
-    panta::bridge::FillController fill;
-    ASSERT_TRUE(workspace.bindAndPlaceGate(fill));
     const auto log = [&] {
         return category_text(fill.logRuns().back().toMap(), QStringLiteral("analysis"));
     };
@@ -417,23 +438,21 @@ TEST(ProjectViewModelExternalSyncTest, FillExportsAndRestoresArchivedHistoryAcro
 
     ASSERT_TRUE(fill.analyze());
     QTRY_VERIFY(!fill.busy());
-    const auto invalidFrameRun = directory();
+    history->invalidFrameRun = directory();
 
     ASSERT_TRUE(write_fixture_file(
         workspace.input,
         R"({"version":1,"mesh_schema":"example.mesh.v1","case_template":{"mode":"fixed-grid-series"}})"));
     ASSERT_TRUE(fill.analyze());
     QTRY_VERIFY(!fill.busy());
-    const auto files = directory();
-    const auto fillRoot = QDir(QFileInfo(model.currentPath()).absolutePath())
-                              .absoluteFilePath(QStringLiteral("runs/fill/") + part);
-    QFile firstFrame(QDir(files).filePath(QStringLiteral("run/results/final.vtu")));
+    history->seriesRun = directory();
+    QFile firstFrame(QDir(history->seriesRun).filePath(QStringLiteral("run/results/final.vtu")));
     ASSERT_TRUE(firstFrame.open(QIODevice::ReadOnly));
-    const auto firstFrameBytes = firstFrame.readAll();
+    history->firstFrameBytes = firstFrame.readAll();
     firstFrame.close();
-    const auto firstRevision =
+    history->firstRevision =
         fill.logRuns().back().toMap().value(QStringLiteral("meshRevision")).toULongLong();
-    ASSERT_GT(firstRevision, 0);
+    ASSERT_GT(history->firstRevision, 0U);
 
     ASSERT_TRUE(select_solid_mesh(model));
     model.generateVolumeMesh(1.25);
@@ -449,7 +468,102 @@ TEST(ProjectViewModelExternalSyncTest, FillExportsAndRestoresArchivedHistoryAcro
         R"({"version":1,"mesh_schema":"example.mesh.v1","case_template":{"mode":"iteration-limit","process":{"feed_temperature_K":503.15,"wall_temperature_K":323.15,"volume_flow_rate_m3_s":0.000002,"target_fill":0.75}}})"));
     ASSERT_TRUE(fill.analyze()) << fill.reason().toStdString();
     QTRY_VERIFY(!fill.busy());
-    const auto summary = log();
+    history->warningSummary = log();
+    history->warningRun = directory();
+    history->secondRevision =
+        fill.logRuns().back().toMap().value(QStringLiteral("meshRevision")).toULongLong();
+
+    ASSERT_TRUE(write_fixture_file(
+        workspace.input,
+        R"({"version":1,"mesh_schema":"example.mesh.v1","case_template":{"mode":"invalid-input","process":{"feed_temperature_K":483.15,"target_fill":0.98}}})"));
+    ASSERT_TRUE(fill.analyze());
+    QTRY_VERIFY(!fill.busy());
+    EXPECT_TRUE(log().startsWith(QStringLiteral("Failed")));
+    EXPECT_TRUE(log().contains(QStringLiteral("Run parameters\nMelt 210 °C · Fill target 98%")));
+    EXPECT_TRUE(log().contains(QStringLiteral("Fixture input diagnostic")));
+    history->invalidInputRun = directory();
+    QTRY_VERIFY(fill.canAnalyze());
+
+    ASSERT_TRUE(write_fixture_file(
+        workspace.input, R"({"version":1,"mesh_schema":"example.mesh.v1","case_template":{}})"));
+    bool stoppedDuringValidation = false;
+    {
+        const auto stop =
+            QObject::connect(&fill, &panta::bridge::FillController::changed, &fill, [&] {
+                if (!stoppedDuringValidation &&
+                    log().startsWith(QStringLiteral("Validating results"))) {
+                    stoppedDuringValidation = true;
+                    EXPECT_TRUE(fill.analyze());
+                }
+            });
+        const auto disconnect = qScopeGuard([stop] { QObject::disconnect(stop); });
+        ASSERT_TRUE(fill.analyze());
+        QTRY_VERIFY(!fill.busy());
+    }
+    ASSERT_TRUE(stoppedDuringValidation);
+    EXPECT_TRUE(log().startsWith(QStringLiteral("Stopped"))) << log().toStdString();
+    history->stoppedRun = directory();
+    EXPECT_TRUE(QDir(history->stoppedRun).exists(QStringLiteral("run/results/final.vtu")));
+
+    ASSERT_TRUE(write_fixture_file(
+        workspace.input,
+        R"({"version":1,"mesh_schema":"example.mesh.v1","case_template":{"mode":"failing-after-output"}})"));
+    ASSERT_TRUE(fill.analyze());
+    QTRY_VERIFY(!fill.busy());
+    EXPECT_TRUE(log().startsWith(QStringLiteral("Failed"))) << log().toStdString();
+    EXPECT_TRUE(log().contains(QStringLiteral("Fixture failed after writing completed outputs")));
+    history->failedRun = directory();
+    EXPECT_TRUE(QDir(history->failedRun).exists(QStringLiteral("run/results/final.vtu")));
+    QTRY_VERIFY(fill.canAnalyze());
+
+    const QDir legacyRun(history->seriesRun);
+    const auto fillRoot = QDir(QFileInfo(model.currentPath()).absolutePath())
+                              .absoluteFilePath(QStringLiteral("runs/fill/") + part);
+    const QDir unresolvedRun(QDir(fillRoot).filePath(QStringLiteral("run-1-1-0")));
+    ASSERT_TRUE(QDir().mkpath(unresolvedRun.filePath(QStringLiteral("run/results"))));
+    const auto provenanceName = QStringLiteral("mesh-provenance.json");
+    for (const auto& file : {provenanceName, QStringLiteral("run/results/run-summary.json"),
+                             QStringLiteral("run/results/final.vtu")}) {
+        ASSERT_TRUE(QFile::copy(legacyRun.filePath(file), unresolvedRun.filePath(file)))
+            << file.toStdString();
+    }
+    QFile provenanceFile(legacyRun.filePath(provenanceName));
+    ASSERT_TRUE(provenanceFile.open(QIODevice::ReadOnly));
+    auto provenance = QJsonDocument::fromJson(provenanceFile.readAll()).object();
+    provenanceFile.close();
+    ASSERT_TRUE(provenance.take(QStringLiteral("requires_terminal_state")).toBool());
+    history->volumeMeshAssetId = provenance.value(QStringLiteral("asset_id")).toString();
+    ASSERT_FALSE(history->volumeMeshAssetId.isEmpty());
+    ASSERT_TRUE(write_fixture_file(provenanceFile.fileName(), QJsonDocument(provenance).toJson()));
+    ASSERT_TRUE(QFile::remove(legacyRun.filePath(QStringLiteral("job-state.json"))));
+    history->unresolvedRun = unresolvedRun.path();
+}
+
+// QTRY 失败只从辅助函数返回。throw-on-fail 让这次失败以异常离开测试。
+void prepare_archived_fill_history_or_abort(FillWorkspaceFixture& workspace,
+                                            panta::bridge::FillController& fill,
+                                            ArchivedFillHistory* history) {
+    const QTest::ThrowOnFailEnabler throwOnQtFailure;
+    prepare_archived_fill_history(workspace, fill, history);
+}
+
+} // namespace
+
+TEST(ProjectViewModelExternalSyncTest, FillExportsArchivedFramesAcrossMeshRevisions) {
+    FillWorkspaceFixture workspace;
+    ASSERT_TRUE(workspace.init(
+        R"({"version":1,"mesh_schema":"example.mesh.v1","case_template":{"mode":"invalid-frame"}})"));
+    auto& model = workspace.model;
+    const auto& part = workspace.part;
+    panta::bridge::FillController fill;
+    ASSERT_TRUE(workspace.bindAndPlaceGate(fill));
+    ArchivedFillHistory history;
+    prepare_archived_fill_history_or_abort(workspace, fill, &history);
+    if (HasFatalFailure()) {
+        return;
+    }
+
+    const auto& summary = history.warningSummary;
     EXPECT_TRUE(summary.startsWith(QStringLiteral("Completed with warnings")))
         << summary.toStdString();
     EXPECT_TRUE(summary.contains(QStringLiteral("Started ")));
@@ -464,22 +578,13 @@ TEST(ProjectViewModelExternalSyncTest, FillExportsAndRestoresArchivedHistoryAcro
     EXPECT_TRUE(summary.contains(
         QStringLiteral("Some accepted steps reached the solver iteration limit.")));
     EXPECT_TRUE(summary.contains(QStringLiteral("Solver diagnostics\nFixture solver diagnostic")));
-    const auto warningRun = directory();
-    const auto secondRevision =
-        fill.logRuns().back().toMap().value(QStringLiteral("meshRevision")).toULongLong();
-    EXPECT_GT(secondRevision, firstRevision);
-    EXPECT_NE(warningRun, files);
+    EXPECT_GT(history.secondRevision, history.firstRevision);
+    EXPECT_NE(history.warningRun, history.seriesRun);
+    QFile firstFrame(QDir(history.seriesRun).filePath(QStringLiteral("run/results/final.vtu")));
     ASSERT_TRUE(firstFrame.open(QIODevice::ReadOnly));
-    EXPECT_EQ(firstFrame.readAll(), firstFrameBytes);
+    EXPECT_EQ(firstFrame.readAll(), history.firstFrameBytes);
     firstFrame.close();
 
-    struct ExpectedFrame {
-        double size_m;
-        double time_s;
-        double pressure_pa;
-        double fill = 0.75;
-        bool point_field = false;
-    };
     const auto verify_exported_frame = [](const QString& output, ExpectedFrame expected) {
         QFile exportFile(output);
         ASSERT_TRUE(exportFile.open(QIODevice::ReadOnly));
@@ -504,8 +609,9 @@ TEST(ProjectViewModelExternalSyncTest, FillExportsAndRestoresArchivedHistoryAcro
         verify_field("fill_fraction", false, "1", {expected.fill});
         verify_field("pressure_gauge_Pa", false, "Pa", {expected.pressure_pa});
         verify_field("temperature_K", false, "K", {323.15});
-        if (expected.point_field)
+        if (expected.point_field) {
             verify_field("surface_marker", true, "", {1.0, 2.0, 3.0, 4.0});
+        }
     };
     const auto export_history = [&](const QString& run, std::size_t index, const QString& output) {
         const auto cancellation = panta::ffi::export_cancellation_new();
@@ -515,15 +621,15 @@ TEST(ProjectViewModelExternalSyncTest, FillExportsAndRestoresArchivedHistoryAcro
                                        output, false, *cancellation);
     };
     const auto oldVtu = workspace.dir.filePath(QStringLiteral("old.vtu"));
-    export_history(files, 2, oldVtu);
+    export_history(history.seriesRun, 2, oldVtu);
     verify_exported_frame(oldVtu, {0.01, 1.5, 5e6, 0.75, true});
     const auto newVtu = workspace.dir.filePath(QStringLiteral("new.vtu"));
-    export_history(warningRun, 1, newVtu);
+    export_history(history.warningRun, 1, newVtu);
     verify_exported_frame(newVtu, {0.02, 0.75, 2e6});
 
     QDir exports(workspace.dir.path());
     ASSERT_TRUE(exports.mkdir(QStringLiteral("pvd")));
-    export_history(files, 0, exports.filePath(QStringLiteral("pvd/history.pvd")));
+    export_history(history.seriesRun, 0, exports.filePath(QStringLiteral("pvd/history.pvd")));
     ASSERT_TRUE(exports.rename(QStringLiteral("pvd"), QStringLiteral("moved exports")));
     const QDir moved(exports.filePath(QStringLiteral("moved exports")));
     QFile indexFile(moved.filePath(QStringLiteral("history.pvd")));
@@ -535,8 +641,9 @@ TEST(ProjectViewModelExternalSyncTest, FillExportsAndRestoresArchivedHistoryAcro
     std::size_t frame = 0;
     while (!index.atEnd()) {
         index.readNext();
-        if (!index.isStartElement() || index.name() != QStringLiteral("DataSet"))
+        if (!index.isStartElement() || index.name() != QStringLiteral("DataSet")) {
             continue;
+        }
         ASSERT_LT(frame, expectedFrames.size());
         bool validTime = false;
         const double time =
@@ -549,74 +656,121 @@ TEST(ProjectViewModelExternalSyncTest, FillExportsAndRestoresArchivedHistoryAcro
     }
     EXPECT_FALSE(index.hasError()) << index.errorString().toStdString();
     EXPECT_EQ(frame, expectedFrames.size());
+}
+
+TEST(ProjectViewModelExternalSyncTest, FillResultColormapFollowsTheSelectedField) {
+    FillWorkspaceFixture workspace;
+    ASSERT_TRUE(workspace.init(
+        R"({"version":1,"mesh_schema":"example.mesh.v1","case_template":{"mode":"iteration-limit","process":{"feed_temperature_K":503.15,"wall_temperature_K":323.15,"volume_flow_rate_m3_s":0.000002,"target_fill":0.75}}})"));
+    panta::bridge::FillController fill;
+    ASSERT_TRUE(workspace.bindAndPlaceGate(fill));
+    ASSERT_TRUE(fill.analyze()) << fill.reason().toStdString();
+    QTRY_VERIFY(!fill.busy());
+    const auto runId = fill.logRuns().back().toMap().value(QStringLiteral("id")).toString();
+    ASSERT_FALSE(runId.isEmpty());
+    ASSERT_TRUE(fill.selectResult(runId, QStringLiteral("pressure")));
+    QTRY_VERIFY(fill.showingResult());
+    fill.seek(0);
+    EXPECT_EQ(fill.frameTime(), QStringLiteral("0.000 s"));
+    QTRY_COMPARE(fill.mesh_snapshot()->scalar_range[0], 5.0);
+    fill.seek(1);
+    EXPECT_EQ(fill.frameTime(), QStringLiteral("0.750 s"));
+    QTRY_COMPARE(fill.mesh_snapshot()->scalar_range[0], 2.0);
+    EXPECT_EQ(fill.resultScale().value(QStringLiteral("unit")).toString(), QStringLiteral("MPa"));
+
+    const auto currentMesh = fill.mesh_snapshot();
+    auto selectedColormaps = default_fill_colormaps();
+    QSignalSpy meshChanged(&fill, &panta::visualization::MeshSource::meshChanged);
+    fill.setResultColormaps(selectedColormaps);
+    selectedColormaps[QStringLiteral("fraction")] = QStringLiteral("cividis");
+    fill.setResultColormaps(selectedColormaps);
+    EXPECT_EQ(meshChanged.count(), 0);
+    selectedColormaps[QStringLiteral("pressure")] = QStringLiteral("viridis");
+    fill.setResultColormaps(selectedColormaps);
+    EXPECT_EQ(meshChanged.count(), 1);
+    const auto firstColor = [&fill] {
+        return fill.resultScale()
+            .value(QStringLiteral("colors"))
+            .toList()
+            .value(0)
+            .value<QColor>()
+            .name();
+    };
+    EXPECT_EQ(firstColor(), QStringLiteral("#440154"));
+    EXPECT_EQ(fill.mesh_snapshot(), currentMesh);
+    EXPECT_EQ(fill.frameTime(), QStringLiteral("0.750 s"));
+    auto invalidColormaps = selectedColormaps;
+    invalidColormaps[QStringLiteral("pressure")] = QStringLiteral("unknown");
+    fill.setResultColormaps(invalidColormaps);
+    EXPECT_EQ(fill.resultColormaps(), selectedColormaps);
+    EXPECT_EQ(firstColor(), QStringLiteral("#440154"));
+    ASSERT_TRUE(fill.selectResult(runId, QStringLiteral("temperature")));
+    selectedColormaps[QStringLiteral("temperature")] = QStringLiteral("hot");
+    fill.setResultColormaps(selectedColormaps);
+    EXPECT_EQ(firstColor(), QStringLiteral("#440154"));
+    EXPECT_EQ(fill.resultScale().value(QStringLiteral("unit")).toString(), QStringLiteral("MPa"));
+    QTRY_COMPARE(fill.mesh_snapshot()->scalar_range[0], 50.0);
+    EXPECT_EQ(firstColor(), QStringLiteral("#0a0000"));
+    EXPECT_EQ(fill.resultScale().value(QStringLiteral("unit")).toString(), QStringLiteral("°C"));
+    fill.showGeometry();
+    EXPECT_TRUE(fill.resultScale().isEmpty());
+}
+
+TEST(ProjectViewModelExternalSyncTest, FillCorruptMiddleFrameMarksOnlyThatRunUnreadable) {
+    FillWorkspaceFixture workspace;
+    ASSERT_TRUE(workspace.init(
+        R"({"version":1,"mesh_schema":"example.mesh.v1","case_template":{"mode":"fixed-grid-series"}})"));
+    panta::bridge::FillController fill;
+    ASSERT_TRUE(workspace.bindAndPlaceGate(fill));
+    ASSERT_TRUE(fill.analyze());
+    QTRY_VERIFY(!fill.busy());
+    const auto seriesRun = category_text(fill.logRuns().back().toMap(), QStringLiteral("files"));
+    const auto seriesId = fill.logRuns().back().toMap().value(QStringLiteral("id")).toString();
 
     ASSERT_TRUE(write_fixture_file(
         workspace.input,
-        R"({"version":1,"mesh_schema":"example.mesh.v1","case_template":{"mode":"invalid-input","process":{"feed_temperature_K":483.15,"target_fill":0.98}}})"));
-    ASSERT_TRUE(fill.analyze());
+        R"({"version":1,"mesh_schema":"example.mesh.v1","case_template":{"mode":"iteration-limit","process":{"feed_temperature_K":503.15,"wall_temperature_K":323.15,"volume_flow_rate_m3_s":0.000002,"target_fill":0.75}}})"));
+    ASSERT_TRUE(fill.analyze()) << fill.reason().toStdString();
     QTRY_VERIFY(!fill.busy());
-    EXPECT_TRUE(log().startsWith(QStringLiteral("Failed")));
-    EXPECT_TRUE(log().contains(QStringLiteral("Run parameters\nMelt 210 °C · Fill target 98%")));
-    EXPECT_TRUE(log().contains(QStringLiteral("Fixture input diagnostic")));
-    const auto invalidInputRun = directory();
-    QTRY_VERIFY(fill.canAnalyze());
+    const auto warningRun = category_text(fill.logRuns().back().toMap(), QStringLiteral("files"));
+    const auto warningId = fill.logRuns().back().toMap().value(QStringLiteral("id")).toString();
+    ASSERT_NE(warningRun, seriesRun);
 
-    ASSERT_TRUE(write_fixture_file(
-        workspace.input, R"({"version":1,"mesh_schema":"example.mesh.v1","case_template":{}})"));
-    bool stoppedDuringValidation = false;
-    {
-        const auto stop =
-            QObject::connect(&fill, &panta::bridge::FillController::changed, &fill, [&] {
-                if (!stoppedDuringValidation &&
-                    log().startsWith(QStringLiteral("Validating results"))) {
-                    stoppedDuringValidation = true;
-                    EXPECT_TRUE(fill.analyze());
-                }
-            });
-        const auto disconnect = qScopeGuard([stop] { QObject::disconnect(stop); });
-        ASSERT_TRUE(fill.analyze());
-        QTRY_VERIFY(!fill.busy());
+    const auto middlePath = QDir(warningRun).filePath(QStringLiteral("run/results/middle.vtu"));
+    ASSERT_TRUE(write_fixture_file(middlePath, "invalid VTU"));
+    ASSERT_TRUE(fill.selectResult(warningId, QStringLiteral("fill")));
+    QTRY_VERIFY(fill.showingResult());
+    fill.seek(1);
+    QTRY_VERIFY(!fill.resultReady());
+    EXPECT_FALSE(fill.showingResult());
+    EXPECT_TRUE(find_logged_run(fill, warningRun)
+                    .value(QStringLiteral("historyError"))
+                    .toString()
+                    .contains(QStringLiteral("frame is unreadable")));
+    EXPECT_FALSE(fill.selectResult(warningId, QStringLiteral("fill")));
+    ASSERT_TRUE(fill.selectResult(seriesId, QStringLiteral("fill")));
+    QTRY_VERIFY(fill.showingResult());
+}
+
+TEST(ProjectViewModelExternalSyncTest, FillRestoresArchivedHistoryAfterReopen) {
+    FillWorkspaceFixture workspace;
+    ASSERT_TRUE(workspace.init(
+        R"({"version":1,"mesh_schema":"example.mesh.v1","case_template":{"mode":"invalid-frame"}})"));
+    auto& model = workspace.model;
+    const auto& part = workspace.part;
+    panta::bridge::FillController fill;
+    ASSERT_TRUE(workspace.bindAndPlaceGate(fill));
+    ArchivedFillHistory history;
+    prepare_archived_fill_history_or_abort(workspace, fill, &history);
+    if (HasFatalFailure()) {
+        return;
     }
-    ASSERT_TRUE(stoppedDuringValidation);
-    EXPECT_TRUE(log().startsWith(QStringLiteral("Stopped"))) << log().toStdString();
-    const auto stoppedRun = directory();
-    EXPECT_TRUE(QDir(stoppedRun).exists(QStringLiteral("run/results/final.vtu")));
 
-    ASSERT_TRUE(write_fixture_file(
-        workspace.input,
-        R"({"version":1,"mesh_schema":"example.mesh.v1","case_template":{"mode":"failing-after-output"}})"));
-    ASSERT_TRUE(fill.analyze());
-    QTRY_VERIFY(!fill.busy());
-    EXPECT_TRUE(log().startsWith(QStringLiteral("Failed"))) << log().toStdString();
-    EXPECT_TRUE(log().contains(QStringLiteral("Fixture failed after writing completed outputs")));
-    const auto failedRun = directory();
-    EXPECT_TRUE(QDir(failedRun).exists(QStringLiteral("run/results/final.vtu")));
-    QTRY_VERIFY(fill.canAnalyze());
-
-    // 两份同样的求解输出只有旧格式允许在缺少 Panta 终态时恢复。
-    const QDir legacyRun(files);
-    const QDir unresolvedRun(QDir(fillRoot).filePath(QStringLiteral("run-1-1-0")));
-    ASSERT_TRUE(QDir().mkpath(unresolvedRun.filePath(QStringLiteral("run/results"))));
-    const auto provenanceName = QStringLiteral("mesh-provenance.json");
-    for (const auto& file : {provenanceName, QStringLiteral("run/results/run-summary.json"),
-                             QStringLiteral("run/results/final.vtu")}) {
-        ASSERT_TRUE(QFile::copy(legacyRun.filePath(file), unresolvedRun.filePath(file)))
-            << file.toStdString();
-    }
-    QFile provenanceFile(legacyRun.filePath(provenanceName));
-    ASSERT_TRUE(provenanceFile.open(QIODevice::ReadOnly));
-    auto provenance = QJsonDocument::fromJson(provenanceFile.readAll()).object();
-    provenanceFile.close();
-    ASSERT_TRUE(provenance.take(QStringLiteral("requires_terminal_state")).toBool());
-    ASSERT_TRUE(write_fixture_file(provenanceFile.fileName(), QJsonDocument(provenance).toJson()));
-    ASSERT_TRUE(QFile::remove(legacyRun.filePath(QStringLiteral("job-state.json"))));
-
-    // 新窗口无需本地求解器即可从不同网格修订的作业恢复帧。
     ASSERT_TRUE(qputenv("PANTA_SOLID_3D_SOLVER_PROFILE",
                         workspace.dir.filePath(QStringLiteral("missing-solver.json")).toUtf8()));
     ProjectViewModel reopened;
     panta::bridge::FillController restored;
-    restored.setResultColormaps(defaultColormaps);
+    restored.setResultColormaps(default_fill_colormaps());
     QObject::connect(&reopened, &ProjectViewModel::projectOpened, &restored,
                      &panta::bridge::FillController::beginProjectSession);
     const auto bind = [&] {
@@ -630,14 +784,15 @@ TEST(ProjectViewModelExternalSyncTest, FillExportsAndRestoresArchivedHistoryAcro
     QTRY_VERIFY(restored.canEditGate());
     QTRY_COMPARE(restored.logRuns().size(), 7);
     const auto run_at = [&](const QString& path) { return find_logged_run(restored, path); };
-    const auto unresolved = run_at(unresolvedRun.path());
-    ASSERT_FALSE(unresolved.isEmpty()) << unresolvedRun.path().toStdString();
+    const auto unresolved = run_at(history.unresolvedRun);
+    ASSERT_FALSE(unresolved.isEmpty()) << history.unresolvedRun.toStdString();
     EXPECT_FALSE(unresolved.value(QStringLiteral("historyError")).toString().isEmpty());
     EXPECT_TRUE(unresolved.value(QStringLiteral("resultGroups")).toList().isEmpty());
-    for (const auto& [path, status] : {std::pair{stoppedRun, QStringLiteral("Stopped")},
-                                       std::pair{failedRun, QStringLiteral("Failed")},
-                                       std::pair{invalidFrameRun, QStringLiteral("Failed")},
-                                       std::pair{invalidInputRun, QStringLiteral("Failed")}}) {
+    for (const auto& [path, status] :
+         {std::pair{history.stoppedRun, QStringLiteral("Stopped")},
+          std::pair{history.failedRun, QStringLiteral("Failed")},
+          std::pair{history.invalidFrameRun, QStringLiteral("Failed")},
+          std::pair{history.invalidInputRun, QStringLiteral("Failed")}}) {
         const auto run = run_at(path);
         ASSERT_FALSE(run.isEmpty()) << path.toStdString();
         const auto restoredLog = category_text(run, QStringLiteral("analysis"));
@@ -646,7 +801,7 @@ TEST(ProjectViewModelExternalSyncTest, FillExportsAndRestoresArchivedHistoryAcro
         const auto id = run.value(QStringLiteral("id")).toString();
         EXPECT_FALSE(restored.selectResult(id, QStringLiteral("fill")));
     }
-    const auto restoredRun = run_at(warningRun);
+    const auto restoredRun = run_at(history.warningRun);
     const auto restoredLog = category_text(restoredRun, QStringLiteral("analysis"));
     EXPECT_TRUE(restoredLog.startsWith(QStringLiteral("Completed with warnings")));
     EXPECT_TRUE(restoredLog.contains(QStringLiteral("Flow 2 cm³/s")));
@@ -654,7 +809,7 @@ TEST(ProjectViewModelExternalSyncTest, FillExportsAndRestoresArchivedHistoryAcro
     EXPECT_FALSE(restored.canAnalyze());
     EXPECT_TRUE(restored.hasFillResults());
     EXPECT_TRUE(restored.resultScale().isEmpty());
-    const auto restoredLegacyRun = run_at(legacyRun.path());
+    const auto restoredLegacyRun = run_at(history.seriesRun);
     EXPECT_TRUE(category_text(restoredLegacyRun, QStringLiteral("analysis"))
                     .startsWith(QStringLiteral("Completed")));
     ASSERT_TRUE(restored.selectResult(restoredLegacyRun.value(QStringLiteral("id")).toString(),
@@ -662,7 +817,7 @@ TEST(ProjectViewModelExternalSyncTest, FillExportsAndRestoresArchivedHistoryAcro
     QTRY_VERIFY(restored.showingResult());
     EXPECT_EQ(restored.frameCount(), 3);
     EXPECT_EQ(restored.resultScale().value(QStringLiteral("meshRevision")).toULongLong(),
-              firstRevision);
+              history.firstRevision);
 
     const auto restoredId = restoredRun.value(QStringLiteral("id")).toString();
     ASSERT_TRUE(restored.selectResult(restoredLegacyRun.value(QStringLiteral("id")).toString(),
@@ -670,7 +825,7 @@ TEST(ProjectViewModelExternalSyncTest, FillExportsAndRestoresArchivedHistoryAcro
     ASSERT_TRUE(restored.selectResult(restoredId, QStringLiteral("fill")));
     QTRY_VERIFY(restored.showingResult());
     EXPECT_EQ(restored.resultScale().value(QStringLiteral("meshRevision")).toULongLong(),
-              secondRevision);
+              history.secondRevision);
     EXPECT_EQ(restored.resultScale().value(QStringLiteral("unit")).toString(), QStringLiteral("%"));
     EXPECT_EQ(restored.frameCount(), 3);
     restored.seek(0);
@@ -682,102 +837,40 @@ TEST(ProjectViewModelExternalSyncTest, FillExportsAndRestoresArchivedHistoryAcro
     QTRY_COMPARE(restored.mesh_snapshot()->scalar_range[0], 2.0);
     EXPECT_EQ(restored.resultScale().value(QStringLiteral("unit")).toString(),
               QStringLiteral("MPa"));
-    const auto currentMesh = restored.mesh_snapshot();
-    auto selectedColormaps = defaultColormaps;
-    QSignalSpy meshChanged(&restored, &panta::visualization::MeshSource::meshChanged);
-    restored.setResultColormaps(selectedColormaps);
-    selectedColormaps[QStringLiteral("fraction")] = QStringLiteral("cividis");
-    restored.setResultColormaps(selectedColormaps);
-    EXPECT_EQ(meshChanged.count(), 0);
-    selectedColormaps[QStringLiteral("pressure")] = QStringLiteral("viridis");
-    restored.setResultColormaps(selectedColormaps);
-    EXPECT_EQ(meshChanged.count(), 1);
-    const auto firstColor = [&restored] {
-        return restored.resultScale()
-            .value(QStringLiteral("colors"))
-            .toList()
-            .value(0)
-            .value<QColor>()
-            .name();
-    };
-    EXPECT_EQ(firstColor(), QStringLiteral("#440154"));
-    EXPECT_EQ(restored.mesh_snapshot(), currentMesh);
-    EXPECT_EQ(restored.frameTime(), QStringLiteral("0.750 s"));
-    auto invalidColormaps = selectedColormaps;
-    invalidColormaps[QStringLiteral("pressure")] = QStringLiteral("unknown");
-    restored.setResultColormaps(invalidColormaps);
-    EXPECT_EQ(restored.resultColormaps(), selectedColormaps);
-    EXPECT_EQ(firstColor(), QStringLiteral("#440154"));
-    ASSERT_TRUE(restored.selectResult(restoredId, QStringLiteral("temperature")));
-    selectedColormaps[QStringLiteral("temperature")] = QStringLiteral("hot");
-    restored.setResultColormaps(selectedColormaps);
-    EXPECT_EQ(firstColor(), QStringLiteral("#440154"));
-    EXPECT_EQ(restored.resultScale().value(QStringLiteral("unit")).toString(),
-              QStringLiteral("MPa"));
-    QTRY_COMPARE(restored.mesh_snapshot()->scalar_range[0], 50.0);
-    EXPECT_EQ(firstColor(), QStringLiteral("#0a0000"));
-    EXPECT_EQ(restored.resultScale().value(QStringLiteral("unit")).toString(),
-              QStringLiteral("°C"));
-    restored.showGeometry();
-    EXPECT_TRUE(restored.resultScale().isEmpty());
-    restored.refreshMeshBinding();
-    QTRY_VERIFY(restored.canEditGate());
-    EXPECT_EQ(restored.logRuns().size(), 7);
 
-    const auto middlePath = QDir(warningRun).filePath(QStringLiteral("run/results/middle.vtu"));
-    QFile middle(middlePath);
-    ASSERT_TRUE(middle.open(QIODevice::ReadOnly));
-    const auto middleBytes = middle.readAll();
-    middle.close();
-    ASSERT_TRUE(write_fixture_file(middlePath, "invalid VTU"));
-    ASSERT_TRUE(restored.selectResult(restoredId, QStringLiteral("fill")));
-    QTRY_VERIFY(restored.showingResult());
-    restored.seek(1);
-    QTRY_VERIFY(!restored.resultReady());
-    EXPECT_FALSE(restored.showingResult());
-    EXPECT_TRUE(run_at(warningRun)
-                    .value(QStringLiteral("historyError"))
-                    .toString()
-                    .contains(QStringLiteral("frame is unreadable")));
-    EXPECT_FALSE(restored.selectResult(restoredId, QStringLiteral("fill")));
-    ASSERT_TRUE(restored.selectResult(restoredLegacyRun.value(QStringLiteral("id")).toString(),
-                                      QStringLiteral("fill")));
-    QTRY_VERIFY(restored.showingResult());
-    ASSERT_TRUE(write_fixture_file(middlePath, middleBytes));
-
-    // 同一窗口重开同一路径前，磁盘上新增一个终态，另一份旧作业的终场已不可用。
-    ASSERT_TRUE(write_fixture_file(unresolvedRun.filePath(QStringLiteral("job-state.json")),
-                                   R"({"stage":"completed","detail":"","finished_ms":1000})"));
-    ASSERT_TRUE(QFile::remove(legacyRun.filePath(QStringLiteral("run/results/final.vtu"))));
+    ASSERT_TRUE(
+        write_fixture_file(QDir(history.unresolvedRun).filePath(QStringLiteral("job-state.json")),
+                           R"({"stage":"completed","detail":"","finished_ms":1000})"));
+    ASSERT_TRUE(
+        QFile::remove(QDir(history.seriesRun).filePath(QStringLiteral("run/results/final.vtu"))));
     restored.recordVolumeMeshStart(reopened.currentPath(), part, 1.0);
     const auto liveId = restored.logRuns().back().toMap().value(QStringLiteral("id"));
     ASSERT_TRUE(finish_project_operation(reopened, reopened.openProject(model.currentPath())));
     reopened.openImportRecord(part);
     QTRY_VERIFY(restored.canEditGate());
     QTRY_COMPARE(restored.logRuns().size(), 8);
-    EXPECT_FALSE(run_at(unresolvedRun.path()).isEmpty());
+    EXPECT_FALSE(run_at(history.unresolvedRun).isEmpty());
     EXPECT_FALSE(
-        run_at(legacyRun.path()).value(QStringLiteral("historyError")).toString().isEmpty());
-    EXPECT_TRUE(run_at(legacyRun.path()).value(QStringLiteral("resultGroups")).toList().isEmpty());
-    EXPECT_EQ(run_at(warningRun).value(QStringLiteral("id")), restoredId);
+        run_at(history.seriesRun).value(QStringLiteral("historyError")).toString().isEmpty());
+    EXPECT_TRUE(run_at(history.seriesRun).value(QStringLiteral("resultGroups")).toList().isEmpty());
+    EXPECT_EQ(run_at(history.warningRun).value(QStringLiteral("id")), restoredId);
     restored.recordVolumeMeshFinish(QStringLiteral("Mesh finished after reopen"));
     const auto liveRun = restored.logRuns().back().toMap();
     EXPECT_EQ(liveRun.value(QStringLiteral("id")), liveId);
     EXPECT_TRUE(category_text(liveRun, QStringLiteral("mesh"))
                     .startsWith(QStringLiteral("Mesh finished after reopen")));
 
-    // 启动作业的原窗口也须重验终场，并沿用仍有效的作业 ID。
     const auto localWarningId =
-        find_logged_run(fill, warningRun).value(QStringLiteral("id")).toString();
+        find_logged_run(fill, history.warningRun).value(QStringLiteral("id")).toString();
     ASSERT_FALSE(localWarningId.isEmpty());
     fill.beginProjectSession();
     QTRY_VERIFY(fill.canEditGate());
-    QTRY_VERIFY(!find_logged_run(fill, legacyRun.path())
+    QTRY_VERIFY(!find_logged_run(fill, history.seriesRun)
                      .value(QStringLiteral("historyError"))
                      .toString()
                      .isEmpty());
     EXPECT_FALSE(fill.selectResult(QStringLiteral("2"), QStringLiteral("fill")));
-    EXPECT_EQ(find_logged_run(fill, warningRun).value(QStringLiteral("id")).toString(),
+    EXPECT_EQ(find_logged_run(fill, history.warningRun).value(QStringLiteral("id")).toString(),
               localWarningId);
     EXPECT_TRUE(fill.selectResult(localWarningId, QStringLiteral("fill")));
 
@@ -785,13 +878,13 @@ TEST(ProjectViewModelExternalSyncTest, FillExportsAndRestoresArchivedHistoryAcro
                                    .filePath(QStringLiteral("assets/meshes")));
     const auto meshes = volumeDirectory.entryList({QStringLiteral("mesh-stl-*.pmesh")});
     ASSERT_EQ(meshes.size(), 2);
-    const auto firstAsset = provenance.value(QStringLiteral("asset_id")).toString();
-    ASSERT_TRUE(QFile::remove(volumeDirectory.filePath(firstAsset + QStringLiteral(".pmesh"))));
+    ASSERT_TRUE(QFile::remove(
+        volumeDirectory.filePath(history.volumeMeshAssetId + QStringLiteral(".pmesh"))));
     restored.beginProjectSession();
     QTRY_VERIFY(restored.canEditGate());
     EXPECT_TRUE(restored.hasVolumeMesh());
-    QTRY_VERIFY(!run_at(unresolvedRun.path()).isEmpty());
-    const auto missingMeshRun = run_at(unresolvedRun.path());
+    QTRY_VERIFY(!run_at(history.unresolvedRun).isEmpty());
+    const auto missingMeshRun = run_at(history.unresolvedRun);
     EXPECT_TRUE(missingMeshRun.value(QStringLiteral("historyError"))
                     .toString()
                     .contains(QStringLiteral("volume mesh")));

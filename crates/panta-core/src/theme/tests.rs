@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::{BTreeMap, BTreeSet};
 
 const GUI: &str = include_str!("../../../../qml/Themes/gui-default.pa");
 const LIGHT: &str = include_str!("../../../../qml/Themes/light.pa");
@@ -13,6 +14,39 @@ fn service() -> Result<ThemeService, ThemeError> {
         ],
         "light",
     )
+}
+
+#[test]
+fn qml_facade_matches_token_schema() {
+    const THEME_QML: &str = include_str!("../../../../qml/Themes/Theme.qml");
+    const PLATFORM_FONT: &str = "analysisLogFontFamily";
+    let mut facade = BTreeMap::<&str, &str>::new();
+    for line in THEME_QML.lines() {
+        let Some(rest) = line.trim().strip_prefix("readonly property ") else {
+            continue;
+        };
+        let Some((type_and_name, binding)) = rest.split_once(':') else {
+            continue;
+        };
+        let Some(name) = type_and_name.split_whitespace().nth(1) else {
+            continue;
+        };
+        assert!(facade.insert(name, binding.trim()).is_none(), "{name}");
+    }
+
+    let mut expected = THEME_TOKEN_SPECS
+        .iter()
+        .map(|spec| spec.qml_name)
+        .collect::<BTreeSet<_>>();
+    expected.insert(PLATFORM_FONT);
+    assert_eq!(facade.keys().copied().collect::<BTreeSet<_>>(), expected);
+    for (name, binding) in &facade {
+        if *name == PLATFORM_FONT {
+            assert_eq!(*binding, "PlatformFonts.fixedFamily");
+        } else {
+            assert_eq!(*binding, format!("ThemeViewModel.tokens.{name}"));
+        }
+    }
 }
 
 #[test]

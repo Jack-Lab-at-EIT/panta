@@ -60,7 +60,7 @@ DialogWindow {
         if (projectModel.errorCode === "project.import_file_missing")
             return qsTranslate("ImportDialogErrors", "The selected file does not exist.");
         if (projectModel.errorCode === "project.import_invalid_file")
-            return qsTranslate("ImportDialogErrors", "Choose a STEP, IGES, STL, VTU, VTP, VTK, or PVD file.");
+            return qsTranslate("ImportDialogErrors", projectModel.importInvalidFileSource);
         if (projectModel.errorCode === "project.import_parse_failed") {
             const message = qsTranslate("ImportDialogErrors", "The selected file could not be read.");
             return vtuSelected && projectModel.errorDetail.length > 0 ? message + "\n" + projectModel.errorDetail : message;
@@ -130,7 +130,7 @@ DialogWindow {
                         Layout.preferredHeight: Theme.controlHeight
                         text: dialog.projectModel.importInteraction.sourcePath
                         readOnly: true
-                        placeholderText: qsTranslate("ImportDialogForm", "Choose a STEP, IGES, STL, VTU, VTP, VTK, or PVD file")
+                        placeholderText: qsTranslate("ImportDialogForm", dialog.projectModel.importFilePlaceholderSource)
                         Accessible.name: qsTranslate("UiCommon", "File")
                     }
                     ThemedButton {
@@ -345,12 +345,15 @@ DialogWindow {
         }
     }
 
+    // 过滤 glob 与英文源由 ImportFormat 投影；这里只做翻译。
+    readonly property string importNameFilter: qsTranslate("ImportDialogFile", projectModel.importFileFilterSource) + " (" + projectModel.importFileGlobs + ")"
+
     FileDialog {
         id: fileDialog
         objectName: "importFileDialog"
         title: qsTranslate("ImportDialogFile", "Choose Import File")
         fileMode: FileDialog.OpenFile
-        nameFilters: [qsTranslate("ImportDialogFile", "STEP, IGES, STL, VTU, VTP, VTK, and PVD files") + " (*.step *.stp *.iges *.igs *.stl *.vtu *.vtp *.vtk *.pvd *.STEP *.STP *.IGES *.IGS *.STL *.VTU *.VTP *.VTK *.PVD)"]
+        nameFilters: [dialog.importNameFilter]
         onAccepted: {
             if (!dialog.visible)
                 return;
