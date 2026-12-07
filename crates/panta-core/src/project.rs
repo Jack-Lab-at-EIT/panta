@@ -69,6 +69,8 @@ pub use geometry_import::PreparedGeometryImport;
 mod indexed_import;
 pub use indexed_import::{ImportedVtuDisplay, PreparedIndexedImport, VtuDisplayInput};
 mod mesh_results;
+mod series_import;
+pub use series_import::PvdImportFrame;
 mod step_mesh;
 pub use mesh_results::MeshResultField;
 pub use step_mesh::section::StepMeshSectionCompletion;

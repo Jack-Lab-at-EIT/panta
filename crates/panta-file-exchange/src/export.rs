@@ -1,11 +1,14 @@
 //! 将已验证的几何、网格与结果数据分派到相应的外部格式写出器。
 
+mod pvd;
 mod stl;
 mod vtk;
 mod vtu;
 
 use crate::parser::grid::GridDataset;
+pub use crate::parser::pvd::Frame as PvdFrame;
 use panta_mesh::{SurfaceMesh, TetMesh, TetSection};
+pub use pvd::write_pvd_index;
 use std::io::{self, Write};
 pub use vtu::VtuProvenance;
 

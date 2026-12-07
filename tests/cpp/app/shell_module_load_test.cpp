@@ -1256,10 +1256,11 @@ class ShellModuleLoadTest final : public QObject {
         const auto* projectDialog =
             root->findChild<QObject*>(QStringLiteral("openProjectFileDialog"));
         QVERIFY(partFileDialog && projectDialog);
-        QCOMPARE(partFileDialog->property("nameFilters").toStringList(),
-                 QStringList{QStringLiteral("STEP、IGES、STL、VTU、VTP 和 VTK 文件 (*.step *.stp "
-                                            "*.iges *.igs *.stl *.vtu *.vtp *.vtk *.STEP *.STP "
-                                            "*.IGES *.IGS *.STL *.VTU *.VTP *.VTK)")});
+        QCOMPARE(
+            partFileDialog->property("nameFilters").toStringList(),
+            QStringList{QStringLiteral("STEP、IGES、STL、VTU、VTP、VTK 和 PVD 文件 (*.step *.stp "
+                                       "*.iges *.igs *.stl *.vtu *.vtp *.vtk *.pvd *.STEP *.STP "
+                                       "*.IGES *.IGS *.STL *.VTU *.VTP *.VTK *.PVD)")});
         QCOMPARE(projectDialog->property("nameFilters").toStringList(),
                  QStringList{QStringLiteral("Panta 工程文件 (*.panta)")});
 
@@ -1277,7 +1278,7 @@ class ShellModuleLoadTest final : public QObject {
         QVERIFY(project->inspectPart(source.fileName()));
         QTRY_COMPARE(project->errorCode(), QStringLiteral("project.import_invalid_file"));
         QCOMPARE(project->error(),
-                 QStringLiteral("请选择 STEP、IGES、STL、VTU、VTP 或 VTK 文件。"));
+                 QStringLiteral("请选择 STEP、IGES、STL、VTU、VTP、VTK 或 PVD 文件。"));
     }
 
     void project_file_dialog_routes_final_selection_data() {

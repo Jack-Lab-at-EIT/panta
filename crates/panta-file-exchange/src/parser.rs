@@ -2,6 +2,7 @@
 
 pub mod geometry;
 pub mod grid;
+pub(crate) mod pvd;
 pub mod stl;
 pub mod vtk;
 pub mod vtu;

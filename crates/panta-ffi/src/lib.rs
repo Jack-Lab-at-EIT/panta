@@ -95,8 +95,8 @@ mod step_mesh;
 mod volume_mesh;
 use indexed_import::{
     VtuDisplay, VtuDisplayInput, prepare_vtu_display, project_service_vtu_display_input,
-    project_service_vtu_fields, vtu_display_coordinates, vtu_display_info, vtu_display_triangles,
-    vtu_display_values,
+    project_service_vtu_fields, project_service_vtu_times, vtu_display_coordinates,
+    vtu_display_info, vtu_display_triangles, vtu_display_values,
 };
 use native_import::{
     NativeImportCancellation, NativeImportPreview, NativeImportScope, file_import_format,
@@ -324,11 +324,19 @@ mod project_bridge {
         pub point_data: bool,
     }
 
+    pub struct GridSkippedArray {
+        pub name: String,
+        pub point_data: bool,
+        pub integer_precision: bool,
+    }
+
     pub struct GridImportData {
         pub coordinates: Vec<f64>,
         pub cells: Vec<GridInputCell>,
         pub fields: Vec<GridInputScalar>,
-        pub skipped_arrays: Vec<String>,
+        pub skipped_arrays: Vec<GridSkippedArray>,
+        pub point_id_array: String,
+        pub cell_id_array: String,
         pub has_coordinate_scale: bool,
         pub coordinate_scale_mm: f64,
         pub has_time: bool,
@@ -728,12 +736,18 @@ mod project_bridge {
             show_import_log: bool,
             requested_scale: f64,
         ) -> StlPreviewRequestResult;
-        fn project_service_vtu_fields(service: &ProjectService, part: &str) -> Vec<VtuFieldItem>;
+        fn project_service_vtu_times(service: &ProjectService, part: &str) -> Vec<f64>;
+        fn project_service_vtu_fields(
+            service: &ProjectService,
+            part: &str,
+            frame: usize,
+        ) -> Vec<VtuFieldItem>;
         type VtuDisplayInput;
         /// 在服务线程捕获已提交资产和字段，返回可独占移交给后台的请求。
         fn project_service_vtu_display_input(
             service: &ProjectService,
             part: &str,
+            frame: usize,
             field: usize,
         ) -> Result<Box<VtuDisplayInput>>;
         type VtuDisplay;

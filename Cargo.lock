@@ -628,6 +628,7 @@ name = "panta-file-exchange"
 version = "0.1.0"
 dependencies = [
  "panta-mesh",
+ "quick-xml",
  "serde",
  "sha2",
  "vtkio",

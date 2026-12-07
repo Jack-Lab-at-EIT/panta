@@ -34,31 +34,33 @@ pub(super) fn export_catalog(
         .service
         .export_choices(results)?
         .into_iter()
-        .map(|row| bridge::ExportChoice {
-            selection: bridge::ExportSelection {
-                kind: match row.kind {
-                    ExportKind::Geometry => bridge::ExportKind::Geometry,
-                    ExportKind::Surface => bridge::ExportKind::Surface,
-                    ExportKind::Volume => bridge::ExportKind::Volume,
-                    ExportKind::Grid => bridge::ExportKind::Grid,
-                    ExportKind::ImportedResult => bridge::ExportKind::ImportedResult,
-                    ExportKind::FillFrame => bridge::ExportKind::FillFrame,
-                },
-                part: row.part,
-                key: row.key,
-                frame: 0,
-            },
-            extensions: row
-                .kind
+        .map(|row| {
+            let extensions = row
                 .extensions()
                 .iter()
                 .map(|extension| (*extension).to_owned())
-                .collect(),
-            part_name: row.part_name,
-            revision: row.revision,
-            analysis: row.analysis,
-            started_ms: row.started_ms,
-            times: row.times,
+                .collect();
+            bridge::ExportChoice {
+                selection: bridge::ExportSelection {
+                    kind: match row.kind {
+                        ExportKind::Geometry => bridge::ExportKind::Geometry,
+                        ExportKind::Surface => bridge::ExportKind::Surface,
+                        ExportKind::Volume => bridge::ExportKind::Volume,
+                        ExportKind::Grid => bridge::ExportKind::Grid,
+                        ExportKind::ImportedResult => bridge::ExportKind::ImportedResult,
+                        ExportKind::FillFrame => bridge::ExportKind::FillFrame,
+                    },
+                    part: row.part,
+                    key: row.key,
+                    frame: 0,
+                },
+                extensions,
+                part_name: row.part_name,
+                revision: row.revision,
+                analysis: row.analysis,
+                started_ms: row.started_ms,
+                times: row.times,
+            }
         })
         .collect())
 }

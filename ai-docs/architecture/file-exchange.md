@@ -1,6 +1,6 @@
 # File Exchange 文件交换
 
-桌面通过 `Home → File Exchange → Import / Export` 导入零件、网格与结果，或导出工程中的几何和网格。`Results → Export Results` 使用同一导出服务处理导入结果与 Fill 历史帧。以下是当前支持范围与实现边界。操作命令见 [README](../../README.md)，内部资产见 [网格与结果资产格式](mesh-file-format.md)。
+桌面通过 `Home → File Exchange → Import / Export` 导入零件、网格与结果，或导出工程中的几何和网格。`Results → Export Results` 使用同一导出服务处理导入结果与 Fill 历史帧或序列。以下是当前支持范围与实现边界。操作命令见 [README](../../README.md)，内部资产见 [网格与结果资产格式](mesh-file-format.md)。
 
 ## 导入格式
 
@@ -12,8 +12,13 @@
 | VTU `.vtu` | VTK IOXML | Tri3、Tet4、原始节点与单元顺序、适用标签、有名的单分量点场和单元场，以及可用的时间元数据。文件缺少坐标比例时由用户选择。 |
 | VTP `.vtp` | VTK IOXML | 一个 PolyData 块的 Tri3 表面，保留原始节点身份、连接顺序、适用标签和点场及单元场。沿用 VTU 的坐标比例与时间元数据约定，可导出带结果的 VTU。 |
 | Legacy VTK `.vtk` | Rust `vtkio` | ASCII 或大端二进制的三角 `POLYDATA` 与 Tri3 / Tet4 `UNSTRUCTURED_GRID`，保留索引、标签、点场和单元场。缺少坐标比例时显式选择单位。 |
+| PVD `.pvd` | Rust PVD 索引 + VTK IOXML 逐帧解码 VTU | 一份固定索引网格，每帧各自的物理时间和点场及单元场。结果面板可选帧和播放。 |
 
 导入格式按扩展名识别，大小写等价。预览捕获来源字节，工程服务统一返回错误码、类别和详情。确认时分块逐字节复核来源并核对工程修订，再发布资产与清单。VTU、VTP 和 Legacy VTK 导入来源上限为 256 MiB。Fill 导出与归档显示复用 VTU 的来源上限。预览列出跳过的数组并保留支持字段的点或单元关联。提交前以毫米复核表面尺寸。已提交资产可以在原文件移动后重开、显示和导出。
+
+PVD 每个时刻引用一个 VTU，时间须有限且严格递增。索引最多 16 MiB，系列最多 4096 帧，VTU 累计来源和保留解码数据分别限制为 1 GiB 和 512 MiB。帧使用索引目录内可移植的相对路径，确认时以摘要复核各帧。声明的坐标比例优先，缺少比例的帧使用用户选定的长度单位。归一化为毫米后逐项核对坐标、连接、编号与网格标签。时间以 PVD 索引为准。
+
+Imported Results 在后台读取下一帧期间保留当前画面和时间，读完后一起更新帧、字段与色阶。用户的字段选择按名称和点或单元关联保留。某帧缺少该字段时沿用同一显示几何，关闭标量着色，后续帧重新提供该字段时恢复着色。播放与单帧导出共用时间标签组件，必要时提高精度并用帧号区分重复时间。
 
 ## 导出数据
 
@@ -23,20 +28,23 @@
 | Home Export | 零件表面 | 二进制 STL，毫米坐标以 `float32` 表示。 |
 | Home Export | 导入的索引网格 | VTU 或 Legacy VTK，保留节点、单元、单位与适用网格标签。 |
 | Home Export | 指定体网格修订 | VTU 或 Legacy VTK，包含四面体、边界三角形、区域及可用的来源面标识。 |
-| Results Export Results | 导入结果 | VTU 或 Legacy VTK，包含关联的索引网格与其点场和单元场。 |
+| Results Export Results | 导入结果 | VTU 或 Legacy VTK，包含关联的索引网格与所选帧的点场和单元场。 |
 | Results Export Results | Fill 历史作业中的一帧 | VTU，按已归档的帧添加时间、网格修订和单位元数据。 |
+| Results Export Results | 已完成的 Fill 历史作业 | PVD 与配套帧目录，保留该作业归档的网格修订和实际帧时间。 |
 
 Legacy VTK 写出使用 4.2、大端二进制 `UNSTRUCTURED_GRID` 和毫米坐标。文件保留点、单元、字段关联、缺失值、适用标签及时间，字段单位文本仅随 VTU 写出。5.1 导入支持 `vtktypeint64` 偏移与连接。Legacy ASCII 中的 `NaN` 及 5.1 的 32 位偏移返回格式诊断。
 
 导出从已提交的工程资产取数，目录中的结果和网格来源由同一份已打开的工程快照校验。目标扩展名须匹配所选格式，目标路径须在工程的 `assets/` 和 `runs/` 之外。工程服务在写出前及最终发布前核对目标身份。目标发生变化、转换失败或发布前收到取消时，已有文件保持有效。
 
+PVD 写入一个新的帧目录，全部 VTU 写完后发布引用它的索引。覆盖时已有索引继续有效，直到新索引发布。旧帧目录保留，正在读取旧索引的应用可以继续访问。搬移或分享时须一并携带索引和其引用的帧目录。
+
 ## 解析、导入和导出
 
 | 职责 | 实现归属 |
 |---|---|
-| 解析 | [`panta-file-exchange/src/parser/`](../../crates/panta-file-exchange/src/parser) 定义各格式的解析器与共享数据契约。STL 模块直接解码字节，Legacy VTK 模块用 `vtkio` 解码并核对段声明，STEP 和 IGES 共用几何数据验证。VTU、VTP 与 Legacy VTK 共用 [`GridDataset`](../../crates/panta-file-exchange/src/parser/grid.rs) 的拓扑、字段和单位校验。 |
+| 解析 | [`panta-file-exchange/src/parser/`](../../crates/panta-file-exchange/src/parser) 定义各格式的解析器与共享数据契约。STL 模块直接解码字节，Legacy VTK 模块用 `vtkio` 解码并核对段声明，STEP 和 IGES 共用几何数据验证。VTU、VTP 与 Legacy VTK 共用 [`GridDataset`](../../crates/panta-file-exchange/src/parser/grid.rs) 的拓扑、字段和单位校验。PVD 索引结构、帧时间和路径规则由 `parser/pvd.rs` 定义，经 `import` 暴露读取入口。 |
 | 导入 | [`panta-file-exchange::import`](../../crates/panta-file-exchange/src/import.rs) 识别格式，管理来源快照，调用解析器并提供可提交的格式数据。[`panta-core::ProjectService`](../../crates/panta-core/src/project/import.rs) 协调预览、确认、取消、工程修订和持久化。 |
-| 导出 | 工程服务选择并验证资源，[`panta-file-exchange::export::write`](../../crates/panta-file-exchange/src/export.rs) 按输入类型分派。STL、索引及体网格的 VTU 和 Legacy VTK 在 Rust 按格式写出。STEP 和 Fill VTU 通过注入的编码后端写出。 |
+| 导出 | 工程服务选择并验证资源，[`panta-file-exchange::export::write`](../../crates/panta-file-exchange/src/export.rs) 按输入类型分派。STL、索引及体网格的 VTU 和 Legacy VTK 在 Rust 按格式写出。STEP 和 Fill VTU 通过注入的编码后端写出。PVD 索引由 `export/pvd.rs` 写出，工程服务负责帧读取和发布顺序。 |
 | 重库适配 | [`panta-ffi`](../../crates/panta-ffi/src/lib.rs) 接受同步 CXX 后端，由 Rust 在工作线程调用 [`FileExchangeBackend`](../../native/bridge/src/file_exchange_backend.cpp)。C++ 保有 OCCT、VTK 类型与异常，返回自有几何或文件数据。 |
 | 网格与显示 | `panta-mesh` 持有网格领域类型与内部网格编解码。导入的网格结果按需读取字段块，在当前会话内复用最近网格的紧凑显示几何与原始索引映射。VTK 将点场和单元场分别绑定到相应的顶点和三角面。 |
 
@@ -44,4 +52,4 @@ Legacy VTK 写出使用 4.2、大端二进制 `UNSTRUCTURED_GRID` 和毫米坐�
 
 ## 规划中的格式
 
-VTP 限于三角多边形，含顶点单元、线、条带或非三角多边形的来源返回诊断。多块与并行 VTK、PVD 与 VTKHDF 分别由后续任务处理。
+VTP 限于三角多边形，含顶点单元、线、条带或非三角多边形的来源返回诊断。多块与并行 VTK、VTKHDF 由后续任务处理。

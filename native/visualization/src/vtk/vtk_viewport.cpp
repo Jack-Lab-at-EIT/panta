@@ -82,8 +82,13 @@ constexpr wgpu::BackendType kDefaultAdapterProbeBackend = wgpu::BackendType::Und
 #endif
 
 bool updates_result_frame(const SurfaceMeshSnapshot* previous, const SurfaceMeshSnapshot* next) {
-    return previous != next && previous != nullptr && next != nullptr && previous->has_scalars() &&
-           next->has_scalars();
+    if (previous == next || previous == nullptr || next == nullptr)
+        return false;
+    const bool shared_geometry = previous->geometry && previous->geometry == next->geometry;
+    const bool previous_scalars = previous->has_scalars();
+    const bool next_scalars = next->has_scalars();
+    return (previous_scalars && next_scalars) ||
+           (shared_geometry && (previous_scalars || next_scalars));
 }
 
 bool same_surface_geometry(const SurfaceMeshSnapshot& previous, const SurfaceMeshSnapshot& next) {
@@ -567,11 +572,11 @@ bool VtkViewport::update_mesh_actor() {
     const bool already_applied =
         scene.mesh == previous_mesh &&
         (scene.mesh || scene.primitive_visible == (previous_mapper != nullptr));
-    const bool updated_scalars = previous_mapper != nullptr &&
-                                 updates_result_frame(previous_mesh.get(), scene.mesh.get()) &&
-                                 scene.mesh->draw_edges == previous_mesh->draw_edges &&
-                                 same_surface_geometry(*previous_mesh, *scene.mesh) &&
-                                 update_primitive_scalars(*previous_mapper, *scene.mesh);
+    const bool updated_scalars =
+        previous_mapper != nullptr && updates_result_frame(previous_mesh.get(), scene.mesh.get()) &&
+        scene.mesh->draw_edges == previous_mesh->draw_edges &&
+        same_surface_geometry(*previous_mesh, *scene.mesh) &&
+        update_primitive_scalars(*previous_mapper, *scene.mesh, scene.result_colormap_id);
     if (already_applied || updated_scalars) {
         if (previous_mapper != nullptr && scene.mesh && scene.mesh->has_scalars() &&
             scene.result_colormap_id != impl_->applied_colormap) {

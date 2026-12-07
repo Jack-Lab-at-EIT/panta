@@ -13,6 +13,7 @@ DialogWindow {
     property bool results: false
     property string preferredPart: ""
     property bool waitingForCatalog: false
+    property string filenameError: ""
     readonly property var catalog: {
         const parts = [];
         const rowsByPart = new Map();
@@ -57,6 +58,7 @@ DialogWindow {
     function open(project, part, forResults) {
         if (exporter.busy)
             return;
+        filenameError = "";
         results = forResults;
         preferredPart = part;
         waitingForCatalog = exporter.load(project, forResults);
@@ -66,6 +68,7 @@ DialogWindow {
     function chooseOutput() {
         if (!selectedRow || exporter.busy)
             return;
+        filenameError = "";
         const folder = savePicker.currentFolder.toString().replace(/\/$/, "");
         const name = selected.partName.replace(/[<>:"/\\|?*]/g, "_") + "." + suffix;
         if (folder.length > 0)
@@ -97,6 +100,11 @@ DialogWindow {
         defaultSuffix: dialog.suffix
         nameFilters: [dialog.suffix.toUpperCase() + " (*." + dialog.suffix + ")"]
         onAccepted: {
+            const outputIsPvd = selectedFile.toString().toLowerCase().endsWith(".pvd");
+            if (outputIsPvd !== (dialog.suffix === "pvd")) {
+                dialog.filenameError = qsTranslate("FileExport", "The export filename must end in .%1.").arg(dialog.suffix);
+                return;
+            }
             const row = dialog.selectedRow;
             if (row)
                 exporter.save(row.index, Math.max(0, frameChoice.currentIndex), selectedFile);
@@ -117,8 +125,8 @@ DialogWindow {
 
             ThemedLabel {
                 Layout.fillWidth: true
-                visible: exporter.busy || exporter.error.length > 0 || dialog.catalog.parts.length === 0
-                text: exporter.error || (exporter.writing ? qsTranslate("FileExport", "Exporting…") : exporter.busy ? qsTranslate("FileExport", "Loading assets…") : qsTranslate("FileExport", "There are no assets of this kind to export."))
+                visible: exporter.busy || exporter.error.length > 0 || dialog.filenameError.length > 0 || dialog.catalog.parts.length === 0
+                text: dialog.filenameError || exporter.error || (exporter.writing ? qsTranslate("FileExport", "Exporting…") : exporter.busy ? qsTranslate("FileExport", "Loading assets…") : qsTranslate("FileExport", "There are no assets of this kind to export."))
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
             }
@@ -157,13 +165,12 @@ DialogWindow {
                     visible: frameChoice.visible
                     text: qsTranslate("FileExport", "Frame")
                 }
-                ThemedComboBox {
+                ResultFrameComboBox {
                     id: frameChoice
                     objectName: "fileExportFrame"
                     Layout.fillWidth: true
-                    visible: count > 0
-                    model: (dialog.selected?.times ?? []).map(time => qsTranslate("FileExport", "%1 s").arg(Number(time).toLocaleString(Qt.locale(), "f", 3)))
-                    Accessible.name: qsTranslate("FileExport", "Frame")
+                    visible: count > 0 && dialog.suffix !== "pvd"
+                    times: dialog.selected?.times ?? []
                     onModelChanged: currentIndex = count - 1
                 }
                 ThemedLabel {
@@ -176,6 +183,7 @@ DialogWindow {
                     model: dialog.suffixes.map(extension => extension.toUpperCase())
                     Accessible.name: qsTranslate("FileExport", "Format")
                     onModelChanged: currentIndex = 0
+                    onActivated: dialog.filenameError = ""
                 }
             }
             ThemedLabel {
@@ -186,6 +194,8 @@ DialogWindow {
                         return qsTranslate("FileExport", "Binary STL writes triangles in millimetres at float32 precision. STL carries no units or result fields.");
                     if (dialog.selected?.geometry)
                         return qsTranslate("FileExport", "STEP writes the stored B-rep geometry in millimetres.");
+                    if (dialog.suffix === "pvd")
+                        return qsTranslate("FileExport", "PVD writes every frame of the selected job. Keep the index and its frame folder together.");
                     if (dialog.suffix === "vtk")
                         return dialog.results ? qsTranslate("FileExport", "Binary VTK 4.2 writes the source grid and its point and cell fields.") : qsTranslate("FileExport", "Binary VTK 4.2 writes the selected grid in millimetres and preserves available mesh labels.");
                     if (!dialog.results)

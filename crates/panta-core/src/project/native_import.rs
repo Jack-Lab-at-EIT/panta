@@ -54,6 +54,16 @@ pub(super) fn verify_source(
         })
 }
 
+pub(super) fn read_source_snapshot(
+    path: &Path,
+    cancelled: impl Fn() -> bool,
+) -> Result<SourceSnapshot, ProjectError> {
+    read_native_source_checked(path, cancelled).map_err(|error| match error {
+        CheckedReadError::Failed(error) => import::map_import_error(error),
+        CheckedReadError::Cancelled(_) => import::import_cancelled(),
+    })
+}
+
 pub struct NativeImportSource {
     pub(super) scope: NativeImportScope,
     pub(super) snapshot: SourceSnapshot,
@@ -74,13 +84,7 @@ impl ProjectService {
 impl NativeImportSource {
     pub fn read(scope: NativeImportScope, path: &Path) -> Result<Self, ProjectError> {
         let cancellation = scope.cancellation();
-        let snapshot =
-            read_native_source_checked(path, || cancellation.is_cancelled()).map_err(|error| {
-                match error {
-                    CheckedReadError::Failed(error) => import::map_import_error(error),
-                    CheckedReadError::Cancelled(_) => import::import_cancelled(),
-                }
-            })?;
+        let snapshot = read_source_snapshot(path, || cancellation.is_cancelled())?;
         Ok(Self { scope, snapshot })
     }
 

@@ -60,7 +60,7 @@ DialogWindow {
         if (projectModel.errorCode === "project.import_file_missing")
             return qsTranslate("ImportDialogErrors", "The selected file does not exist.");
         if (projectModel.errorCode === "project.import_invalid_file")
-            return qsTranslate("ImportDialogErrors", "Choose a STEP, IGES, STL, VTU, VTP, or VTK file.");
+            return qsTranslate("ImportDialogErrors", "Choose a STEP, IGES, STL, VTU, VTP, VTK, or PVD file.");
         if (projectModel.errorCode === "project.import_parse_failed") {
             const message = qsTranslate("ImportDialogErrors", "The selected file could not be read.");
             return vtuSelected && projectModel.errorDetail.length > 0 ? message + "\n" + projectModel.errorDetail : message;
@@ -130,7 +130,7 @@ DialogWindow {
                         Layout.preferredHeight: Theme.controlHeight
                         text: dialog.projectModel.importInteraction.sourcePath
                         readOnly: true
-                        placeholderText: qsTranslate("ImportDialogForm", "Choose a STEP, IGES, STL, VTU, VTP, or VTK file")
+                        placeholderText: qsTranslate("ImportDialogForm", "Choose a STEP, IGES, STL, VTU, VTP, VTK, or PVD file")
                         Accessible.name: qsTranslate("UiCommon", "File")
                     }
                     ThemedButton {
@@ -350,7 +350,7 @@ DialogWindow {
         objectName: "importFileDialog"
         title: qsTranslate("ImportDialogFile", "Choose Import File")
         fileMode: FileDialog.OpenFile
-        nameFilters: [qsTranslate("ImportDialogFile", "STEP, IGES, STL, VTU, VTP, and VTK files") + " (*.step *.stp *.iges *.igs *.stl *.vtu *.vtp *.vtk *.STEP *.STP *.IGES *.IGS *.STL *.VTU *.VTP *.VTK)"]
+        nameFilters: [qsTranslate("ImportDialogFile", "STEP, IGES, STL, VTU, VTP, VTK, and PVD files") + " (*.step *.stp *.iges *.igs *.stl *.vtu *.vtp *.vtk *.pvd *.STEP *.STP *.IGES *.IGS *.STL *.VTU *.VTP *.VTK *.PVD)"]
         onAccepted: {
             if (!dialog.visible)
                 return;

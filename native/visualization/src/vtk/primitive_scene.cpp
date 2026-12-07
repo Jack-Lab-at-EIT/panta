@@ -80,14 +80,16 @@ void apply_result_colormap(vtkMapper& mapper, const QString& id, vtkRenderWindow
     mapper.ScalarVisibilityOn();
 }
 
-bool update_primitive_scalars(vtkMapper& mapper, const SurfaceMeshSnapshot& mesh) {
+bool update_primitive_scalars(vtkMapper& mapper, const SurfaceMeshSnapshot& mesh,
+                              const QString& colormap_id) {
     auto* poly_mapper = vtkPolyDataMapper::SafeDownCast(&mapper);
     auto* data = poly_mapper ? poly_mapper->GetInput() : nullptr;
     if (data == nullptr) {
         return false;
     }
     update_surface_scalars(*data, mesh);
-    configure_surface_scalars(*poly_mapper, *data, mesh);
+    poly_mapper->SetScalarVisibility(configure_surface_scalars(*poly_mapper, *data, mesh) &&
+                                     !result_colormap(colormap_id).empty());
     return true;
 }
 

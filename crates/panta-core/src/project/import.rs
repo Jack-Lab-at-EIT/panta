@@ -336,6 +336,7 @@ fn commit_surface_import(
                 &mut asset_reference,
                 &record,
                 candidate.revision,
+                || ensure_import_running(phase),
             )?;
             if let Some(volume) = volume {
                 candidate.mesh_assets.insert(volume.id.clone(), volume);

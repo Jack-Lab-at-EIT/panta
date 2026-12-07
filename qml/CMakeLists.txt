@@ -40,6 +40,7 @@ set(PANTA_SHELL_QML_FILES
     Components/Composites/DialogFrame.qml
     Components/Composites/DialogButtonRow.qml
     Components/Composites/FormSection.qml
+    Components/Composites/ResultFrameComboBox.qml
     Panels/PlatformMenuBar.qml
     Panels/TopChromePanel.qml
     Panels/ApplicationBackstage.qml

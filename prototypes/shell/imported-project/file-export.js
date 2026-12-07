@@ -20,8 +20,8 @@
         { key: "mesh-r2", label: "Volume mesh · r2", formats: ["vtu", "vtk"] },
       ],
       results: [
-        { key: "fill-r3", label: "Fill · 14:05 · Mesh r3", formats: ["vtu"], times: ["0.000 s", "0.750 s", "1.500 s"] },
-        { key: "fill-r2", label: "Fill · 13:50 · Mesh r2", formats: ["vtu"], times: ["0.000 s", "1.000 s"] },
+        { key: "fill-r3", label: "Fill · 14:05 · Mesh r3", formats: ["vtu", "pvd"], times: ["0.000 s", "0.750 s", "1.500 s"] },
+        { key: "fill-r2", label: "Fill · 13:50 · Mesh r2", formats: ["vtu", "pvd"], times: ["0.000 s", "0.500 s", "1.000 s"] },
       ],
     },
     {
@@ -42,6 +42,7 @@
     stl: "Binary STL writes triangles in millimetres at float32 precision. STL carries no units or result fields.",
     step: "STEP writes the stored B-rep geometry in millimetres.",
     stp: "STEP writes the stored B-rep geometry in millimetres.",
+    pvd: "PVD writes every frame of the selected job. Keep the index and its frame folder together.",
   };
   let section = "assets";
 
@@ -55,7 +56,8 @@
 
   function updateDestination() {
     const input = selectedAsset();
-    const at = input.times ? `-frame-${Number(frame.value) + 1}` : "";
+    frameRow.hidden = !input.times || format.value === "pvd";
+    const at = frameRow.hidden ? "" : `-frame-${Number(frame.value) + 1}`;
     destination.value = `${parts[Number(part.value)].title}-${input.key}${at}.${format.value}`;
     const resultNote = input.times
       ? "VTU includes the grid paired with these fields and this frame."
@@ -69,7 +71,6 @@
 
   function updateAsset() {
     const input = selectedAsset();
-    frameRow.hidden = !input.times;
     choices(frame, (input.times ?? []).map((label, value) => ({ label, value })));
     frame.selectedIndex = input.times ? input.times.length - 1 : -1;
     choices(format, input.formats.map(value => ({ label: value.toUpperCase(), value })));

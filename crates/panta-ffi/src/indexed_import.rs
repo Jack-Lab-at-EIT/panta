@@ -2,7 +2,7 @@
 
 use crate::{ProjectService, bridge, native_import::NativeImportSource};
 use panta_core::project::{
-    self, GridDataset, ProjectError, VtuAssociation, VtuCell, VtuField, VtuTopology,
+    self, GridDataset, ProjectError, PvdImportFrame, VtuAssociation, VtuCell, VtuField, VtuTopology,
 };
 
 pub struct PreparedIndexedImport(pub(super) project::PreparedIndexedImport);
@@ -14,6 +14,41 @@ pub(super) fn xml_grid_import_prepare(
     source: Box<NativeImportSource>,
     data: bridge::GridImportData,
 ) -> Result<Box<PreparedIndexedImport>, ProjectError> {
+    source
+        .0
+        .prepare_xml_grid(xml_grid_dataset(data)?)
+        .map(|preview| Box::new(PreparedIndexedImport(preview)))
+}
+
+#[expect(clippy::boxed_local, reason = "CXX opaque 来源快照由调用方独占移交")]
+pub(super) fn pvd_import_prepare(
+    source: Box<NativeImportSource>,
+    backend: &bridge::FileExchangeBackend,
+) -> Result<Box<PreparedIndexedImport>, ProjectError> {
+    source
+        .0
+        .prepare_pvd(|bytes| {
+            let mut data = backend
+                .decode_vtu(bytes)
+                .map_err(|error| ProjectError::ImportParseFailed(error.what().to_owned()))?;
+            let point_ids = std::mem::take(&mut data.point_id_array);
+            let cell_ids = std::mem::take(&mut data.cell_id_array);
+            let skipped_arrays = data
+                .skipped_arrays
+                .iter()
+                .map(|array| (association(array.point_data), array.name.clone()))
+                .collect();
+            Ok(PvdImportFrame {
+                skipped_arrays,
+                dataset: xml_grid_dataset(data)?,
+                point_id_array: (!point_ids.is_empty()).then_some(point_ids),
+                cell_id_array: (!cell_ids.is_empty()).then_some(cell_ids),
+            })
+        })
+        .map(|preview| Box::new(PreparedIndexedImport(preview)))
+}
+
+fn xml_grid_dataset(data: bridge::GridImportData) -> Result<GridDataset, ProjectError> {
     let (coordinates, rest) = data.coordinates.as_chunks::<3>();
     if !rest.is_empty() {
         return Err(ProjectError::ImportParseFailed(
@@ -39,7 +74,11 @@ pub(super) fn xml_grid_import_prepare(
             labels: Vec::new(),
         },
         fields: Vec::new(),
-        skipped_arrays: data.skipped_arrays,
+        skipped_arrays: data
+            .skipped_arrays
+            .into_iter()
+            .map(skipped_array_name)
+            .collect(),
         millimetres_per_unit: data
             .has_coordinate_scale
             .then_some(data.coordinate_scale_mm),
@@ -47,11 +86,7 @@ pub(super) fn xml_grid_import_prepare(
     };
     for field in data.fields {
         dataset.add_scalar_field(VtuField {
-            association: if field.point_data {
-                VtuAssociation::Point
-            } else {
-                VtuAssociation::Cell
-            },
+            association: association(field.point_data),
             name: field.name,
             units: field.units,
             values: field
@@ -61,10 +96,25 @@ pub(super) fn xml_grid_import_prepare(
                 .collect(),
         });
     }
-    source
-        .0
-        .prepare_xml_grid(dataset)
-        .map(|preview| Box::new(PreparedIndexedImport(preview)))
+    Ok(dataset)
+}
+
+fn association(point_data: bool) -> VtuAssociation {
+    if point_data {
+        VtuAssociation::Point
+    } else {
+        VtuAssociation::Cell
+    }
+}
+
+fn skipped_array_name(array: bridge::GridSkippedArray) -> String {
+    if array.name.is_empty() {
+        "Unnamed array".to_owned()
+    } else if array.integer_precision {
+        format!("{} (integer precision)", array.name)
+    } else {
+        array.name
+    }
 }
 
 fn field_item(field: project::MeshResultField) -> bridge::VtuFieldItem {
@@ -106,13 +156,18 @@ pub(super) fn project_service_begin_indexed_import(
         .into()
 }
 
+pub(super) fn project_service_vtu_times(service: &ProjectService, part: &str) -> Vec<f64> {
+    service.service.imported_vtu_times(part)
+}
+
 pub(super) fn project_service_vtu_fields(
     service: &ProjectService,
     part: &str,
+    frame: usize,
 ) -> Vec<bridge::VtuFieldItem> {
     service
         .service
-        .imported_vtu_fields(part)
+        .imported_vtu_fields_at(part, frame)
         .into_iter()
         .map(field_item)
         .collect()
@@ -121,11 +176,12 @@ pub(super) fn project_service_vtu_fields(
 pub(super) fn project_service_vtu_display_input(
     service: &ProjectService,
     part: &str,
+    frame: usize,
     field: usize,
 ) -> Result<Box<VtuDisplayInput>, ProjectError> {
     service
         .service
-        .vtu_display_input(part, field)
+        .vtu_display_input_at(part, frame, field)
         .map(|input| Box::new(VtuDisplayInput(input)))
 }
 

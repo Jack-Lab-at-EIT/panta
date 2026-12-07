@@ -23,10 +23,12 @@
 #include <QUrl>
 #include <QVariantList>
 #include <QVariantMap>
+#include <QXmlStreamReader>
 #include <QtCore/qcontainerfwd.h>
 #include <QtEnvironmentVariables>
 #include <QtTest/qtest.h>
 #include <QtTest/qtestcase.h>
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -418,7 +420,8 @@ TEST(ProjectViewModelExternalSyncTest, FillExportsAndRestoresArchivedHistoryAcro
     const auto invalidFrameRun = directory();
 
     ASSERT_TRUE(write_fixture_file(
-        workspace.input, R"({"version":1,"mesh_schema":"example.mesh.v1","case_template":{}})"));
+        workspace.input,
+        R"({"version":1,"mesh_schema":"example.mesh.v1","case_template":{"mode":"fixed-grid-series"}})"));
     ASSERT_TRUE(fill.analyze());
     QTRY_VERIFY(!fill.busy());
     const auto files = directory();
@@ -474,14 +477,10 @@ TEST(ProjectViewModelExternalSyncTest, FillExportsAndRestoresArchivedHistoryAcro
         double size_m;
         double time_s;
         double pressure_pa;
+        double fill = 0.75;
+        bool point_field = false;
     };
-    const auto export_history_frame = [&](const QString& run, std::size_t index,
-                                          const QString& output, ExpectedFrame expected) {
-        const auto cancellation = panta::ffi::export_cancellation_new();
-        panta::bridge::run_file_export(model.currentPath(),
-                                       {panta::ffi::ExportKind::FillFrame, part.toStdString(),
-                                        QFileInfo(run).fileName().toStdString(), index},
-                                       output, false, *cancellation);
+    const auto verify_exported_frame = [](const QString& output, ExpectedFrame expected) {
         QFile exportFile(output);
         ASSERT_TRUE(exportFile.open(QIODevice::ReadOnly));
         const auto data = panta::vtk_io::read_vtu(exportFile.readAll().toStdString(),
@@ -492,16 +491,64 @@ TEST(ProjectViewModelExternalSyncTest, FillExportsAndRestoresArchivedHistoryAcro
         EXPECT_TRUE(data.cells.front().tetrahedron);
         EXPECT_EQ(data.millimetres_per_unit, 1000.0);
         EXPECT_EQ(data.time, expected.time_s);
-        ASSERT_EQ(data.fields.size(), 3U);
-        EXPECT_EQ(data.fields[1].name, "pressure_gauge_Pa");
-        EXPECT_EQ(data.fields[1].units, "Pa");
-        EXPECT_FALSE(data.fields[1].point_data);
-        EXPECT_EQ(data.fields[1].values, (std::vector<double>{expected.pressure_pa}));
+        const auto verify_field = [&](const char* name, bool point, const char* unit,
+                                      const std::vector<double>& values) {
+            const auto field =
+                std::ranges::find(data.fields, name, &panta::vtk_io::GridScalar::name);
+            ASSERT_NE(field, data.fields.end()) << name;
+            EXPECT_EQ(field->units, unit);
+            EXPECT_EQ(field->point_data, point);
+            EXPECT_EQ(field->values, values);
+        };
+        EXPECT_EQ(data.fields.size(), expected.point_field ? 4U : 3U);
+        verify_field("fill_fraction", false, "1", {expected.fill});
+        verify_field("pressure_gauge_Pa", false, "Pa", {expected.pressure_pa});
+        verify_field("temperature_K", false, "K", {323.15});
+        if (expected.point_field)
+            verify_field("surface_marker", true, "", {1.0, 2.0, 3.0, 4.0});
     };
-    export_history_frame(files, 0, workspace.dir.filePath(QStringLiteral("old.vtu")),
-                         {0.01, 1.5, 5e6});
-    export_history_frame(warningRun, 1, workspace.dir.filePath(QStringLiteral("new.vtu")),
-                         {0.02, 0.75, 2e6});
+    const auto export_history = [&](const QString& run, std::size_t index, const QString& output) {
+        const auto cancellation = panta::ffi::export_cancellation_new();
+        panta::bridge::run_file_export(model.currentPath(),
+                                       {panta::ffi::ExportKind::FillFrame, part.toStdString(),
+                                        QFileInfo(run).fileName().toStdString(), index},
+                                       output, false, *cancellation);
+    };
+    const auto oldVtu = workspace.dir.filePath(QStringLiteral("old.vtu"));
+    export_history(files, 2, oldVtu);
+    verify_exported_frame(oldVtu, {0.01, 1.5, 5e6, 0.75, true});
+    const auto newVtu = workspace.dir.filePath(QStringLiteral("new.vtu"));
+    export_history(warningRun, 1, newVtu);
+    verify_exported_frame(newVtu, {0.02, 0.75, 2e6});
+
+    QDir exports(workspace.dir.path());
+    ASSERT_TRUE(exports.mkdir(QStringLiteral("pvd")));
+    export_history(files, 0, exports.filePath(QStringLiteral("pvd/history.pvd")));
+    ASSERT_TRUE(exports.rename(QStringLiteral("pvd"), QStringLiteral("moved exports")));
+    const QDir moved(exports.filePath(QStringLiteral("moved exports")));
+    QFile indexFile(moved.filePath(QStringLiteral("history.pvd")));
+    ASSERT_TRUE(indexFile.open(QIODevice::ReadOnly));
+    QXmlStreamReader index(&indexFile);
+    const std::array expectedFrames{ExpectedFrame{0.01, 0.0, 5e6, 0.0, true},
+                                    ExpectedFrame{0.01, 0.75, 2e6, 0.25, true},
+                                    ExpectedFrame{0.01, 1.5, 5e6, 0.75, true}};
+    std::size_t frame = 0;
+    while (!index.atEnd()) {
+        index.readNext();
+        if (!index.isStartElement() || index.name() != QStringLiteral("DataSet"))
+            continue;
+        ASSERT_LT(frame, expectedFrames.size());
+        bool validTime = false;
+        const double time =
+            index.attributes().value(QStringLiteral("timestep")).toDouble(&validTime);
+        ASSERT_TRUE(validTime);
+        EXPECT_EQ(time, expectedFrames[frame].time_s);
+        const auto relative = index.attributes().value(QStringLiteral("file")).toString();
+        ASSERT_TRUE(QDir::isRelativePath(relative));
+        verify_exported_frame(moved.filePath(relative), expectedFrames[frame++]);
+    }
+    EXPECT_FALSE(index.hasError()) << index.errorString().toStdString();
+    EXPECT_EQ(frame, expectedFrames.size());
 
     ASSERT_TRUE(write_fixture_file(
         workspace.input,
@@ -613,7 +660,7 @@ TEST(ProjectViewModelExternalSyncTest, FillExportsAndRestoresArchivedHistoryAcro
     ASSERT_TRUE(restored.selectResult(restoredLegacyRun.value(QStringLiteral("id")).toString(),
                                       QStringLiteral("fill")));
     QTRY_VERIFY(restored.showingResult());
-    EXPECT_EQ(restored.frameCount(), 1);
+    EXPECT_EQ(restored.frameCount(), 3);
     EXPECT_EQ(restored.resultScale().value(QStringLiteral("meshRevision")).toULongLong(),
               firstRevision);
 

@@ -35,6 +35,10 @@ PanelSurface {
     property alias gateResultRun: tasksPage.gateResultRun
     property alias vtuResultFields: tasksPage.vtuResultFields
     property alias selectedVtuField: tasksPage.selectedVtuField
+    property alias unavailableVtuField: tasksPage.unavailableVtuField
+    property alias vtuResultTimes: tasksPage.vtuResultTimes
+    property alias vtuResultFrame: tasksPage.vtuResultFrame
+    property alias vtuResultPlaying: tasksPage.vtuResultPlaying
     property alias fillModel: tasksPage.fillModel
     property alias volumeMeshCatalog: tasksPage.volumeMeshCatalog
     property alias previewedVolumeMesh: tasksPage.previewedVolumeMesh
@@ -48,6 +52,8 @@ PanelSurface {
     signal resultHistoryChanged
     signal resultSelected(string runId, string resultId)
     signal vtuResultSelected(int field)
+    signal vtuFrameSelected(int frame)
+    signal vtuPlaybackRequested
     signal analyzeRequested
     signal injectionLocationsRequested
     signal materialRequested
@@ -100,6 +106,8 @@ PanelSurface {
                 onResultHistoryChanged: panel.resultHistoryChanged()
                 onResultSelected: (runId, resultId) => panel.resultSelected(runId, resultId)
                 onVtuResultSelected: field => panel.vtuResultSelected(field)
+                onVtuFrameSelected: frame => panel.vtuFrameSelected(frame)
+                onVtuPlaybackRequested: panel.vtuPlaybackRequested()
                 onMaterialRequested: panel.materialRequested()
                 onNewProjectRequested: panel.newProjectRequested()
                 onOpenImportRequested: recordId => panel.openImportRequested(recordId)

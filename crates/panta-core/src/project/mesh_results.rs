@@ -40,11 +40,28 @@ pub(super) struct IndexedImport {
     pub(super) results: Option<ResultRef>,
     pub(super) fields: Vec<MeshResultField>,
     pub(super) coordinate_scale_mm: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) series: Option<Vec<SeriesResultFrame>>,
 }
 
 impl IndexedImport {
     pub(super) fn validate(&self, root: &Path) -> Result<(), ProjectError> {
-        if let Some(results) = &self.results {
+        if let Some(series) = &self.series {
+            if self.results.is_some()
+                || !self.fields.is_empty()
+                || series.is_empty()
+                || series.len() > super::series_import::MAX_PVD_FRAMES
+                || series.iter().any(|frame| !frame.time_s.is_finite())
+                || series
+                    .windows(2)
+                    .any(|pair| pair[0].time_s >= pair[1].time_s)
+            {
+                return Err(invalid("invalid indexed mesh result series"));
+            }
+            for frame in series {
+                frame.results.validate(root)?;
+            }
+        } else if let Some(results) = &self.results {
             results.validate(root)?;
         } else if !self.fields.is_empty() {
             return Err(invalid("mesh fields have no result asset"));
@@ -54,6 +71,41 @@ impl IndexedImport {
         }
         Ok(())
     }
+
+    pub(super) fn frame(&self, index: usize) -> Result<IndexedResultFrame<'_>, ProjectError> {
+        match &self.series {
+            Some(series) => {
+                let frame = series
+                    .get(index)
+                    .ok_or_else(|| invalid("unknown indexed mesh result frame"))?;
+                Ok(IndexedResultFrame {
+                    results: Some(&frame.results),
+                    fields: &frame.fields,
+                    time: Some(frame.time_s),
+                })
+            }
+            None if index == 0 => Ok(IndexedResultFrame {
+                results: self.results.as_ref(),
+                fields: &self.fields,
+                time: None,
+            }),
+            None => Err(invalid("unknown indexed mesh result frame")),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SeriesResultFrame {
+    pub(super) time_s: f64,
+    pub(super) results: ResultRef,
+    pub(super) fields: Vec<MeshResultField>,
+}
+
+pub(super) struct IndexedResultFrame<'a> {
+    pub(super) results: Option<&'a ResultRef>,
+    pub(super) fields: &'a [MeshResultField],
+    pub(super) time: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -277,6 +329,23 @@ impl ResultRef {
             skipped_arrays: directory.skipped_arrays,
             time: directory.time,
         })
+    }
+}
+
+impl IndexedResultFrame<'_> {
+    pub(super) fn open(
+        &self,
+        root: &Path,
+        mesh: &MeshAssetRef,
+    ) -> Result<ResultReader, ProjectError> {
+        let reader = self
+            .results
+            .ok_or_else(|| invalid("no indexed mesh results"))?
+            .open(root, mesh, self.fields)?;
+        if self.time.is_some() && self.time != reader.time {
+            return Err(invalid("mesh result time does not match the manifest"));
+        }
+        Ok(reader)
     }
 }
 

@@ -335,6 +335,10 @@
             <details open>
               <summary>Imported Results</summary>
               <div class="result-children">
+                <div data-imported-series hidden>
+                  <label>Frame <select data-imported-frame aria-label="Frame"></select></label>
+                  <button type="button" class="dialog-secondary" data-imported-play>Play</button>
+                </div>
                 <label class="analysis-result-item"><input type="radio" name="imported-field" value="mesh" checked>Mesh</label>
                 <label class="analysis-result-item"><input type="radio" name="imported-field" value="temperature">Temperature <small>Point data</small></label>
                 <label class="analysis-result-item"><input type="radio" name="imported-field" value="pressure">Pressure <small>Cell data</small></label>
