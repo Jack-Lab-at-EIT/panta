@@ -26,13 +26,13 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <QtCore/qcontainerfwd.h>
-#include <QtCore/qlogging.h>
 #include <QtCore/qtestsupport_core.h>
 #include <QtEnvironmentVariables>
 #include <QtTest/qtest.h>
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <functional>
 #include <future>
 #include <gtest/gtest.h>
@@ -62,6 +62,7 @@ using panta::test::bridge::write_fixture_file;
 namespace {
 
 int simulate_fill_process(const QStringList& arguments) {
+    // 求解适配器捕获子进程的 stderr，Qt 日志在无控制台的 Windows 上可能写入调试器。
     const QDir output(arguments.back());
     if (!QDir().mkpath(output.path())) {
         return 1;
@@ -74,7 +75,7 @@ int simulate_fill_process(const QStringList& arguments) {
     const auto testCase = input.readAll();
     if (arguments.contains(QStringLiteral("--check-input"))) {
         if (testCase.contains("invalid-input")) {
-            qWarning("Fixture input diagnostic");
+            std::fputs("Fixture input diagnostic\n", stderr);
             return 1;
         }
         return write_fixture_file(
@@ -117,7 +118,7 @@ int simulate_fill_process(const QStringList& arguments) {
                                 R"({"file":"middle.vtu","time_s":0.75})")) {
             return 1;
         }
-        qWarning("Fixture solver diagnostic");
+        std::fputs("Fixture solver diagnostic\n", stderr);
         summaryText
             .replace("\"status\":\"completed\"", "\"status\":\"completed_with_iteration_limits\"")
             .replace("\"all_accepted_steps_converged\":true",
@@ -128,7 +129,7 @@ int simulate_fill_process(const QStringList& arguments) {
         return 1;
     }
     if (testCase.contains("failing-after-output")) {
-        qWarning("Fixture failed after writing completed outputs");
+        std::fputs("Fixture failed after writing completed outputs\n", stderr);
         return 1;
     }
     return 0;

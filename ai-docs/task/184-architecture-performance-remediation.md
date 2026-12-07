@@ -1,11 +1,11 @@
 # 184 — 架构、结构与性能全面优化
 
-- 状态：done
+- 状态：in-progress
 - 阶段：应用平台与验证维护
 - 依赖：[183](183-brooks-health-polish.md)
 - 优先级：P1
 - 负责人：待分配
-- 创建 / 更新：2026-12-06 / 2026-12-06
+- 创建 / 更新：2026-12-06 / 2026-12-07
 
 ## 目标与背景
 
@@ -34,6 +34,7 @@
 ## 范围与非目标
 
 - 范围：上述 9 项优化、对应 CMake/test_scope 更新、微基准补充与完整验证。
+- Nightly 复验：修复 Windows Fill 历史用例中的求解夹具 stderr 输出与作业目录比较，保留已有诊断、导出和恢复断言。
 - 非目标：不改变可见 UI、工程持久化格式或外部求解器协议。
 
 ## 涉及分组与跨组依赖
@@ -50,6 +51,7 @@
 - [x] `ViewportGateOverlay`、`fill_log_formatter` 与 `fill_run/{plan,history}.rs` 拆分完成。
 - [x] `fill_controller_test.cpp` 534 行 Eager Test 拆分为 4 个聚焦用例，`VtkViewport` 改用 `adapter_probe` seam，新增 `indexed_tet_boundary_and_encode_cost` 微基准。
 - [x] `cargo format && cargo verify-changed`、非沙箱 `QtAdapter.UserSettingsStore` 复验及独立只读评审通过。
+- [ ] Windows workspace 和 ASan 均通过 Fill 历史回归，覆盖求解诊断、归档目录查找和缺失终态。
 
 ## 验证计划与结果
 
@@ -59,8 +61,14 @@
 | 2026-12-06 | `./target/native/debug/qt-adapter/panta_qt_adapter_user_settings_store_test`（非沙箱单独复验） | 6/6 通过 | 6/6 通过（91ms） |
 | 2026-12-06 | `cargo test -p panta-file-exchange --release --test mesh_performance indexed_tet_boundary_and_encode_cost -- --ignored --nocapture` | 新微基准通过并输出耗时 | 通过：`tetrahedra=40000 boundary_triangles=4800 encoded_bytes=216883 surface_projection_p50_ms=2.529 encode_p50_ms=2.293` |
 | 2026-12-06 | 独立只读代码评审（subagent）+ 评审修复后复验 | 核查线程安全、绕序、头文件自包含与文档一致性 | 采纳全部 4 项发现并修复（`result_surface.cpp` 改为缓存纯 C++ 不可变 `ExtractedFrameSurface` 消除 `vtkCellArray::InitTraversal` 并发竞争与 VTK 静态析构风险、修正基准中心四面体绕序、补充 `fill_log_formatter.hpp` 的 `<cstdint>`、同步任务文档 A3/T3 描述），复验通过 |
+| 2026-12-07 | macOS arm64，`cargo test-plan`、`cargo verify-changed`、`git diff HEAD --check` | 验证 Windows Nightly 修复的受影响范围 | 选择 app、bridge、qml 标签。格式、两处 C++ 翻译单元的 LLVM 检查、适用 lint 和 71/71 项 CTest 通过 |
+| 2026-12-07 | macOS arm64，`QT_LOGGING_RULES='*.warning=false'` 下定向运行 Fill 历史 CTest | 关闭 Qt warning 后仍能捕获夹具诊断 | 修复前 4 个诊断断言失败（包含归档恢复），修复后 1/1 项通过 |
+| 2026-12-07 | 独立只读评审 | 核对诊断输出、归档路径比较、原断言覆盖与 Miri 范围 | 无需修正。Windows workspace 与 ASan 待修复提交的远端复验 |
 
 ## 决策与工作记录
 
 - 2026-12-06：创建分支 `yuki/184-architecture-performance-remediation` 与任务记录，完成全部 9 项优化。
 - 2026-12-06：完成独立只读评审及全部评审问题修复，复跑 `cargo format && cargo verify-changed` 验证通过。
+- 2026-12-07：[Nightly `47721803245`](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/47721803245) 的 Windows workspace 与 ASan 各有 1 个 CTest 失败，均为 `FillExportsAndRestoresArchivedHistoryAcrossMeshRevisions`。修复范围为 C++ 测试夹具和断言，沿用本任务跳过原型的判断。
+- 求解适配器捕获子进程的 stderr，Windows runner 无控制台时 Qt 可能将 `qWarning` 发给调试器。夹具直接写 stderr，归档查找统一 Qt 与 Rust 路径的分隔符后再比较完整路径。[Qt 日志实现](https://codebrowser.dev/qt6/qtbase/src/corelib/global/qlogging.cpp.html#1958)
+- [12 月 6 日手动 Miri](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/47640722474/job/146054261944) 的 `full` 有 251 项通过、26 项忽略。[12 月 7 日定时 Miri](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/47721803245/job/146310918696) 的 `focused` 有 12 项通过，覆盖基础库与 core 的执行器、变量文件 I/O、项目作用域取消。上海时间周日及默认手动运行使用完整范围，周一至周六的定时运行使用聚焦范围。

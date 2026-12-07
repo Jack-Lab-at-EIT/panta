@@ -101,9 +101,10 @@ QString category_text(const QVariantMap& run, const QString& id) {
 }
 
 QVariantMap find_logged_run(const panta::bridge::FillController& controller, const QString& path) {
+    const auto expected = QDir::fromNativeSeparators(path);
     for (const auto& entry : controller.logRuns()) {
         const auto run = entry.toMap();
-        if (category_text(run, QStringLiteral("files")) == path) {
+        if (QDir::fromNativeSeparators(category_text(run, QStringLiteral("files"))) == expected) {
             return run;
         }
     }
@@ -583,7 +584,7 @@ TEST(ProjectViewModelExternalSyncTest, FillExportsAndRestoresArchivedHistoryAcro
     QTRY_COMPARE(restored.logRuns().size(), 7);
     const auto run_at = [&](const QString& path) { return find_logged_run(restored, path); };
     const auto unresolved = run_at(unresolvedRun.path());
-    ASSERT_FALSE(unresolved.isEmpty());
+    ASSERT_FALSE(unresolved.isEmpty()) << unresolvedRun.path().toStdString();
     EXPECT_FALSE(unresolved.value(QStringLiteral("historyError")).toString().isEmpty());
     EXPECT_TRUE(unresolved.value(QStringLiteral("resultGroups")).toList().isEmpty());
     for (const auto& [path, status] : {std::pair{stoppedRun, QStringLiteral("Stopped")},
