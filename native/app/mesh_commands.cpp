@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <exception>
-#include <panta/geometry/step_import.hpp>
+#include <panta/geometry/geometry_import.hpp>
 #include <panta/mesh/mesh_ir.hpp>
 #include <panta/mesh/netgen_mesher.hpp>
 #include <rust/cxx.h>
@@ -29,7 +29,7 @@ rust::String generate(ffi::StepMeshProject& service, const QString& filename, co
     std::istringstream snapshot(
         std::string(reinterpret_cast<const char*>(source.data()), source.size()));
     const auto imported = geometry::import_step_solid(snapshot);
-    if (imported.status != geometry::StepImportStatus::kNone) {
+    if (imported.status != geometry::GeometryImportStatus::kNone) {
         throw std::runtime_error("STEP import: " + imported.detail);
     }
     const ScopedShape shape{imported.shape};

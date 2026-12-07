@@ -498,6 +498,7 @@ panta_sdk_declare_asset(
   OpenCASCADE
   REQUIRED_TARGETS
   TKernel
+  TKDEIGES
   TKDESTEP
   ABI
   macos-15-apple-clang-arm64-Release-shared
@@ -518,6 +519,7 @@ panta_sdk_declare_asset(
   OpenCASCADE
   REQUIRED_TARGETS
   TKernel
+  TKDEIGES
   TKDESTEP
   ABI
   ubuntu-24.04-gcc13-x86_64-Release-shared
@@ -538,6 +540,7 @@ panta_sdk_declare_asset(
   OpenCASCADE
   REQUIRED_TARGETS
   TKernel
+  TKDEIGES
   TKDESTEP
   ABI
   windows-msvc2022-v143-x64-Release-shared-MD

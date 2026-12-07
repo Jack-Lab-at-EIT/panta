@@ -41,7 +41,7 @@ bool ProjectViewModel::beginImportStl( // NOLINT(bugprone-easily-swappable-param
 bool ProjectViewModel::beginImportPart(const QString& path, const QString& units,
                                        bool showImportLog, double scale) {
     const auto format = ffi::file_import_format(path.trimmed().toStdString());
-    if (format != ffi::FileImportFormat::Step && format != ffi::FileImportFormat::IndexedGrid)
+    if (format != ffi::FileImportFormat::Geometry && format != ffi::FileImportFormat::IndexedGrid)
         return beginImportStl(path, units, showImportLog);
     clearError();
     if (!m_nativePreview ||
@@ -138,11 +138,11 @@ void ProjectViewModel::cancelImportPreview() {
     }
     m_nativePreviewWork = {};
     m_nativePreview.reset();
-    const bool changed = m_importPreviewPending || m_importPreviewReady || m_importPreviewIsStep ||
-                         m_importPreviewIsIndexedGrid;
+    const bool changed = m_importPreviewPending || m_importPreviewReady ||
+                         m_importPreviewIsGeometry || m_importPreviewIsIndexedGrid;
     m_importPreviewPending = false;
     m_importPreviewReady = false;
-    m_importPreviewIsStep = false;
+    m_importPreviewIsGeometry = false;
     m_importPreviewIsIndexedGrid = false;
     m_importPreviewCoordinateScale = 0.0;
     m_importPreviewTetrahedra = 0;
@@ -184,7 +184,7 @@ bool ProjectViewModel::inspectStl(const QString& rawPath) {
 bool ProjectViewModel::inspectPart(const QString& rawPath) {
     const auto format = ffi::file_import_format(rawPath.trimmed().toStdString());
     const bool isIndexedGrid = format == ffi::FileImportFormat::IndexedGrid;
-    if (!isIndexedGrid && format != ffi::FileImportFormat::Step)
+    if (!isIndexedGrid && format != ffi::FileImportFormat::Geometry)
         return inspectStl(rawPath);
     cancelImportPreview();
     clearError();
@@ -219,7 +219,7 @@ bool ProjectViewModel::inspectPart(const QString& rawPath) {
                     QString::fromUtf8(error.what()));
     }
     m_previewRequest = ++m_previewSequence;
-    m_importPreviewIsStep = !isIndexedGrid;
+    m_importPreviewIsGeometry = !isIndexedGrid;
     m_importPreviewIsIndexedGrid = isIndexedGrid;
     m_importPreviewPending = true;
     m_importPreviewPoll.start();

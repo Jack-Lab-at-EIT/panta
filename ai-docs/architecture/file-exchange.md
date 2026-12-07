@@ -8,6 +8,7 @@
 |---|---|---|
 | STL `.stl` | Rust ASCII / binary 解析器 | 表面三角网格。导入时选择毫米、厘米或英寸，工程坐标换算为毫米。 |
 | STEP `.step` / `.stp` | OCCT | 精确 B-rep、表面网格或两者，取决于来源内容。精确几何存在时可选 STEP 导出。 |
+| IGES `.igs` / `.iges` | OCCT | 精确 B-rep 与毫米显示网格，保留来源单位。开放曲面可显示和导出 STEP，单个合格闭合实体可划分体网格。 |
 | VTU `.vtu` | VTK IOXML | Tri3、Tet4、原始节点与单元顺序、适用标签、有名的单分量点场和单元场，以及可用的时间元数据。文件缺少坐标比例时由用户选择。 |
 | Legacy VTK `.vtk` | Rust `vtkio` | ASCII 或大端二进制的三角 `POLYDATA` 与 Tri3 / Tet4 `UNSTRUCTURED_GRID`，保留索引、标签、点场和单元场。缺少坐标比例时显式选择单位。 |
 
@@ -32,7 +33,7 @@ Legacy VTK 写出使用 4.2、大端二进制 `UNSTRUCTURED_GRID` 和毫米坐�
 
 | 职责 | 实现归属 |
 |---|---|
-| 解析 | [`panta-file-exchange/src/parser/`](../../crates/panta-file-exchange/src/parser) 定义各格式的解析器与共享数据契约。STL 模块直接解码字节，Legacy VTK 模块用 `vtkio` 解码并核对段声明，STEP / VTU 模块检查原生解码后的数据。VTU 与 Legacy VTK 共用 [`GridDataset`](../../crates/panta-file-exchange/src/parser/grid.rs)。 |
+| 解析 | [`panta-file-exchange/src/parser/`](../../crates/panta-file-exchange/src/parser) 定义各格式的解析器与共享数据契约。STL 模块直接解码字节，Legacy VTK 模块用 `vtkio` 解码并核对段声明，STEP 和 IGES 共用几何数据验证，VTU 模块验证原生解码的索引网格。VTU 与 Legacy VTK 共用 [`GridDataset`](../../crates/panta-file-exchange/src/parser/grid.rs)。 |
 | 导入 | [`panta-file-exchange::import`](../../crates/panta-file-exchange/src/import.rs) 识别格式，管理来源快照，调用解析器并提供可提交的格式数据。[`panta-core::ProjectService`](../../crates/panta-core/src/project/import.rs) 协调预览、确认、取消、工程修订和持久化。 |
 | 导出 | 工程服务选择并验证资源，[`panta-file-exchange::export::write`](../../crates/panta-file-exchange/src/export.rs) 按输入类型分派。STL、索引及体网格的 VTU 和 Legacy VTK 在 Rust 按格式写出。STEP 和 Fill VTU 通过注入的编码后端写出。 |
 | 重库适配 | [`panta-ffi`](../../crates/panta-ffi/src/lib.rs) 接受同步 CXX 后端，由 Rust 在工作线程调用 [`FileExchangeBackend`](../../native/bridge/src/file_exchange_backend.cpp)。C++ 保有 OCCT、VTK 类型与异常，返回自有几何或文件数据。 |
@@ -42,4 +43,4 @@ Legacy VTK 写出使用 4.2、大端二进制 `UNSTRUCTURED_GRID` 和毫米坐�
 
 ## 规划中的格式
 
-IGES、VTP、PVD、并行 VTK 与 VTKHDF 仍在规划。IGES 目前只有扩展名识别。
+VTP、PVD、并行 VTK 与 VTKHDF 仍在规划。

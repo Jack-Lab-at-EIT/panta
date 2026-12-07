@@ -4,7 +4,7 @@
 #include <NCollection_IndexedMap.hxx>
 #include <TopTools_ShapeMapHasher.hxx>
 #include <TopoDS_Shape.hxx>
-#include <panta/geometry/step_import.hpp>
+#include <panta/geometry/geometry_import.hpp>
 
 namespace panta::geometry::detail {
 

@@ -150,7 +150,7 @@
         <div class="form-grid">
           <label for="import-source">File</label>
           <div class="input-with-button">
-            <input id="import-source" type="text" placeholder="Choose a STEP, STP, STL, VTU, or VTK file" readonly>
+            <input id="import-source" type="text" placeholder="Choose a STEP, IGES, STL, VTU, or VTK file" readonly>
             <button type="button" class="dialog-secondary" data-import-browse>Browse</button>
           </div>
           <label for="mesh-units" data-stl-option>Units</label>
@@ -159,10 +159,10 @@
             <option>Centimeters</option>
             <option>Inches</option>
           </select>
-          <span data-step-preview hidden>Asset</span>
-          <output class="dialog-note" id="import-asset" data-step-preview hidden></output>
-          <span data-step-preview hidden>Source units</span>
-          <output class="dialog-note" id="import-source-units" data-step-preview hidden></output>
+          <span data-geometry-preview hidden>Asset</span>
+          <output class="dialog-note" id="import-asset" data-geometry-preview hidden></output>
+          <span data-geometry-preview hidden>Source units</span>
+          <output class="dialog-note" id="import-source-units" data-geometry-preview hidden></output>
           <span data-vtu-preview hidden>Mesh</span>
           <output class="dialog-note" id="import-vtu-mesh" data-vtu-preview hidden></output>
           <span data-vtu-preview hidden>Result fields</span>
@@ -185,7 +185,7 @@
           <button type="submit" class="dialog-primary" data-import-confirm disabled>OK</button>
           <button type="button" class="dialog-secondary" data-dialog-close>Cancel</button>
         </div>
-        <input type="file" accept=".step,.stp,.stl,.vtu,.vtk" data-import-picker aria-label="Choose STEP, STP, STL, VTU, or VTK file" hidden>
+        <input type="file" accept=".step,.stp,.iges,.igs,.stl,.vtu,.vtk" data-import-picker aria-label="Choose STEP, IGES, STL, VTU, or VTK file" hidden>
       </form>
     </section>
   </div>

@@ -177,9 +177,9 @@ fn step_snapshot_survives_source_removal_and_exports_through_cxx()
         export_is_cancelled, export_prepare,
     };
     use crate::native_import::{
-        NativeImportPreview, file_import_format, native_import_bytes, native_import_cancel,
-        native_import_cancellation, native_import_preview, native_import_scope,
-        native_import_source, project_service_begin_native_import, step_import_prepare,
+        NativeImportPreview, file_import_format, geometry_import_prepare, native_import_bytes,
+        native_import_cancel, native_import_cancellation, native_import_preview,
+        native_import_scope, native_import_source, project_service_begin_native_import,
     };
     use std::fs;
 
@@ -196,15 +196,15 @@ fn step_snapshot_survives_source_removal_and_exports_through_cxx()
     let cancel = native_import_cancellation(&scope);
     native_import_cancel(&cancel);
     assert!(native_import_source(scope, path).is_err());
-    assert!(file_import_format(path) == bridge::FileImportFormat::Step);
+    assert!(file_import_format(path) == bridge::FileImportFormat::Geometry);
     assert!(export_catalog(project_path, false)?.is_empty());
 
     let source = native_import_source(native_import_scope(&service), path)?;
     assert_eq!(native_import_bytes(&source), source_bytes);
     let brep = b"synthetic native geometry";
-    let step = step_import_prepare(
+    let step = geometry_import_prepare(
         source,
-        bridge::StepImportData {
+        bridge::GeometryImportData {
             coordinates: vec![0., 0., 0., 2., 0., 0., 0., 3., 0.],
             brep: brep.to_vec(),
             embedded_triangle_count: 1,
@@ -212,7 +212,7 @@ fn step_snapshot_survives_source_removal_and_exports_through_cxx()
             source_units: "millimeters".into(),
         },
     )?;
-    let prepared = Box::new(NativeImportPreview::Step(step));
+    let prepared = Box::new(NativeImportPreview::Geometry(step));
     let preview = native_import_preview(&prepared);
     assert_eq!(preview.surface.source_name, "part.stp");
     assert_eq!(preview.surface.triangle_count, 1);

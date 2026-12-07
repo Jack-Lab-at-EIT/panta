@@ -1,4 +1,4 @@
-/// STEP、VTU 导入与 FileExportController 原生桥接测试。
+/// 几何、网格、结果导入与 FileExportController 的原生桥接测试。
 
 #include "bridge_test_helpers.hpp"
 #include "file_export_controller.hpp"
@@ -11,6 +11,9 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QIODevice>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QObject>
 #include <QSignalSpy>
 #include <QString>
@@ -26,7 +29,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <gtest/gtest.h>
-#include <panta/geometry/step_import.hpp>
+#include <panta/geometry/geometry_import.hpp>
 #include <panta/vtk_io/vtu_import.hpp>
 #include <sstream>
 #include <string>
@@ -39,16 +42,25 @@ using panta::test::bridge::HeldBackgroundViewModel;
 using panta::test::bridge::select_solid_mesh;
 using panta::test::bridge::write_fixture_file;
 
-TEST(ProjectViewModelExternalSyncTest, StepImportReopensAndUsesSavedGeometryForMeshTool) {
+namespace {
+
+QString geometry_fixture(const QString& name) {
 #define PANTA_BRIDGE_STRINGIFY_IMPL(path) #path
 #define PANTA_BRIDGE_STRINGIFY(path) PANTA_BRIDGE_STRINGIFY_IMPL(path)
     const auto fixtures = QString::fromUtf8(PANTA_BRIDGE_STRINGIFY(PANTA_BRIDGE_GEOMETRY_FIXTURES));
 #undef PANTA_BRIDGE_STRINGIFY
 #undef PANTA_BRIDGE_STRINGIFY_IMPL
+    return QDir(fixtures).filePath(name);
+}
+
+} // namespace
+
+TEST(ProjectViewModelExternalSyncTest, StepImportReopensAndUsesSavedGeometryForMeshTool) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
     const auto source = fixture.filePath(QStringLiteral("solid.StP"));
-    ASSERT_TRUE(QFile::copy(fixtures + QStringLiteral("/box_ap242_tessellated.step"), source));
+    ASSERT_TRUE(
+        QFile::copy(geometry_fixture(QStringLiteral("box_ap242_tessellated.step")), source));
     ProjectViewModel model;
     ASSERT_TRUE(finish_project_operation(
         model, model.createProject(QStringLiteral("CAD"), fixture.path())));
@@ -57,7 +69,7 @@ TEST(ProjectViewModelExternalSyncTest, StepImportReopensAndUsesSavedGeometryForM
     QTRY_VERIFY(interaction->canEdit());
     ASSERT_TRUE(interaction->previewFile(source));
     QTRY_VERIFY(interaction->canSubmit());
-    EXPECT_TRUE(model.importPreviewIsStep());
+    EXPECT_TRUE(model.importPreviewIsGeometry());
     EXPECT_TRUE(model.importPreviewHasBrep());
     EXPECT_TRUE(model.importPreviewHasEmbeddedMesh());
     EXPECT_EQ(model.importPreviewSourceUnits(), QStringLiteral("mm"));
@@ -96,7 +108,7 @@ TEST(ProjectViewModelExternalSyncTest, StepImportReopensAndUsesSavedGeometryForM
     ASSERT_TRUE(file.open(QIODevice::ReadOnly));
     std::istringstream step(file.readAll().toStdString());
     const auto solid = panta::geometry::import_step_solid(step);
-    ASSERT_EQ(solid.status, panta::geometry::StepImportStatus::kNone) << solid.detail;
+    ASSERT_EQ(solid.status, panta::geometry::GeometryImportStatus::kNone) << solid.detail;
     EXPECT_EQ(solid.summary.source_unit, panta::geometry::LengthUnit::kMillimetre);
     EXPECT_EQ(solid.summary.solids, 1U);
     EXPECT_EQ(solid.summary.faces, 6U);
@@ -112,7 +124,7 @@ TEST(ProjectViewModelExternalSyncTest, StepImportReopensAndUsesSavedGeometryForM
         << reopened.volumeMeshStatus().toStdString();
 
     const auto surface = fixture.filePath(QStringLiteral("surface.step"));
-    ASSERT_TRUE(QFile::copy(fixtures + QStringLiteral("/triangle_ap242.step"), surface));
+    ASSERT_TRUE(QFile::copy(geometry_fixture(QStringLiteral("triangle_ap242.step")), surface));
     ASSERT_TRUE(reopened.inspectPart(surface));
     reopened.cancelImportPreview();
     QSignalSpy previewFinished(&reopened, &ProjectViewModel::importPreviewFinished);
@@ -122,11 +134,142 @@ TEST(ProjectViewModelExternalSyncTest, StepImportReopensAndUsesSavedGeometryForM
     EXPECT_FALSE(reopened.importPreviewHasBrep());
     EXPECT_TRUE(reopened.importPreviewHasEmbeddedMesh());
     ASSERT_TRUE(QFile::remove(surface));
-    ASSERT_TRUE(QFile::copy(fixtures + QStringLiteral("/box_mm.step"), surface));
+    ASSERT_TRUE(QFile::copy(geometry_fixture(QStringLiteral("box_mm.step")), surface));
     ASSERT_TRUE(reopened.beginImportPart(surface, {}, false));
     QTRY_VERIFY(!reopened.importPending());
     EXPECT_EQ(reopened.errorCode(), QStringLiteral("project.import_source_changed"));
     EXPECT_EQ(reopened.importedPartIds(), QStringList{QStringLiteral("import-1")});
+}
+
+TEST(ProjectViewModelExternalSyncTest, IgesGeometryReopensAndExportsWithOriginalCapabilities) {
+    QTemporaryDir fixture;
+    ASSERT_TRUE(fixture.isValid());
+    ProjectViewModel model;
+    ASSERT_TRUE(finish_project_operation(
+        model, model.createProject(QStringLiteral("IGES"), fixture.path())));
+
+    struct Case {
+        QString fixtureName;
+        QString sourceName;
+        QString units;
+        QString part;
+        bool canMeshSolid;
+        std::uint32_t solids;
+        std::uint32_t faces;
+        std::array<double, 3> dimensions;
+    };
+    const std::array samples = {
+        Case{QStringLiteral("box_in.iges"),
+             QStringLiteral("solid.IGES"),
+             QStringLiteral("in"),
+             QStringLiteral("import-1"),
+             true,
+             1,
+             6,
+             {25.4, 50.8, 76.2}},
+        Case{QStringLiteral("cylinder_surface_mm.igs"),
+             QStringLiteral("curved.IGS"),
+             QStringLiteral("mm"),
+             QStringLiteral("import-2"),
+             false,
+             0,
+             1,
+             {10.0, 10.0, 20.0}},
+        Case{QStringLiteral("box_with_detached_face.igs"),
+             QStringLiteral("mixed.IGS"),
+             QStringLiteral("mm"),
+             QStringLiteral("import-3"),
+             false,
+             1,
+             7,
+             {40.0, 20.0, 30.0}},
+    };
+    auto* interaction = model.importInteraction();
+    for (const auto& sample : samples) {
+        SCOPED_TRACE(sample.sourceName.toStdString());
+        const auto source = fixture.filePath(sample.sourceName);
+        ASSERT_TRUE(QFile::copy(geometry_fixture(sample.fixtureName), source));
+        ASSERT_TRUE(interaction->open());
+        QTRY_VERIFY(interaction->canEdit());
+        ASSERT_TRUE(interaction->previewFile(source));
+        QTRY_VERIFY(interaction->canSubmit());
+        EXPECT_TRUE(model.importPreviewIsGeometry());
+        EXPECT_TRUE(model.importPreviewHasBrep());
+        EXPECT_FALSE(model.importPreviewHasEmbeddedMesh());
+        EXPECT_EQ(model.importPreviewSourceUnits(), sample.units);
+        EXPECT_GT(model.importPreviewTriangleCount(), 0U);
+        ASSERT_TRUE(interaction->submit());
+        QTRY_VERIFY(model.importedPartIds().contains(sample.part));
+        ASSERT_TRUE(wait_for_active_mesh(model, sample.part));
+        ASSERT_TRUE(QFile::remove(source));
+    }
+
+    QFile manifest(model.currentPath());
+    ASSERT_TRUE(manifest.open(QIODevice::ReadOnly));
+    const auto imports = QJsonDocument::fromJson(manifest.readAll())
+                             .object()
+                             .value(QStringLiteral("imports"))
+                             .toArray();
+    manifest.close();
+    const auto sampleCount = static_cast<qsizetype>(samples.size());
+    ASSERT_EQ(imports.size(), sampleCount);
+    for (qsizetype index = 0; index < imports.size(); ++index) {
+        const auto& sample = samples[index];
+        const auto record = imports.at(index).toObject();
+        EXPECT_EQ(record.value(QStringLiteral("id")).toString(), sample.part);
+        EXPECT_EQ(record.value(QStringLiteral("format")).toString(), QStringLiteral("iges"));
+        EXPECT_EQ(record.value(QStringLiteral("source_name")).toString(), sample.sourceName);
+        EXPECT_EQ(record.value(QStringLiteral("units")).toString(), sample.units);
+        EXPECT_TRUE(record.value(QStringLiteral("source_digest"))
+                        .toString()
+                        .startsWith(QStringLiteral("sha256:")));
+    }
+    const QDir package(QFileInfo(model.currentPath()).absolutePath());
+    const QDir geometryAssets(package.filePath(QStringLiteral("assets/geometry")));
+    EXPECT_EQ(geometryAssets.entryList({QStringLiteral("*.pbrep")}, QDir::Files).size(),
+              sampleCount);
+
+    ProjectViewModel reopened;
+    ASSERT_TRUE(finish_project_operation(reopened, reopened.openProject(model.currentPath())));
+    for (const auto& sample : samples) {
+        SCOPED_TRACE(sample.part.toStdString());
+        reopened.openImportRecord(sample.part);
+        ASSERT_TRUE(wait_for_active_mesh(reopened, sample.part));
+        const auto settings = reopened.planSettings();
+        EXPECT_EQ(settings.value(QStringLiteral("canSelectSolid3d")).toBool(), sample.canMeshSolid);
+        EXPECT_EQ(settings.value(QStringLiteral("canGenerateVolumeMesh")).toBool(),
+                  sample.canMeshSolid);
+
+        const auto exported = fixture.filePath(sample.part + QStringLiteral(".step"));
+        const auto cancellation = panta::ffi::export_cancellation_new();
+        panta::bridge::run_file_export(
+            reopened.currentPath(),
+            {panta::ffi::ExportKind::Geometry, sample.part.toStdString(), "", 0}, exported, false,
+            *cancellation);
+        QFile file(exported);
+        ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+        std::istringstream step(file.readAll().toStdString());
+        const auto roundTrip = panta::geometry::prepare_step_asset(step);
+        ASSERT_EQ(roundTrip.status, panta::geometry::GeometryImportStatus::kNone)
+            << roundTrip.detail;
+        EXPECT_EQ(roundTrip.summary.source_unit, panta::geometry::LengthUnit::kMillimetre);
+        EXPECT_EQ(roundTrip.summary.solids, sample.solids);
+        EXPECT_EQ(roundTrip.summary.faces, sample.faces);
+        EXPECT_EQ(roundTrip.can_mesh_solid, sample.canMeshSolid);
+        ASSERT_FALSE(roundTrip.brep.empty());
+        for (std::size_t axis = 0; axis < sample.dimensions.size(); ++axis) {
+            EXPECT_NEAR(roundTrip.summary.bbox_max[axis] - roundTrip.summary.bbox_min[axis],
+                        sample.dimensions[axis], 1e-5);
+        }
+    }
+
+    reopened.openImportRecord(QStringLiteral("import-1"));
+    ASSERT_TRUE(wait_for_active_mesh(reopened, QStringLiteral("import-1")));
+    ASSERT_TRUE(select_solid_mesh(reopened));
+    reopened.generateVolumeMesh(20.0);
+    QTRY_VERIFY_WITH_TIMEOUT(!reopened.volumeMeshBusy(), 20000);
+    EXPECT_FALSE(reopened.previewedVolumeMesh().isEmpty())
+        << reopened.volumeMeshStatus().toStdString();
 }
 
 TEST(ProjectViewModelExternalSyncTest, VtuImportRetainsMeshAndBothScalarAssociationsAfterReopen) {

@@ -52,7 +52,7 @@
     }
   });
 
-  const source = sourceFiles[fixture.get("source")];
+  const source = fixture.get("source-name") || sourceFiles[fixture.get("source")];
   if (source || fixture.has("mesh-tool")) {
     const part = document.querySelector('[data-import-id="import-1"]');
     if (source) part.dataset.sourceName = source;

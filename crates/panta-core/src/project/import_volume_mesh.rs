@@ -8,6 +8,7 @@ use super::{
     ImportRecord, ProjectError, ProjectOperationCompletion, ProjectService, ProjectState,
     resolve_asset_path,
 };
+use panta_file_exchange::import::ImportFormat;
 use panta_mesh::{MeshAsset, SurfaceMesh, TetMesh};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -45,11 +46,11 @@ impl VolumeImport {
             && match (
                 surface.kind.as_str(),
                 &self.geometry_digest,
-                &surface.step_geometry,
+                &surface.geometry,
             ) {
                 ("surface", None, None) => record.format == "stl" && self.valid_generation_size(),
                 ("surface", Some(digest), Some(geometry)) => {
-                    record.format == "step"
+                    ImportFormat::is_geometry_id(&record.format)
                         && record.mesh_type == super::SOLID_3D_MESH_TYPE
                         && digest == &geometry.digest
                         && self.valid_generation_size()
@@ -145,7 +146,7 @@ impl PreparedImportVolumeMesh {
         check_cancelled(&self.cancelled)?;
         let source = &self.candidate.mesh_assets[&self.generation.surface_asset_id];
         let bytes = source
-            .step_geometry
+            .geometry
             .as_ref()
             .map(|geometry| geometry.read(mesh_assets::project_root(&self.candidate)?))
             .transpose()?;
@@ -226,7 +227,7 @@ impl ProjectService {
             surface_revision: surface.revision,
             max_size_mm: Some(max_size_mm),
             geometry_digest: surface
-                .step_geometry
+                .geometry
                 .as_ref()
                 .map(|geometry| geometry.digest.clone()),
         };

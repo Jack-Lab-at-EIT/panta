@@ -1,10 +1,10 @@
-//! STEP 来源快照以及工程几何的版本、引用和持久化。
+//! 精确几何导入以及工程几何的版本、引用和持久化。
 
 use super::mesh_assets::{self, MeshAssetPublication};
 use super::native_import::{NativeImportScope, NativeImportSource};
 use super::{ImportRecord, ProjectError, ProjectService, resolve_asset_path};
-use panta_file_exchange::import::{ImportInput, SourceSnapshot, source_digest};
-use panta_file_exchange::parser::step::StepImportInput;
+use panta_file_exchange::import::{ImportFormat, ImportInput, SourceSnapshot, source_digest};
+use panta_file_exchange::parser::geometry::GeometryImportInput;
 use panta_mesh::{SurfaceMesh, SurfaceSummary};
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
@@ -14,17 +14,20 @@ const PARSER_VERSION: u32 = 1;
 // pbrep v1 carries millimetre coordinates and an OCCT BinTools v4 model.
 const SIGNATURE: &[u8] = b"PANTABREP\x01";
 
-pub struct PreparedStepImport {
+pub struct PreparedGeometryImport {
     scope: NativeImportScope,
     source: SourceSnapshot,
-    input: StepImportInput,
+    input: GeometryImportInput,
     summary: SurfaceSummary,
 }
 
 impl NativeImportSource {
-    pub fn prepare(self, input: StepImportInput) -> Result<PreparedStepImport, ProjectError> {
-        let summary = self.parsed_summary(ImportInput::Step(&input))?;
-        Ok(PreparedStepImport {
+    pub fn prepare_geometry(
+        self,
+        input: GeometryImportInput,
+    ) -> Result<PreparedGeometryImport, ProjectError> {
+        let summary = self.parsed_summary(ImportInput::Geometry(&input))?;
+        Ok(PreparedGeometryImport {
             scope: self.scope,
             source: self.snapshot,
             input,
@@ -33,7 +36,7 @@ impl NativeImportSource {
     }
 }
 
-impl PreparedStepImport {
+impl PreparedGeometryImport {
     pub fn name(&self) -> &str {
         &self.source.source_name
     }
@@ -65,12 +68,13 @@ impl PreparedStepImport {
         cancelled: impl Fn() -> bool,
     ) -> Result<(ImportRecord, SurfaceMesh, Option<GeometryPayload>), ProjectError> {
         super::native_import::verify_source(&self.source, cancelled)?;
+        let format = self.source.format().id();
         let extension = self
             .source
             .path
             .extension()
             .and_then(|value| value.to_str())
-            .unwrap_or("step");
+            .unwrap_or(format);
         let record = ImportRecord {
             record_version: panta_file_exchange::import::IMPORT_RECORD_VERSION,
             parser_version: PARSER_VERSION,
@@ -82,7 +86,7 @@ impl PreparedStepImport {
             source_size_bytes: self.source.bytes.len() as u64,
             source_modified_unix_ms: self.source.modified_unix_ms,
             mesh_asset_id: format!("mesh-import-{import_number}"),
-            format: "step".to_owned(),
+            format: format.to_owned(),
             mesh_type: if self.input.can_mesh_solid {
                 "solid-3d"
             } else {
@@ -108,7 +112,7 @@ pub(super) struct GeometryPayload {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(super) struct StepGeometry {
+pub(super) struct GeometryAsset {
     pub(super) id: String,
     pub(super) format_version: u32,
     pub(super) relative_path: String,
@@ -121,7 +125,7 @@ impl GeometryPayload {
         self,
         root: &Path,
         linked_mesh: &str,
-    ) -> Result<(StepGeometry, MeshAssetPublication), ProjectError> {
+    ) -> Result<(GeometryAsset, MeshAssetPublication), ProjectError> {
         let mut bytes = SIGNATURE.to_vec();
         bytes.extend_from_slice(&self.brep);
         let digest = source_digest(&bytes);
@@ -133,7 +137,7 @@ impl GeometryPayload {
             .ok_or_else(|| {
                 ProjectError::ImportAssetWriteFailed("geometry asset digest collision".to_owned())
             })?;
-        let reference = StepGeometry {
+        let reference = GeometryAsset {
             id,
             format_version: FORMAT_VERSION,
             relative_path,
@@ -151,9 +155,9 @@ impl GeometryPayload {
     }
 }
 
-impl StepGeometry {
+impl GeometryAsset {
     pub(super) fn is_valid(&self, record: &ImportRecord) -> bool {
-        record.format == "step"
+        ImportFormat::is_geometry_id(&record.format)
             && self.format_version == FORMAT_VERSION
             && self.id == format!("geometry-{}", record.mesh_asset_id)
             && Path::new(&self.relative_path)

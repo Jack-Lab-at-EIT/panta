@@ -24,7 +24,7 @@
 #define OCCGEOMETRY
 #include <occ/occgeom.hpp>
 #include <optional>
-#include <panta/geometry/step_import.hpp>
+#include <panta/geometry/geometry_import.hpp>
 #include <panta/mesh/mesh_ir.hpp>
 #include <panta/mesh/netgen_mesher.hpp>
 #include <shape_repository_internal.hpp>

@@ -6,7 +6,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <gtest/gtest.h>
-#include <panta/geometry/step_import.hpp>
+#include <panta/geometry/geometry_import.hpp>
 #include <panta/mesh/mesh_ir.hpp>
 #include <panta/mesh/netgen_mesher.hpp>
 #include <span>
@@ -22,11 +22,11 @@ namespace {
 
 namespace fs = std::filesystem;
 
+using panta::geometry::GeometryImportStatus;
 using panta::geometry::import_step;
 using panta::geometry::release_shape;
 using panta::geometry::ShapeRef;
 using panta::geometry::ShapeRepositoryStatus;
-using panta::geometry::StepImportStatus;
 using panta::mesh::generate_tet_mesh;
 using panta::mesh::TetMeshGenerationParameters;
 using panta::mesh::TetMeshGenerationStatus;
@@ -73,7 +73,7 @@ TEST(NetgenMesher, BoxYieldsValidTetMeshWithExpectedVolumeAndGroups) {
     parameters.max_length_mm = 5.0;
     const auto imported = import_step(fixture_dir() / "box_mm.step");
     ShapeGuard guard{imported.shape};
-    ASSERT_EQ(imported.status, StepImportStatus::kNone) << imported.detail;
+    ASSERT_EQ(imported.status, GeometryImportStatus::kNone) << imported.detail;
     const auto result = generate_tet_mesh(imported.shape, parameters);
     ASSERT_EQ(result.status, TetMeshGenerationStatus::kNone) << result.detail;
 
@@ -139,7 +139,7 @@ TEST(NetgenMesher, MaxLengthControlsElementCount) {
     fine.max_length_mm = 3.0;
     const auto imported = import_step(fixture_dir() / "box_mm.step");
     ShapeGuard guard{imported.shape};
-    ASSERT_EQ(imported.status, StepImportStatus::kNone) << imported.detail;
+    ASSERT_EQ(imported.status, GeometryImportStatus::kNone) << imported.detail;
     const auto coarse_mesh = generate_tet_mesh(imported.shape, coarse);
     ASSERT_EQ(coarse_mesh.status, TetMeshGenerationStatus::kNone) << coarse_mesh.detail;
     const auto fine_mesh = generate_tet_mesh(imported.shape, fine);
@@ -158,7 +158,7 @@ TEST(NetgenMesher, UnknownShapeIsRejectedWithoutOutput) {
 TEST(NetgenMesher, StaleRevisionIsRejectedWithoutOutput) {
     const auto imported = import_step(fixture_dir() / "box_mm.step");
     ShapeGuard guard{imported.shape};
-    ASSERT_EQ(imported.status, StepImportStatus::kNone) << imported.detail;
+    ASSERT_EQ(imported.status, GeometryImportStatus::kNone) << imported.detail;
     ShapeRef stale = imported.shape;
     ++stale.revision;
     const auto result = generate_tet_mesh(stale, {});
@@ -172,7 +172,7 @@ TEST(NetgenMesher, FailureDoesNotCorruptSubsequentGeneration) {
 
     const auto imported = import_step(fixture_dir() / "box_mm.step");
     ShapeGuard guard{imported.shape};
-    ASSERT_EQ(imported.status, StepImportStatus::kNone) << imported.detail;
+    ASSERT_EQ(imported.status, GeometryImportStatus::kNone) << imported.detail;
     TetMeshGenerationParameters parameters;
     parameters.max_length_mm = 5.0;
     const auto recovered = generate_tet_mesh(imported.shape, parameters);
@@ -184,7 +184,7 @@ TEST(NetgenMesher, FailureDoesNotCorruptSubsequentGeneration) {
 TEST(NetgenMesher, RepeatedGenerationsReleaseNativeMeshes) {
     const auto imported = import_step(fixture_dir() / "box_mm.step");
     ShapeGuard guard{imported.shape};
-    ASSERT_EQ(imported.status, StepImportStatus::kNone) << imported.detail;
+    ASSERT_EQ(imported.status, GeometryImportStatus::kNone) << imported.detail;
     TetMeshGenerationParameters parameters;
     parameters.max_length_mm = 5.0;
 

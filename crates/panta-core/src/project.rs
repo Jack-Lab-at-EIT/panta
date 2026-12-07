@@ -21,8 +21,8 @@ pub use panta_file_exchange::import::stl::StlImportPreview;
 pub use panta_file_exchange::import::{
     IMPORT_RECORD_VERSION, ImportFormat, ImportRecord, default_display_name,
 };
+pub use panta_file_exchange::parser::geometry::GeometryImportInput;
 pub use panta_file_exchange::parser::grid::GridDataset;
-pub use panta_file_exchange::parser::step::StepImportInput;
 pub use panta_file_exchange::parser::stl::STL_IMPORT_PARSER_VERSION;
 pub use panta_file_exchange::parser::vtu::{VtuAssociation, VtuCell, VtuField, VtuTopology};
 pub(crate) use service::resolve_asset_path;
@@ -64,8 +64,8 @@ pub use import_volume_mesh::PreparedImportVolumeMesh;
 mod mesh_assets;
 mod native_import;
 pub use native_import::{NativeImportCancellation, NativeImportScope, NativeImportSource};
-mod step_import;
-pub use step_import::PreparedStepImport;
+mod geometry_import;
+pub use geometry_import::PreparedGeometryImport;
 mod vtu_import;
 pub use vtu_import::{ImportedVtuDisplay, PreparedVtuImport, VtuDisplayInput};
 mod mesh_results;

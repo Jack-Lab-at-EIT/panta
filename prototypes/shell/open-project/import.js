@@ -1,4 +1,4 @@
-// STEP 预览使用合成数据；文件选择只用于演示格式筛选。
+// 几何预览使用合成数据；文件选择只用于演示格式筛选。
 const importTrigger = document.querySelector('[data-dialog="import"]');
 const importForm = document.querySelector("[data-import-form]");
 const importPicker = document.querySelector("[data-import-picker]");
@@ -14,14 +14,16 @@ const importConfirm = document.querySelector("[data-import-confirm]");
 const importHelp = document.querySelector("[data-import-help]");
 const importHelpText = document.querySelector("#import-help-text");
 const stlOptions = document.querySelectorAll("[data-stl-option]");
-const stepPreview = document.querySelectorAll("[data-step-preview]");
+const geometryPreview = document.querySelectorAll("[data-geometry-preview]");
 const vtuPreview = document.querySelectorAll("[data-vtu-preview]");
 const query = new URLSearchParams(location.search);
 const importExamples = new Map([
   ["stl", { name: "cover.stl", dimensions: "100 × 60 × 20 mm" }],
   ["step", { name: "example-block.step", asset: "CAD geometry", units: "Metres", dimensions: "100 × 60 × 20 mm" }],
-  ["faceted", { name: "example-faceted.stp", asset: "Surface mesh", units: "Millimetres", dimensions: "45 × 25 × 12 mm" }],
+  ["faceted", { name: "example-faceted.stp", asset: "Surface mesh", units: "Millimetres", dimensions: "45 × 25 × 12 mm", surfaceOnly: true }],
   ["combined", { name: "example-combined.step", asset: "CAD geometry and surface mesh", units: "Millimetres", dimensions: "80 × 45 × 15 mm" }],
+  ["iges-solid", { name: "box_in.iges", asset: "CAD geometry", units: "Inches", dimensions: "25.4 × 50.8 × 76.2 mm" }],
+  ["iges-surface", { name: "cylinder_surface_mm.igs", asset: "CAD geometry", units: "Millimetres", dimensions: "10 × 10 × 20 mm", surfaceOnly: true }],
   ["vtu", { name: "example-results.vtu", mesh: "48 tetrahedra", fields: "Temperature (point), Pressure (cell)", extents: [40, 25, 10] }],
   ["vtk", { name: "example-results.vtk", mesh: "48 tetrahedra", fields: "Temperature (point), Pressure (cell)", extents: [40, 25, 10] }],
   ["vtu-mesh", { name: "example-mesh.vtu", mesh: "48 tetrahedra", fields: "None", vtuUnits: "mm", extents: [40, 25, 10] }],
@@ -32,15 +34,15 @@ let example;
 function updateImportForm() {
   const name = importPicker.files[0]?.name ?? example?.name ?? "";
   const stlSelected = /\.stl$/i.test(name);
-  const stepSelected = /\.(step|stp)$/i.test(name);
+  const geometrySelected = /\.(step|stp|iges|igs)$/i.test(name);
   const vtuSelected = /\.vt[uk]$/i.test(name);
-  const supportedFile = stlSelected || stepSelected || vtuSelected;
+  const supportedFile = stlSelected || geometrySelected || vtuSelected;
   importSource.value = name;
-  stlOptions.forEach((element) => { element.hidden = stepSelected || vtuSelected; });
-  stepPreview.forEach((element) => { element.hidden = !stepSelected; });
+  stlOptions.forEach((element) => { element.hidden = geometrySelected || vtuSelected; });
+  geometryPreview.forEach((element) => { element.hidden = !geometrySelected; });
   vtuPreview.forEach((element) => { element.hidden = !vtuSelected; });
   importAsset.textContent = example?.asset ?? "Available after desktop preview";
-  importSourceUnits.textContent = example?.units ?? "From STEP file";
+  importSourceUnits.textContent = example?.units ?? "From file";
   vtuMesh.textContent = example?.mesh ?? "Available after desktop preview";
   vtuResults.textContent = example?.fields ?? "Available after desktop preview";
   vtuUnits.disabled = Boolean(example?.vtuUnits);
@@ -50,12 +52,15 @@ function updateImportForm() {
     ? `${example.extents.map(value => value * scale).join(" × ")} mm`
     : undefined;
   importDimensions.textContent = example?.dimensions ?? vtuDimensions ?? (supportedFile ? "—" : "Select a file");
-  importMessage.textContent = name && !supportedFile ? "Choose a STEP, STP, STL, VTU, or VTK file." : "";
+  importMessage.textContent = name && !supportedFile ? "Choose a STEP, IGES, STL, VTU, or VTK file." : "";
   importMessage.hidden = !importMessage.textContent;
   importConfirm.disabled = !supportedFile || (vtuSelected && !scale);
   const destination = new URL("../imported-project/imported-project.html", location.href);
   if (stlSelected) destination.searchParams.set("source", "stl");
-  if (stepSelected) destination.searchParams.set("source", example?.asset === "Surface mesh" ? "cad-surface" : "cad");
+  if (geometrySelected) {
+    destination.searchParams.set("source", example?.surfaceOnly ? "cad-surface" : "cad");
+    destination.searchParams.set("source-name", name);
+  }
   if (vtuSelected) {
     destination.searchParams.set("source", example?.mesh === "32 triangles" ? "surface" : "volume");
     if (example?.fields !== "None") destination.searchParams.set("external-result", "");

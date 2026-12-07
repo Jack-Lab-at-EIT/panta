@@ -15,8 +15,23 @@
 
 包围盒断言为名义角点 ± 1e-6 mm：摘要报告的是含形状公差（Bnd_Box gap，
 典型 `Precision::Confusion` ≈ 1e-7 mm）的保守包络，策略记录在
-`step_import.hpp` 契约注释。
+`geometry_import.hpp` 契约注释。
 
 无效样例不存在"合法 STEP 之外的部分语义"；空文件使用固定零字节夹具，避免并行测试覆盖或删除同名临时文件。
 
 `mesh_commands_empty.panta` 是手写的 schema 5 空工程清单，修订为 0，无几何或长度单位。`App.MeshCommands` 为每个 STEP 样例复制一份，断言无效输入不改清单，有效输入生成修订 1 的网格资产。
+
+## IGES 合成夹具
+
+由本仓库合成，随 [仓库许可证](../../../LICENSE) 分发。锁定 OCCT 8.0.1 的 `IGESControl_Writer(unit, 1)` 写出 IGES 5.3，保留 B-rep。英寸版在 OCCT 中仍以毫米创建，写出器转换到文件单位。单根夹具的根均为目录项 D1。闭合盒体为 type 186，开放曲面为 type 510。
+
+| 文件 | 生成几何 | 文件单位 | 预期毫米尺寸及能力 |
+|---|---|---|---|
+| `box_mm.igs` | `BRepPrimAPI_MakeBox(10, 20, 30)` | 毫米 | 10 × 20 × 30，6 个面、1 个实体，可划分体网格 |
+| `box_in.iges` | `BRepPrimAPI_MakeBox(25.4, 50.8, 76.2)` | 英寸 | 25.4 × 50.8 × 76.2，6 个面、1 个实体，可划分体网格 |
+| `cylinder_surface_mm.igs` | Z 轴圆柱半径 10，`BRepBuilderAPI_MakeFace` 裁出角度 0 到 π/2、高度 0 到 20 | 毫米 | 10 × 10 × 20，1 个曲面、0 个实体，可显示和导出 STEP |
+| `cylinder_surface_in.iges` | 同一开放圆柱面 | 英寸 | 10 × 10 × 20，1 个曲面、0 个实体，可显示和导出 STEP |
+| `box_with_detached_face.igs` | 同一毫米盒体与独立平面面片，面片从 `(30,0,15)` 到 `(40,5,15)`，分别加入写出器 | 毫米 | 40 × 20 × 30，2 个根、7 个面、1 个实体，可显示和导出 STEP，不能划分体网格 |
+| `box_missing_shell.igs` | 将 `box_mm.igs` 的 type 186 根参数中的外部壳引用从 3 改成 0，保留所有定长记录列 | 毫米 | 转移拒绝，诊断包含源目录项 D1 |
+
+共用的 `invalid_text.step` 也作为非 IGES 内容验证读取失败。

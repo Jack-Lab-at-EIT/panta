@@ -238,7 +238,7 @@ impl ProjectService {
                 }
                 continue;
             }
-            if surface.step_geometry.is_some() {
+            if surface.geometry.is_some() {
                 choices.push(choice(
                     ExportKind::Geometry,
                     String::new(),
@@ -320,7 +320,7 @@ impl ProjectService {
                     .ok_or_else(|| invalid("The part has no committed mesh."))?;
                 let input = if selection.kind == ExportKind::Geometry {
                     let geometry = asset
-                        .step_geometry
+                        .geometry
                         .as_ref()
                         .ok_or_else(|| invalid("The part has no B-rep geometry."))?;
                     Input::Geometry(geometry.read(root)?)

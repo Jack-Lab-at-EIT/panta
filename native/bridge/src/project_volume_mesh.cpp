@@ -19,7 +19,7 @@
 #include <ios>
 #include <memory>
 #include <optional>
-#include <panta/geometry/step_import.hpp>
+#include <panta/geometry/geometry_import.hpp>
 #include <panta/mesh/mesh_ir.hpp>
 #include <panta/mesh/netgen_mesher.hpp>
 #include <panta/visualization/mesh_source.hpp>
@@ -42,7 +42,7 @@ mesh::TetMeshGenerationResult generate_volume(const ffi::VolumeMeshRequest& requ
     std::istringstream source(std::string(reinterpret_cast<const char*>(brep.data()), brep.size()),
                               std::ios::binary);
     const auto restored = geometry::restore_brep(source);
-    if (restored.status != geometry::StepImportStatus::kNone)
+    if (restored.status != geometry::GeometryImportStatus::kNone)
         throw std::runtime_error(restored.detail);
     const struct ShapeGuard {
         geometry::ShapeRef shape;
