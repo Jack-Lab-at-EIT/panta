@@ -91,6 +91,107 @@ pub enum ImportFormat {
     Iges,
 }
 
+/// 对话框文案和后缀识别共用的格式表。`label` 进入稳定英文源；`suffixes` 为小写。
+struct ImportFileKind {
+    label: &'static str,
+    suffixes: &'static [&'static str],
+    format: ImportFormat,
+}
+
+const IMPORT_FILE_KINDS: &[ImportFileKind] = &[
+    ImportFileKind {
+        label: "STEP",
+        suffixes: &["step", "stp"],
+        format: ImportFormat::Step,
+    },
+    ImportFileKind {
+        label: "IGES",
+        suffixes: &["iges", "igs"],
+        format: ImportFormat::Iges,
+    },
+    ImportFileKind {
+        label: "STL",
+        suffixes: &["stl"],
+        format: ImportFormat::Stl,
+    },
+    ImportFileKind {
+        label: "VTU",
+        suffixes: &["vtu"],
+        format: ImportFormat::Vtu,
+    },
+    ImportFileKind {
+        label: "VTP",
+        suffixes: &["vtp"],
+        format: ImportFormat::Vtp,
+    },
+    ImportFileKind {
+        label: "VTK",
+        suffixes: &["vtk"],
+        format: ImportFormat::Vtk,
+    },
+    ImportFileKind {
+        label: "PVD",
+        suffixes: &["pvd"],
+        format: ImportFormat::Pvd,
+    },
+];
+
+/// 按对话框顺序展开的小写后缀。同一格式的别名相邻。
+pub fn import_file_suffixes() -> Vec<&'static str> {
+    IMPORT_FILE_KINDS
+        .iter()
+        .flat_map(|kind| kind.suffixes.iter().copied())
+        .collect()
+}
+
+fn join_import_labels(conjunction: &str) -> String {
+    let mut labels = IMPORT_FILE_KINDS.iter().map(|kind| kind.label);
+    let Some(first) = labels.next() else {
+        return String::new();
+    };
+    let mut text = first.to_owned();
+    let rest: Vec<&str> = labels.collect();
+    if let Some((last, leading)) = rest.split_last() {
+        for label in leading {
+            text.push_str(", ");
+            text.push_str(label);
+        }
+        text.push_str(", ");
+        text.push_str(conjunction);
+        text.push(' ');
+        text.push_str(last);
+    }
+    text
+}
+
+/// 文件对话框过滤项的英文源，不含 Qt glob。
+pub fn import_dialog_filter_source() -> String {
+    format!("{} files", join_import_labels("and"))
+}
+
+/// 路径占位符的英文源，不含句号。
+pub fn import_file_placeholder_source() -> String {
+    format!("Choose a {} file", join_import_labels("or"))
+}
+
+/// `project.import_invalid_file` 的英文源。
+pub fn import_invalid_file_source() -> String {
+    format!("{}.", import_file_placeholder_source())
+}
+
+/// Qt 文件对话框使用的 glob。先全部小写，再按同一顺序做 ASCII 大写。
+pub fn import_file_globs() -> String {
+    let suffixes = import_file_suffixes();
+    let mut globs = Vec::with_capacity(suffixes.len() * 2);
+    for suffix in &suffixes {
+        globs.push(format!("*.{suffix}"));
+    }
+    for suffix in &suffixes {
+        globs.push(format!("*.{}", suffix.to_ascii_uppercase()));
+    }
+    globs.join(" ")
+}
+
 impl ImportFormat {
     pub fn id(self) -> &'static str {
         match self {
@@ -115,20 +216,15 @@ impl ImportFormat {
             .extension()
             .and_then(|value| value.to_str())
             .unwrap_or_default();
-        [
-            ("stl", Self::Stl),
-            ("vtu", Self::Vtu),
-            ("vtp", Self::Vtp),
-            ("vtk", Self::Vtk),
-            ("pvd", Self::Pvd),
-            ("step", Self::Step),
-            ("stp", Self::Step),
-            ("iges", Self::Iges),
-            ("igs", Self::Iges),
-        ]
-        .into_iter()
-        .find_map(|(suffix, format)| extension.eq_ignore_ascii_case(suffix).then_some(format))
-        .ok_or_else(|| ImportError::UnsupportedFormat(path.display().to_string()))
+        IMPORT_FILE_KINDS
+            .iter()
+            .find_map(|kind| {
+                kind.suffixes
+                    .iter()
+                    .any(|suffix| extension.eq_ignore_ascii_case(suffix))
+                    .then_some(kind.format)
+            })
+            .ok_or_else(|| ImportError::UnsupportedFormat(path.display().to_string()))
     }
 }
 

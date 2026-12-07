@@ -1256,17 +1256,24 @@ class ShellModuleLoadTest final : public QObject {
         const auto* projectDialog =
             root->findChild<QObject*>(QStringLiteral("openProjectFileDialog"));
         QVERIFY(partFileDialog && projectDialog);
-        QCOMPARE(
-            partFileDialog->property("nameFilters").toStringList(),
-            QStringList{QStringLiteral("STEP、IGES、STL、VTU、VTP、VTK 和 PVD 文件 (*.step *.stp "
-                                       "*.iges *.igs *.stl *.vtu *.vtp *.vtk *.pvd *.STEP *.STP "
-                                       "*.IGES *.IGS *.STL *.VTU *.VTP *.VTK *.PVD)")});
-        QCOMPARE(projectDialog->property("nameFilters").toStringList(),
-                 QStringList{QStringLiteral("Panta 工程文件 (*.panta)")});
-
         auto* project =
             root->findChild<panta::bridge::ProjectViewModel*>(QStringLiteral("projectModel"));
         QVERIFY(project);
+        const QString globs = project->importFileGlobs();
+        const QStringList filters = partFileDialog->property("nameFilters").toStringList();
+        QCOMPARE(filters.size(), 1);
+        const QString expectedTail = QStringLiteral(" (") + globs + QStringLiteral(")");
+        QVERIFY(filters.constFirst().endsWith(expectedTail));
+        const QStringList shownGlobs =
+            filters.constFirst()
+                .mid(filters.constFirst().size() - globs.size() - 1, globs.size())
+                .split(QStringLiteral(" "), Qt::SkipEmptyParts);
+        QCOMPARE(shownGlobs, globs.split(QStringLiteral(" "), Qt::SkipEmptyParts));
+        const QByteArray filterSource = project->importFileFilterSource().toUtf8();
+        QCOMPARE(filters.constFirst().left(filters.constFirst().size() - expectedTail.size()),
+                 QCoreApplication::translate("ImportDialogFile", filterSource.constData()));
+        QCOMPARE(projectDialog->property("nameFilters").toStringList(),
+                 QStringList{QStringLiteral("Panta 工程文件 (*.panta)")});
         QTemporaryDir fixture;
         QVERIFY(fixture.isValid());
         QVERIFY(project->createProject(QStringLiteral("Unsupported import"), fixture.path()));
@@ -1277,8 +1284,9 @@ class ShellModuleLoadTest final : public QObject {
         source.close();
         QVERIFY(project->inspectPart(source.fileName()));
         QTRY_COMPARE(project->errorCode(), QStringLiteral("project.import_invalid_file"));
+        const QByteArray invalidFileSource = project->importInvalidFileSource().toUtf8();
         QCOMPARE(project->error(),
-                 QStringLiteral("请选择 STEP、IGES、STL、VTU、VTP、VTK 或 PVD 文件。"));
+                 QCoreApplication::translate("ProjectViewModel", invalidFileSource.constData()));
     }
 
     void project_file_dialog_routes_final_selection_data() {

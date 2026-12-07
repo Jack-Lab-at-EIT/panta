@@ -318,7 +318,23 @@ pub(super) fn project_service_workspace_move(service: &mut ProjectService, from:
 }
 
 pub(super) fn project_error_message_key(code: &str) -> String {
-    panta_core::project::project_error_message_key(code).to_owned()
+    panta_core::project::project_error_message_key(code).into_owned()
+}
+
+pub(super) fn import_dialog_filter_source() -> String {
+    panta_core::project::import_dialog_filter_source()
+}
+
+pub(super) fn import_file_placeholder_source() -> String {
+    panta_core::project::import_file_placeholder_source()
+}
+
+pub(super) fn import_invalid_file_source() -> String {
+    panta_core::project::import_invalid_file_source()
+}
+
+pub(super) fn import_file_globs() -> String {
+    panta_core::project::import_file_globs()
 }
 
 pub(super) fn format_project_dimensions(

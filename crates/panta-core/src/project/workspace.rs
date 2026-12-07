@@ -1,5 +1,6 @@
 //! 工程窗口中的运行期文档页签状态；不参与工程文件持久化。
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 const WELCOME_DOCUMENT_ID: &str = "welcome";
@@ -383,8 +384,11 @@ impl DocumentWorkspace {
 }
 
 /// 错误码映射为 Qt 翻译目录中的稳定英文源文案。
-pub fn project_error_message_key(code: &str) -> &'static str {
-    match code {
+pub fn project_error_message_key(code: &str) -> Cow<'static, str> {
+    if code == "project.import_invalid_file" {
+        return Cow::Owned(panta_file_exchange::import::import_invalid_file_source());
+    }
+    Cow::Borrowed(match code {
         "project.empty_name" | "project.invalid_name" => "Enter a valid project name.",
         "project.location_empty" | "project.location_not_absolute" => {
             "Choose an absolute project location."
@@ -400,13 +404,12 @@ pub fn project_error_message_key(code: &str) -> &'static str {
         "project.no_project" => "Open or create a project first.",
         "project.command_invalid" => "The project change is not valid.",
         "project.import_file_missing" => "The selected file does not exist.",
-        "project.import_invalid_file" => "Choose a STEP, IGES, STL, VTU, VTP, VTK, or PVD file.",
         "project.import_unsupported_units" => "Choose valid STL import options.",
         "project.import_source_changed" => "The file changed after preview. Select it again.",
         "project.import_parse_failed" => "The selected file could not be read.",
         "project.import_asset_write_failed" => "The asset could not be saved into the project.",
         _ => "The project operation could not be completed.",
-    }
+    })
 }
 
 pub fn activation_error_message_key(code: &str) -> &'static str {

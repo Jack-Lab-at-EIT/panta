@@ -98,6 +98,10 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
                    importPreviewChanged)
     Q_PROPERTY(bool importPending READ importPending NOTIFY importPendingChanged)
     Q_PROPERTY(quint64 importRequestId READ importRequestId NOTIFY importPendingChanged)
+    Q_PROPERTY(QString importFileFilterSource READ importFileFilterSource CONSTANT)
+    Q_PROPERTY(QString importFileGlobs READ importFileGlobs CONSTANT)
+    Q_PROPERTY(QString importFilePlaceholderSource READ importFilePlaceholderSource CONSTANT)
+    Q_PROPERTY(QString importInvalidFileSource READ importInvalidFileSource CONSTANT)
     Q_PROPERTY(
         quint64 importPreviewRequestId READ importPreviewRequestId NOTIFY importPreviewChanged)
     Q_PROPERTY(panta::bridge::ImportInteractionController* importInteraction READ importInteraction
@@ -152,6 +156,11 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
     /// 稳定诊断类别与原始上下文；detail 供诊断，不参与业务判断。
     [[nodiscard]] const QString& errorCategory() const;
     [[nodiscard]] const QString& errorDetail() const;
+    /// 导入对话框的英文过滤标签、glob、占位符和不支持格式文案，由 ImportFormat 投影。
+    [[nodiscard]] QString importFileFilterSource() const;
+    [[nodiscard]] QString importFileGlobs() const;
+    [[nodiscard]] QString importFilePlaceholderSource() const;
+    [[nodiscard]] QString importInvalidFileSource() const;
 
     [[nodiscard]] const QString& currentPath() const;
     [[nodiscard]] const QString& currentName() const;

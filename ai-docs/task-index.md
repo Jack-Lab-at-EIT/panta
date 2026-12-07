@@ -192,6 +192,7 @@
 | 182 | [Brooks-Health 架构、技术债与测试质量整改](task/182-brooks-health-remediation.md) | 应用平台与验证维护 | 119, 120, 158, 178 | done |
 | 183 | [Brooks-Health 剩余 Suggestion 收尾优化](task/183-brooks-health-polish.md) | 应用平台与验证维护 | 182 | done |
 | 184 | [架构、结构与性能全面优化](task/184-architecture-performance-remediation.md) | 应用平台与验证维护 | 183 | done |
+| 185 | [Brooks-Health 重复目录与测试断言收口](task/185-brooks-health-duplication-and-tests.md) | 应用平台与验证维护 | 184 | done |
 
 ## 仓库与文档维护
 
