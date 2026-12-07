@@ -594,7 +594,7 @@ mod tests {
         let source = fixture.root.join("mesh.vtu");
         fs::write(&source, b"native reader supplies the decoded fixture")?;
         let prepared = NativeImportSource::read(project.native_import_scope()?, &source)?
-            .prepare_vtu(GridDataset {
+            .prepare_xml_grid(GridDataset {
                 topology: VtuTopology {
                     points: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
                     cells: vec![VtuCell::Tetrahedron([0, 1, 2, 3])],
@@ -605,7 +605,7 @@ mod tests {
                 time: None,
                 millimetres_per_unit: Some(1.0),
             })?;
-        let request = project.begin_vtu_import(prepared, false, None)?;
+        let request = project.begin_indexed_import(prepared, false, None)?;
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
         let imported = loop {
             if let Some(imported) = project.finish_stl_import(request)? {

@@ -610,17 +610,26 @@ fn empty_and_unknown_inputs_request_complete_quality_and_test_ranges() -> Result
 #[test]
 fn vtk_io_changes_select_vtk_io_and_downstream_native_labels() -> Result<(), Box<dyn Error>> {
     let root = repository_root()?;
-    let plan = make_plan(&["native/vtk-io/src/vtu_import.cpp".into()], &root)?;
-    assert!(!plan.full && plan.native && plan.cpp && plan.cpp_lint);
-    assert_eq!(
-        plan.native_labels,
-        BTreeSet::from([
-            "vtk-io".into(),
-            "visualization".into(),
-            "bridge".into(),
-            "app".into(),
-            "qml".into(),
-        ])
-    );
+    let labels = BTreeSet::from([
+        "vtk-io".into(),
+        "visualization".into(),
+        "bridge".into(),
+        "app".into(),
+        "qml".into(),
+    ]);
+    for path in [
+        "native/vtk-io/src/xml_grid_import.cpp",
+        "tests/cpp/vtk-io/vtp_import_test.cpp",
+    ] {
+        let plan = make_plan(&[path.into()], &root)?;
+        assert!(
+            !plan.full && plan.native && plan.cpp && plan.cpp_lint,
+            "{path}"
+        );
+        assert_eq!(plan.native_labels, labels, "{path}");
+    }
+    let fixture = make_plan(&["tests/fixtures/vtk-io/indexed_surface.vtp".into()], &root)?;
+    assert!(fixture.native && !fixture.full && !fixture.rust);
+    assert_eq!(fixture.native_labels, labels);
     Ok(())
 }

@@ -1,8 +1,8 @@
 //! 表面导入的工程事务；预览和解析由对应的文件适配器负责。
 use super::model::{MeshAssetRef, next_revision};
 use super::{
-    ImportRecord, ProjectError, ProjectService, StlImportPreview, geometry_import, mesh_assets,
-    vtu_import,
+    ImportRecord, ProjectError, ProjectService, StlImportPreview, geometry_import, indexed_import,
+    mesh_assets,
 };
 use panta_file_exchange::import::stl::{ImportOptions, StlImportSession};
 use panta_file_exchange::import::{CheckedReadError, ImportError};
@@ -19,7 +19,7 @@ const IMPORT_COMMITTED: u8 = 3;
 
 enum ImportAttachment {
     Geometry(geometry_import::GeometryPayload),
-    Vtu(Box<vtu_import::VtuPayload>),
+    Indexed(Box<indexed_import::IndexedPayload>),
 }
 
 type PreparedSurface = (
@@ -74,20 +74,24 @@ impl ProjectService {
         })
     }
 
-    pub fn begin_vtu_import(
+    pub fn begin_indexed_import(
         &mut self,
-        preview: vtu_import::PreparedVtuImport,
+        preview: indexed_import::PreparedIndexedImport,
         show_import_log: bool,
         requested_scale: Option<f64>,
     ) -> Result<u64, ProjectError> {
         self.ensure_project_writable()?;
         preview.verify_scope(self)?;
         self.queue_native_import(move |number, phase| {
-            let (record, mesh, vtu) =
+            let (record, mesh, indexed) =
                 preview.prepare_commit(number, show_import_log, requested_scale, || {
                     phase.load(Ordering::Acquire) == IMPORT_CANCELLED
                 })?;
-            Ok((record, mesh, Some(ImportAttachment::Vtu(Box::new(vtu)))))
+            Ok((
+                record,
+                mesh,
+                Some(ImportAttachment::Indexed(Box::new(indexed))),
+            ))
         })
     }
 
@@ -309,7 +313,7 @@ fn commit_surface_import(
         .parent()
         .ok_or_else(|| ProjectError::Io("project has no package directory".to_owned()))?;
     let payload = match &attachment {
-        Some(ImportAttachment::Vtu(vtu)) => Payload::Indexed(vtu.topology()),
+        Some(ImportAttachment::Indexed(indexed)) => Payload::Indexed(indexed.topology()),
         _ => Payload::Surface(&mesh),
     };
     let (mut asset_reference, asset_path, created) =
@@ -326,8 +330,8 @@ fn commit_surface_import(
             asset_reference.geometry = Some(reference);
             vec![publication]
         }
-        Some(ImportAttachment::Vtu(vtu)) => {
-            let (publications, volume) = vtu.publish(
+        Some(ImportAttachment::Indexed(indexed)) => {
+            let (publications, volume) = indexed.publish(
                 project_root,
                 &mut asset_reference,
                 &record,

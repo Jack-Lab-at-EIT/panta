@@ -76,6 +76,23 @@ fn reads_polydata_triangle_and_leaves_unknown_coordinate_scale_for_confirmation(
 }
 
 #[test]
+fn reserved_name_is_a_label_only_for_cell_data() -> Result<(), String> {
+    let source = TETRA.replace(
+        "\nCELL_DATA 1",
+        "\nSCALARS region_id double\nLOOKUP_TABLE default\n1.5 2 3 4\nCELL_DATA 1",
+    );
+    let data = read(source.as_bytes())?;
+    data.validate()?;
+    assert_eq!(data.topology.labels.len(), 1);
+    assert_eq!(data.topology.labels[0].name, "region_id");
+    assert_eq!(data.topology.labels[0].values, [Some(17.0)]);
+    assert_eq!(data.fields[1].name, "region_id");
+    assert_eq!(data.fields[1].association, FieldAssociation::Point);
+    assert_eq!(data.fields[1].values[0], Some(1.5));
+    Ok(())
+}
+
+#[test]
 fn rejects_damaged_connectivity_unknown_types_and_tuple_mismatch() {
     for (from, to, detail) in [
         ("4 0 1 2 3\n", "3 0 1 2 3\n", "connectivity"),

@@ -287,14 +287,14 @@ fn step_snapshot_survives_source_removal_and_exports_through_cxx()
 #[test]
 fn vtu_bridge_keeps_point_and_cell_fields_separate_from_labels()
 -> Result<(), Box<dyn std::error::Error>> {
+    use crate::indexed_import::{
+        prepare_vtu_display, project_service_vtu_display_input, project_service_vtu_fields,
+        vtu_display_coordinates, vtu_display_info, vtu_display_triangles, vtu_display_values,
+        xml_grid_import_prepare,
+    };
     use crate::native_import::{
         NativeImportPreview, native_import_preview, native_import_scope, native_import_source,
         project_service_begin_native_import,
-    };
-    use crate::vtu_import::{
-        prepare_vtu_display, project_service_vtu_display_input, project_service_vtu_fields,
-        vtu_display_coordinates, vtu_display_info, vtu_display_triangles, vtu_display_values,
-        vtu_import_prepare,
     };
     use std::fs;
 
@@ -305,28 +305,28 @@ fn vtu_bridge_keeps_point_and_cell_fields_separate_from_labels()
     let mut service = crate::project_service_new();
     service.service.create(&fixture.root, "VTU")?;
     let source = native_import_source(native_import_scope(&service), path)?;
-    let vtu = vtu_import_prepare(
+    let vtu = xml_grid_import_prepare(
         source,
-        bridge::VtuImportData {
+        bridge::GridImportData {
             coordinates: vec![0., 0., 0., 2., 0., 0., 0., 3., 0., 0., 0., 4.],
-            cells: vec![bridge::VtuInputCell {
+            cells: vec![bridge::GridInputCell {
                 nodes: [0, 1, 2, 3],
                 tetrahedron: true,
             }],
             fields: vec![
-                bridge::VtuInputScalar {
+                bridge::GridInputScalar {
                     name: "region_id".into(),
                     units: String::new(),
                     values: vec![9.],
                     point_data: false,
                 },
-                bridge::VtuInputScalar {
+                bridge::GridInputScalar {
                     name: "temperature".into(),
                     units: "K".into(),
                     values: vec![290., f64::NAN, 310., 300.],
                     point_data: true,
                 },
-                bridge::VtuInputScalar {
+                bridge::GridInputScalar {
                     name: "pressure".into(),
                     units: "Pa".into(),
                     values: vec![17.],
@@ -340,7 +340,7 @@ fn vtu_bridge_keeps_point_and_cell_fields_separate_from_labels()
             time: 1.25,
         },
     )?;
-    let prepared = Box::new(NativeImportPreview::Vtu(vtu));
+    let prepared = Box::new(NativeImportPreview::Indexed(vtu));
     let preview = native_import_preview(&prepared);
     assert_eq!(preview.tetrahedra, 1);
     assert_eq!(preview.surface.triangle_count, 4);

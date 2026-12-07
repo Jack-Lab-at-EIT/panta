@@ -1,0 +1,28 @@
+<?xml version="1.0"?>
+<VTKFile type="PolyData" version="1.0" byte_order="LittleEndian">
+  <PolyData>
+    <FieldData>
+      <DataArray type="Float64" Name="TimeValue" NumberOfTuples="1" format="ascii">1.25</DataArray>
+    </FieldData>
+    <Piece NumberOfPoints="6" NumberOfVerts="0" NumberOfLines="0" NumberOfStrips="0" NumberOfPolys="3">
+      <PointData>
+        <DataArray type="Float64" Name="Temperature" format="ascii">NaN 300 310 320 330 340
+          <InformationKey name="UNITS_LABEL" location="vtkDataArray">K</InformationKey>
+        </DataArray>
+      </PointData>
+      <CellData>
+        <DataArray type="UInt32" Name="source_face_id" format="ascii">7 9 11</DataArray>
+        <DataArray type="Float64" Name="Pressure" format="ascii">101 202 303
+          <InformationKey name="UNITS_LABEL" location="vtkDataArray">Pa</InformationKey>
+        </DataArray>
+      </CellData>
+      <Points>
+        <DataArray type="Float64" NumberOfComponents="3" format="ascii">0 0 0  1 0 0  0 1 0  1 1 0  0 0 0  2 0 0</DataArray>
+      </Points>
+      <Polys>
+        <DataArray type="Int64" Name="connectivity" format="ascii">0 1 2  1 3 2  4 5 3</DataArray>
+        <DataArray type="Int64" Name="offsets" format="ascii">3 6 9</DataArray>
+      </Polys>
+    </Piece>
+  </PolyData>
+</VTKFile>

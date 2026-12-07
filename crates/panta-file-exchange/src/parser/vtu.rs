@@ -1,8 +1,5 @@
 //! 外部 VTU 数据集与导入时的单位归一化。
 
-use super::grid::{self, GridDataset};
-use panta_mesh::SurfaceSummary;
-
 pub use panta_mesh::{
     FieldAssociation as VtuAssociation, IndexedCell as VtuCell, IndexedMesh as VtuTopology,
     ScalarField as VtuField,
@@ -11,13 +8,10 @@ pub use panta_mesh::{
 /// 预览、导出与显示读取外部 VTU 来源时允许的最大字节数。
 pub const MAX_SOURCE_BYTES: u64 = 256 * 1024 * 1024;
 
-pub(crate) fn validate(dataset: &GridDataset) -> Result<SurfaceSummary, String> {
-    grid::validate(dataset)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parser::grid::GridDataset;
     use panta_mesh::validate_tet_mesh;
 
     fn tetrahedron() -> VtuTopology {

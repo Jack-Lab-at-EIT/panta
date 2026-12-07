@@ -238,7 +238,7 @@ fn check_fill_workflow(root: &Path, profile: &Path) -> Result<(), Box<dyn Error>
     let project_path = project.create(root, "Fill project")?.path;
     let vtu = root.join("cavity.vtu");
     fs::write(&vtu, b"synthetic native-reader input")?;
-    let input = NativeImportSource::read(project.native_import_scope()?, &vtu)?.prepare_vtu(
+    let input = NativeImportSource::read(project.native_import_scope()?, &vtu)?.prepare_xml_grid(
         GridDataset {
             topology: VtuTopology {
                 points: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
@@ -256,7 +256,7 @@ fn check_fill_workflow(root: &Path, profile: &Path) -> Result<(), Box<dyn Error>
             millimetres_per_unit: Some(1.0),
         },
     )?;
-    let pending = project.begin_vtu_import(input, false, None)?;
+    let pending = project.begin_indexed_import(input, false, None)?;
     let deadline = Instant::now() + Duration::from_secs(10);
     let part = loop {
         if let Some(record) = project.finish_stl_import(pending)? {

@@ -148,7 +148,7 @@ fn measure(root: &Path, volume: bool, field_count: usize) -> Result<(), Box<dyn 
         millimetres_per_unit: Some(1.0),
     };
     let source = NativeImportSource::read(service.native_import_scope()?, &source_path)?;
-    let request = service.begin_vtu_import(source.prepare_vtu(dataset)?, false, None)?;
+    let request = service.begin_indexed_import(source.prepare_xml_grid(dataset)?, false, None)?;
     let wait = Instant::now();
     let record = loop {
         if let Some(record) = service.finish_stl_import(request)? {

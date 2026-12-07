@@ -1,6 +1,6 @@
 //! 外部索引网格与点场、单元场的公共契约。
 
-use panta_mesh::{IndexedMesh, ScalarField, SurfaceSummary};
+use panta_mesh::{FieldAssociation, IndexedMesh, ScalarField, SurfaceSummary};
 
 pub(crate) fn validate(dataset: &GridDataset) -> Result<SurfaceSummary, String> {
     dataset.validate()?;
@@ -30,6 +30,20 @@ pub struct GridDataset {
 }
 
 impl GridDataset {
+    /// 按来源约定收录标量。保留的单元标识进入拓扑标签，其余标量进入结果字段。
+    pub fn add_scalar_field(&mut self, field: ScalarField) {
+        if field.association == FieldAssociation::Cell
+            && matches!(
+                field.name.as_str(),
+                "region_id" | "boundary_group_id" | "source_face_id"
+            )
+        {
+            self.topology.labels.push(field);
+        } else {
+            self.fields.push(field);
+        }
+    }
+
     /// 复核解码后的数据。点和单元各自的顺序决定字段元组的对应关系。
     ///
     /// # Errors

@@ -88,9 +88,12 @@ if(BUILD_TESTING)
   target_include_directories(panta_bridge_project_view_model_test PRIVATE ../../tests/support/qt)
   get_filename_component(_panta_bridge_geometry_fixtures
                          "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/fixtures/geometry" ABSOLUTE)
+  get_filename_component(_panta_bridge_vtk_io_fixtures
+                         "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/fixtures/vtk-io" ABSOLUTE)
   target_compile_definitions(
     panta_bridge_project_view_model_test
-    PRIVATE PANTA_BRIDGE_GEOMETRY_FIXTURES=${_panta_bridge_geometry_fixtures})
+    PRIVATE PANTA_BRIDGE_GEOMETRY_FIXTURES=${_panta_bridge_geometry_fixtures}
+            PANTA_BRIDGE_VTK_IO_FIXTURES=${_panta_bridge_vtk_io_fixtures})
   target_link_libraries(panta_bridge_project_view_model_test
                         PRIVATE panta_bridge_native_test_support GTest::gtest Qt6::Test)
   gtest_discover_tests(panta_bridge_project_view_model_test DISCOVERY_TIMEOUT 120 PROPERTIES LABELS

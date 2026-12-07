@@ -179,8 +179,8 @@ description:
   tr: 将几何、网格或结果导入工程。
 
 choose-file:
-  src: Choose a STEP, IGES, STL, VTU, or VTK file
-  tr: 选择 STEP、IGES、STL、VTU 或 VTK 文件
+  src: Choose a STEP, IGES, STL, VTU, VTP, or VTK file
+  tr: 选择 STEP、IGES、STL、VTU、VTP 或 VTK 文件
 
 asset:
   src: Asset
@@ -242,8 +242,8 @@ error-file-missing:
   tr: 所选文件不存在。
 
 error-invalid-file:
-  src: Choose a STEP, IGES, STL, VTU, or VTK file.
-  tr: 请选择 STEP、IGES、STL、VTU 或 VTK 文件。
+  src: Choose a STEP, IGES, STL, VTU, VTP, or VTK file.
+  tr: 请选择 STEP、IGES、STL、VTU、VTP 或 VTK 文件。
 
 error-parse:
   src: The selected file could not be read.
@@ -271,8 +271,8 @@ choose-title:
   tr: 选择导入文件
 
 file-filter:
-  src: STEP, IGES, STL, VTU, and VTK files
-  tr: STEP、IGES、STL、VTU 和 VTK 文件
+  src: STEP, IGES, STL, VTU, VTP, and VTK files
+  tr: STEP、IGES、STL、VTU、VTP 和 VTK 文件
 
 [ImportDialogVtu]
 mesh:
@@ -950,8 +950,8 @@ import-file-missing:
   tr: 所选文件不存在。
 
 invalid-import-file:
-  src: Choose a STEP, IGES, STL, VTU, or VTK file.
-  tr: 请选择 STEP、IGES、STL、VTU 或 VTK 文件。
+  src: Choose a STEP, IGES, STL, VTU, VTP, or VTK file.
+  tr: 请选择 STEP、IGES、STL、VTU、VTP 或 VTK 文件。
 
 invalid-import-options:
   src: Choose valid STL import options.

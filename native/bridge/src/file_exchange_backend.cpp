@@ -9,7 +9,7 @@
 #include <cstdint>
 #include <memory>
 #include <panta/geometry/geometry_import.hpp>
-#include <panta/vtk_io/vtu_import.hpp>
+#include <panta/vtk_io/xml_grid_import.hpp>
 #include <rust/cxx.h>
 #include <sstream>
 #include <stdexcept>
@@ -70,6 +70,36 @@ ffi::GeometryImportData geometry_import_data(const geometry::GeometryProjectAsse
     return input;
 }
 
+ffi::GridImportData grid_import_data(const vtk_io::GridImportData& asset) {
+    ffi::GridImportData input;
+    input.coordinates.reserve(asset.points.size() * 3);
+    for (const auto& point : asset.points) {
+        for (const auto coordinate : point)
+            input.coordinates.push_back(coordinate);
+    }
+    input.cells.reserve(asset.cells.size());
+    for (const auto& cell : asset.cells)
+        input.cells.push_back({cell.nodes, cell.tetrahedron});
+    input.fields.reserve(asset.fields.size());
+    for (const auto& field : asset.fields) {
+        ffi::GridInputScalar data;
+        data.name = field.name;
+        data.units = field.units;
+        data.point_data = field.point_data;
+        data.values.reserve(field.values.size());
+        for (const auto value : field.values)
+            data.values.push_back(value);
+        input.fields.push_back(std::move(data));
+    }
+    for (const auto& field : asset.skipped_arrays)
+        input.skipped_arrays.push_back(rust::String(field));
+    input.has_coordinate_scale = asset.millimetres_per_unit.has_value();
+    input.coordinate_scale_mm = asset.millimetres_per_unit.value_or(0.0);
+    input.has_time = asset.time.has_value();
+    input.time = asset.time.value_or(0.0);
+    return input;
+}
+
 } // namespace
 
 ffi::GeometryImportData
@@ -96,39 +126,16 @@ NativeFileExchangeBackend::decode_iges(rust::Slice<const std::uint8_t> bytes) co
     return geometry_import_data(geometry::prepare_iges_asset(path.toStdString()));
 }
 
-ffi::VtuImportData
+ffi::GridImportData
 NativeFileExchangeBackend::decode_vtu(rust::Slice<const std::uint8_t> bytes) const {
-    const auto asset = vtk_io::read_vtu(
-        std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()),
-        ffi::vtu_source_byte_limit());
+    return grid_import_data(vtk_io::read_vtu(
+        {reinterpret_cast<const char*>(bytes.data()), bytes.size()}, ffi::vtu_source_byte_limit()));
+}
 
-    ffi::VtuImportData input;
-    input.coordinates.reserve(asset.points.size() * 3);
-    for (const auto& point : asset.points) {
-        for (const auto coordinate : point)
-            input.coordinates.push_back(coordinate);
-    }
-    input.cells.reserve(asset.cells.size());
-    for (const auto& cell : asset.cells)
-        input.cells.push_back({cell.nodes, cell.tetrahedron});
-    input.fields.reserve(asset.fields.size());
-    for (const auto& field : asset.fields) {
-        ffi::VtuInputScalar data;
-        data.name = field.name;
-        data.units = field.units;
-        data.point_data = field.point_data;
-        data.values.reserve(field.values.size());
-        for (const auto value : field.values)
-            data.values.push_back(value);
-        input.fields.push_back(std::move(data));
-    }
-    for (const auto& field : asset.skipped_arrays)
-        input.skipped_arrays.push_back(rust::String(field));
-    input.has_coordinate_scale = asset.millimetres_per_unit.has_value();
-    input.coordinate_scale_mm = asset.millimetres_per_unit.value_or(0.0);
-    input.has_time = asset.time.has_value();
-    input.time = asset.time.value_or(0.0);
-    return input;
+ffi::GridImportData
+NativeFileExchangeBackend::decode_vtp(rust::Slice<const std::uint8_t> bytes) const {
+    return grid_import_data(vtk_io::read_vtp(
+        {reinterpret_cast<const char*>(bytes.data()), bytes.size()}, ffi::vtu_source_byte_limit()));
 }
 
 std::unique_ptr<std::string>

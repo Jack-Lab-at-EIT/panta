@@ -82,6 +82,7 @@ impl SourceSnapshot {
 pub enum ImportFormat {
     Stl,
     Vtu,
+    Vtp,
     Vtk,
     Step,
     Iges,
@@ -92,6 +93,7 @@ impl ImportFormat {
         match self {
             Self::Stl => "stl",
             Self::Vtu => "vtu",
+            Self::Vtp => "vtp",
             Self::Vtk => "vtk",
             Self::Step => "step",
             Self::Iges => "iges",
@@ -112,6 +114,7 @@ impl ImportFormat {
         [
             ("stl", Self::Stl),
             ("vtu", Self::Vtu),
+            ("vtp", Self::Vtp),
             ("vtk", Self::Vtk),
             ("step", Self::Step),
             ("stp", Self::Step),
@@ -128,7 +131,7 @@ impl ImportFormat {
 pub enum ImportInput<'a> {
     Stl,
     Geometry(&'a parser::geometry::GeometryImportInput),
-    Vtu(&'a GridDataset),
+    XmlGrid(&'a GridDataset),
     Vtk,
 }
 
@@ -149,9 +152,22 @@ pub fn parse(source: &SourceSnapshot, input: ImportInput<'_>) -> Result<ParsedIm
                 .map(ParsedImport::Native)
                 .map_err(ImportError::Decode)
         }
-        (ImportFormat::Vtu, ImportInput::Vtu(data)) => parser::vtu::validate(data)
-            .map(ParsedImport::Native)
-            .map_err(ImportError::Decode),
+        (format @ (ImportFormat::Vtu | ImportFormat::Vtp), ImportInput::XmlGrid(data)) => {
+            if format == ImportFormat::Vtp
+                && data
+                    .topology
+                    .cells
+                    .iter()
+                    .any(|cell| matches!(cell, panta_mesh::IndexedCell::Tetrahedron(_)))
+            {
+                return Err(ImportError::Decode(
+                    "VTP supports triangle polygons only".to_owned(),
+                ));
+            }
+            parser::grid::validate(data)
+                .map(ParsedImport::Native)
+                .map_err(ImportError::Decode)
+        }
         (ImportFormat::Vtk, ImportInput::Vtk) => {
             let dataset = parser::vtk::read(&source.bytes).map_err(ImportError::Decode)?;
             let summary = parser::grid::validate(&dataset).map_err(ImportError::Decode)?;
@@ -205,7 +221,11 @@ pub fn read_native_source_checked(
     let format = ImportFormat::detect(path).map_err(CheckedReadError::Failed)?;
     if !matches!(
         format,
-        ImportFormat::Step | ImportFormat::Iges | ImportFormat::Vtu | ImportFormat::Vtk
+        ImportFormat::Step
+            | ImportFormat::Iges
+            | ImportFormat::Vtu
+            | ImportFormat::Vtp
+            | ImportFormat::Vtk
     ) {
         return Err(CheckedReadError::Failed(ImportError::UnsupportedFormat(
             path.display().to_string(),
@@ -261,8 +281,11 @@ fn read_snapshot(
 ) -> Result<SourceSnapshot, CheckedReadError> {
     let source_name = source_name(path).map_err(CheckedReadError::Failed)?;
     let (mut file, metadata) = open_source(path)?;
-    let max_bytes =
-        matches!(format, ImportFormat::Vtu | ImportFormat::Vtk).then_some(MAX_SOURCE_BYTES);
+    let max_bytes = matches!(
+        format,
+        ImportFormat::Vtu | ImportFormat::Vtp | ImportFormat::Vtk
+    )
+    .then_some(MAX_SOURCE_BYTES);
     let bytes = read_snapshot_bytes(path, &mut file, metadata.len(), max_bytes, is_cancelled)?;
     Ok(SourceSnapshot {
         path: path.to_path_buf(),

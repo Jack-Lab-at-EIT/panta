@@ -60,7 +60,7 @@ DialogWindow {
         if (projectModel.errorCode === "project.import_file_missing")
             return qsTranslate("ImportDialogErrors", "The selected file does not exist.");
         if (projectModel.errorCode === "project.import_invalid_file")
-            return qsTranslate("ImportDialogErrors", "Choose a STEP, IGES, STL, VTU, or VTK file.");
+            return qsTranslate("ImportDialogErrors", "Choose a STEP, IGES, STL, VTU, VTP, or VTK file.");
         if (projectModel.errorCode === "project.import_parse_failed") {
             const message = qsTranslate("ImportDialogErrors", "The selected file could not be read.");
             return vtuSelected && projectModel.errorDetail.length > 0 ? message + "\n" + projectModel.errorDetail : message;
@@ -130,7 +130,7 @@ DialogWindow {
                         Layout.preferredHeight: Theme.controlHeight
                         text: dialog.projectModel.importInteraction.sourcePath
                         readOnly: true
-                        placeholderText: qsTranslate("ImportDialogForm", "Choose a STEP, IGES, STL, VTU, or VTK file")
+                        placeholderText: qsTranslate("ImportDialogForm", "Choose a STEP, IGES, STL, VTU, VTP, or VTK file")
                         Accessible.name: qsTranslate("UiCommon", "File")
                     }
                     ThemedButton {
@@ -350,7 +350,7 @@ DialogWindow {
         objectName: "importFileDialog"
         title: qsTranslate("ImportDialogFile", "Choose Import File")
         fileMode: FileDialog.OpenFile
-        nameFilters: [qsTranslate("ImportDialogFile", "STEP, IGES, STL, VTU, and VTK files") + " (*.step *.stp *.iges *.igs *.stl *.vtu *.vtk *.STEP *.STP *.IGES *.IGS *.STL *.VTU *.VTK)"]
+        nameFilters: [qsTranslate("ImportDialogFile", "STEP, IGES, STL, VTU, VTP, and VTK files") + " (*.step *.stp *.iges *.igs *.stl *.vtu *.vtp *.vtk *.STEP *.STP *.IGES *.IGS *.STL *.VTU *.VTP *.VTK)"]
         onAccepted: {
             if (!dialog.visible)
                 return;
