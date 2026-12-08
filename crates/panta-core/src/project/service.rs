@@ -1,17 +1,17 @@
 //! 工程会话与应用服务编排；格式解析、存储及缓存各有专用模块。
-use super::model::{MeshAssetRef, next_revision, validate_name};
+use super::model::{next_revision, validate_name};
 use super::storage::write_manifest;
 use super::{
-    ActivationAttempt, ActivationResultKind, DocumentDiagnostic, DocumentWorkspace,
-    IMPORT_RECORD_VERSION, ImportRecord, ProjectCommand, ProjectError, ProjectSnapshot,
-    ProjectState, StlImportSession, SurfaceMeshCache, WorkspaceActivationRequest,
-    WorkspaceSnapshot, activation_error_message_key, preview, storage,
+    ActivationAttempt, DocumentWorkspace, ImportRecord, ProjectCommand, ProjectError,
+    ProjectSnapshot, ProjectState, StlImportSession, SurfaceMeshCache, preview, storage,
 };
 use panta_mesh::SurfaceMesh;
 use std::collections::{BTreeMap, HashMap};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
+
+mod workspace;
 
 /// 当前工程 service。其所有状态都由 Rust 拥有，C++ 仅持有 opaque Box。
 /// `path` 是稳定的 `.panta` 主文件身份；重命名命令只更新清单名称，不移动
@@ -37,6 +37,10 @@ pub struct ProjectService {
     pub(super) import_request: u64,
     pub(super) step_mesh_sections: super::step_mesh::section::StepMeshSections,
     pub(super) execution: crate::execution::ProjectExecution,
+    #[cfg(not(test))]
+    workspace: DocumentWorkspace,
+    // 仅单元测试直接检查工作区转换；生产调用方使用 `service::workspace` 中的协调入口。
+    #[cfg(test)]
     pub(super) workspace: DocumentWorkspace,
     pub(super) runtime_context: Option<crate::runtime::RuntimeContext>,
 }
@@ -474,171 +478,6 @@ impl ProjectService {
         self.mesh_cache.deactivate();
     }
 
-    /// 重置运行期页签，并取消其未完成的激活任务。
-    pub fn reset_document_workspace(&mut self, welcome_title: &str) {
-        let old_documents = self.workspace.snapshot().documents;
-        let attempts = self.workspace.reset(welcome_title);
-        for attempt in attempts {
-            self.cancel_asset_activation(attempt);
-        }
-        for document in old_documents {
-            if document.kind == super::DocumentKind::Import {
-                self.release_mesh_document(&document.id);
-            }
-        }
-        self.deactivate_mesh_document();
-    }
-
-    pub fn document_workspace(&self) -> WorkspaceSnapshot {
-        let mut snapshot = self.workspace.snapshot();
-        if let Some(state) = &self.current {
-            for document in &mut snapshot.documents {
-                if document.kind != super::DocumentKind::Import {
-                    continue;
-                }
-                let Some(import_index) = state
-                    .imports
-                    .iter()
-                    .position(|record| record.id == document.id)
-                else {
-                    continue;
-                };
-                let display_name = &state.imports[import_index].display_name;
-                document.display_count = state
-                    .imports
-                    .iter()
-                    .filter(|record| record.display_name == *display_name)
-                    .count() as u64;
-                document.display_ordinal = state.imports[..=import_index]
-                    .iter()
-                    .filter(|record| record.display_name == *display_name)
-                    .count() as u64;
-            }
-        }
-        snapshot
-    }
-
-    /// 打开或重试一个 STL 文档；异步读取仍由现有 ProjectService 执行。
-    pub fn open_import_document(&mut self, import_id: &str, title: &str) {
-        self.workspace.open_import(import_id, title);
-        let request = self.workspace.activation_request(import_id);
-        self.apply_workspace_activation_request(request);
-    }
-
-    /// 将刚导入且已在缓存中的网格登记为活动文档。
-    pub fn publish_import_document(&mut self, import_id: &str, title: &str) {
-        if self.workspace.open_ready_import(import_id, title) {
-            self.activate_mesh_document(import_id);
-            self.sync_workspace_residency();
-        }
-    }
-
-    pub fn activate_workspace_document(&mut self, document_id: &str) {
-        let request = self.workspace.activation_request(document_id);
-        self.apply_workspace_activation_request(request);
-    }
-
-    pub fn close_workspace_document(&mut self, document_id: &str) {
-        let Some(result) = self.workspace.close(document_id) else {
-            return;
-        };
-        if let Some(attempt) = result.cancel_attempt {
-            self.cancel_asset_activation(attempt);
-        }
-        if result.release_import {
-            self.release_mesh_document(document_id);
-        }
-        if !result.active_changed {
-            return;
-        }
-        if let Some(next) = result.activate_document {
-            self.activate_workspace_document(&next);
-        } else if let Some(next) = result.load_document {
-            self.begin_workspace_activation(&next);
-        } else {
-            self.deactivate_mesh_document();
-        }
-        self.sync_workspace_residency();
-    }
-
-    pub fn move_workspace_document(&mut self, from: usize, to: usize) {
-        self.workspace.move_document(from, to);
-    }
-
-    pub fn sync_workspace_residency(&mut self) -> bool {
-        let resident_ids = self.mesh_cache.resident_ids();
-        self.workspace
-            .sync_residency(resident_ids.iter().map(String::as_str))
-    }
-
-    /// 激活完成由服务校验 attempt 并更新工作区，不让桥接层合并业务状态。
-    pub fn resolve_workspace_activation(
-        &mut self,
-        import_id: &str,
-        attempt: u64,
-        result: ActivationResultKind,
-        diagnostic: DocumentDiagnostic,
-    ) -> bool {
-        let message_key = if result == ActivationResultKind::Failed {
-            activation_error_message_key(&diagnostic.code)
-        } else {
-            ""
-        };
-        let changed =
-            self.workspace
-                .resolve_activation(import_id, attempt, result, message_key, diagnostic);
-        if changed && result == ActivationResultKind::Succeeded {
-            self.activate_mesh_document(import_id);
-        }
-        if changed {
-            self.sync_workspace_residency();
-        }
-        changed
-    }
-
-    fn apply_workspace_activation_request(&mut self, request: WorkspaceActivationRequest) {
-        match request {
-            WorkspaceActivationRequest::Ignore => {}
-            WorkspaceActivationRequest::ActivateWelcome => {
-                self.deactivate_mesh_document();
-                self.sync_workspace_residency();
-            }
-            WorkspaceActivationRequest::ActivateImport(import_id) => {
-                if self.activate_mesh_document(&import_id) {
-                    self.workspace.set_active(&import_id);
-                    self.sync_workspace_residency();
-                } else {
-                    self.workspace.mark_unloaded(&import_id);
-                    let request = self.workspace.activation_request(&import_id);
-                    self.apply_workspace_activation_request(request);
-                }
-            }
-            WorkspaceActivationRequest::LoadImport(import_id) => {
-                self.begin_workspace_activation(&import_id);
-            }
-        }
-    }
-
-    fn begin_workspace_activation(&mut self, import_id: &str) {
-        match self.begin_asset_activation(import_id) {
-            Ok(attempt) => {
-                self.workspace
-                    .set_activation_attempt(import_id, attempt.attempt);
-            }
-            Err(error) => {
-                self.workspace.fail_document(
-                    import_id,
-                    activation_error_message_key(error.code()),
-                    DocumentDiagnostic {
-                        code: error.code().to_owned(),
-                        category: error.category().to_owned(),
-                        detail: error.detail(),
-                    },
-                );
-            }
-        }
-    }
-
     /// 当前工程运行时会话的代次；工程切换会使先前的编辑请求失效。
     pub fn variable_document_generation(&self) -> u64 {
         self.runtime_context
@@ -775,112 +614,6 @@ fn source_position(source: &str, offset: usize) -> (usize, usize) {
         .next()
         .map_or(1, |last| last.chars().count() + 1);
     (line, column)
-}
-
-pub(super) fn validate_mesh_assets(
-    imports: &[ImportRecord],
-    mesh_assets: &std::collections::BTreeMap<String, MeshAssetRef>,
-) -> Result<(), ProjectError> {
-    let mut imports_by_id = std::collections::BTreeMap::new();
-    let mut asset_ids = std::collections::BTreeSet::new();
-    if imports.iter().any(|import| {
-        import.id.is_empty()
-            || import.record_version != IMPORT_RECORD_VERSION
-            || import.display_name.is_empty()
-            || import.mesh_asset_id.is_empty()
-            || imports_by_id.insert(import.id.as_str(), import).is_some()
-            || !asset_ids.insert(import.mesh_asset_id.as_str())
-            || import
-                .source_digest
-                .as_deref()
-                .is_some_and(|digest| !is_sha256_digest(digest))
-            || mesh_assets
-                .get(&import.mesh_asset_id)
-                .is_none_or(|asset| !asset.is_part_mesh())
-    }) {
-        return Err(ProjectError::ManifestInvalid(
-            "imports require a mesh asset index entry and display name".to_owned(),
-        ));
-    }
-    for (id, asset) in mesh_assets {
-        if id != &asset.id
-            || asset.revision == 0
-            || asset.format_version != panta_mesh::MESH_ASSET_FORMAT_VERSION
-            || !is_sha256_digest(&asset.digest)
-            || asset.units != "millimeters"
-            || !asset.is_part_mesh() && asset.kind != "volume"
-            || (asset.kind == "indexed") != asset.indexed_import.is_some()
-            || asset.kind == "indexed"
-                && (!asset_ids.contains(asset.id.as_str())
-                    || Path::new(&asset.relative_path)
-                        .extension()
-                        .is_none_or(|extension| extension != "pmesh"))
-            || asset.geometry.as_ref().is_some_and(|geometry| {
-                asset.kind != "surface"
-                    || !imports
-                        .iter()
-                        .any(|record| record.mesh_asset_id == asset.id && geometry.is_valid(record))
-            })
-            || asset.step_generation.as_ref().is_some_and(|generation| {
-                asset.kind != "volume"
-                    || Path::new(&asset.relative_path)
-                        .extension()
-                        .is_none_or(|ext| ext != "pmesh")
-                    || !asset
-                        .source_revision
-                        .as_deref()
-                        .is_some_and(is_sha256_digest)
-                    || !generation.is_valid()
-            })
-            || asset.volume_import.as_ref().is_some_and(|origin| {
-                asset.kind != "volume"
-                    || asset.step_generation.is_some()
-                    || Path::new(&asset.relative_path)
-                        .extension()
-                        .is_none_or(|ext| ext != "pmesh")
-                    || !imports_by_id
-                        .get(origin.import_id.as_str())
-                        .is_some_and(|record| {
-                            mesh_assets
-                                .get(&origin.surface_asset_id)
-                                .is_some_and(|source| {
-                                    origin.matches_source(record, source)
-                                        && asset.source_revision.as_ref() == Some(&source.digest)
-                                        && origin.matches_revision(asset.revision, source)
-                                        && (!origin.reuses_indexed_source()
-                                            || (asset.relative_path == source.relative_path
-                                                && asset.digest == source.digest))
-                                })
-                        })
-            })
-        {
-            return Err(ProjectError::ManifestInvalid(
-                "mesh asset index contains an invalid entry".to_owned(),
-            ));
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn is_sha256_digest(value: &str) -> bool {
-    value
-        .strip_prefix("sha256:")
-        .is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
-}
-
-/// 校验清单内的工程相对资产引用并解析为绝对路径；拒绝绝对路径与
-/// `..` 等非普通分量，防止清单注入越出工程包目录。
-pub(crate) fn resolve_asset_path(root: &Path, relative: &str) -> Result<PathBuf, ProjectError> {
-    let mut paths = crate::path::PathService::new();
-    paths
-        .set_root(crate::path::RootCategory::Project, root)
-        .map_err(|error| ProjectError::ManifestInvalid(error.to_string()))?;
-    paths
-        .resolve_write_target(&crate::path::ResourceRef {
-            category: crate::path::RootCategory::Project,
-            relative: relative.to_owned(),
-        })
-        .map_err(|error| ProjectError::ManifestInvalid(error.to_string()))
 }
 
 impl Drop for ProjectService {

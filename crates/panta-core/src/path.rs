@@ -15,6 +15,7 @@
 use std::collections::BTreeMap;
 use std::fmt::{Display, Formatter};
 use std::path::{Path, PathBuf};
+use yuki_platform::{ContainmentError, canonicalize_within, is_dos_device_name};
 
 /// 逻辑根类别；scheme 用于 `ResourceRef` 的字符串形态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -193,15 +194,8 @@ impl From<PathError> for String {
 
 impl std::error::Error for PathError {}
 
-/// Windows 保留设备名（不含扩展名比较）；跨平台统一拒绝，保证工程资产
-/// 在平台间搬迁时不会落到目标平台非法文件名上。
-const RESERVED_NAMES: [&str; 22] = [
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-];
-
-/// 校验相对片段并返回词法规范化后的路径片段列表（去除 `.`，折叠受控
-/// `..`）；任何越界/非法成分在此拒绝，不触碰文件系统。
+/// 校验并折叠逻辑资源的相对路径。三平台使用同一设备名判断，保持工程可移植。
+/// 此处去除 `.` 并折叠未越根的 `..`，全程只处理路径文本。
 fn validate_relative(relative: &str) -> Result<Vec<String>, PathError> {
     if relative.is_empty() {
         return Err(PathError::EmptyReference);
@@ -248,7 +242,7 @@ fn validate_relative(relative: &str) -> Result<Vec<String>, PathError> {
             .next()
             .unwrap_or_default()
             .to_ascii_uppercase();
-        if RESERVED_NAMES.contains(&stem.as_str()) {
+        if is_dos_device_name(&stem) {
             return Err(PathError::ReservedName(part.to_owned()));
         }
         folded.push(part.to_owned());
@@ -323,12 +317,12 @@ impl PathService {
     pub fn resolve_existing(&self, reference: &ResourceRef) -> Result<PathBuf, PathError> {
         let path = self.resolve(reference)?;
         let canonical_root = self.canonical_root(reference.category)?;
-        let canonical = std::fs::canonicalize(&path)
-            .map_err(|_| PathError::NotFound(path.display().to_string()))?;
-        if !canonical.starts_with(canonical_root) {
-            return Err(PathError::NotContained(canonical.display().to_string()));
-        }
-        Ok(canonical)
+        canonicalize_within(&canonical_root, &path).map_err(|error| match error {
+            ContainmentError::Io(_) => PathError::NotFound(path.display().to_string()),
+            ContainmentError::NotContained(canonical) => {
+                PathError::NotContained(canonical.display().to_string())
+            }
+        })
     }
 
     /// 写目标解析：目标可以尚不存在；自目标向上的最深现存祖先（不越过
@@ -345,13 +339,12 @@ impl PathService {
             .ancestors()
             .find(|candidate| candidate.exists())
             .unwrap_or(canonical_root.as_path());
-        let canonical_ancestor = std::fs::canonicalize(ancestor)
-            .map_err(|_| PathError::NotContained(ancestor.display().to_string()))?;
-        if !canonical_ancestor.starts_with(canonical_root) {
-            return Err(PathError::NotContained(
-                canonical_ancestor.display().to_string(),
-            ));
-        }
+        canonicalize_within(&canonical_root, ancestor).map_err(|error| match error {
+            ContainmentError::Io(_) => PathError::NotContained(ancestor.display().to_string()),
+            ContainmentError::NotContained(canonical) => {
+                PathError::NotContained(canonical.display().to_string())
+            }
+        })?;
         Ok(path)
     }
 

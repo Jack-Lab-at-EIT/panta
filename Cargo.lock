@@ -562,12 +562,12 @@ dependencies = [
 name = "panta-build"
 version = "0.1.0"
 dependencies = [
- "cc",
  "fs4",
  "serde",
  "serde_json",
  "sha2",
  "shlex",
+ "yuki-platform",
 ]
 
 [[package]]
@@ -585,11 +585,11 @@ dependencies = [
  "fs4",
  "panta-dsl-core",
  "panta-file-exchange",
- "panta-foundation",
  "panta-mesh",
  "serde",
  "serde_json",
  "sha2",
+ "yuki-platform",
 ]
 
 [[package]]
@@ -619,8 +619,8 @@ dependencies = [
  "cxx-build",
  "panta-build",
  "panta-core",
- "panta-foundation",
  "panta-mesh",
+ "yuki-platform",
 ]
 
 [[package]]
@@ -632,15 +632,7 @@ dependencies = [
  "serde",
  "sha2",
  "vtkio",
-]
-
-[[package]]
-name = "panta-foundation"
-version = "0.1.0"
-dependencies = [
- "libc",
- "rustix",
- "windows-sys",
+ "yuki-platform",
 ]
 
 [[package]]
@@ -650,6 +642,7 @@ dependencies = [
  "panta-build",
  "panta-dsl-core",
  "panta-ffi",
+ "yuki-platform",
 ]
 
 [[package]]
@@ -667,6 +660,7 @@ version = "0.1.0"
 dependencies = [
  "panta-build",
  "serde_json",
+ "yuki-platform",
 ]
 
 [[package]]
@@ -1142,6 +1136,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
  "windows-link",
+]
+
+[[package]]
+name = "yuki-platform"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "libc",
+ "rustix",
+ "windows-sys",
 ]
 
 [[package]]

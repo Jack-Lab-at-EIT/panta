@@ -3,9 +3,7 @@ use super::import_volume_mesh::volume_assets_by_import;
 use super::model::{MeshAssetRef, next_revision};
 use super::plan_settings::validate_plan_target;
 use super::storage::write_manifest;
-use super::{
-    ImportRecord, ProjectError, ProjectManifest, ProjectService, ProjectSnapshot, ProjectState,
-};
+use super::{ImportRecord, ProjectError, ProjectService, ProjectSnapshot, ProjectState};
 use panta_file_exchange::import::ImportFormat;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -84,21 +82,24 @@ pub(super) fn mesh_source<'a>(
     }
 }
 
-pub(super) fn validate_mesh_types(manifest: &ProjectManifest) -> Result<(), ProjectError> {
-    if manifest.analysis_mesh_types.is_empty() {
+pub(super) fn validate_mesh_types(
+    imports: &[ImportRecord],
+    mesh_assets: &BTreeMap<String, MeshAssetRef>,
+    mesh_types: &BTreeMap<String, AnalysisMeshType>,
+) -> Result<(), ProjectError> {
+    if mesh_types.is_empty() {
         return Ok(());
     }
-    let imports: BTreeMap<_, _> = manifest
-        .imports
+    let imports: BTreeMap<_, _> = imports
         .iter()
         .map(|record| (record.id.as_str(), record))
         .collect();
-    let volumes = volume_assets_by_import(&manifest.mesh_assets);
-    for part in manifest.analysis_mesh_types.keys() {
+    let volumes = volume_assets_by_import(mesh_assets);
+    for part in mesh_types.keys() {
         if imports.get(part.as_str()).is_none_or(|record| {
             mesh_source(
                 record,
-                manifest.mesh_assets.get(&record.mesh_asset_id),
+                mesh_assets.get(&record.mesh_asset_id),
                 volumes.get(part.as_str()).into_iter().flatten().copied(),
             ) == MeshSource::DisplayOnly
         }) {

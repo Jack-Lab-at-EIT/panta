@@ -273,7 +273,7 @@ fn publish_file_with_replace(
         fs::rename(&guard.path, target).map_err(error)?;
         guard.committed = true;
     } else {
-        panta_foundation::file_publication::publish_without_replace(&guard.path, target)
+        yuki_platform::file_publication::publish_without_replace(&guard.path, target)
             .map_err(error)?;
     }
     Ok(())

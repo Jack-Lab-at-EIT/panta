@@ -240,7 +240,7 @@ impl ResultRef {
     }
 
     fn resolve(&self, root: &Path) -> Result<PathBuf, ProjectError> {
-        if !super::service::is_sha256_digest(&self.digest)
+        if !super::model::is_sha256_digest(&self.digest)
             || Path::new(&self.relative_path)
                 .extension()
                 .is_none_or(|value| value != "presult")
@@ -301,7 +301,7 @@ impl ResultRef {
         }
         let mut fields = Vec::with_capacity(directory.fields.len());
         for entry in directory.fields {
-            if !super::service::is_sha256_digest(&entry.digest) {
+            if !super::model::is_sha256_digest(&entry.digest) {
                 return Err(invalid("invalid mesh result field digest"));
             }
             let length = entry

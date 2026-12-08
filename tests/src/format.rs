@@ -171,7 +171,7 @@ fn run_pa_formatter(check: bool, files: &[PathBuf]) -> Result<(), Box<dyn Error>
     };
     let binary = Path::new(env!("PANTA_TEST_CARGO_TARGET_DIR"))
         .join(profile)
-        .join(panta_build::exe_name("panta-dslc"));
+        .join(yuki_platform::host::executable_name("panta-dslc"));
     if !binary.is_file() {
         return Err(format!("panta-dslc 不存在：{}", binary.display()).into());
     }
@@ -310,14 +310,9 @@ fn qml_sources(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
 }
 
 fn qmlformat_path(target_root: &Path) -> PathBuf {
-    let name = if cfg!(windows) {
-        "qmlformat.exe"
-    } else {
-        "qmlformat"
-    };
     panta_build::toolchain_root(target_root)
         .join("deps/qt/staging/bin")
-        .join(name)
+        .join(yuki_platform::host::executable_name("qmlformat"))
 }
 
 fn provision_qml_format(root: &Path, target_root: &Path) -> Result<(), Box<dyn Error>> {

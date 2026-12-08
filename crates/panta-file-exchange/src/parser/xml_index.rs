@@ -181,30 +181,15 @@ pub(super) fn is_portable_reference(file: &str, suffix: &str) -> bool {
             || !is_xml_character(character)
             || matches!(character, '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*')
     }) || file.split('/').any(|part| {
-        part != "." && (part.is_empty() || part.ends_with(['.', ' ']) || windows_device_name(part))
+        part != "."
+            && (part.is_empty()
+                || part.ends_with(['.', ' '])
+                || yuki_platform::is_windows_device_name(part))
     }) || !file
         .rsplit('/')
         .next()
         .and_then(|component| Path::new(component).extension())
         .is_some_and(|extension| extension.eq_ignore_ascii_case(suffix)))
-}
-
-fn windows_device_name(component: &str) -> bool {
-    // Windows 将设备名及其带扩展名的变体保留在全部目录中。
-    let (stem, _) = component.split_once('.').unwrap_or((component, ""));
-    let stem = stem.trim_end_matches(' ').to_ascii_uppercase();
-    matches!(
-        stem.as_str(),
-        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-    ) || stem
-        .strip_prefix("COM")
-        .or_else(|| stem.strip_prefix("LPT"))
-        .is_some_and(|suffix| {
-            matches!(
-                suffix,
-                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
-            )
-        })
 }
 
 pub(crate) fn check_index_size(bytes: usize) -> Result<(), String> {

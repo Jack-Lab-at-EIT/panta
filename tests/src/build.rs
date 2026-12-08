@@ -42,7 +42,7 @@ pub(super) fn run_ctest_in(
     exclude: Option<&str>,
 ) -> Result<(), Box<dyn Error>> {
     let cmake = panta_build::resolve_cmake(target_root())?;
-    let ctest = cmake.with_file_name(panta_build::exe_name("ctest"));
+    let ctest = cmake.with_file_name(yuki_platform::host::executable_name("ctest"));
     if !ctest.is_file() {
         return Err(format!("ctest 不存在：{}", ctest.display()).into());
     }

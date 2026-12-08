@@ -1,3 +1,5 @@
+#![cfg(all(feature = "crash-reporting", any(unix, windows)))]
+
 #[cfg(unix)]
 #[test]
 fn install_reports_log_file_open_failure() -> std::io::Result<()> {
@@ -6,7 +8,7 @@ fn install_reports_log_file_open_failure() -> std::io::Result<()> {
         .map_err(std::io::Error::other)?
         .as_nanos();
     let root = std::env::temp_dir().join(format!(
-        "panta-foundation-crash-open-failure-{}-{nonce}",
+        "yuki-platform-crash-open-failure-{}-{nonce}",
         std::process::id()
     ));
     let root_text = root.to_str().ok_or_else(|| {
@@ -19,7 +21,7 @@ fn install_reports_log_file_open_failure() -> std::io::Result<()> {
     let log_target = root.join(format!("panta-native-crash-{}.log", std::process::id()));
     std::fs::create_dir(&log_target)?;
 
-    let result = panta_foundation::crash::install_crash_handler(root_text);
+    let result = yuki_platform::crash::install_crash_handler(root_text, "panta-native");
     std::fs::remove_dir_all(root)?;
 
     let error = match result {

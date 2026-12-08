@@ -29,6 +29,7 @@
 - VTK 窗口、输入和逐帧显示由 C++ 管理。QML 经 C++ ViewModel 调用服务，不直接操作 OCCT、Netgen 或 VTK。自有 C++ 使用 C++20。详细边界见[分层规则](ai-docs/standards/layering.md)和[职责审计](ai-docs/architecture/native-domain-boundaries.md)。
 - 外部求解器通过进程和版本化协议接入，不链接其 C++ ABI；大型数据走数据面。
 - Cargo 提供统一入口，CMake 拥有 native 构建图；Rust/C++ 桥接优先验证 CXX。
+- `yuki-*` 用于可独立维护的 Rust 库，`panta-*` 用于 Panta 产品与工程工具。依赖从 `panta-*` 指向 `yuki-*`，具体规则与分包条件见[分层规范](ai-docs/standards/layering.md#rust-crate-命名与提取)。
 - 外部协议文档只定义本仓库的协作边界。未落地的接口、目录和命令要标为规划，只运行仓库中实际存在的检查。
 
 ## 构建、测试与窗口验收
@@ -41,26 +42,10 @@
 - 需要真实窗口验收时先运行 `cargo build --locked`。macOS 绑定 `target/native/debug/app/panta.app`，或启动其 `Contents/MacOS/panta`；Windows/Linux 启动 `target/native/debug/app/panta.exe` 或 `target/native/debug/app/panta`。macOS 用 `cua.getApp` 绑定 `.app` 并调用 `getAXStateAndScreenshot()` 检查真实窗口。每次 UI 操作后刷新 `getAXState()`，按最新状态定位控件。
 - 验收结束时关闭应用。不要为验收先连接 VS Code，也不要把无头 QML/CTest 或仅启动进程当作真实 GPU 窗口通过。Linux / Windows 使用窗口清单中的实际窗口 ID 绑定。图形会话不可用时记录具体限制；用户人工验收可作为独立证据。
 
-## Subagent 使用规则
+## 独立评审与委派
 
-### 何时调用
-
-- 每个非平凡任务在交付前都要安排一次独立评审。评审者根据需求、风险和完整 diff 检查，不复述实现者自检。简单的拼写、格式或单行修复不因此强制启动评审，用户明确要求时除外。
-- 覆盖率缺口按[测试规范](ai-docs/standards/testing.md)拆分给 subagent 调查或修复；主代理负责整合并运行完整验证。不要为了达到数字而机械补断言或豁免行。
-- 复杂问题能拆成相互独立的调查（例如跨平台 CI 根因、模块边界或文档一致性）时，可以并行委派。先确认每个子任务有独立产出，避免多个代理同时修改同一处。
-- 常规小改动、主线工作可直接完成且没有独立审查要求时，不要为形式而启动 subagent。
-
-### 默认模型
-
-- 代码与架构的独立评审默认使用 `gpt-6.1-sol`，reasoning effort 为 `medium`。用户对某次工作明确指定其他模型或强度时，以该指示为准。
-- 调查与实现子任务沿用当前代理可用的默认模型；只有用户或任务要求指定时才覆盖。工具支持时，委派前明确传入模型和 reasoning effort。
-
-### 委派与评审边界
-
-- 委派说明列明目标、范围、相关路径、验收条件、需要运行的检查，以及只读评审或获准修改。独立评审默认只读，不让评审者顺手重写被评代码。
-- 评审报告应提供可操作的问题、文件与行号、触发条件和影响。没有发现问题时也要说明检查范围与限制。主代理判断发现是否成立，负责修复、验证和更新文档，并将评审结果记录在所属任务中；不把评审结论直接当作通过证明。
-- 等待评审时，主代理继续处理不依赖评审结论的工作。修复评审发现后，重跑受影响测试及适用的交付门禁；只有影响无法安全缩小或明确要求完整验收时才运行全量测试，必要时请评审者复核。
-- Subagent 不自行提交、推送、创建或合并 PR，也不代表用户对外沟通，除非用户明确授权。
+- 大量细碎且边界清晰的迁移，以及评审发现的多个独立问题，先由主代理确定契约，再按互不重叠的文件范围并发委派给 `gpt-6-luna`（`high`）实施。覆盖率缺口按[测试规范](ai-docs/standards/testing.md)拆分调查或修复。
+- 非平凡改动及用户明确要求的评审，按[独立评审流程](ai-docs/standards/validation-and-review.md#独立评审流程)执行。相关领域分别由 `gpt-6.1-terra`（`medium`）只读检查。完成必要修复后，由未参与实现的 `gpt-6.2-sol`（`medium`）只读评审最终完整 diff。
 
 ## 分支、GitHub 与提交
 

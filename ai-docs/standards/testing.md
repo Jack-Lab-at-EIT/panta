@@ -48,6 +48,8 @@ tests/
 
 CI L1 运行直接受影响的 Rust package，L2 沿 Cargo 与跨语言消费边运行受影响的 Rust/native/QML 测试。`panta-tests` 为 CI 与本地 `cargo test-plan` / `cargo test-scope l1|l2|all` 提供共同的选择规则。公共接口、构建图、共享夹具与无法分类的变更扩大测试范围。相关记录见[任务 120](../task/120-pr-affected-test-selection.md)。
 
+当 Rust 测试范围选中 `yuki-platform` 时，本地和 CI 需启用它的可选文件发布、崩溃记录及 SDK 能力。直接验证该 crate 的完整能力可运行 `cargo test --locked -p yuki-platform --all-features`。默认配置用于验证轻量消费者的依赖范围。
+
 PR 和 main push 默认执行受影响的构建与测试。Clippy 用 `--all-targets` 检查受影响 Rust 包，完整回退时检查 workspace。qmllint 复用 native 测试构建。常规 CI 在同一遍 clang-tidy 中执行 bugprone、performance 和 include-cleaner，Nightly 加入 clang analyzer。clang-tidy 和 Cppcheck 使用独立 `target/native/<profile>-quality` 树，由 `panta_quality_prereqs` 生成 moc 等编译输入和数据库。CMake 配置审计实际分层图，CI 独立分层 job 检查 Cargo 图和 CMake 回归夹具。
 
 main push 可复用本仓库已完成且成功的 PR CI。PR 检出的树和比较基线都须与 push 一致。直接 push、强推、合并时 PR 尚未成功以及 API 不可用均执行正常门禁。实测记录见[任务 144](../task/144-ci-nightly-optimization.md)。

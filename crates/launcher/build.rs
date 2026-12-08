@@ -17,6 +17,8 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+use yuki_platform::host::{HOST_OS, HostOs, executable_name};
+use yuki_platform::sdk::{macos_sdk_path, msvc_environment};
 
 /// Cargo 递归追踪源码目录；第三方与生成文件不在监听范围内。
 const RERUN_PATHS: &[&str] = &[
@@ -28,7 +30,7 @@ const RERUN_PATHS: &[&str] = &[
     "../panta-core",
     "../panta-file-exchange",
     "../panta-mesh",
-    "../panta-foundation",
+    "../yuki-platform",
     "../../qml",
     "../../prototypes/shell",
     "../../resources/i18n",
@@ -131,7 +133,7 @@ fn orchestrate() -> Result<PathBuf, String> {
     }
     let ninja = provision::resolve_ninja(&target_root, &cmake)?;
     let target_triple = required_var("TARGET")?;
-    let sdk_env = provision::windows_sdk_env(&target_triple)?;
+    let sdk_env = msvc_environment(&target_triple)?;
 
     // Cargo 的默认 feature 是唯一用户入口；把 feature 状态转换成 CMake
     // 选项，避免开发者在日常命令中重复维护两套开关。
@@ -196,12 +198,12 @@ fn orchestrate() -> Result<PathBuf, String> {
             deps_root.join("sdk").display()
         ))
         .arg(format!("-DPANTA_I18N_TS_DIR={}", ts_dir.display()));
-    let cxx_compiler = if cfg!(windows) {
+    let cxx_compiler = if matches!(HOST_OS, HostOs::Windows) {
         llvm.clang_cl.as_ref().ok_or("LLVM 缺少 clang-cl")?
     } else {
         &llvm.clangxx
     };
-    let c_compiler = if cfg!(windows) {
+    let c_compiler = if matches!(HOST_OS, HostOs::Windows) {
         cxx_compiler
     } else {
         &llvm.clang
@@ -228,14 +230,14 @@ fn orchestrate() -> Result<PathBuf, String> {
         // 每次显式传 sanitizer 组合（可为空），避免上次插桩配置残留 CMakeCache。
         .arg(format!("-DPANTA_SANITIZER={sanitizer}"));
     for language in ["C", "CXX", "OBJCXX"] {
-        if language == "OBJCXX" && !cfg!(target_os = "macos") {
+        if language == "OBJCXX" && !matches!(HOST_OS, HostOs::Macos) {
             continue;
         }
         let key = format!("CMAKE_{language}_COMPILER_LAUNCHER");
         let value = std::env::var(&key).unwrap_or_default();
         configure.arg(format!("-D{key}={value}"));
     }
-    if cfg!(windows) {
+    if matches!(HOST_OS, HostOs::Windows) {
         let embedded =
             std::env::var_os("CMAKE_CXX_COMPILER_LAUNCHER").is_some_and(|value| !value.is_empty());
         let format = if embedded {
@@ -247,7 +249,7 @@ fn orchestrate() -> Result<PathBuf, String> {
             "-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=$<$<CONFIG:Debug,RelWithDebInfo>:{format}>"
         ));
     }
-    if let Some(sdk) = provision::macos_sdk()? {
+    if let Some(sdk) = macos_sdk_path()? {
         configure.arg(format!("-DCMAKE_OSX_SYSROOT={}", sdk.display()));
         let deployment = provision::macos_deployment_target()?;
         configure.arg(format!("-DCMAKE_OSX_DEPLOYMENT_TARGET={deployment}"));
@@ -309,8 +311,8 @@ fn orchestrate() -> Result<PathBuf, String> {
         // 这个模式只由 cargo check / clippy 调用，不生成可执行的 launcher。
         return Ok(binary_dir.join("panta"));
     }
-    let exe_name = if cfg!(windows) { "panta.exe" } else { "panta" };
-    locate_product(&binary_dir, build_type, exe_name)
+    let exe_name = executable_name("panta");
+    locate_product(&binary_dir, build_type, &exe_name)
 }
 
 fn locate_product(binary_dir: &Path, build_type: &str, exe_name: &str) -> Result<PathBuf, String> {

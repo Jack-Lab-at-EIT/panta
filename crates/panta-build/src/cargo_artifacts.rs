@@ -4,6 +4,8 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use yuki_platform::host::HOST_USES_MSVC_ABI;
+
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -66,11 +68,7 @@ pub fn panta_ffi_staticlib(build_script: &Path) -> Result<PathBuf, String> {
         if contents != expected {
             continue;
         }
-        let filename = if cfg!(target_env = "msvc") {
-            format!("panta_ffi-{hash}.lib")
-        } else {
-            format!("libpanta_ffi-{hash}.a")
-        };
+        let filename = ffi_archive_filename(hash, HOST_USES_MSVC_ABI);
         archives.push(unit.join("out").join(filename));
     }
     let [archive] = archives.as_slice() else {
@@ -88,6 +86,14 @@ pub fn panta_ffi_staticlib(build_script: &Path) -> Result<PathBuf, String> {
     Ok(archive.clone())
 }
 
+fn ffi_archive_filename(hash: &str, msvc_abi: bool) -> String {
+    if msvc_abi {
+        format!("panta_ffi-{hash}.lib")
+    } else {
+        format!("libpanta_ffi-{hash}.a")
+    }
+}
+
 #[cfg(test)]
 #[path = "../../../tests/support/rust/temp_directory.rs"]
 mod temp_directory;
@@ -101,6 +107,12 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use temp_directory::Fixture;
+
+    #[test]
+    fn static_archive_suffix_tracks_the_abi() {
+        assert_eq!(ffi_archive_filename("abcd", true), "panta_ffi-abcd.lib");
+        assert_eq!(ffi_archive_filename("abcd", false), "libpanta_ffi-abcd.a");
+    }
 
     fn launcher_fingerprint(profile: &Path) -> Result<PathBuf, io::Error> {
         let unit = profile
@@ -123,11 +135,7 @@ mod tests {
         fs::write(directory.join("lib-panta_ffi"), fingerprint)?;
         let out = unit_dir.join("out");
         fs::create_dir_all(&out)?;
-        let archive = out.join(if cfg!(target_env = "msvc") {
-            format!("panta_ffi-{unit}.lib")
-        } else {
-            format!("libpanta_ffi-{unit}.a")
-        });
+        let archive = out.join(ffi_archive_filename(unit, HOST_USES_MSVC_ABI));
         fs::write(&archive, [])?;
         Ok(archive)
     }

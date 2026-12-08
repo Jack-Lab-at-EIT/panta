@@ -4,6 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use panta_build as provision;
+use yuki_platform::sdk::{macos_sdk_path, msvc_environment};
 
 fn main() -> Result<(), io::Error> {
     println!("cargo:rerun-if-changed=src/lib.rs");
@@ -28,10 +29,8 @@ fn main() -> Result<(), io::Error> {
     );
     let target_root = provision::target_root(&out_dir).map_err(io::Error::other)?;
     let llvm = provision::resolve_llvm_compilers(&target_root).map_err(io::Error::other)?;
-    let compiler = match (
-        env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc"),
-        llvm.clang_cl.as_ref(),
-    ) {
+    let msvc_target = env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
+    let compiler = match (msvc_target, llvm.clang_cl.as_ref()) {
         (true, Some(path)) => path,
         _ => &llvm.clangxx,
     };
@@ -44,19 +43,18 @@ fn main() -> Result<(), io::Error> {
         "src/fill_bridge.rs",
         "src/step_mesh_bridge.rs",
     ]);
-    let cxx_standard_flag = if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+    let cxx_standard_flag = if msvc_target {
         "/std:c++20"
     } else {
         "-std=c++20"
     };
-    let cxx_exception_flag =
-        (env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")).then_some("/EHsc");
-    let sdk_env = provision::windows_sdk_env(&env::var("TARGET").map_err(io::Error::other)?)
+    let cxx_exception_flag = msvc_target.then_some("/EHsc");
+    let sdk_env = msvc_environment(&env::var("TARGET").map_err(io::Error::other)?)
         .map_err(io::Error::other)?;
     for (key, value) in sdk_env {
         builder.env(key, value);
     }
-    if let Some(sdk) = provision::macos_sdk().map_err(io::Error::other)? {
+    if let Some(sdk) = macos_sdk_path().map_err(io::Error::other)? {
         let deployment = provision::macos_deployment_target().map_err(io::Error::other)?;
         builder
             .flag("-isysroot")

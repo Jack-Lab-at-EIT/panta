@@ -15,8 +15,8 @@ mod variable_document;
 mod workspace;
 pub use error::ProjectError;
 use mesh_cache::SurfaceMeshCache;
+use model::ProjectState;
 pub use model::{ProjectCommand, ProjectSnapshot};
-use model::{ProjectManifest, ProjectState};
 pub use panta_file_exchange::import::stl::StlImportPreview;
 pub use panta_file_exchange::import::{
     IMPORT_RECORD_VERSION, ImportFormat, ImportRecord, default_display_name,
@@ -27,7 +27,7 @@ pub use panta_file_exchange::parser::geometry::GeometryImportInput;
 pub use panta_file_exchange::parser::grid::{DecodedXmlGrid, GridDataset};
 pub use panta_file_exchange::parser::stl::STL_IMPORT_PARSER_VERSION;
 pub use panta_file_exchange::parser::vtu::{VtuAssociation, VtuCell, VtuField, VtuTopology};
-pub(crate) use service::resolve_asset_path;
+pub(crate) use repository::resolve_asset_path;
 pub use service::{ProjectService, VariableDocumentError};
 pub use variable_document::{VariableDocumentCompletion, VariableDocumentRequest};
 pub use workspace::{

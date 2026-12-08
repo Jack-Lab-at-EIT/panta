@@ -112,14 +112,16 @@ pub(super) fn ensure_cargo_tool(name: &str, version: &str) -> Result<PathBuf, Bo
         run(&format!("安装 {name} {version}"), command).map_err(|e| e.to_string())?;
         if !staging
             .join("bin")
-            .join(panta_build::exe_name(name))
+            .join(yuki_platform::host::executable_name(name))
             .is_file()
         {
             return Err(format!("安装未生成 {name}"));
         }
         Ok(())
     })?;
-    Ok(root.join("bin").join(panta_build::exe_name(name)))
+    Ok(root
+        .join("bin")
+        .join(yuki_platform::host::executable_name(name)))
 }
 
 pub(super) fn run(description: &str, mut command: Command) -> Result<(), Box<dyn Error>> {

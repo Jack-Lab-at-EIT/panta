@@ -19,13 +19,13 @@ panta/
 ├── Cargo.toml / Cargo.lock    # Rust workspace 与依赖锁（任务 001 已落地）
 ├── rust-toolchain.toml        # 固定 Rust 工具链
 ├── crates/
+│   ├── yuki-platform/         # 可独立构建的 Rust 宿主、文件和进程原语
 │   ├── launcher/              # 应用入口与 native 构建调度
 │   ├── panta-build/           # 工具供给、构建与质量 runner 支持
 │   ├── panta-cli/、panta-dslc/ # 应用命令与 .pa CLI
 │   ├── panta-core/            # 工程服务、运行时与操作编排
 │   ├── panta-dsl-core/        # .pa parser、Artifact、诊断与生成
 │   ├── panta-ffi/             # CXX 契约与 Rust staticlib
-│   ├── panta-foundation/      # 进程级设施
 │   ├── panta-file-exchange/          # 导入准备与来源快照
 │   └── panta-mesh/            # Surface/Volume Mesh IR 与校验
 ├── native/
@@ -55,4 +55,4 @@ panta/
 
 按职责放置文件，避免按语言把所有业务堆进一个桥接层。访问私有实现的单元测试贴近源码；公开 API 的 Rust 黑盒测试放根 `tests/rust/` 并由所属 crate 注册，native/QML 测试和回归夹具按[测试规范](../standards/testing.md)归档。测试资产应小且能合法分发，大型 CAD/结果数据通过受控的外部资产机制管理。
 
-工程名与 Rust package 名已统一：工程为 `panta`，Rust package 用 `panta-` 前缀，当前 launcher 的 bin 名为 `panta-launcher`（任务 001）。桌面可执行文件已统一命名 `panta`；Python package 名由后续 API 任务确定；不直接沿用附件中的 `moldcae-desktop` 等示意名称。
+工程及桌面可执行文件名为 `panta`，launcher 的 bin 名为 `panta-launcher`。Rust package 依[分层规范](../standards/layering.md#rust-crate-命名与提取)使用产品前缀 `panta-*` 或可提取库前缀 `yuki-*`。Python package 名由后续 API 任务确定。

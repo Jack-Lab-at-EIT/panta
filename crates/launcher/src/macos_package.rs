@@ -1,12 +1,12 @@
 //! 先在系统临时目录完成 Qt 部署，再发布经过 CMake 校验的应用包。
 
 use std::env;
-use std::fs::{self, DirBuilder, File};
+use std::fs::{self, File};
 use std::io::{self, ErrorKind};
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 use std::sync::atomic::{AtomicU64, Ordering};
+use yuki_platform::filesystem::{copy_apple_item, create_dir_with_unix_mode};
 
 const APP: &str = "panta.app";
 static NEXT_STAGE: AtomicU64 = AtomicU64::new(0);
@@ -42,10 +42,7 @@ fn publish(deployed: &Path, destination: &Path) -> Result<(), String> {
         Ok(()) => {}
         Err(error) if error.kind() == ErrorKind::CrossesDevices => {
             // ditto 在跨卷时保留 Framework symlink 和应用包的 macOS 元数据。
-            let status = Command::new("/usr/bin/ditto")
-                .arg(deployed)
-                .arg(&candidate)
-                .status()
+            let status = copy_apple_item(deployed, &candidate)
                 .map_err(|error| format!("无法启动 ditto：{error}"))?;
             if !status.success() {
                 return Err(format!(
@@ -103,7 +100,7 @@ impl Stage {
         loop {
             let id = NEXT_STAGE.fetch_add(1, Ordering::Relaxed);
             let path = parent.join(format!("{stem}-{}-{id}", std::process::id()));
-            match DirBuilder::new().mode(0o700).create(&path) {
+            match create_dir_with_unix_mode(&path, 0o700) {
                 Ok(()) => return Ok(Self { path, keep: false }),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(error) => return Err(format!("创建暂存目录 {}：{error}", path.display())),

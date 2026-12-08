@@ -13,6 +13,60 @@ fn reverse_dependency_closure_is_transitive() {
 }
 
 #[test]
+fn yuki_platform_test_features_follow_selected_packages() {
+    let expected = Some(
+        "yuki-platform/crash-reporting,yuki-platform/file-publication,yuki-platform/sdk-discovery"
+            .to_owned(),
+    );
+    assert_eq!(test_features_for_package_names(["yuki-platform"]), expected);
+    assert_eq!(
+        test_features_for_package_names(["panta-core", "yuki-platform"]),
+        expected
+    );
+    assert_eq!(test_features_for_package_names(["panta-core"]), None);
+    assert_eq!(test_features_for_package_names([]), None);
+}
+
+#[test]
+fn yuki_platform_build_inputs_expand_native_routes_without_expanding_rust_packages()
+-> Result<(), Box<dyn Error>> {
+    let root = repository_root()?;
+    for path in YUKI_PLATFORM_SHARED_BUILD_INPUTS {
+        let plan = make_plan(&[(*path).into()], &root)?;
+        assert!(!plan.full, "{path}: {plan:?}");
+        assert_eq!(plan.packages_l1, BTreeSet::from(["yuki-platform".into()]));
+        assert!(plan.packages_l2.contains("panta-build"), "{path}: {plan:?}");
+        assert!(plan.windows_cargo_compilers, "{path}: {plan:?}");
+        assert!(
+            plan.cpp && plan.cpp_lint && plan.cpp_lint_all && plan.cmake && plan.layering,
+            "{path}: {plan:?}"
+        );
+        assert!(plan.native && plan.qml && plan.qml_lint, "{path}: {plan:?}");
+        assert_eq!(plan.native_labels, all_native_labels(), "{path}: {plan:?}");
+        assert_eq!(
+            native_scope_for_paths(&[(*path).into()]),
+            NativeLintScope::All
+        );
+    }
+
+    for path in [
+        "crates/yuki-platform/src/crash.rs",
+        "crates/yuki-platform/src/process.rs",
+        "crates/yuki-platform/src/file_publication.rs",
+    ] {
+        let plan = make_plan(&[path.into()], &root)?;
+        assert!(
+            !plan.full && !plan.windows_cargo_compilers,
+            "{path}: {plan:?}"
+        );
+        assert!(!plan.cpp_lint_all && !plan.qml_lint, "{path}: {plan:?}");
+        assert_ne!(plan.native_labels, all_native_labels(), "{path}: {plan:?}");
+        assert!(native_scope_for_paths(&[path.into()]).is_empty(), "{path}");
+    }
+    Ok(())
+}
+
+#[test]
 fn clean_local_scope_is_a_noop_but_explicit_empty_ci_scope_fails_closed()
 -> Result<(), Box<dyn Error>> {
     assert!(is_empty_local_change_set(&[], false));
@@ -170,19 +224,62 @@ fn label_regex_is_anchored_and_deterministic() {
 }
 
 #[test]
-fn repository_crate_change_selects_direct_package_and_consumers() -> Result<(), Box<dyn Error>> {
+fn retired_rust_foundation_path_falls_back_to_full_scope() -> Result<(), Box<dyn Error>> {
     let root = repository_root()?;
     let plan = make_plan(&["crates/panta-foundation/Cargo.toml".into()], &root)?;
-    assert!(plan.packages_l1.contains("panta-foundation"));
-    assert!(!plan.packages_l2.is_empty());
-    assert!(plan.rust_lint_packages.contains("panta-foundation"));
-    assert!(plan.rust_lint_packages.contains("panta-ffi"));
-    assert_eq!(
-        plan.rust_format_packages,
-        BTreeSet::from(["panta-foundation".into()])
-    );
-    assert!(plan.native_labels.contains("ffi"));
-    assert!(!plan.full);
+    assert!(plan.full);
+    assert!(plan.packages_l2.contains("yuki-platform"));
+    assert!(plan.rust_lint_packages.contains("yuki-platform"));
+    Ok(())
+}
+
+#[test]
+fn platform_package_routes_sources_manifest_and_native_consumers() -> Result<(), Box<dyn Error>> {
+    let root = repository_root()?;
+    for path in [
+        "crates/yuki-platform/src/lib.rs",
+        "crates/yuki-platform/Cargo.toml",
+        "crates/yuki-platform/tests/crash_handler.rs",
+    ] {
+        let plan = make_plan(&[path.into()], &root)?;
+        assert!(!plan.full, "{path}: {plan:?}");
+        assert_eq!(plan.packages_l1, BTreeSet::from(["yuki-platform".into()]));
+        assert_eq!(plan.rust_format_packages, plan.packages_l1);
+        assert!(plan.rust_lint_packages.contains("yuki-platform"));
+        for name in [
+            "panta-build",
+            "panta-tests",
+            "panta-file-exchange",
+            "panta-core",
+            "panta-ffi",
+            "panta-launcher",
+            "panta-cli",
+        ] {
+            assert!(plan.packages_l2.contains(name), "{path}: {name}: {plan:?}");
+            assert!(plan.rust_lint_packages.contains(name), "{path}: {name}");
+        }
+        for label in ["bridge", "mesh-cli", "qml"] {
+            assert!(plan.native_labels.contains(label), "{path}: {label}");
+        }
+        assert!(plan.native && plan.qml);
+    }
+    Ok(())
+}
+
+#[test]
+fn runner_manifest_and_source_route_to_panta_tests() -> Result<(), Box<dyn Error>> {
+    let root = repository_root()?;
+    let manifest = make_plan(&["tests/Cargo.toml".into()], &root)?;
+    assert!(!manifest.full);
+    assert_eq!(manifest.packages_l1, BTreeSet::from(["panta-tests".into()]));
+    assert_eq!(manifest.rust_format_packages, manifest.packages_l1);
+    assert!(manifest.layering && manifest.rust);
+
+    let source = make_plan(&["tests/src/toolchain.rs".into()], &root)?;
+    assert!(!source.full);
+    assert_eq!(source.packages_l1, BTreeSet::from(["panta-tests".into()]));
+    assert_eq!(source.rust_format_packages, source.packages_l1);
+    assert!(source.runner_tests && source.rust);
     Ok(())
 }
 

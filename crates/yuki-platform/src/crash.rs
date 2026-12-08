@@ -2,7 +2,7 @@
 //! Windows SEH 异常码及 PID，再尝试 POSIX 回溯。POSIX 恢复默认处置并
 //! 重发信号；Windows 继续默认异常处置，保留系统诊断与原始退出语义。
 //!
-//! 手写 unsafe 限于本模块的系统 FFI；`panta-ffi` 仅转发安全安装入口。
+//! 手写 unsafe 限于本模块的系统 FFI；调用方使用安全安装入口。
 //!
 //! 安全取舍：write/fd 操作为 async-signal-safe；backtrace* 会调用分配器，
 //! 非严格安全——崩溃点位于分配器内时回溯可能缺失或阻塞。日志句柄与路径
@@ -10,26 +10,24 @@
 //! 处理器不解析路径、不分配内存。
 
 #[cfg(unix)]
-use std::os::fd::IntoRawFd;
+use std::os::fd::AsRawFd;
 #[cfg(windows)]
-use std::os::windows::io::IntoRawHandle;
+use std::os::windows::io::AsRawHandle;
 use std::path::PathBuf;
 use std::sync::Mutex;
-#[cfg(unix)]
-use std::sync::atomic::AtomicI32;
 use std::sync::atomic::{AtomicPtr, Ordering};
 
-#[cfg(unix)]
-/// 未安装时的哨兵 fd；安装后保存常驻 fd（不关闭，进程退出由内核回收）。
-static LOG_FD: AtomicI32 = AtomicI32::new(-1);
-#[cfg(windows)]
-/// 未安装时的空句柄；安装后保存常驻句柄（不关闭，进程退出由系统回收）。
-static LOG_HANDLE: AtomicPtr<std::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
-/// 安装期预渲染的“ log=<path>\n”字节（以 \0 结尾）；崩溃时随信号一并输出，
-/// 免去处理器内的路径/分配操作。指针指向进程生命周期常驻的泄露分配。
-static LOG_LINE: AtomicPtr<u8> = AtomicPtr::new(std::ptr::null_mut());
-/// 安装后的真实日志路径；仅由非信号上下文查询，处理器使用 LOG_LINE 副本。
-static LOG_PATH: Mutex<Option<PathBuf>> = Mutex::new(None);
+struct CrashLog {
+    file: std::fs::File,
+    path: PathBuf,
+    log_line: std::ffi::CString,
+    prefix: std::ffi::CString,
+}
+
+/// 当前完整输出快照；旧快照在进程退出前不释放，供异步处理器安全读取。
+static CRASH_LOG: AtomicPtr<CrashLog> = AtomicPtr::new(std::ptr::null_mut());
+/// 串行化安装、状态发布和处理器注册；崩溃回调绝不获取此锁。
+static INSTALL_LOCK: Mutex<()> = Mutex::new(());
 
 /// 触发日志落地的崩溃信号集合（顺序即文档顺序）。
 #[cfg(unix)]
@@ -108,31 +106,42 @@ fn signal_name(signal: libc::c_int) -> &'static str {
 /// 记录路径；真正的信号处理器在记录后仍按原语义终止进程。
 #[cfg(unix)]
 fn record_crash(signal: libc::c_int) {
-    let log_fd = LOG_FD.load(Ordering::SeqCst);
-    let log_line = LOG_LINE.load(Ordering::SeqCst);
-    if log_fd >= 0 {
-        write_text(log_fd, "panta-native crash: ");
+    let snapshot = CRASH_LOG.load(Ordering::Acquire);
+    record_crash_snapshot(snapshot, signal, true);
+}
+
+#[cfg(unix)]
+fn record_crash_snapshot(snapshot: *mut CrashLog, signal: libc::c_int, include_backtrace: bool) {
+    let log = if snapshot.is_null() {
+        None
+    } else {
+        // SAFETY: 仅发布已完整构造并泄露的不可变快照，发布后直到进程退出都不释放。
+        Some(unsafe { &*snapshot })
+    };
+    let log_fd = log.map_or(-1, |log| log.file.as_raw_fd());
+    if let Some(log) = log {
+        write_all(log_fd, log.prefix.as_bytes());
         write_text(log_fd, signal_name(signal));
         write_text(log_fd, " pid=");
         write_number(log_fd, u64::from(std::process::id()));
         write_text(log_fd, "\n");
     }
-    write_text(libc::STDERR_FILENO, "panta-native crash: ");
+    if let Some(log) = log {
+        write_all(libc::STDERR_FILENO, log.prefix.as_bytes());
+    }
     write_text(libc::STDERR_FILENO, signal_name(signal));
     write_text(libc::STDERR_FILENO, " pid=");
     write_number(libc::STDERR_FILENO, u64::from(std::process::id()));
-    if !log_line.is_null() {
-        // SAFETY: 指向安装期泄露的 NUL 结尾缓冲区，进程生命周期内有效。
-        unsafe {
-            let cstr = std::ffi::CStr::from_ptr(log_line.cast());
-            write_all(libc::STDERR_FILENO, cstr.to_bytes());
-        }
+    if let Some(log) = log {
+        write_all(libc::STDERR_FILENO, log.log_line.as_bytes());
     }
     // 回溯可能触发分配器；两个目的地的基本记录必须先写出。
-    if log_fd >= 0 {
+    if include_backtrace && log_fd >= 0 {
         write_backtrace(log_fd);
     }
-    write_backtrace(libc::STDERR_FILENO);
+    if include_backtrace {
+        write_backtrace(libc::STDERR_FILENO);
+    }
 }
 
 #[cfg(unix)]
@@ -162,46 +171,45 @@ fn write_backtrace(fd: i32) {
 }
 
 /// 安装处理器并创建日志文件；log_dir 为空时使用系统临时目录。返回日志
-/// 路径；重复安装以最后一次为准。错误仅来自目录创建或文件打开失败。
+/// 路径。应用标识仅允许 ASCII 字母、数字、连字符和下划线；重复安装按安装锁
+/// 的顺序替换完整快照。安装失败不影响已发布快照，正在执行的回调继续使用其
+/// 读取的旧快照。
 ///
 /// # Errors
-/// 日志目录创建失败或日志文件打开失败（权限/路径不可用）。
+/// 日志目录创建失败、日志文件打开失败或应用标识包含不允许的字符。
 #[cfg(unix)]
-pub fn install_crash_handler(log_dir: &str) -> std::io::Result<PathBuf> {
+pub fn install_crash_handler(log_dir: &str, application: &str) -> std::io::Result<PathBuf> {
+    let _install = INSTALL_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    validate_application(application)?;
     let dir = if log_dir.is_empty() {
         std::env::temp_dir()
     } else {
         PathBuf::from(log_dir)
     };
     std::fs::create_dir_all(&dir)?;
-    let path = dir.join(format!("panta-native-crash-{}.log", std::process::id()));
+    let path = dir.join(format!("{application}-crash-{}.log", std::process::id()));
     let file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(&path)?;
-    // SAFETY: fd 有意常驻进程生命周期——处理器在任意线程/时机写入，不
-    // 关闭、不交给其他所有者；进程退出由内核回收。
-    let fd = file.into_raw_fd();
-    let log_line = match std::ffi::CString::new(format!(" log={}\n", path.display())) {
-        Ok(line) => line,
-        Err(_) => {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "日志路径包含 NUL",
-            ));
-        }
-    };
-    // SAFETY: CString 以进程生命周期泄露，处理器只读取其 NUL 结尾字节；重复
-    // 安装时旧缓冲区也不能立即释放，因为已有信号处理器可能正在读取它。
-    let log_line = log_line.into_raw().cast::<u8>();
-    LOG_LINE.store(log_line, Ordering::SeqCst);
-    if let Ok(mut current) = LOG_PATH.lock() {
-        *current = Some(path.clone());
-    }
-    LOG_FD.store(fd, Ordering::SeqCst);
+    let log_line = std::ffi::CString::new(format!(" log={}\n", path.display()))
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "日志路径包含 NUL"))?;
+    let prefix = std::ffi::CString::new(format!("{application} crash: "))
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "无效应用标识"))?;
+    let snapshot = Box::into_raw(Box::new(CrashLog {
+        file,
+        path: path.clone(),
+        log_line,
+        prefix,
+    }));
+    // SAFETY: 已完整构造的快照泄露且保持不可变；Release 与回调 Acquire 配对，
+    // 一次发布同时提供路径、输出字节和仍打开的文件句柄。
+    CRASH_LOG.store(snapshot, Ordering::Release);
     for signal in CRASH_SIGNALS {
-        // SAFETY: 注册进程级崩溃处理器；signal()（BSD 语义）保持处理器
-        // 安装，处理器内部恢复默认处置并重发，.ips 崩溃报告链路保留。
+        // SAFETY: 注册进程级崩溃处理器；signal()（BSD 语义）保持处理器安装，
+        // 处理器内部恢复默认处置并重发，保留系统崩溃报告链路。
         unsafe {
             libc::signal(
                 signal,
@@ -302,7 +310,7 @@ fn write_exception_code_windows(handle: *mut std::ffi::c_void, mut code: u32) {
 
 #[cfg(windows)]
 fn write_windows_header(handle: *mut std::ffi::c_void, code: Option<u32>) {
-    write_all_windows(handle, b"panta-native crash: Windows SEH code=");
+    write_all_windows(handle, b"Windows SEH code=");
     if let Some(code) = code {
         write_exception_code_windows(handle, code);
     } else {
@@ -314,64 +322,76 @@ fn write_windows_header(handle: *mut std::ffi::c_void, code: Option<u32>) {
 
 #[cfg(windows)]
 unsafe extern "system" fn windows_exception_handler(exception: *const ExceptionPointers) -> i32 {
-    // SAFETY: Windows 回调期间提供有效的异常记录；空指针仅作为防御性路径。
+    // SAFETY: Windows 回调期间提供有效异常记录；空指针仅作为防御性路径。
     let code = unsafe {
         exception
             .as_ref()
             .and_then(|p| p.record.as_ref())
             .map(|r| r.code)
     };
-    let log_handle = LOG_HANDLE.load(Ordering::SeqCst);
-    let log_line = LOG_LINE.load(Ordering::SeqCst);
-    if !log_handle.is_null() {
-        write_windows_header(log_handle, code);
-        write_all_windows(log_handle, b"\n");
+    let snapshot = CRASH_LOG.load(Ordering::Acquire);
+    let log = if snapshot.is_null() {
+        None
+    } else {
+        // SAFETY: Release 只发布已构造且永久保留的不可变快照。
+        Some(unsafe { &*snapshot })
+    };
+    if let Some(log) = log {
+        let handle = log.file.as_raw_handle().cast();
+        write_all_windows(handle, log.prefix.as_bytes());
+        write_windows_header(handle, code);
+        write_all_windows(handle, b"\n");
     }
-    // SAFETY: Windows 在未处理异常回调期间提供标准错误句柄；日志路径指针由
-    // 安装期泄露并在进程生命周期内保持有效。
+    // SAFETY: 未处理异常回调期间 Windows 提供标准错误句柄。
     let stderr = unsafe { GetStdHandle(STD_ERROR_HANDLE) };
-    write_windows_header(stderr, code);
-    if !log_line.is_null() {
-        // SAFETY: 指向安装期泄露的 NUL 结尾缓冲区，进程生命周期内有效。
-        let cstr = unsafe { std::ffi::CStr::from_ptr(log_line.cast()) };
-        write_all_windows(stderr, cstr.to_bytes());
+    if let Some(log) = log {
+        write_all_windows(stderr, log.prefix.as_bytes());
+        write_windows_header(stderr, code);
+        write_all_windows(stderr, log.log_line.as_bytes());
+    } else {
+        write_windows_header(stderr, code);
     }
-    // EXCEPTION_CONTINUE_SEARCH：保留 Windows 默认 WER/minidump 处置。
     0
 }
 
 /// Windows 不使用 POSIX 信号；注册最小 SEH 顶层过滤器，写出信号等价的
 /// 进程级异常记录后继续交给 WER。日志文件仍在安装期预创建并常驻打开。
 ///
+/// 应用标识仅允许 ASCII 字母、数字、连字符和下划线；重复安装按安装锁顺序
+/// 替换快照。失败安装不影响当前配置，已开始的异常回调继续使用旧快照。
+///
 /// # Errors
-/// 日志目录创建失败或日志文件打开失败（权限/路径不可用）。
+/// 日志目录创建失败、日志文件打开失败或应用标识包含不允许的字符。
 #[cfg(windows)]
-pub fn install_crash_handler(log_dir: &str) -> std::io::Result<PathBuf> {
+pub fn install_crash_handler(log_dir: &str, application: &str) -> std::io::Result<PathBuf> {
+    let _install = INSTALL_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    validate_application(application)?;
     let dir = if log_dir.is_empty() {
         std::env::temp_dir()
     } else {
         PathBuf::from(log_dir)
     };
     std::fs::create_dir_all(&dir)?;
-    let path = dir.join(format!("panta-native-crash-{}.log", std::process::id()));
+    let path = dir.join(format!("{application}-crash-{}.log", std::process::id()));
     let file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(&path)?;
-    // SAFETY: 句柄有意常驻进程生命周期；异常过滤器在任意线程触发时写入，
-    // 不关闭、不交给其他所有者，进程退出由 Windows 回收。
-    let handle = file.into_raw_handle().cast();
     let log_line = std::ffi::CString::new(format!(" log={}\n", path.display()))
         .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "日志路径包含 NUL"))?;
-    // SAFETY: CString 以进程生命周期泄露，过滤器只读取其 NUL 结尾字节；重复
-    // 安装时旧缓冲区也不能立即释放，因为旧回调可能正在读取它。
-    let log_line = log_line.into_raw().cast::<u8>();
-    LOG_LINE.store(log_line, Ordering::SeqCst);
-    if let Ok(mut current) = LOG_PATH.lock() {
-        *current = Some(path.clone());
-    }
-    LOG_HANDLE.store(handle, Ordering::SeqCst);
-    // SAFETY: 注册进程级 Windows 异常过滤器；返回 0 保留默认 WER/minidump。
+    let prefix = std::ffi::CString::new(format!("{application} crash: "))
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "无效应用标识"))?;
+    let snapshot = Box::into_raw(Box::new(CrashLog {
+        file,
+        path: path.clone(),
+        log_line,
+        prefix,
+    }));
+    // SAFETY: 快照不可变且永久保留；Acquire 回调可安全读取文件句柄和字节。
+    CRASH_LOG.store(snapshot, Ordering::Release);
+    // SAFETY: 注册顶层过滤器；返回 0 保留默认 WER/minidump 处置。
     unsafe {
         SetUnhandledExceptionFilter(Some(windows_exception_handler));
     }
@@ -381,7 +401,26 @@ pub fn install_crash_handler(log_dir: &str) -> std::io::Result<PathBuf> {
 /// 当前崩溃日志路径（未安装返回 None）。
 #[must_use]
 pub fn crash_log_path() -> Option<PathBuf> {
-    LOG_PATH.lock().ok().and_then(|current| current.clone())
+    let snapshot = CRASH_LOG.load(Ordering::Acquire);
+    if snapshot.is_null() {
+        return None;
+    }
+    // SAFETY: 已发布快照进程生命周期内不释放。
+    Some(unsafe { &*snapshot }.path.clone())
+}
+
+fn validate_application(application: &str) -> std::io::Result<()> {
+    if application.is_empty()
+        || !application
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "应用标识只能包含 ASCII 字母、数字、连字符和下划线",
+        ));
+    }
+    Ok(())
 }
 
 // Miri 不支持子进程/信号与 Win32 FFI 等进程边界调用；这些测试只在真实平台
@@ -393,8 +432,9 @@ mod tests {
     /// 记录与安装都改进程级 fd；并行测试会互相覆盖。
     #[cfg(unix)]
     fn lock_crash_state() -> std::sync::MutexGuard<'static, ()> {
-        static LOCK: Mutex<()> = Mutex::new(());
-        LOCK.lock()
+        static TEST_LOCK: Mutex<()> = Mutex::new(());
+        TEST_LOCK
+            .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
@@ -404,10 +444,8 @@ mod tests {
     fn handler_logs_crash_and_preserves_exit() -> std::io::Result<()> {
         use std::process::{Command, Stdio};
 
-        let dir = std::env::temp_dir().join(format!(
-            "panta-foundation-crash-test-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("yuki-platform-crash-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir)?;
         let child = Command::new(std::env::current_exe()?)
             .args([
@@ -455,7 +493,7 @@ mod tests {
     fn crash_subprocess_entry() -> std::io::Result<()> {
         let dir = std::env::var("PANTA_CRASH_TEST_DIR")
             .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
-        let path = install_crash_handler(&dir)?;
+        let path = install_crash_handler(&dir, "panta-native")?;
         assert_eq!(crash_log_path().as_deref(), Some(path.as_path()));
         #[cfg(unix)]
         // SAFETY: 此测试仅在独立子进程、日志已安装后触发；信号处理器应恢复
@@ -490,23 +528,18 @@ mod tests {
     #[test]
     fn formatting_helpers_write_expected_bytes() -> std::io::Result<()> {
         let path = std::env::temp_dir().join(format!(
-            "panta-foundation-crash-format-test-{}",
+            "yuki-platform-crash-format-test-{}",
             std::process::id()
         ));
         let file = std::fs::File::create(&path)?;
-        // SAFETY: fd 有效且在读取前保持打开；测试结束时显式关闭，避免泄露到
-        // 其他测试进程边界。
-        let fd = file.into_raw_fd();
+        let fd = file.as_raw_fd();
         write_text(fd, "prefix:");
         write_number(fd, 0);
         write_text(fd, ",");
         write_number(fd, 42);
         write_text(fd, ",");
         write_number(fd, u64::MAX);
-        // SAFETY: fd 来自本测试刚转移所有权的 File，且仅关闭一次。
-        unsafe {
-            libc::close(fd);
-        }
+        drop(file);
         let content = std::fs::read_to_string(&path)?;
         assert_eq!(content, format!("prefix:0,42,{}", u64::MAX));
         assert_eq!(signal_name(libc::SIGSEGV), "SIGSEGV");
@@ -525,27 +558,22 @@ mod tests {
     #[test]
     fn record_crash_writes_log_without_terminating() -> std::io::Result<()> {
         let _guard = lock_crash_state();
-        let path = std::env::temp_dir().join(format!(
-            "panta-foundation-crash-record-{}",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("yuki-platform-crash-record-{}", std::process::id()));
         let file = std::fs::File::create(&path)?;
-        // SAFETY: fd 由本测试独占，记录完成后恢复哨兵并关闭一次。
-        let fd = file.into_raw_fd();
-        let previous_fd = LOG_FD.swap(fd, Ordering::SeqCst);
-        let previous_line = LOG_LINE.swap(std::ptr::null_mut(), Ordering::SeqCst);
+        let prefix = std::ffi::CString::new("panta-native crash: ")
+            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
         let log_line = std::ffi::CString::new(" log=/tmp/panta-record\n")
-            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?
-            .into_raw();
-        LOG_LINE.store(log_line.cast(), Ordering::SeqCst);
+            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
+        let snapshot = Box::into_raw(Box::new(CrashLog {
+            file,
+            path: path.clone(),
+            log_line,
+            prefix,
+        }));
+        let previous = CRASH_LOG.swap(snapshot, Ordering::AcqRel);
         record_crash(libc::SIGBUS);
-        LOG_FD.store(previous_fd, Ordering::SeqCst);
-        LOG_LINE.store(previous_line, Ordering::SeqCst);
-        // SAFETY: 指针来自本测试刚泄露的 CString，且处理器不再读取它。
-        unsafe {
-            drop(std::ffi::CString::from_raw(log_line));
-            libc::close(fd);
-        }
+        CRASH_LOG.store(previous, Ordering::Release);
         let content = std::fs::read_to_string(&path)?;
         let header = format!("panta-native crash: SIGBUS pid={}\n", std::process::id());
         assert!(content.starts_with(&header), "{content}");
@@ -562,7 +590,7 @@ mod tests {
     fn install_rejects_unusable_directory_and_accepts_empty_dir() -> std::io::Result<()> {
         let _guard = lock_crash_state();
         let root = std::env::temp_dir().join(format!(
-            "panta-foundation-crash-install-{}",
+            "yuki-platform-crash-install-{}",
             std::process::id()
         ));
         std::fs::create_dir_all(&root)?;
@@ -571,10 +599,10 @@ mod tests {
         let blocking_text = blocking.to_str().ok_or_else(|| {
             std::io::Error::new(std::io::ErrorKind::InvalidInput, "临时路径不是 UTF-8")
         })?;
-        let failed = install_crash_handler(blocking_text);
+        let failed = install_crash_handler(blocking_text, "panta-native");
         assert!(failed.is_err(), "{failed:?}");
 
-        let installed = install_crash_handler("")?;
+        let installed = install_crash_handler("", "panta-native")?;
         assert!(installed.is_file(), "{}", installed.display());
         assert_eq!(crash_log_path().as_deref(), Some(installed.as_path()));
         for signal in CRASH_SIGNALS {
@@ -584,6 +612,87 @@ mod tests {
             }
         }
         std::fs::remove_file(&installed)?;
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn install_uses_configured_application_stem() -> std::io::Result<()> {
+        let _guard = lock_crash_state();
+        let root =
+            std::env::temp_dir().join(format!("yuki-platform-crash-name-{}", std::process::id()));
+        std::fs::create_dir_all(&root)?;
+        let root_text = root.to_string_lossy();
+        let path = install_crash_handler(&root_text, "solver_worker-2")?;
+        let expected = format!("solver_worker-2-crash-{}.log", std::process::id());
+        assert_eq!(
+            path.file_name().and_then(|name| name.to_str()),
+            Some(expected.as_str())
+        );
+        assert_eq!(
+            validate_application("../bad").unwrap_err().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+        for signal in CRASH_SIGNALS {
+            // SAFETY: 测试结束恢复默认处置，避免后续用例继承本进程处理器。
+            unsafe {
+                libc::signal(signal, libc::SIG_DFL);
+            }
+        }
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn crash_uses_one_matching_configuration_snapshot() -> std::io::Result<()> {
+        let _guard = lock_crash_state();
+        let previous = CRASH_LOG.load(Ordering::Acquire);
+        let root =
+            std::env::temp_dir().join(format!("yuki-platform-crash-pair-{}", std::process::id()));
+        let first = root.join("first");
+        let second = root.join("second");
+        std::fs::create_dir_all(&first)?;
+        std::fs::create_dir_all(&second)?;
+        let first_path = install_crash_handler(
+            first
+                .to_str()
+                .ok_or_else(|| std::io::Error::other("non-UTF-8 fixture"))?,
+            "first_app",
+        )?;
+        let first_snapshot = CRASH_LOG.load(Ordering::Acquire);
+        let second_path = install_crash_handler(
+            second
+                .to_str()
+                .ok_or_else(|| std::io::Error::other("non-UTF-8 fixture"))?,
+            "second_app",
+        )?;
+        assert_eq!(crash_log_path().as_deref(), Some(second_path.as_path()));
+        let second_snapshot = CRASH_LOG.load(Ordering::Acquire);
+        // 模拟回调在重新安装前已读到旧快照，但在重新安装后才写出记录。
+        record_crash_snapshot(first_snapshot, libc::SIGBUS, false);
+        record_crash_snapshot(second_snapshot, libc::SIGBUS, false);
+        // 恢复测试前状态；新快照仍保持泄露，避免异步读者悬空。
+        CRASH_LOG.store(previous, Ordering::Release);
+        for signal in CRASH_SIGNALS {
+            // SAFETY: 测试结束恢复默认处置，避免后续用例继承本进程处理器。
+            unsafe {
+                libc::signal(signal, libc::SIG_DFL);
+            }
+        }
+        let first_content = std::fs::read_to_string(&first_path)?;
+        let second_content = std::fs::read_to_string(&second_path)?;
+        for (application, content) in [("first_app", first_content), ("second_app", second_content)]
+        {
+            assert!(
+                content.starts_with(&format!(
+                    "{application} crash: SIGBUS pid={}",
+                    std::process::id()
+                )),
+                "{content}"
+            );
+        }
         std::fs::remove_dir_all(root)?;
         Ok(())
     }

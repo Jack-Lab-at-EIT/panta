@@ -7,6 +7,7 @@ use std::process::Command;
 use crate::build::run_ctest_in;
 use crate::command::run;
 use crate::paths::{repository_root, target_root};
+use yuki_platform::host::{HOST_OS, HostOs};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SanitizerProfile {
@@ -23,12 +24,10 @@ enum SanitizerPlatform {
 }
 
 const fn sanitizer_platform() -> SanitizerPlatform {
-    if cfg!(windows) {
-        SanitizerPlatform::Windows
-    } else if cfg!(target_os = "macos") {
-        SanitizerPlatform::MacOs
-    } else {
-        SanitizerPlatform::Linux
+    match HOST_OS {
+        HostOs::Windows => SanitizerPlatform::Windows,
+        HostOs::Macos => SanitizerPlatform::MacOs,
+        HostOs::Linux | HostOs::Other => SanitizerPlatform::Linux,
     }
 }
 
@@ -149,11 +148,11 @@ fn sanitizer_test_env(
     let environment = panta_build::native_test_env(target, env!("PANTA_TEST_HOST"))?;
     let llvm = panta_build::resolve_llvm_compilers(target)?;
     let mut prepend = vec![llvm.root.join("bin")];
-    if cfg!(windows) {
+    if HOST_OS == HostOs::Windows {
         prepend.push(panta_build::compiler_rt_dll_dir(&llvm)?);
     }
     let mut environment = panta_build::prepend_path(environment, prepend)?;
-    if !cfg!(windows) {
+    if HOST_OS != HostOs::Windows {
         let suppressions = repository_root()?.join("tests/lsan-suppressions.txt");
         environment.push((
             std::ffi::OsString::from("ASAN_OPTIONS"),

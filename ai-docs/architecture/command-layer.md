@@ -6,6 +6,8 @@
 
 Rust 应用服务位于 `panta-core`，例如 `ProjectService` 编排工程状态和网格激活。GUI 通过 `panta-ffi`/CXX 将请求转到 Rust，再由 C++ ViewModel 提供 Qt 属性、信号及异步调度。CLI 的工程检查使用 Qt 无关的 `ProjectCommand::Open` 与 `ProjectService::execute`；GUI 打开工程走 `begin_project_operation(ProjectOperation::Open)` 异步入口，再由同一服务执行读取与校验。两端共享领域实现，但不共用同步调度入口。
 
+`ProjectService` 的文档协调模块负责页签命令和工作区投影，复用服务的资产激活和驻留机制。工程 repository 管理 `.panta` 清单的读取、版本校验、运行态转换和原子提交。工程命令负责准备候选会话及其路径上下文，并在服务线程发布。[任务 187](../task/187-platform-crate-boundaries.md)
+
 `panta-dslc` 是 `.pa` parser/formatter 的命令行工具；`panta-launcher` 负责启动 native app 与打包。`panta-cli` 提供窄应用操作：`project inspect <path>` 读取工程摘要和已导入资产来源，`project create <parent> <name>` 创建工程，`stl inspect <path>` 只读预检 STL，`stl import <project> <path>` 将 STL 导入现有工程；它不负责启动 GUI。工程检查与 GUI 打开共用清单读取和 schema 校验；create 与 GUI 共用 `ProjectService::create` 及名称、路径和覆盖保护规则；STL 检查与 GUI 导入预检共用 `ProjectService::inspect_stl` 和 Rust 解析诊断；CLI 导入调用同步 `ProjectService::import_stl`，与 GUI 后台入口共用 Rust 导入提交实现、选项校验和 sidecar 事务。构建脚本与 CLI 共用 `panta-dsl-core` 函数不等同于应用命令复用。
 
 ## 目标职责

@@ -9,7 +9,7 @@ pub(super) fn finish_background_writes() {
 
 /// 任务 047：错误以文本跨边界（C++ 侧 qWarning 呈现，不静默）。
 pub(super) fn install_crash_handler(log_dir: &str) -> Result<String, String> {
-    panta_foundation::crash::install_crash_handler(log_dir)
+    yuki_platform::crash::install_crash_handler(log_dir, "panta-native")
         .map(|path| path.display().to_string())
         .map_err(|error| error.to_string())
 }
@@ -239,7 +239,7 @@ mod tests {
             let returned = install_crash_handler(directory).map_err(std::io::Error::other)?;
             let returned = std::path::PathBuf::from(returned);
             assert_eq!(
-                panta_foundation::crash::crash_log_path().as_deref(),
+                yuki_platform::crash::crash_log_path().as_deref(),
                 Some(returned.as_path())
             );
             assert!(returned.is_file(), "{}", returned.display());

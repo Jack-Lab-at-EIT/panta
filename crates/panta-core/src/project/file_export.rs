@@ -148,8 +148,7 @@ struct OutputStamp {
     len: u64,
     modified: SystemTime,
     created: Option<SystemTime>,
-    #[cfg(unix)]
-    identity: (u64, u64),
+    identity: Option<yuki_platform::FileIdentity>,
 }
 
 impl ExportJob {
@@ -502,11 +501,7 @@ fn output_stamp(path: &Path) -> Result<Option<OutputStamp>, ProjectError> {
         len: metadata.len(),
         modified: metadata.modified().map_err(io_error)?,
         created: metadata.created().ok(),
-        #[cfg(unix)]
-        identity: {
-            use std::os::unix::fs::MetadataExt;
-            (metadata.dev(), metadata.ino())
-        },
+        identity: yuki_platform::file_identity(&metadata),
     }))
 }
 
