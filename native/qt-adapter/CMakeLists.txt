@@ -9,16 +9,20 @@ target_sources(
           include/panta/qt_adapter/system_motion_preference.hpp
           include/panta/qt_adapter/user_settings_store.hpp
           include/panta/qt_adapter/translation_catalog.hpp
+          include/panta/qt_adapter/window_chrome.hpp
           src/standard_paths.cpp
           src/system_motion_preference.cpp
           src/user_settings_store.cpp
-          src/translation_catalog.cpp)
+          src/translation_catalog.cpp
+          src/window_chrome.cpp)
 target_include_directories(panta_qt_adapter PUBLIC include)
-target_link_libraries(panta_qt_adapter PUBLIC Qt6::Core)
+target_link_libraries(panta_qt_adapter PUBLIC Qt6::Core Qt6::Gui)
 
 if(APPLE)
-  target_sources(panta_qt_adapter PRIVATE src/system_motion_preference_macos.mm)
-  set_property(SOURCE src/system_motion_preference_macos.mm PROPERTY COMPILE_OPTIONS "-fobjc-arc")
+  target_sources(panta_qt_adapter PRIVATE src/system_motion_preference_macos.mm
+                                          src/window_chrome_macos.mm)
+  set_property(SOURCE src/system_motion_preference_macos.mm src/window_chrome_macos.mm
+               PROPERTY COMPILE_OPTIONS "-fobjc-arc")
   set_target_properties(
     panta_qt_adapter
     PROPERTIES OBJCXX_STANDARD 20
@@ -55,4 +59,11 @@ if(BUILD_TESTING)
                                                                           Qt6::Test)
   add_test(NAME QtAdapter.UserSettingsStore COMMAND panta_qt_adapter_user_settings_store_test)
   set_tests_properties(QtAdapter.UserSettingsStore PROPERTIES LABELS "qt-adapter")
+
+  add_executable(panta_qt_adapter_window_chrome_test
+                 ../../tests/cpp/qt-adapter/window_chrome_test.cpp)
+  panta_native_defaults(panta_qt_adapter_window_chrome_test)
+  target_link_libraries(panta_qt_adapter_window_chrome_test PRIVATE panta::qt_adapter Qt6::Test)
+  add_test(NAME QtAdapter.WindowChrome COMMAND panta_qt_adapter_window_chrome_test)
+  set_tests_properties(QtAdapter.WindowChrome PROPERTIES LABELS "qt-adapter")
 endif()

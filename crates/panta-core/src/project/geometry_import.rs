@@ -61,6 +61,10 @@ impl PreparedGeometryImport {
         self.scope.verify(service)
     }
 
+    pub(super) fn matches_preview(&self, scope: &NativeImportScope, source: &Path) -> bool {
+        self.source.path == source && self.scope.same_request(scope)
+    }
+
     pub(super) fn prepare_commit(
         self,
         import_number: usize,

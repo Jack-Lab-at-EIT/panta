@@ -75,6 +75,7 @@ class ImportInteractionController final : public QObject {
     void previewFailed();
     void submitRequested();
     void submitRejected();
+    void submitRejectedToReady();
     void importCommitted();
     void importFailed();
     void projectionRefreshFailed();

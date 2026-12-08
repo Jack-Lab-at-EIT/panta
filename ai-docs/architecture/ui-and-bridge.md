@@ -28,7 +28,7 @@ ViewModel 将命令交给应用服务，不负责文件解析、持久化事务�
 
 工程视口激活由 `ProjectViewModel` 在 GUI 线程拉取 Rust 的领域结果；10ms 轮询仅在存在 `Loading` 文档时运行。状态机与过期请求裁决由 Rust `ActivationCoordinator` 持有，Qt 负责把结果投影到视口和界面。
 
-STL 预检由 Rust 后台执行，其他格式由 ViewModel 调度预检 worker，经 CXX 调用 Rust 格式分派及所需的原生适配器。确认阶段共用 Rust 提交路径，校验来源后写入 Mesh sidecar 与清单，再发布导入记录。ViewModel 以请求编号接收预览和提交回执。重新选文件或切换工程会使旧预检失效，提交能否取消由 Rust 根据事务阶段裁决。格式和资产边界见 [文件交换](file-exchange.md)。
+文件预检与确认共用 Rust 工程服务的后台入口。原生解码器以独占所有权交给读取线程，ViewModel 持有请求编号和展示属性。工程提交后，Rust 发布导入文档，ViewModel 刷新工作区快照。请求相关性、重试和资产契约见[文件交换](file-exchange.md)。
 
 Qt Quick 渲染线程、GUI 线程和后台任务线程之间需要明确数据移交边界。场景更新使用快照或排队命令，并验证底层库对线程的要求。关闭工程、销毁视口或取消任务后，迟到的回调必须被任务 ID 和工程修订检查拒绝。
 

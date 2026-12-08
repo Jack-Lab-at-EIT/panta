@@ -50,7 +50,7 @@ constexpr int kExitUsage = 64;
 /// UI 资源加载失败退出码（EX_UNAVAILABLE）。
 constexpr int kExitUnavailable = 69;
 
-/// 比 QML 引擎先构造、后销毁；等待工程写入和求解器回收时 Qt 应用仍存活。
+/// QML 引擎先销毁并取消预览；等待原生解码、工程写入和求解器收尾时 Qt 应用仍存活。
 struct BackgroundWorkDrain {
     ~BackgroundWorkDrain() {
 #ifdef PANTA_ENABLE_BRIDGE_MODULE
@@ -58,7 +58,7 @@ struct BackgroundWorkDrain {
         panta::bridge::FileExportController::finishBackgroundWork();
         panta::bridge::FillController::finishBackgroundWork();
 #endif
-        panta::ffi::finish_background_writes();
+        panta::ffi::finish_background_work();
     }
 };
 

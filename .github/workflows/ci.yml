@@ -119,6 +119,21 @@ jobs:
         shell: bash
         run: echo "Recorded the exact inputs checked by this PR run."
 
+  linux-prereqs-cache-regression:
+    name: Linux prerequisite APT cache fixture
+    needs: [changes]
+    if: >-
+      needs.changes.outputs.reused != 'true' &&
+      (contains(needs.changes.outputs.changed_paths, '.github/actions/linux-gl-prereqs/') ||
+      contains(needs.changes.outputs.changed_paths, '.github/workflows/ci.yml'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Exercise the prerequisite installer with mocked APT
+        run: python3 .github/actions/linux-gl-prereqs/test-install-cache.py
+
   windows-cargo-compilers:
     name: Cargo dependency compilers (Windows)
     needs: [changes]

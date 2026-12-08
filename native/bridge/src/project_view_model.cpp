@@ -148,8 +148,8 @@ ProjectViewModel::ProjectViewModel(QObject* parent)
             &ProjectViewModel::finish_metadata_confirmation);
     m_importPreviewPoll.setInterval(10);
     connect(&m_importPreviewPoll, &QTimer::timeout, this, &ProjectViewModel::finish_import_preview);
-    m_stlImportPoll.setInterval(10);
-    connect(&m_stlImportPoll, &QTimer::timeout, this, &ProjectViewModel::finish_stl_import);
+    m_importPoll.setInterval(10);
+    connect(&m_importPoll, &QTimer::timeout, this, &ProjectViewModel::finish_import);
     m_volumePoll.setInterval(20);
     connect(&m_volumePoll, &QTimer::timeout, this, &ProjectViewModel::pollVolumeMesh);
     connect(this, &ProjectViewModel::volumeMeshCatalogChanged, this,

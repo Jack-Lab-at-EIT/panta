@@ -260,7 +260,7 @@ fn check_fill_workflow(root: &Path, profile: &Path) -> Result<(), Box<dyn Error>
     let pending = project.begin_indexed_import(input, false, None)?;
     let deadline = Instant::now() + Duration::from_secs(10);
     let part = loop {
-        if let Some(record) = project.finish_stl_import(pending)? {
+        if let Some(record) = project.finish_import(pending)? {
             break record.id;
         }
         assert!(Instant::now() < deadline, "cavity import timed out");

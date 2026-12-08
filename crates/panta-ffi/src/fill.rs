@@ -254,7 +254,7 @@ mod tests {
         let request = service.begin_indexed_import(prepared, false, None)?;
         let deadline = Instant::now() + Duration::from_secs(5);
         let part = loop {
-            if let Some(record) = service.finish_stl_import(request)? {
+            if let Some(record) = service.finish_import(request)? {
                 break record.id;
             }
             assert!(Instant::now() < deadline, "volume import timed out");

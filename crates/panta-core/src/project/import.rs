@@ -1,21 +1,17 @@
 //! 表面导入的工程事务；预览和解析由对应的文件适配器负责。
+use super::import_flow::ImportFlow;
+use super::import_states::{EventKind as Event, State};
 use super::model::{MeshAssetRef, next_revision};
 use super::{
-    ImportRecord, ProjectError, ProjectService, StlImportPreview, geometry_import, indexed_import,
-    mesh_assets,
+    ImportRecord, PreparedImport, ProjectError, ProjectService, StlImportPreview, geometry_import,
+    indexed_import, mesh_assets,
 };
 use panta_file_exchange::import::stl::{ImportOptions, StlImportSession};
 use panta_file_exchange::import::{CheckedReadError, ImportError};
 use panta_mesh::MeshAssetRef as Payload;
 use std::path::Path;
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
-
-const IMPORT_RUNNING: u8 = 0;
-const IMPORT_COMMITTING: u8 = 1;
-const IMPORT_CANCELLED: u8 = 2;
-const IMPORT_COMMITTED: u8 = 3;
 
 enum ImportAttachment {
     Geometry(geometry_import::GeometryPayload),
@@ -31,7 +27,7 @@ type PreparedSurface = (
 #[derive(Debug)]
 pub(super) struct PendingImport {
     request: u64,
-    phase: Arc<AtomicU8>,
+    phase: Arc<ImportFlow>,
     receiver: Receiver<
         Result<(super::ProjectState, ImportRecord, panta_mesh::SurfaceMesh), ProjectError>,
     >,
@@ -39,14 +35,7 @@ pub(super) struct PendingImport {
 
 impl PendingImport {
     fn request_cancel(&self) -> bool {
-        self.phase
-            .compare_exchange(
-                IMPORT_RUNNING,
-                IMPORT_CANCELLED,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            )
-            .is_ok()
+        self.phase.apply(State::Writing, Event::Cancel)
     }
 }
 
@@ -57,7 +46,7 @@ impl Drop for PendingImport {
 }
 
 impl ProjectService {
-    /// 确认后台预览，只接收仍属于当前工程会话的 几何来源快照。
+    /// 提交独立 Rust 调用者准备的几何预览，使用同一个写入通道。
     pub fn begin_geometry_import(
         &mut self,
         preview: geometry_import::PreparedGeometryImport,
@@ -65,13 +54,15 @@ impl ProjectService {
     ) -> Result<u64, ProjectError> {
         self.ensure_project_writable()?;
         preview.verify_scope(self)?;
-        self.queue_native_import(move |number, phase| {
-            let (record, mesh, geometry) =
-                preview.prepare_commit(number, show_import_log, || {
-                    phase.load(Ordering::Acquire) == IMPORT_CANCELLED
-                })?;
-            Ok((record, mesh, geometry.map(ImportAttachment::Geometry)))
-        })
+        self.queue_import(
+            Arc::new(ImportFlow::new(State::Prepared)),
+            move |number, phase| {
+                let (record, mesh, geometry) =
+                    preview
+                        .prepare_commit(number, show_import_log, || phase.is(State::Cancelled))?;
+                Ok((record, mesh, geometry.map(ImportAttachment::Geometry)))
+            },
+        )
     }
 
     pub fn begin_indexed_import(
@@ -82,22 +73,28 @@ impl ProjectService {
     ) -> Result<u64, ProjectError> {
         self.ensure_project_writable()?;
         preview.verify_scope(self)?;
-        self.queue_native_import(move |number, phase| {
-            let (record, mesh, indexed) =
-                preview.prepare_commit(number, show_import_log, requested_scale, || {
-                    phase.load(Ordering::Acquire) == IMPORT_CANCELLED
-                })?;
-            Ok((
-                record,
-                mesh,
-                Some(ImportAttachment::Indexed(Box::new(indexed))),
-            ))
-        })
+        self.queue_import(
+            Arc::new(ImportFlow::new(State::Prepared)),
+            move |number, phase| {
+                let (record, mesh, indexed) =
+                    preview.prepare_commit(number, show_import_log, requested_scale, || {
+                        phase.is(State::Cancelled)
+                    })?;
+                Ok((
+                    record,
+                    mesh,
+                    Some(ImportAttachment::Indexed(Box::new(indexed))),
+                ))
+            },
+        )
     }
 
-    fn queue_native_import(
+    fn queue_import(
         &mut self,
-        prepare: impl FnOnce(usize, &AtomicU8) -> Result<PreparedSurface, ProjectError> + Send + 'static,
+        phase: Arc<ImportFlow>,
+        prepare: impl FnOnce(usize, &ImportFlow) -> Result<PreparedSurface, ProjectError>
+        + Send
+        + 'static,
     ) -> Result<u64, ProjectError> {
         let request = self
             .import_request
@@ -110,123 +107,38 @@ impl ProjectService {
             .clone();
         candidate.revision = next_revision(candidate.revision)?;
         candidate.dirty = false;
-        let phase = Arc::new(AtomicU8::new(IMPORT_RUNNING));
-        let worker_phase = Arc::clone(&phase);
-        let (sender, receiver) = mpsc::channel();
-        self.execution
-            .writes
-            .submit(move || {
-                let outcome = prepare(candidate.imports.len() + 1, &worker_phase).and_then(
-                    |(record, mesh, attachment)| {
-                        commit_surface_import(
-                            &mut candidate,
-                            record,
-                            mesh,
-                            attachment,
-                            &worker_phase,
-                        )
-                    },
-                );
-                if let Err(mpsc::SendError(Ok(_))) = sender.send(outcome) {
-                    eprintln!("panta: import committed after service teardown");
-                }
-            })
-            .map_err(|error| ProjectError::Io(format!("start import: {error}")))?;
-        self.import_request = request;
-        self.pending_import = Some(PendingImport {
-            request,
-            phase,
-            receiver,
-        });
-        Ok(request)
-    }
-
-    /// 启动确认导入事务。源复核、Mesh sidecar 写入和清单提交都由 Rust 写入 worker 执行。
-    /// 成功提交只有在 `finish_stl_import` 消费结果后才发布到内存模型。
-    pub fn begin_stl_import(
-        &mut self,
-        source: &Path,
-        units: &str,
-        show_import_log: bool,
-    ) -> Result<u64, ProjectError> {
-        self.ensure_project_writable()?;
-        if self.pending_preview.is_some() {
+        if !phase.apply(State::Prepared, Event::Confirm) {
             return Err(ProjectError::CommandInvalid(
-                "STL preview pending".to_owned(),
+                "import preview already consumed".to_owned(),
             ));
         }
-        if self.current.is_none() {
-            return Err(ProjectError::NoProject);
-        }
-        if !self.import_session.has_preview_for(source) {
-            return Err(ProjectError::CommandInvalid(
-                "STL preview is not ready for the selected source".to_owned(),
-            ));
-        }
-        let request = self
-            .import_request
-            .checked_add(1)
-            .ok_or_else(|| ProjectError::CommandInvalid("import request exhausted".to_owned()))?;
-        let options = ImportOptions::new(units, show_import_log).map_err(map_import_error)?;
-        let import_number = self
-            .current
-            .as_ref()
-            .ok_or(ProjectError::NoProject)?
-            .imports
-            .len()
-            + 1;
-        let revision = next_revision(
-            self.current
-                .as_ref()
-                .ok_or(ProjectError::NoProject)?
-                .revision,
-        )?;
-        let mut candidate = self
-            .current
-            .as_ref()
-            .ok_or(ProjectError::NoProject)?
-            .clone();
-        candidate.revision = revision;
-        candidate.dirty = false;
-
-        // Keep ownership recoverable if bounded admission rejects the job.
-        let session = Arc::new(Mutex::new(Some(std::mem::take(&mut self.import_session))));
-        let worker_session = Arc::clone(&session);
-        let phase = Arc::new(AtomicU8::new(IMPORT_RUNNING));
         let worker_phase = Arc::clone(&phase);
-        let source = source.to_path_buf();
         let (sender, receiver) = mpsc::channel();
         let submitted = self.execution.writes.submit(move || {
-            let session = worker_session
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .take();
-            let result = match session {
-                Some(mut session) => commit_import(
-                    &mut candidate,
-                    &mut session,
-                    &source,
-                    options,
-                    import_number,
-                    &worker_phase,
-                ),
-                None => Err(ProjectError::Io(
-                    "STL import session unavailable".to_owned(),
-                )),
-            };
-            if let Err(mpsc::SendError(Ok(_))) = sender.send(result) {
-                eprintln!("panta: STL import committed after service teardown");
+            let outcome = prepare(candidate.imports.len() + 1, &worker_phase).and_then(
+                |(record, mesh, attachment)| {
+                    commit_surface_import(
+                        &mut candidate,
+                        record,
+                        mesh,
+                        attachment,
+                        &worker_phase,
+                        || Ok(()),
+                    )
+                },
+            );
+            if outcome.is_err() {
+                worker_phase.apply(State::Writing, Event::Fail);
+                worker_phase.apply(State::Committing, Event::Fail);
+            }
+            if let Err(mpsc::SendError(Ok(_))) = sender.send(outcome) {
+                eprintln!("panta: import committed after service teardown");
             }
         });
         if let Err(error) = submitted {
-            self.import_session = session
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .take()
-                .unwrap_or_default();
-            return Err(ProjectError::Io(format!("start STL import: {error}")));
+            phase.apply(State::Writing, Event::AdmissionRejected);
+            return Err(ProjectError::Io(format!("start import: {error}")));
         }
-
         self.import_request = request;
         self.pending_import = Some(PendingImport {
             request,
@@ -236,34 +148,105 @@ impl ProjectService {
         Ok(request)
     }
 
-    /// `None` 表示仍在执行；成功结果发布已提交修订和 Mesh，错误保留旧状态。
-    pub fn finish_stl_import(
+    /// 确认匹配的预览。请求、来源、工程代次和修订均需一致。
+    /// 写入队列拒绝时恢复原载荷，接受后只能消费一次。
+    pub fn confirm_import_preview(
         &mut self,
         request: u64,
-    ) -> Result<Option<ImportRecord>, ProjectError> {
+        source: &Path,
+        units: &str,
+        show_import_log: bool,
+        requested_scale: Option<f64>,
+    ) -> Result<u64, ProjectError> {
+        let preview = self.take_import_preview(request, source)?;
+        let options = self.ensure_project_writable().and_then(|()| {
+            self.current.as_ref().ok_or(ProjectError::NoProject)?;
+            if matches!(&preview.prepared, PreparedImport::Stl(..)) {
+                ImportOptions::new(units, show_import_log)
+                    .map(Some)
+                    .map_err(map_import_error)
+            } else {
+                Ok(None)
+            }
+        });
+        let stl_options = match options {
+            Ok(options) => options,
+            Err(error) => {
+                self.ready_import = Some(preview);
+                return Err(error);
+            }
+        };
+        let flow = preview.flow();
+        let source = source.to_owned();
+        let ready = Arc::new(Mutex::new(Some(preview)));
+        let worker_ready = Arc::clone(&ready);
+        let result = self.queue_import(flow, move |number, phase| {
+            let prepared = worker_ready
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+                .ok_or_else(|| ProjectError::Io("import preview unavailable".to_owned()))?
+                .prepared;
+            let cancelled = || phase.is(State::Cancelled);
+            match prepared {
+                PreparedImport::Stl(mut session, _) => {
+                    let options = stl_options.ok_or_else(|| {
+                        ProjectError::CommandInvalid("missing STL import options".to_owned())
+                    })?;
+                    let (record, mesh) =
+                        prepare_stl(&mut session, &source, options, number, phase)?;
+                    Ok((record, mesh, None))
+                }
+                PreparedImport::Geometry(preview) => {
+                    let (record, mesh, geometry) =
+                        preview.prepare_commit(number, show_import_log, cancelled)?;
+                    Ok((record, mesh, geometry.map(ImportAttachment::Geometry)))
+                }
+                PreparedImport::Indexed(preview) => {
+                    let (record, mesh, indexed) = preview.prepare_commit(
+                        number,
+                        show_import_log,
+                        requested_scale,
+                        cancelled,
+                    )?;
+                    Ok((
+                        record,
+                        mesh,
+                        Some(ImportAttachment::Indexed(Box::new(indexed))),
+                    ))
+                }
+            }
+        });
+        if result.is_err() {
+            self.ready_import = ready.lock().unwrap_or_else(PoisonError::into_inner).take();
+        }
+        result
+    }
+
+    /// `None` 表示仍在执行；成功结果发布已提交修订和 Mesh，错误保留旧状态。
+    pub fn finish_import(&mut self, request: u64) -> Result<Option<ImportRecord>, ProjectError> {
         let pending = self
             .pending_import
             .as_ref()
             .filter(|pending| pending.request == request)
-            .ok_or_else(|| {
-                ProjectError::CommandInvalid("no matching STL import pending".to_owned())
-            })?;
+            .ok_or_else(|| ProjectError::CommandInvalid("no matching import pending".to_owned()))?;
         let result = match pending.receiver.try_recv() {
             Ok(result) => result,
             Err(TryRecvError::Empty) => return Ok(None),
-            Err(TryRecvError::Disconnected) => Err(ProjectError::Io(
-                "STL import worker disconnected".to_owned(),
-            )),
+            Err(TryRecvError::Disconnected) => {
+                Err(ProjectError::Io("import worker disconnected".to_owned()))
+            }
         };
         self.pending_import = None;
         let (state, record, mesh) = result?;
         self.mesh_cache.insert_active(record.id.clone(), mesh);
         self.current = Some(state);
+        self.publish_import_document(&record.id, &record.display_name);
         Ok(Some(record))
     }
 
     /// 取消只在 manifest 替换前接受；到达提交阶段后调用方必须消费结果。
-    pub fn cancel_stl_import(&mut self, request: u64) -> bool {
+    pub fn cancel_import(&mut self, request: u64) -> bool {
         let Some(pending) = self
             .pending_import
             .as_ref()
@@ -279,16 +262,15 @@ impl ProjectService {
     }
 }
 
-fn commit_import(
-    candidate: &mut super::ProjectState,
+fn prepare_stl(
     session: &mut StlImportSession,
     source: &Path,
     options: ImportOptions,
     import_number: usize,
-    phase: &AtomicU8,
-) -> Result<(super::ProjectState, ImportRecord, panta_mesh::SurfaceMesh), ProjectError> {
+    phase: &ImportFlow,
+) -> Result<(ImportRecord, panta_mesh::SurfaceMesh), ProjectError> {
     let mut prepared = session
-        .prepare_checked(source, || phase.load(Ordering::Acquire) == IMPORT_CANCELLED)
+        .prepare_checked(source, || phase.is(State::Cancelled))
         .map_err(|error| match error {
             CheckedReadError::Failed(error) => map_import_error(error),
             CheckedReadError::Cancelled(_) => import_cancelled(),
@@ -297,7 +279,7 @@ fn commit_import(
     let record = prepared.record(import_number, options);
     drop(std::mem::take(&mut prepared.bytes));
     prepared.scale_mesh_mm(options).map_err(map_import_error)?;
-    commit_surface_import(candidate, record, prepared.mesh, None, phase)
+    Ok((record, prepared.mesh))
 }
 
 fn commit_surface_import(
@@ -305,7 +287,8 @@ fn commit_surface_import(
     mut record: ImportRecord,
     mesh: panta_mesh::SurfaceMesh,
     attachment: Option<ImportAttachment>,
-    phase: &AtomicU8,
+    phase: &ImportFlow,
+    before_replace: impl FnOnce() -> Result<(), ProjectError>,
 ) -> Result<(super::ProjectState, ImportRecord, panta_mesh::SurfaceMesh), ProjectError> {
     let lease = super::repository::WriteLease::acquire(candidate)?;
     let project_root = candidate
@@ -350,22 +333,18 @@ fn commit_surface_import(
         .insert(asset_reference.id.clone(), asset_reference);
     candidate.imports.push(record.clone());
     let commit_result = lease.commit_with_before_replace(candidate, || {
-        phase
-            .compare_exchange(
-                IMPORT_RUNNING,
-                IMPORT_COMMITTING,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            )
-            .map(|_| ())
-            .map_err(|_| import_cancelled())
+        if phase.apply(State::Writing, Event::BeginCommit) {
+            before_replace()
+        } else {
+            Err(import_cancelled())
+        }
     });
     commit_result?;
     asset.committed = true;
     for publication in &mut related_publications {
         publication.committed = true;
     }
-    phase.store(IMPORT_COMMITTED, Ordering::Release);
+    phase.apply(State::Committing, Event::Committed);
     Ok((candidate.clone(), record, mesh))
 }
 
@@ -373,7 +352,7 @@ fn write_import_mesh_asset(
     project_root: &Path,
     record: &mut ImportRecord,
     mesh: Payload<'_>,
-    phase: Option<&AtomicU8>,
+    phase: Option<&ImportFlow>,
 ) -> Result<(MeshAssetRef, std::path::PathBuf, bool), ProjectError> {
     let base_id = record.mesh_asset_id.clone();
     for attempt in 0..32 {
@@ -402,8 +381,8 @@ fn write_import_mesh_asset(
     ))
 }
 
-fn ensure_import_running(phase: &AtomicU8) -> Result<(), ProjectError> {
-    if phase.load(Ordering::Acquire) == IMPORT_RUNNING {
+fn ensure_import_running(phase: &ImportFlow) -> Result<(), ProjectError> {
+    if phase.is(State::Writing) {
         Ok(())
     } else {
         Err(import_cancelled())
@@ -453,15 +432,16 @@ impl ProjectService {
             .clone();
         candidate.revision = revision;
         candidate.dirty = false;
-        let phase = AtomicU8::new(IMPORT_RUNNING);
-        let (candidate, record, mesh) = commit_import(
-            &mut candidate,
+        let phase = ImportFlow::new(State::Writing);
+        let (record, mesh) = prepare_stl(
             &mut self.import_session,
             source,
             options,
             import_number,
             &phase,
         )?;
+        let (candidate, record, mesh) =
+            commit_surface_import(&mut candidate, record, mesh, None, &phase, || Ok(()))?;
         self.current = Some(candidate);
         self.mesh_cache.insert_active(record.id.clone(), mesh);
         Ok(record)
@@ -469,7 +449,7 @@ impl ProjectService {
 
     /// 同步领域入口，供无 GUI 的调用方使用；Qt 使用后台 begin / finish 入口。
     pub fn inspect_stl(&mut self, source: &Path) -> Result<StlImportPreview, ProjectError> {
-        self.clear_stl_preview();
+        self.clear_import_preview();
         self.import_session
             .preview(source)
             .map_err(map_import_error)

@@ -41,7 +41,7 @@ add_library(panta::shell ALIAS panta_shell)
 target_link_libraries(panta_mesh INTERFACE panta::geometry "${PANTA_FFI_STATIC_LIB}")
 target_link_libraries(panta_bridge INTERFACE panta::visualization panta::vtk_io panta::qt_adapter
                                              "${PANTA_FFI_STATIC_LIB}")
-target_link_libraries(panta_shell INTERFACE panta::bridge panta::visualization)
+target_link_libraries(panta_shell INTERFACE panta::bridge panta::visualization panta::qt_adapter)
 target_link_libraries(panta_bridgeplugin INTERFACE panta_bridge panta_visualizationplugin)
 target_link_libraries(panta_shellplugin INTERFACE panta_shell)
 target_link_libraries(panta_visualizationplugin INTERFACE panta_visualization)

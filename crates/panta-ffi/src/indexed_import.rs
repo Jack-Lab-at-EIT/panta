@@ -6,14 +6,13 @@ use panta_core::project::{
     VtuField, VtuTopology,
 };
 
-pub struct PreparedIndexedImport(pub(super) project::PreparedIndexedImport);
 pub struct VtuDisplayInput(project::VtuDisplayInput);
 pub struct VtuDisplay(project::ImportedVtuDisplay);
 
 pub(super) fn indexed_import_prepare(
     source: project::NativeImportSource,
     backend: &bridge::FileExchangeBackend,
-) -> Result<Box<PreparedIndexedImport>, ProjectError> {
+) -> Result<Box<project::PreparedIndexedImport>, ProjectError> {
     let prepared = match source.format() {
         ImportFormat::Vtu | ImportFormat::Vtp => {
             let data = decode_xml(backend, source.format(), source.bytes())?;
@@ -27,7 +26,7 @@ pub(super) fn indexed_import_prepare(
         }),
         _ => unreachable!("indexed import dispatch requires a grid format"),
     }?;
-    Ok(Box::new(PreparedIndexedImport(prepared)))
+    Ok(Box::new(prepared))
 }
 
 fn decode_xml(
@@ -128,43 +127,12 @@ fn skipped_array_name(array: bridge::GridSkippedArray) -> String {
     }
 }
 
-fn field_item(field: project::MeshResultField) -> bridge::VtuFieldItem {
+pub(super) fn field_item(field: project::MeshResultField) -> bridge::VtuFieldItem {
     bridge::VtuFieldItem {
         name: field.name,
         units: field.units,
         point_data: field.association == VtuAssociation::Point,
     }
-}
-
-pub(super) fn indexed_import_preview(
-    preview: &PreparedIndexedImport,
-) -> bridge::NativeImportPreviewInfo {
-    let surface =
-        project::StlImportPreview::from_summary(preview.0.name().to_owned(), preview.0.summary());
-    bridge::NativeImportPreviewInfo {
-        surface: crate::stl_import_preview(surface),
-        tetrahedra: preview.0.tetrahedra() as u64,
-        fields: preview.0.fields().map(field_item).collect(),
-        skipped_arrays: preview.0.skipped_arrays().to_vec(),
-        coordinate_scale_mm: preview.0.coordinate_scale_mm().unwrap_or_default(),
-        ..Default::default()
-    }
-}
-
-pub(super) fn project_service_begin_indexed_import(
-    service: &mut ProjectService,
-    preview: Box<PreparedIndexedImport>,
-    show_import_log: bool,
-    requested_scale: f64,
-) -> bridge::StlPreviewRequestResult {
-    service
-        .service
-        .begin_indexed_import(
-            preview.0,
-            show_import_log,
-            (requested_scale != 0.0).then_some(requested_scale),
-        )
-        .into()
 }
 
 pub(super) fn project_service_vtu_times(service: &ProjectService, part: &str) -> Vec<f64> {

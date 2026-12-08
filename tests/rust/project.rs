@@ -40,7 +40,7 @@ fn step_import_rechecks_source_and_reopens_verified_geometry()
     let finish = |project: &mut ProjectService, request| {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            if let Some(imported) = project.finish_stl_import(request)? {
+            if let Some(imported) = project.finish_import(request)? {
                 return Ok(imported);
             }
             assert!(Instant::now() < deadline, "STEP import timed out");
@@ -1638,14 +1638,35 @@ fn gate_location_manifest_rejects_missing_import_and_invalid_settings()
     Ok(())
 }
 
+fn begin_stl_preview(
+    service: &mut ProjectService,
+    path: &std::path::Path,
+) -> Result<u64, ProjectError> {
+    service.begin_import_preview(path, |_, _| panic!("STL should use the Rust decoder"))
+}
+
+fn finish_confirmed_import(service: &mut ProjectService, request: u64) -> Result<(), ProjectError> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        if service.finish_import(request)?.is_some() {
+            return Ok(());
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "confirmation timed out"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
 fn finish_preview(
     service: &mut ProjectService,
     request: u64,
 ) -> Result<panta_core::project::StlImportPreview, ProjectError> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
-        if let Some(preview) = service.finish_stl_preview(request)? {
-            return Ok(preview);
+        if let Some(preview) = service.finish_import_preview(request)? {
+            return Ok(preview.surface);
         }
         assert!(
             std::time::Instant::now() < deadline,
@@ -1664,11 +1685,11 @@ fn asynchronous_preview_retains_source_snapshot_and_preserves_committed_state()
     let mut service = ProjectService::new();
     let project = service.create(&fixture.root, "Demo")?;
     let manifest = fs::read(&project.path)?;
-    let request = service.begin_stl_preview(&path)?;
+    let request = begin_stl_preview(&mut service, &path)?;
     // 即使 worker 已就绪，必须先消费预检结果，不能绕过已显示的来源快照。
     assert_eq!(
         service
-            .import_stl(&path, "millimeters", false)
+            .confirm_import_preview(request, &path, "millimeters", false, None)
             .err()
             .map(|error| error.code()),
         Some("project.command_invalid")
@@ -1679,20 +1700,19 @@ fn asynchronous_preview_retains_source_snapshot_and_preserves_committed_state()
     assert_eq!(fs::read(&project.path)?, manifest);
     assert!(service.imports()?.is_empty());
     fs::write(&path, "vertex 0 0 0\nvertex 2 0 0\nvertex 0 1 0\n")?;
-    assert_eq!(
-        service
-            .import_stl(&path, "millimeters", false)
-            .err()
-            .map(|error| error.code()),
-        Some("project.import_source_changed")
-    );
+    let write = service.confirm_import_preview(request, &path, "millimeters", false, None)?;
+    let error = finish_confirmed_import(&mut service, write)
+        .err()
+        .ok_or("source changed but import succeeded")?;
+    assert_eq!(error.code(), "project.import_source_changed");
     assert_eq!(fs::read(&project.path)?, manifest);
-    let request = service.begin_stl_preview(&path)?;
+    let request = begin_stl_preview(&mut service, &path)?;
     assert_eq!(
         finish_preview(&mut service, request)?.dimensions,
         [2.0, 1.0, 0.0]
     );
-    service.import_stl(&path, "millimeters", false)?;
+    let write = service.confirm_import_preview(request, &path, "millimeters", false, None)?;
+    finish_confirmed_import(&mut service, write)?;
     assert_eq!(service.imports()?.len(), 1);
     Ok(())
 }
@@ -1704,28 +1724,29 @@ fn asynchronous_preview_rejects_replaced_cancelled_and_old_project_requests()
     let path = fixture.root.join("sample.stl");
     fs::write(&path, "vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n")?;
     let mut service = ProjectService::new();
-    let first = service.begin_stl_preview(&path)?;
-    assert!(service.cancel_stl_preview(first));
-    assert!(service.finish_stl_preview(first).is_err());
-    let second = service.begin_stl_preview(&path)?;
-    let third = service.begin_stl_preview(&path)?;
+    service.create(&fixture.root, "First project")?;
+    let first = begin_stl_preview(&mut service, &path)?;
+    assert!(service.cancel_import_preview(first));
+    assert!(service.finish_import_preview(first).is_err());
+    let second = begin_stl_preview(&mut service, &path)?;
+    let third = begin_stl_preview(&mut service, &path)?;
     assert!(third > second);
-    assert!(!service.cancel_stl_preview(second));
-    assert!(service.finish_stl_preview(second).is_err());
+    assert!(!service.cancel_import_preview(second));
+    assert!(service.finish_import_preview(second).is_err());
     assert_eq!(finish_preview(&mut service, third)?.triangle_count, 1);
-    let previous = service.begin_stl_preview(&path)?;
+    let previous = begin_stl_preview(&mut service, &path)?;
     service.create(&fixture.root, "Demo")?;
-    assert!(service.finish_stl_preview(previous).is_err());
-    let failed = service.begin_stl_preview(&fixture.root.join("missing.stl"))?;
+    assert!(service.finish_import_preview(previous).is_err());
+    let failed = begin_stl_preview(&mut service, &fixture.root.join("missing.stl"))?;
     let error = finish_preview(&mut service, failed)
         .err()
         .ok_or("missing STL unexpectedly succeeded")?;
     assert_eq!(error.code(), "project.import_file_missing");
     assert_eq!(error.category(), "missing");
     assert!(service.imports()?.is_empty());
-    let next = service.begin_stl_preview(&path)?;
+    let next = begin_stl_preview(&mut service, &path)?;
     assert_eq!(finish_preview(&mut service, next)?.triangle_count, 1);
-    assert!(service.cancel_stl_preview(next));
+    assert!(service.cancel_import_preview(next));
     Ok(())
 }
 
@@ -2021,7 +2042,7 @@ fn background_write_shutdown_child() -> Result<(), Box<dyn std::error::Error>> {
         &panta_core::project::default_material()?.id,
     )?;
     drop(service);
-    panta_core::finish_background_writes();
+    panta_core::finish_background_work();
     let mut reopened = ProjectService::new();
     reopened.open(&project.path)?;
     let plan = reopened.plan_settings(&record.id).ok_or("missing plan")?;

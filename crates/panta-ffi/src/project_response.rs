@@ -51,7 +51,7 @@ response_conversion!(
     bridge::SurfaceMeshSnapshot
 );
 response_conversion!(bridge::ActivationAttemptResult, bridge::ActivationAttempt);
-response_conversion!(bridge::StlPreviewRequestResult, u64);
+response_conversion!(bridge::ImportRequestResult, u64);
 
 pub(super) fn project_service_execute_response(
     service: &mut ProjectService,
@@ -72,62 +72,75 @@ pub(super) fn project_service_imports_response(
     crate::project_service_imports(service).into()
 }
 
-pub(super) fn project_service_begin_stl_preview_response(
-    service: &mut ProjectService,
-    source: String,
-) -> bridge::StlPreviewRequestResult {
-    service
-        .service
-        .begin_stl_preview(std::path::Path::new(&source))
-        .into()
-}
-
-pub(super) fn project_service_finish_stl_preview_response(
+pub(super) fn project_service_finish_import_preview_response(
     service: &mut ProjectService,
     request: u64,
-) -> bridge::StlPreviewPoll {
-    match service.service.finish_stl_preview(request) {
-        Ok(Some(preview)) => bridge::StlPreviewPoll {
+) -> bridge::ImportPreviewPoll {
+    match service.service.finish_import_preview(request) {
+        Ok(Some(preview)) => bridge::ImportPreviewPoll {
             ready: true,
-            value: crate::stl_import_preview(preview),
+            value: crate::native_import::native_import_preview(&preview),
             ..Default::default()
         },
-        Ok(None) => bridge::StlPreviewPoll::default(),
-        Err(error) => bridge::StlPreviewPoll {
+        Ok(None) => bridge::ImportPreviewPoll::default(),
+        Err(error) => bridge::ImportPreviewPoll {
             error: error.into(),
             ..Default::default()
         },
     }
 }
 
-pub(super) fn project_service_cancel_stl_preview(
+pub(super) fn project_service_begin_import_preview_response(
+    service: &mut ProjectService,
+    source: &str,
+    backend: cxx::UniquePtr<bridge::FileExchangeBackend>,
+) -> bridge::ImportRequestResult {
+    crate::native_import::begin_import_preview(service, source, backend)
+}
+
+pub(super) fn project_service_cancel_import_preview_response(
     service: &mut ProjectService,
     request: u64,
 ) -> bool {
-    service.service.cancel_stl_preview(request)
+    service.service.cancel_import_preview(request)
 }
 
-pub(super) fn project_service_begin_stl_import_response(
-    service: &mut ProjectService,
-    source: String,
-    units: String,
-    show_import_log: bool,
-) -> bridge::StlPreviewRequestResult {
-    crate::begin_stl_import(service, source, units, show_import_log).into()
+pub(super) fn project_service_import_preview_ready(service: &ProjectService, request: u64) -> bool {
+    service.service.import_preview_ready(request)
 }
 
-pub(super) fn project_service_finish_stl_import_response(
+pub(super) fn project_service_confirm_import_preview(
     service: &mut ProjectService,
     request: u64,
-) -> bridge::StlImportPoll {
-    match crate::project_service_finish_stl_import(service, request) {
-        Ok(Some(record)) => bridge::StlImportPoll {
+    source: &str,
+    units: &str,
+    show_import_log: bool,
+    requested_scale: f64,
+) -> bridge::ImportRequestResult {
+    service
+        .service
+        .confirm_import_preview(
+            request,
+            std::path::Path::new(source),
+            units,
+            show_import_log,
+            (requested_scale != 0.0).then_some(requested_scale),
+        )
+        .into()
+}
+
+pub(super) fn project_service_finish_import_response(
+    service: &mut ProjectService,
+    request: u64,
+) -> bridge::ImportPoll {
+    match crate::project_service_finish_import(service, request) {
+        Ok(Some(record)) => bridge::ImportPoll {
             ready: true,
             value: record,
             ..Default::default()
         },
-        Ok(None) => bridge::StlImportPoll::default(),
-        Err(error) => bridge::StlImportPoll {
+        Ok(None) => bridge::ImportPoll::default(),
+        Err(error) => bridge::ImportPoll {
             ready: true,
             error: error.into(),
             ..Default::default()
@@ -135,11 +148,8 @@ pub(super) fn project_service_finish_stl_import_response(
     }
 }
 
-pub(super) fn project_service_cancel_stl_import_response(
-    service: &mut ProjectService,
-    request: u64,
-) -> bool {
-    crate::cancel_stl_import(service, request)
+pub(super) fn project_service_cancel_import(service: &mut ProjectService, request: u64) -> bool {
+    service.service.cancel_import(request)
 }
 
 pub(super) fn default_material_response() -> bridge::MaterialDefinitionResult {
@@ -242,7 +252,7 @@ impl std::fmt::Display for bridge::ProjectDiagnostic {
 impl std::error::Error for bridge::ProjectDiagnostic {}
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 #[cfg(test)]
 pub(crate) use tests::{
     complete_project_operation, create_test_project, import_test_stl, open_test_project,

@@ -43,7 +43,7 @@ Rust Solver Client → 进程协议 → [External] MoldSolver
 | 层级 | 当前成员 | 允许的 Native target 依赖 | 跨语言边界 |
 |---|---|---|---|
 | Native L1：适配与基础服务 | `panta_foundation`、`panta_geometry`、`panta_qt_adapter`、`panta_i18n`、`panta_vtk_io`、`panta_visualization` | 各自依赖职责范围内的 Qt、OCCT、Netgen、VTK 或平台库。`panta_vtk_io` 私有链接 `VTK::IOXML`、`VTK::IOXMLParser`、`VTK::FiltersGeometry`，用于 XML 文件交换和结果表面提取（无 Qt / WebGPU） | 无 Rust/C++ 依赖逆转 |
-| Native L2：领域适配与 UI bridge | `panta_mesh`、`panta_bridge` / `panta::bridge`、`panta_shell` / `Panta.Shell` | Mesh → `panta::geometry`；Bridge → `panta::visualization`、`panta::vtk_io`、`panta::qt_adapter`、`panta::geometry`（STEP 预览和恢复）、`panta::mesh`（后台生成 DTO）；Shell 主题 ViewModel → Rust FFI staticlib；QML module 启用 Bridge 时 → `panta_bridge`、`panta_visualization` | `panta_mesh`、Bridge 和 Shell 主题 ViewModel 通过 Rust FFI staticlib 调用 Rust；QML 只经 ViewModel 使用服务 |
+| Native L2：领域适配与 UI bridge | `panta_mesh`、`panta_bridge` / `panta::bridge`、`panta_shell` / `Panta.Shell` | Mesh → `panta::geometry`；Bridge → `panta::visualization`、`panta::vtk_io`、`panta::qt_adapter`、`panta::geometry`（STEP 预览和恢复）、`panta::mesh`（后台生成 DTO）；Shell → `panta::qt_adapter` 与 Rust FFI staticlib；QML module 启用 Bridge 时 → `panta_bridge`、`panta_visualization` | `panta_mesh`、Bridge 和 Shell 主题 ViewModel 通过 Rust FFI staticlib 调用 Rust；QML 只经 ViewModel 使用服务 |
 | Native L3：应用组合根 | `panta_native_app` | → `panta::foundation`、`panta::shell`、`panta_shellplugin`、`panta::i18n`、`panta::mesh`；启用 Bridge 时还 → `panta::bridge`、`panta::visualization`、Bridge/Visualization plugins | 桌面和无窗口命令共享导出适配；网格命令调用 Mesh adapter |
 | 测试与性能（生产层外） | native test、benchmark targets | 可依赖被测生产 target，不进入生产依赖图 | 性能基准由单独入口运行 |
 
@@ -91,7 +91,7 @@ Cargo 表覆盖 workspace manifest 中声明的正常、build 与 dev 依赖；C
 ## 平台与配置
 
 - `qml/Themes/Theme.qml` 是 QML 唯一视觉 token 门面；`.pa` 的 variables / theme 按“基线 → 覆盖 → 校验 → C++/QML 快照”发布，不由 QML 直接解析。
-- `native/qt-adapter` 集中 Qt 封装的系统服务与操作系统 API（例如标准目录发现、系统偏好）；Bridge/ViewModel 消费稳定的 Qt 值/属性并对接 QML 或 Rust DTO，不直接承载 AppKit、Win32、D-Bus 等平台查询。该 target 不依赖 Rust、Bridge 或 VTK。
+- `native/qt-adapter` 集中 Qt 封装的系统服务与操作系统 API，包括标准目录、系统偏好、标题栏按钮避让及系统双击动作。Shell 保留 QML 标题栏对象的属性和窗口事件，使用适配器返回的 Qt 值。该 target 独立于 Rust、Bridge 和 VTK，关闭 Bridge 时仍可供 Shell 使用。
 - locale 支持集、校验和当前选择由 Rust 服务拥有；Qt adapter 管理 `QTranslator`，Bridge `Settings` 将 Rust locale 选择与 Qt resource 加载、QML 重翻译协调起来。Rust 不接触 Qt 类型、QML/Qt 事件循环或 QM resource URL；QML 不维护第二份 locale 列表。
 - surface 坐标、窗口尺寸、设备像素以及 Wayland/Win32/Cocoa 对象归 C++ 平台适配层，不搬入主题 token 或 Rust 逐帧路径。
 - Qt Quick 与 VTK hardware window 生命周期紧密耦合的原生 surface 代码归 `native/visualization`，不得为了平台 API 归类而让通用 Qt adapter 反向依赖 VTK。

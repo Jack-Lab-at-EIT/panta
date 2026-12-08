@@ -2,7 +2,7 @@
 
 [模块导航](README.md) · [DSL 工具链](dsl-engine-and-toolchain.md) · [PA 规范](../standards/pa.md) · [职责边界](../architecture/native-domain-boundaries.md) · [评估任务 072](../task/072-flow-state-machine-planning.md) · [实施任务 073](../task/073-fsm-dsl-and-import-state-machine.md) · [视口首个消费者 080](../task/080-qml-viewport-document-tabs.md)
 
-更新 / 官方资料查阅日期：2026-09-26。本文是 FSM 的设计依据。V1 语法、校验、格式化与确定性生成已由 [073](../task/073-fsm-dsl-and-import-state-machine.md) 随 `panta-dsl-core::fsm` 落地，首个只读消费者为 panta-core 的 `fsm/open-saved-stl.pa` 资产激活（[080](../task/080-qml-viewport-document-tabs.md) 视口文档页签）；写入型导入事务与后续消费者仍为规划。
+更新日期：2026-12-09。V1 语法、校验、格式化与确定性生成由 `panta-dsl-core::fsm` 提供。panta-core 的 `fsm/open-saved-stl.pa` 声明只读资产激活，`fsm/import-part.pa` 声明桌面工程导入的预览、准入、取消与提交。
 
 ## 结论与当前基线
 
@@ -14,7 +14,7 @@
 - [`panta-file-exchange`](../../crates/panta-file-exchange/src/import.rs) 已负责来源快照、STL 预览和导入准备；[`panta-core::project`](../../crates/panta-core/src/project/import.rs) 写资产与清单、维护修订，成功后替换当前网格。
 - [`ProjectExecution`](../../crates/panta-core/src/execution.rs) 为工程操作提供私有有界执行能力；具体生命周期、取消与提交结果由各领域服务和状态机拥有。
 
-因此，067 已完成的 STL 导入路径不追加 FSM 改造；首个 FSM 消费者改为任务 080 中按需读取已提交 STL 资产并重建视口网格的异步激活流程。它只读工程，不承担提交；未来 STEP 等写入型导入事务另行登记消费者并明确后端、提交和取消边界。
+资产激活按需读取已提交数据，工程导入拥有独立的写入事务。桌面不同格式共享导入转移表，格式差异留在解码与资产准备。同步 CLI 检查可直接调用解析入口。
 
 ## 对原方案的调整
 
@@ -39,7 +39,7 @@
 | FSM grammar、schema、AST、诊断、formatter、Rust 元数据生成 | `panta-dsl-core::fsm`（已实现） | 不依赖 `panta-file-exchange` / `panta-core`、Qt 或重库，不生成业务动作 |
 | 来源固定、格式分发、解析完成与取消 | `panta-file-exchange` / 数据领域 crate 的准备或读取服务 | 产出拥有明确所有权的准备结果；首个 073 消费者只读取已提交 STL 资产 |
 | 工程身份、资产定位与只读激活请求相关性 | `panta-core::project` | 校验 session / generation 与 ImportRecord ID；只读激活不改 revision 或 dirty |
-| 修订校验、资产发布与提交终态 | `panta-core::project` 的未来写入型导入事务 | 调用准备服务并协调工程存储；重试建立新事务 |
+| 修订校验、资产发布与提交终态 | `panta-core::project` 的写入型导入事务 | 调用准备服务并协调工程存储；准入拒绝保留预览，执行失败后重新预览 |
 | 执行请求身份、领域状态、取消与结果裁决 | 各工程操作的 Rust 服务 / 状态机 | 与工程 session、generation 和提交语义绑定；执行器只负责有界调度 |
 | 展示属性、加载动画、按钮启用、弹窗阶段 | C++ ViewModel / QML | 消费 Rust 快照与事件；UI 禁用按钮不能代替 Rust 校验 |
 

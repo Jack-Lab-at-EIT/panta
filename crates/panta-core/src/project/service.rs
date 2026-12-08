@@ -33,6 +33,7 @@ pub struct ProjectService {
     pub(super) pending_variable: Option<super::variable_document::PendingVariableDocument>,
     pub(super) pending_preview: Option<preview::PendingPreview>,
     pub(super) preview_request: u64,
+    pub(super) ready_import: Option<preview::ReadyPreview>,
     pub(super) pending_import: Option<super::import::PendingImport>,
     pub(super) import_request: u64,
     pub(super) step_mesh_sections: super::step_mesh::section::StepMeshSections,
@@ -74,9 +75,7 @@ impl ProjectService {
             ));
         }
         if self.pending_import.is_some() {
-            return Err(ProjectError::CommandInvalid(
-                "STL import pending".to_owned(),
-            ));
+            return Err(ProjectError::CommandInvalid("import pending".to_owned()));
         }
         Ok(())
     }
@@ -121,7 +120,7 @@ impl ProjectService {
         prepared: super::command_job::PreparedReplacement,
     ) -> Result<ProjectSnapshot, ProjectError> {
         self.current = Some(prepared.state);
-        self.clear_stl_preview();
+        self.clear_import_preview();
         self.release_generated_step_mesh_section();
         self.mesh_cache.clear();
         self.vtu_display_cache = Arc::default();
@@ -619,7 +618,7 @@ fn source_position(source: &str, offset: usize) -> (usize, usize) {
 impl Drop for ProjectService {
     fn drop(&mut self) {
         // 读取取消及过期结果释放不等待解析；已接受的写入由执行通道持有候选。
-        self.clear_stl_preview();
+        self.clear_import_preview();
         self.replace_runtime_context(None);
         self.activation.advance_generation();
         self.activation.drain();

@@ -24,8 +24,7 @@
 #include <rust/cxx.h>
 
 namespace panta::ffi {
-struct NativeImportCancellation;
-struct NativeImportPreview;
+struct ImportRequestResult;
 struct ProjectDiagnostic;
 struct ProjectImport;
 struct ProjectOperationCompletion;
@@ -33,7 +32,6 @@ struct ProjectOperationInput;
 struct ProjectService;
 struct ProjectSnapshot;
 struct ProjectSnapshotResult;
-struct StlPreviewRequestResult;
 struct VariableDocumentResult;
 struct VolumeMeshCancellation;
 } // namespace panta::ffi
@@ -248,7 +246,6 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
     Q_INVOKABLE bool renameProject(const QString& name);
 
     /// 启动 Rust 后台确认导入；完成由 projectImportFinished 通知。
-    Q_INVOKABLE bool beginImportStl(const QString& path, const QString& units, bool showImportLog);
     bool beginImportPart(const QString& path, const QString& units, bool showImportLog,
                          double scale = 0.0);
     /// 请求取消导入；manifest 替换阶段开始后返回 false，完成回执仍由 ViewModel 消费。
@@ -256,7 +253,6 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
 
     /// 发起 Rust 后台预检；返回请求是否被接受，完成由 importPreviewFinished 通知。
     /// 新选择替换旧请求，关闭弹窗需调用 cancelImportPreview，不等待解析线程。
-    Q_INVOKABLE bool inspectStl(const QString& path);
     bool inspectPart(const QString& path);
     /// 废弃进行中的请求及已完成的预检快照，清空表单投影。
     Q_INVOKABLE void cancelImportPreview();
@@ -365,7 +361,7 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
     /// 将字段读取加入原生预检工作池。任务持有 Rust 请求的所有权。
     virtual void startVtuResultWork(std::function<void()> work);
     /// 工程导入已提交后同步展示投影。调用方在失败时可用同一记录重试。
-    virtual bool refresh_committed_import_projection(const panta::ffi::ProjectImport& imported);
+    virtual bool refresh_committed_import_projection();
 
   private:
     [[nodiscard]] const panta::ffi::ProjectService& projectService() const override {
@@ -434,8 +430,9 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
     void drain_activations();
     void sync_activation_poll();
     void finish_import_preview();
-    bool accept_import_request(const panta::ffi::StlPreviewRequestResult& result);
-    void finish_stl_import();
+    bool accept_import_request(const panta::ffi::ImportRequestResult& result);
+    void finish_import();
+    void clear_import_preview_state();
 
     QString m_defaultLocation;
     const QVariantList m_analysisSequences;
@@ -491,17 +488,8 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
     quint64 m_volumeCatalogRequest = 0;
     quint64 m_volumeCatalogStarted = 0;
     QTimer m_importPreviewPoll;
-    QTimer m_stlImportPoll;
+    QTimer m_importPoll;
     quint64 m_previewRequest = 0;
-    quint64 m_previewSequence = 0;
-    quint64 m_stlPreviewRequest = 0;
-    struct NativePreviewWork {
-        std::optional<rust::Box<panta::ffi::NativeImportPreview>> preview;
-        QString errorDetail;
-    };
-    std::future<NativePreviewWork> m_nativePreviewWork;
-    std::optional<rust::Box<panta::ffi::NativeImportCancellation>> m_nativePreviewCancellation;
-    std::optional<rust::Box<panta::ffi::NativeImportPreview>> m_nativePreview;
     bool m_importPreviewPending = false;
     bool m_importPreviewIsGeometry = false;
     bool m_importPreviewIsIndexedGrid = false;

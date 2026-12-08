@@ -44,6 +44,8 @@ ImportInteractionController::ImportInteractionController(ProjectViewModel* proje
     previewingState->addTransition(this, &ImportInteractionController::previewFailed, editingState);
     submittingState->addTransition(this, &ImportInteractionController::submitRejected,
                                    editingState);
+    submittingState->addTransition(this, &ImportInteractionController::submitRejectedToReady,
+                                   readyState);
     submittingState->addTransition(this, &ImportInteractionController::importCommitted,
                                    closedState);
     submittingState->addTransition(this, &ImportInteractionController::importFailed, editingState);
@@ -82,7 +84,13 @@ ImportInteractionController::ImportInteractionController(ProjectViewModel* proje
         }
     });
     connect(previewingState, &QState::entered, this, [this] {
+        const auto generation = m_sessionGeneration;
         finishStateEntry(State::Previewing);
+        // 状态通知可以同步触发关闭，关闭后不再启动读取。
+        if (m_closeTransitionPending || m_sessionGeneration != generation ||
+            m_state != State::Previewing) {
+            return;
+        }
         if (!m_project->inspectPart(m_sourcePath)) {
             emit previewFailed();
             return;
@@ -91,14 +99,20 @@ ImportInteractionController::ImportInteractionController(ProjectViewModel* proje
     });
     connect(readyState, &QState::entered, this, [this] { finishStateEntry(State::Ready); });
     connect(submittingState, &QState::entered, this, [this] {
+        const auto generation = m_sessionGeneration;
         finishStateEntry(State::Submitting);
+        // 已排队的关闭和状态通知中的关闭都先于写入准入。
+        if (m_closeTransitionPending || m_sessionGeneration != generation ||
+            m_state != State::Submitting) {
+            return;
+        }
         if (!m_project->beginImportPart(m_sourcePath, m_units, m_showImportLog,
                                         m_coordinateScale)) {
-            emit submitRejected();
+            emit m_project->importPreviewReady() ? submitRejectedToReady() : submitRejected();
             return;
         }
         m_importRequestId = m_project->importRequestId();
-        m_importSessionGeneration = m_sessionGeneration;
+        m_importSessionGeneration = generation;
     });
     connect(projectionRefreshFailedState, &QState::entered, this,
             [this] { finishStateEntry(State::ProjectionRefreshFailed); });
@@ -295,6 +309,8 @@ bool ImportInteractionController::submit() {
         return false;
     }
     m_transitionPending = true;
+    // 清除上次错误会同步通知界面。监听者要求关闭时，由状态入口先处理关闭。
+    m_project->clearError();
     emit submitRequested();
     return true;
 }

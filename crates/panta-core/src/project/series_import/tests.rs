@@ -84,7 +84,7 @@ fn wait_for_commit(
 ) -> Result<super::super::ImportRecord, ProjectError> {
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
-        if let Some(record) = project.finish_stl_import(request)? {
+        if let Some(record) = project.finish_import(request)? {
             return Ok(record);
         }
         assert!(Instant::now() < deadline, "PVD import timed out");
@@ -133,9 +133,27 @@ fn reopens_shared_grid_and_frame_specific_results() -> Result<(), Box<dyn std::e
     assert!(std::ptr::eq(mid.mesh(), last.mesh()));
     assert_eq!(mid.association, VtuAssociation::Point);
     assert_eq!(mid.range, [290.0, 350.0]);
+    assert_eq!(mid.values, [290.0, 330.0, 310.0, 350.0]);
     assert_eq!(last.association, VtuAssociation::Cell);
     assert_eq!(last.range, [100.0; 2]);
     assert_eq!(last.values, [100.0; 4]);
+    let (_, middle_dataset) = reopened.read_imported_vtu_dataset_frame(&record.id, true, 1)?;
+    assert_eq!(
+        middle_dataset
+            .fields
+            .iter()
+            .map(|field| field.name.as_str())
+            .collect::<Vec<_>>(),
+        ["temperature", "mesh_nodes"]
+    );
+    assert_eq!(
+        middle_dataset.fields[0].values,
+        [Some(290.0), Some(310.0), Some(330.0), Some(350.0)]
+    );
+    assert_eq!(
+        middle_dataset.fields[1].values,
+        [Some(41.0), Some(51.0), Some(3.0), Some(8.0)]
+    );
     let (_, dataset) = reopened.read_imported_vtu_dataset_frame(&record.id, true, 2)?;
     assert_eq!(dataset.time, Some(1.25));
     assert_eq!(dataset.topology.points[1], [1.0, 0.0, 0.0]);

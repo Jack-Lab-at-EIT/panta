@@ -127,7 +127,7 @@ impl Executor {
     }
 
     /// 仅用于宿主事件循环退出后的收尾；禁止在本通道 worker 中等待自己。
-    /// 先关闭准入，再等已接受作业收尾，不丢弃排队的写入。
+    /// 先关闭准入，再等待已接受的作业收尾。
     pub(crate) fn close_and_wait(&self) {
         let mut state = self.shared.lock();
         state.closed = true;
