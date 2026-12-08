@@ -1,23 +1,11 @@
-//! 原生格式的来源快照、解码分派和工程导入的 CXX 适配。
+//! 原生格式解码器与统一导入预览 DTO 的映射。
 
-use crate::indexed_import::{
-    PreparedIndexedImport, indexed_import_prepare, indexed_import_preview,
-    project_service_begin_indexed_import,
+use crate::bridge;
+use crate::indexed_import::indexed_import_prepare;
+use panta_core::project::{
+    self, ImportFormat, ImportPreview, ImportPreviewKind, PreparedImport, ProjectError,
 };
-use crate::{ProjectService, bridge};
-use panta_core::project::{self, ImportFormat, ProjectError};
 use std::path::Path;
-
-pub struct NativeImportScope(Result<project::NativeImportScope, ProjectError>);
-pub struct NativeImportCancellation(Option<project::NativeImportCancellation>);
-pub struct NativeImportSource(pub(super) project::NativeImportSource);
-pub struct PreparedGeometryImport(project::PreparedGeometryImport);
-
-pub enum NativeImportPreview {
-    Geometry(Box<PreparedGeometryImport>),
-    Indexed(Box<PreparedIndexedImport>),
-    Failed(ProjectError),
-}
 
 pub(super) fn file_import_format(filename: &str) -> bridge::FileImportFormat {
     match ImportFormat::detect(Path::new(filename)) {
@@ -35,124 +23,42 @@ pub(super) fn file_import_format(filename: &str) -> bridge::FileImportFormat {
     }
 }
 
-pub(super) fn native_import_prepare(
-    scope: Box<NativeImportScope>,
-    filename: &str,
+pub(super) fn prepare_import(
+    scope: project::NativeImportScope,
+    filename: &Path,
     backend: &bridge::FileExchangeBackend,
-) -> Box<NativeImportPreview> {
-    Box::new(prepare(scope, filename, backend).unwrap_or_else(NativeImportPreview::Failed))
-}
-
-fn prepare(
-    scope: Box<NativeImportScope>,
-    filename: &str,
-    backend: &bridge::FileExchangeBackend,
-) -> Result<NativeImportPreview, ProjectError> {
-    let source = native_import_source(scope, filename)?;
-    let decode_error =
+) -> Result<PreparedImport, ProjectError> {
+    let source = project::NativeImportSource::read(scope, filename)?;
+    let parse_error =
         |error: cxx::Exception| ProjectError::ImportParseFailed(error.what().to_owned());
-    let bytes = native_import_bytes(&source);
-    let preview = match source.0.format() {
-        ImportFormat::Step => {
-            let data = backend.decode_step(bytes).map_err(decode_error)?;
-            NativeImportPreview::Geometry(geometry_import_prepare(source, data)?)
-        }
-        ImportFormat::Iges => {
-            let data = backend.decode_iges(bytes).map_err(decode_error)?;
-            NativeImportPreview::Geometry(geometry_import_prepare(source, data)?)
+    let preview = match source.format() {
+        ImportFormat::Step | ImportFormat::Iges => {
+            let data = if source.format() == ImportFormat::Step {
+                backend.decode_step(source.bytes()).map_err(parse_error)?
+            } else {
+                backend.decode_iges(source.bytes()).map_err(parse_error)?
+            };
+            PreparedImport::Geometry(Box::new(prepare_geometry(source, data)?))
         }
         ImportFormat::Vtu
         | ImportFormat::Vtp
         | ImportFormat::Vtk
         | ImportFormat::Pvd
         | ImportFormat::Pvtu
-        | ImportFormat::Pvtp => {
-            NativeImportPreview::Indexed(indexed_import_prepare(source.0, backend)?)
-        }
+        | ImportFormat::Pvtp => PreparedImport::Indexed(indexed_import_prepare(source, backend)?),
         ImportFormat::Stl => {
-            return Err(ProjectError::ImportInvalidFile(filename.to_owned()));
+            return Err(ProjectError::ImportInvalidFile(
+                filename.display().to_string(),
+            ));
         }
     };
     Ok(preview)
 }
 
-pub(super) fn native_import_preview(
-    preview: &NativeImportPreview,
-) -> bridge::NativeImportPreviewInfo {
-    match preview {
-        NativeImportPreview::Geometry(preview) => geometry_import_preview(preview),
-        NativeImportPreview::Indexed(preview) => indexed_import_preview(preview),
-        NativeImportPreview::Failed(error) => bridge::NativeImportPreviewInfo {
-            error: error.into(),
-            ..Default::default()
-        },
-    }
-}
-
-#[expect(clippy::boxed_local, reason = "CXX 确认导入时移交预检快照")]
-pub(super) fn project_service_begin_native_import(
-    service: &mut ProjectService,
-    preview: Box<NativeImportPreview>,
-    show_import_log: bool,
-    requested_scale: f64,
-) -> bridge::StlPreviewRequestResult {
-    match *preview {
-        NativeImportPreview::Geometry(preview) => {
-            project_service_begin_geometry_import(service, preview, show_import_log)
-        }
-        NativeImportPreview::Indexed(preview) => {
-            project_service_begin_indexed_import(service, preview, show_import_log, requested_scale)
-        }
-        NativeImportPreview::Failed(error) => Err(error).into(),
-    }
-}
-
-pub(super) fn native_import_cancellation(
-    scope: &NativeImportScope,
-) -> Box<NativeImportCancellation> {
-    Box::new(NativeImportCancellation(
-        scope
-            .0
-            .as_ref()
-            .ok()
-            .map(project::NativeImportScope::cancellation),
-    ))
-}
-
-pub(super) fn native_import_cancel(cancellation: &NativeImportCancellation) {
-    if let Some(token) = &cancellation.0 {
-        token.cancel();
-    }
-}
-
-pub(super) fn native_import_scope(service: &ProjectService) -> Box<NativeImportScope> {
-    Box::new(NativeImportScope(service.service.native_import_scope()))
-}
-
-pub(super) fn native_import_scope_diagnostic(
-    scope: &NativeImportScope,
-) -> bridge::ProjectDiagnostic {
-    scope.0.as_ref().err().map_or_default(Into::into)
-}
-
-#[expect(clippy::boxed_local, reason = "CXX opaque 预览范围由调用方独占移交")]
-pub(super) fn native_import_source(
-    scope: Box<NativeImportScope>,
-    filename: &str,
-) -> Result<Box<NativeImportSource>, ProjectError> {
-    project::NativeImportSource::read(scope.0?, Path::new(filename))
-        .map(|source| Box::new(NativeImportSource(source)))
-}
-
-pub(super) fn native_import_bytes(source: &NativeImportSource) -> &[u8] {
-    source.0.bytes()
-}
-
-#[expect(clippy::boxed_local, reason = "CXX opaque 来源快照由调用方独占移交")]
-pub(super) fn geometry_import_prepare(
-    source: Box<NativeImportSource>,
+fn prepare_geometry(
+    source: project::NativeImportSource,
     input: bridge::GeometryImportData,
-) -> Result<Box<PreparedGeometryImport>, ProjectError> {
+) -> Result<project::PreparedGeometryImport, ProjectError> {
     let (triangles, remainder) = input.coordinates.as_chunks::<9>();
     if !remainder.is_empty() {
         return Err(ProjectError::ImportParseFailed(
@@ -173,37 +79,70 @@ pub(super) fn geometry_import_prepare(
             [triangle[6], triangle[7], triangle[8]],
         ]
     }));
-    source
-        .0
-        .prepare_geometry(project::GeometryImportInput {
-            mesh: surface,
-            brep: input.brep,
-            embedded_triangle_count: input.embedded_triangle_count,
-            can_mesh_solid: input.can_mesh_solid,
-            source_units: input.source_units,
-        })
-        .map(|preview| Box::new(PreparedGeometryImport(preview)))
+    source.prepare_geometry(project::GeometryImportInput {
+        mesh: surface,
+        brep: input.brep,
+        embedded_triangle_count: input.embedded_triangle_count,
+        can_mesh_solid: input.can_mesh_solid,
+        source_units: input.source_units,
+    })
 }
 
-fn geometry_import_preview(preview: &PreparedGeometryImport) -> bridge::NativeImportPreviewInfo {
-    let summary =
-        project::StlImportPreview::from_summary(preview.0.name().to_owned(), *preview.0.summary());
-    bridge::NativeImportPreviewInfo {
-        surface: crate::stl_import_preview(summary),
-        has_brep: preview.0.has_brep(),
-        has_embedded_mesh: preview.0.has_embedded_mesh(),
-        source_units: preview.0.source_units().to_owned(),
-        ..Default::default()
+pub(super) fn native_import_preview(preview: &ImportPreview) -> bridge::NativeImportPreviewInfo {
+    match &preview.kind {
+        ImportPreviewKind::Stl => bridge::NativeImportPreviewInfo {
+            surface: crate::stl_import_preview(preview.surface.clone()),
+            format: bridge::FileImportFormat::Stl,
+            ..Default::default()
+        },
+        ImportPreviewKind::Geometry {
+            has_brep,
+            has_embedded_mesh,
+            source_units,
+        } => bridge::NativeImportPreviewInfo {
+            surface: crate::stl_import_preview(preview.surface.clone()),
+            format: bridge::FileImportFormat::Geometry,
+            source_units: source_units.clone(),
+            has_brep: *has_brep,
+            has_embedded_mesh: *has_embedded_mesh,
+            ..Default::default()
+        },
+        ImportPreviewKind::Indexed {
+            coordinate_scale_mm,
+            tetrahedra,
+            fields,
+            skipped_arrays,
+        } => bridge::NativeImportPreviewInfo {
+            surface: crate::stl_import_preview(preview.surface.clone()),
+            format: bridge::FileImportFormat::IndexedGrid,
+            tetrahedra: *tetrahedra as u64,
+            fields: fields
+                .iter()
+                .cloned()
+                .map(crate::indexed_import::field_item)
+                .collect(),
+            skipped_arrays: skipped_arrays.clone(),
+            coordinate_scale_mm: coordinate_scale_mm.unwrap_or_default(),
+            ..Default::default()
+        },
     }
 }
 
-pub(super) fn project_service_begin_geometry_import(
-    service: &mut ProjectService,
-    preview: Box<PreparedGeometryImport>,
-    show_import_log: bool,
-) -> bridge::StlPreviewRequestResult {
+pub(super) fn begin_import_preview(
+    service: &mut crate::ProjectService,
+    source: &str,
+    backend: cxx::UniquePtr<bridge::FileExchangeBackend>,
+) -> bridge::ImportRequestResult {
+    let source = Path::new(source);
     service
         .service
-        .begin_geometry_import(preview.0, show_import_log)
+        .begin_import_preview(source, move |scope, source| {
+            let backend = backend.as_ref().ok_or_else(|| {
+                ProjectError::ImportParseFailed(
+                    "native file exchange backend unavailable".to_owned(),
+                )
+            })?;
+            prepare_import(scope, source, backend)
+        })
         .into()
 }

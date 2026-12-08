@@ -1,11 +1,11 @@
-use super::{IMPORT_CANCELLED, IMPORT_COMMITTING, IMPORT_RUNNING, PendingImport, map_import_error};
+use super::{Event, ImportFlow, PendingImport, State, map_import_error};
 use crate::execution::Executor;
 use crate::project::ProjectService;
 use crate::project::temp_directory;
 use panta_file_exchange::import::ImportError;
 use panta_file_exchange::parser::stl::StlError;
 use std::fs;
-use std::sync::{Arc, atomic::Ordering, mpsc};
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 fn write_triangle(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
@@ -13,12 +13,19 @@ fn write_triangle(path: &std::path::Path) -> Result<(), Box<dyn std::error::Erro
     Ok(())
 }
 
+fn begin_stl_preview(
+    service: &mut ProjectService,
+    source: &std::path::Path,
+) -> Result<u64, crate::project::ProjectError> {
+    service.begin_import_preview(source, |_, _| panic!("STL must use the Rust decoder"))
+}
+
 fn finish_preview(
     service: &mut ProjectService,
     request: u64,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
-    while service.finish_stl_preview(request)?.is_none() {
+    while service.finish_import_preview(request)?.is_none() {
         assert!(std::time::Instant::now() < deadline, "preview timed out");
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -31,7 +38,7 @@ fn finish_import(
 ) -> Result<super::ImportRecord, Box<dyn std::error::Error>> {
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     loop {
-        if let Some(record) = service.finish_stl_import(request)? {
+        if let Some(record) = service.finish_import(request)? {
             return Ok(record);
         }
         assert!(std::time::Instant::now() < deadline, "import timed out");
@@ -364,13 +371,13 @@ fn async_import_publishes_only_after_atomic_manifest_commit()
     let mut service = ProjectService::new();
     let project = service.create(&fixture.root, "Async")?;
     let manifest = fs::read(&project.path)?;
-    let preview = service.begin_stl_preview(&source)?;
+    let preview = begin_stl_preview(&mut service, &source)?;
     finish_preview(&mut service, preview)?;
     let executor = Executor::new("import-commit-test", 1, 2);
     let (release, _) = block_executor(&executor)?;
     service.execution.writes = Arc::clone(&executor);
 
-    let request = service.begin_stl_import(&source, "millimeters", false)?;
+    let request = service.confirm_import_preview(preview, &source, "millimeters", false, None)?;
     assert_eq!(fs::read(&project.path)?, manifest);
     assert!(service.imports()?.is_empty());
     assert_eq!(service.current()?.revision, 0);
@@ -524,15 +531,15 @@ fn queued_async_import_can_be_cancelled_without_asset_or_manifest_changes()
     let mut service = ProjectService::new();
     let project = service.create(&fixture.root, "Cancel")?;
     let manifest = fs::read(&project.path)?;
-    let preview = service.begin_stl_preview(&source)?;
+    let preview = begin_stl_preview(&mut service, &source)?;
     finish_preview(&mut service, preview)?;
     let executor = Executor::new("import-cancel-test", 1, 2);
     let (release, _) = block_executor(&executor)?;
     service.execution.writes = Arc::clone(&executor);
 
-    let request = service.begin_stl_import(&source, "millimeters", false)?;
-    assert!(service.cancel_stl_import(request));
-    assert!(service.finish_stl_import(request).is_err());
+    let request = service.confirm_import_preview(preview, &source, "millimeters", false, None)?;
+    assert!(service.cancel_import(request));
+    assert!(service.finish_import(request).is_err());
     release.send(())?;
     executor.close_and_wait();
     assert_eq!(fs::read(&project.path)?, manifest);
@@ -554,26 +561,94 @@ fn queued_async_import_can_be_cancelled_without_asset_or_manifest_changes()
 }
 
 #[test]
-fn import_cancel_is_rejected_after_the_manifest_commit_gate() {
-    let phase = Arc::new(std::sync::atomic::AtomicU8::new(IMPORT_RUNNING));
-    assert!(
-        phase
-            .compare_exchange(
-                IMPORT_RUNNING,
-                IMPORT_COMMITTING,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            )
-            .is_ok()
-    );
-    let pending = PendingImport {
-        request: 1,
-        phase,
-        receiver: mpsc::channel().1,
-    };
-    assert!(!pending.request_cancel());
-    assert_ne!(IMPORT_CANCELLED, pending.phase.load(Ordering::Acquire));
-    assert_eq!(IMPORT_COMMITTING, pending.phase.load(Ordering::Acquire));
+#[cfg_attr(
+    miri,
+    ignore = "commits a compressed mesh sidecar through zstd native FFI"
+)]
+fn late_cancel_rejects_and_delivers_manifest_outcome() -> Result<(), Box<dyn std::error::Error>> {
+    use crate::project::ProjectError;
+    use panta_file_exchange::import::stl::{ImportOptions, StlImportSession};
+
+    for fail_replace in [false, true] {
+        let fixture = temp_directory::Fixture::new()?;
+        let source = fixture.root.join("part.stl");
+        write_triangle(&source)?;
+        let mut service = ProjectService::new();
+        let project = service.create(&fixture.root, "Commit gate")?;
+        let before = fs::read(&project.path)?;
+        let mut candidate = service.current.clone().ok_or("missing project")?;
+        candidate.revision += 1;
+        let phase = Arc::new(ImportFlow::new(State::Writing));
+        let worker_phase = Arc::clone(&phase);
+        let (at_gate, gated) = mpsc::channel();
+        let (release, waiting) = mpsc::channel();
+        let (sender, receiver) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let prepared = (|| {
+                let mut session = StlImportSession::default();
+                session.preview(&source).map_err(map_import_error)?;
+                let options = ImportOptions::new("millimeters", false).map_err(map_import_error)?;
+                super::prepare_stl(&mut session, &source, options, 1, &worker_phase)
+            })();
+            let outcome = prepared.and_then(|(record, mesh)| {
+                super::commit_surface_import(
+                    &mut candidate,
+                    record,
+                    mesh,
+                    None,
+                    &worker_phase,
+                    || {
+                        at_gate
+                            .send(())
+                            .map_err(|error| ProjectError::Io(error.to_string()))?;
+                        waiting
+                            .recv()
+                            .map_err(|error| ProjectError::Io(error.to_string()))?;
+                        if fail_replace {
+                            return Err(ProjectError::Io(
+                                "fixture rejected replacement".to_owned(),
+                            ));
+                        }
+                        Ok(())
+                    },
+                )
+            });
+            if outcome.is_err() {
+                worker_phase.apply(State::Committing, Event::Fail);
+            }
+            let _ = sender.send(outcome);
+        });
+        service.pending_import = Some(PendingImport {
+            request: 1,
+            phase,
+            receiver,
+        });
+        gated.recv_timeout(Duration::from_secs(2))?;
+        assert!(!service.cancel_import(1));
+        assert!(service.finish_import(1)?.is_none());
+        assert_eq!(fs::read(&project.path)?, before);
+        release.send(())?;
+        worker.join().map_err(|_| "commit fixture panicked")?;
+
+        if fail_replace {
+            assert_eq!(
+                service
+                    .finish_import(1)
+                    .err()
+                    .ok_or("fixture committed")?
+                    .code(),
+                "project.io"
+            );
+            assert!(service.imports()?.is_empty());
+            assert_eq!(fs::read(&project.path)?, before);
+        } else {
+            let record = service.finish_import(1)?.ok_or("commit receipt absent")?;
+            assert_eq!(service.imports()?, std::slice::from_ref(&record));
+            assert_eq!(service.document_workspace().active_document_id, record.id);
+        }
+        assert!(service.finish_import(1).is_err());
+    }
+    Ok(())
 }
 
 #[test]
@@ -588,7 +663,7 @@ fn rejected_import_admission_restores_preview_for_retry() -> Result<(), Box<dyn 
     write_triangle(&source)?;
     let mut service = ProjectService::new();
     service.create(&fixture.root, "Retry")?;
-    let preview = service.begin_stl_preview(&source)?;
+    let preview = begin_stl_preview(&mut service, &source)?;
     finish_preview(&mut service, preview)?;
     let executor = Executor::new("import-admission-test", 1, 1);
     let (release, _) = block_executor(&executor)?;
@@ -596,14 +671,14 @@ fn rejected_import_admission_restores_preview_for_retry() -> Result<(), Box<dyn 
 
     assert!(
         service
-            .begin_stl_import(&source, "millimeters", false)
+            .confirm_import_preview(preview, &source, "millimeters", false, None)
             .is_err()
     );
-    assert!(service.import_session.has_preview_for(&source));
+    assert!(service.import_preview_ready(preview));
     release.send(())?;
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     let request = loop {
-        match service.begin_stl_import(&source, "millimeters", false) {
+        match service.confirm_import_preview(preview, &source, "millimeters", false, None) {
             Ok(request) => break request,
             Err(error) if error.detail().contains("background capacity exhausted") => {
                 assert!(

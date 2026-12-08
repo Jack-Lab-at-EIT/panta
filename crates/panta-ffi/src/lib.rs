@@ -20,20 +20,20 @@ use project_response::{
     default_material_response, project_service_begin_asset_activation_response,
     project_service_begin_fill_settings_confirmation_response,
     project_service_begin_gate_location_settings_confirmation_response,
-    project_service_begin_material_confirmation_response,
-    project_service_begin_stl_import_response, project_service_begin_stl_preview_response,
-    project_service_cancel_stl_import_response, project_service_cancel_stl_preview,
+    project_service_begin_import_preview_response,
+    project_service_begin_material_confirmation_response, project_service_cancel_import,
+    project_service_cancel_import_preview_response, project_service_confirm_import_preview,
     project_service_current_response, project_service_execute_response,
     project_service_finish_fill_settings_confirmation_response,
     project_service_finish_gate_location_settings_confirmation_response,
-    project_service_finish_material_confirmation_response,
-    project_service_finish_stl_import_response, project_service_finish_stl_preview_response,
+    project_service_finish_import_preview_response, project_service_finish_import_response,
+    project_service_finish_material_confirmation_response, project_service_import_preview_ready,
     project_service_imports_response, project_service_mesh_snapshot_for_import_response,
 };
 mod support;
 pub use support::Session;
 use support::{
-    finish_background_writes, install_crash_handler, panic_probe, process, session_close,
+    finish_background_work, install_crash_handler, panic_probe, process, session_close,
     session_create, session_label, session_live_count,
 };
 mod theme;
@@ -56,21 +56,18 @@ use project::{
     project_service_activate_mesh_document, project_service_begin_asset_activation,
     project_service_begin_fill_settings_confirmation,
     project_service_begin_gate_location_settings_confirmation,
-    project_service_begin_material_confirmation,
-    project_service_begin_stl_import as begin_stl_import, project_service_begin_variable_document,
-    project_service_cancel_asset_activation,
-    project_service_cancel_stl_import as cancel_stl_import, project_service_current,
+    project_service_begin_material_confirmation, project_service_begin_variable_document,
+    project_service_cancel_asset_activation, project_service_current,
     project_service_deactivate_mesh_document, project_service_drain_asset_activations,
     project_service_drain_workspace_activations, project_service_execute,
     project_service_finish_fill_settings_confirmation,
-    project_service_finish_gate_location_settings_confirmation,
-    project_service_finish_material_confirmation, project_service_finish_stl_import,
-    project_service_finish_variable_document, project_service_imports,
-    project_service_mesh_snapshot_for_import, project_service_new, project_service_plan_settings,
-    project_service_release_mesh_document, project_service_resident_mesh_ids,
-    project_service_variable_document_generation, project_service_workspace_activate,
-    project_service_workspace_close, project_service_workspace_move,
-    project_service_workspace_open_import, project_service_workspace_publish_import,
+    project_service_finish_gate_location_settings_confirmation, project_service_finish_import,
+    project_service_finish_material_confirmation, project_service_finish_variable_document,
+    project_service_imports, project_service_mesh_snapshot_for_import, project_service_new,
+    project_service_plan_settings, project_service_release_mesh_document,
+    project_service_resident_mesh_ids, project_service_variable_document_generation,
+    project_service_workspace_activate, project_service_workspace_close,
+    project_service_workspace_move, project_service_workspace_open_import,
     project_service_workspace_reset, project_service_workspace_snapshot, stl_import_preview,
     validate_fill_settings_draft, validate_gate_location_settings_draft,
     validate_holding_profile_draft, variable_document_request_accepted, variable_document_wait,
@@ -100,11 +97,7 @@ use indexed_import::{
     project_service_vtu_fields, project_service_vtu_times, vtu_display_coordinates,
     vtu_display_info, vtu_display_triangles, vtu_display_values,
 };
-use native_import::{
-    NativeImportCancellation, NativeImportPreview, NativeImportScope, file_import_format,
-    native_import_cancel, native_import_cancellation, native_import_prepare, native_import_preview,
-    native_import_scope, native_import_scope_diagnostic, project_service_begin_native_import,
-};
+use native_import::file_import_format;
 use volume_mesh::{
     VolumeMeshCancellation, VolumeMeshPreview, VolumeMeshRequest, volume_mesh_begin,
     volume_mesh_bind, volume_mesh_brep, volume_mesh_cancel, volume_mesh_cancellation,
@@ -351,17 +344,19 @@ mod project_bridge {
         pub point_data: bool,
     }
 
+    #[derive(Default)]
     pub enum FileImportFormat {
         Stl,
         Geometry,
         IndexedGrid,
+        #[default]
         Unsupported,
     }
 
     #[derive(Default)]
     pub struct NativeImportPreviewInfo {
         pub surface: StlImportPreview,
-        pub error: ProjectDiagnostic,
+        pub format: FileImportFormat,
         pub source_units: String,
         pub has_brep: bool,
         pub has_embedded_mesh: bool,
@@ -493,22 +488,22 @@ mod project_bridge {
 
     /// 只读预检的运行期请求编号；失败 value 不可消费。
     #[derive(Default)]
-    pub struct StlPreviewRequestResult {
+    pub struct ImportRequestResult {
         pub value: u64,
         pub error: ProjectDiagnostic,
     }
 
     /// ready=false 且诊断为空表示尚未完成；只有 ready=true 才能消费 value。
     #[derive(Default)]
-    pub struct StlPreviewPoll {
+    pub struct ImportPreviewPoll {
         pub ready: bool,
-        pub value: StlImportPreview,
+        pub value: NativeImportPreviewInfo,
         pub error: ProjectDiagnostic,
     }
 
     /// 确认导入的终态轮询；ready=false 且诊断为空表示仍在写入。
     #[derive(Default)]
-    pub struct StlImportPoll {
+    pub struct ImportPoll {
         pub ready: bool,
         pub value: ProjectImport,
         pub error: ProjectDiagnostic,
@@ -643,11 +638,6 @@ mod project_bridge {
             import_id: &str,
             title: &str,
         );
-        fn project_service_workspace_publish_import(
-            service: &mut ProjectService,
-            import_id: &str,
-            title: &str,
-        );
         fn project_service_workspace_activate(service: &mut ProjectService, document_id: &str);
         fn project_service_workspace_close(service: &mut ProjectService, document_id: &str);
         fn project_service_workspace_move(service: &mut ProjectService, from: u64, to: u64);
@@ -711,37 +701,35 @@ mod project_bridge {
             number_of_gates: f64,
             machine_id: String,
         ) -> ProcessDraftValidation;
-        #[rust_name = "project_service_begin_stl_preview_response"]
-        fn project_service_begin_stl_preview(
+        #[rust_name = "project_service_begin_import_preview_response"]
+        fn project_service_begin_import_preview(
             service: &mut ProjectService,
-            source: String,
-        ) -> StlPreviewRequestResult;
-        #[rust_name = "project_service_finish_stl_preview_response"]
-        fn project_service_finish_stl_preview(
+            source: &str,
+            backend: UniquePtr<FileExchangeBackend>,
+        ) -> ImportRequestResult;
+        #[rust_name = "project_service_finish_import_preview_response"]
+        fn project_service_finish_import_preview(
             service: &mut ProjectService,
             request: u64,
-        ) -> StlPreviewPoll;
-        fn project_service_cancel_stl_preview(service: &mut ProjectService, request: u64) -> bool;
-        type NativeImportScope;
-        type NativeImportCancellation;
-        type NativeImportPreview;
-        fn file_import_format(filename: &str) -> FileImportFormat;
-        fn native_import_scope(service: &ProjectService) -> Box<NativeImportScope>;
-        fn native_import_scope_diagnostic(scope: &NativeImportScope) -> ProjectDiagnostic;
-        fn native_import_cancellation(scope: &NativeImportScope) -> Box<NativeImportCancellation>;
-        fn native_import_cancel(cancellation: &NativeImportCancellation);
-        fn native_import_prepare(
-            scope: Box<NativeImportScope>,
-            filename: &str,
-            backend: &FileExchangeBackend,
-        ) -> Box<NativeImportPreview>;
-        fn native_import_preview(preview: &NativeImportPreview) -> NativeImportPreviewInfo;
-        fn project_service_begin_native_import(
+        ) -> ImportPreviewPoll;
+        #[rust_name = "project_service_cancel_import_preview_response"]
+        fn project_service_cancel_import_preview(
             service: &mut ProjectService,
-            preview: Box<NativeImportPreview>,
+            request: u64,
+        ) -> bool;
+        fn project_service_import_preview_ready(service: &ProjectService, request: u64) -> bool;
+        fn project_service_confirm_import_preview(
+            service: &mut ProjectService,
+            request: u64,
+            source: &str,
+            units: &str,
             show_import_log: bool,
             requested_scale: f64,
-        ) -> StlPreviewRequestResult;
+        ) -> ImportRequestResult;
+        #[rust_name = "project_service_finish_import_response"]
+        fn project_service_finish_import(service: &mut ProjectService, request: u64) -> ImportPoll;
+        fn project_service_cancel_import(service: &mut ProjectService, request: u64) -> bool;
+        fn file_import_format(filename: &str) -> FileImportFormat;
         fn project_service_vtu_times(service: &ProjectService, part: &str) -> Vec<f64>;
         fn project_service_vtu_fields(
             service: &ProjectService,
@@ -766,20 +754,6 @@ mod project_bridge {
         /// 按点或面排列，每个位置有一个值，NaN 表示缺失。借用与句柄同寿命。
         fn vtu_display_values(display: &VtuDisplay) -> &[f64];
         fn vtu_display_info(display: &VtuDisplay) -> VtuDisplayInfo;
-        #[rust_name = "project_service_begin_stl_import_response"]
-        fn project_service_begin_stl_import(
-            service: &mut ProjectService,
-            source: String,
-            units: String,
-            show_import_log: bool,
-        ) -> StlPreviewRequestResult;
-        #[rust_name = "project_service_finish_stl_import_response"]
-        fn project_service_finish_stl_import(
-            service: &mut ProjectService,
-            request: u64,
-        ) -> StlImportPoll;
-        #[rust_name = "project_service_cancel_stl_import_response"]
-        fn project_service_cancel_stl_import(service: &mut ProjectService, request: u64) -> bool;
         /// 已驻留 Mesh 的一次性显示快照；只由文档激活路径调用，不用于逐帧读取。
         #[rust_name = "project_service_mesh_snapshot_for_import_response"]
         fn project_service_mesh_snapshot_for_import(
@@ -843,7 +817,7 @@ mod project_bridge {
         fn volume_mesh_bind(project_path: &str, part: &str, asset: &str) -> Result<()>;
 
         /// QML 服务销毁、事件循环退出后等待已接受写入；禁止在写入 worker 调用。
-        fn finish_background_writes();
+        fn finish_background_work();
 
         /// 崩溃信号处理器安装（任务 047，yuki_platform::crash 的 FFI 面）：
         /// 返回日志路径；log_dir 为空时用系统临时目录。
@@ -862,5 +836,10 @@ pub mod bridge {
     pub use super::project_bridge::*;
     pub use super::step_mesh_bridge::bridge::*;
 }
+
+// SAFETY: C++ 随预览请求独占移交后端。实现不持有 Qt 对象或线程绑定状态，
+// 工作线程在解码完成前持有后端，转移期间没有其他引用可访问它。
+#[allow(unsafe_code)]
+unsafe impl Send for bridge::FileExchangeBackend {}
 
 pub use bridge::{FfiRequest, FfiResponse};

@@ -11,6 +11,7 @@
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QQuickWindow>
+#include <QSignalSpy>
 #include <QString>
 #include <QStringList>
 #include <QTranslator>
@@ -45,7 +46,6 @@
 #include <QPointF>
 #include <QPointer>
 #include <QQuickItem>
-#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QUrl>
 #include <QVariant>

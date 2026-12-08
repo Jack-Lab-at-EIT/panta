@@ -58,6 +58,12 @@ mod material;
 pub use material::{MaterialDefinition, MaterialProperty, default_material};
 mod file_export;
 mod import;
+mod import_flow;
+// 生成器同时输出状态名称和清单，导入运行期只消费转移表。
+#[allow(dead_code)]
+mod import_states {
+    include!(concat!(env!("OUT_DIR"), "/fsm/import_part.rs"));
+}
 pub use file_export::{ExportChoice, ExportDestination, ExportJob, ExportKind, ExportSelection};
 pub use panta_file_exchange::export::NativeEncoder;
 pub use panta_file_exchange::parser::vtu::MAX_SOURCE_BYTES as MAX_VTU_SOURCE_BYTES;
@@ -78,6 +84,7 @@ pub use mesh_results::MeshResultField;
 pub use step_mesh::section::StepMeshSectionCompletion;
 pub use step_mesh::{GeneratedStepMesh, PreparedStepMesh};
 mod preview;
+pub use preview::{ImportPreview, ImportPreviewKind, PreparedImport};
 mod storage;
 
 pub use crate::fsm::open_saved_stl::{ActivationAttempt, Outcome, OutcomeKind};

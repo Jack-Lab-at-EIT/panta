@@ -19,8 +19,7 @@ fn workspace_bridge_reloads_a_closed_mesh_and_preserves_tab_identity()
     use crate::{
         project_service_workspace_activate, project_service_workspace_close,
         project_service_workspace_move, project_service_workspace_open_import,
-        project_service_workspace_publish_import, project_service_workspace_reset,
-        project_service_workspace_snapshot,
+        project_service_workspace_reset, project_service_workspace_snapshot,
     };
     use std::time::{Duration, Instant};
 
@@ -32,8 +31,12 @@ fn workspace_bridge_reloads_a_closed_mesh_and_preserves_tab_identity()
     let first = service.service.import_stl(&source, "millimeters", false)?;
     let second = service.service.import_stl(&source, "millimeters", false)?;
     project_service_workspace_reset(&mut service, "Welcome back".into());
-    project_service_workspace_publish_import(&mut service, &first.id, "Surface");
-    project_service_workspace_publish_import(&mut service, &second.id, "Surface");
+    service
+        .service
+        .publish_import_document(&first.id, "Surface");
+    service
+        .service
+        .publish_import_document(&second.id, "Surface");
     let workspace = project_service_workspace_snapshot(&service);
     assert_eq!(workspace.active_document_id, second.id);
     assert_eq!(workspace.documents[0].title, "Welcome back");
@@ -627,6 +630,19 @@ fn project_stl_bridge_preserves_preview_commit_and_snapshot_state()
         Err(error) => error,
     };
     assert_eq!(no_project.code(), "project.no_project");
+    let preview_without_project = preview_test_stl(&mut service, source.display().to_string())?;
+    assert_eq!(preview_without_project.triangle_count, 1);
+    let import_without_project =
+        crate::project_response::tests::project_service_begin_stl_import_response(
+            &mut service,
+            source.display().to_string(),
+            "millimeters".to_owned(),
+            false,
+        );
+    assert_eq!(import_without_project.error.code, "project.no_project");
+    assert_eq!(import_without_project.value, 0);
+
+    let created = create_test_project(&mut service, root.display().to_string(), "Demo".to_owned())?;
     let preview = preview_test_stl(&mut service, source.display().to_string())?;
     assert_eq!(preview.source_name, "part.stl");
     assert_eq!(preview.triangle_count, 1);
@@ -634,16 +650,6 @@ fn project_stl_bridge_preserves_preview_commit_and_snapshot_state()
         [preview.size_x, preview.size_y, preview.size_z],
         [1.0, 2.0, 0.0]
     );
-    let import_without_project = crate::project_service_begin_stl_import_response(
-        &mut service,
-        source.display().to_string(),
-        "millimeters".to_owned(),
-        false,
-    );
-    assert_eq!(import_without_project.error.code, "project.no_project");
-    assert_eq!(import_without_project.value, 0);
-
-    let created = create_test_project(&mut service, root.display().to_string(), "Demo".to_owned())?;
     assert!(project_service_resident_mesh_ids(&service).is_empty());
     assert!(crate::project_service_imports(&service)?.is_empty());
 
@@ -700,12 +706,21 @@ fn project_stl_bridge_preserves_preview_commit_and_snapshot_state()
     };
     assert_eq!(unsupported.code, "project.import_invalid_file");
 
-    preview_test_stl(&mut service, source.display().to_string())?;
+    let stale_preview_request =
+        crate::project_response::tests::project_service_begin_stl_preview_response(
+            &mut service,
+            source.display().to_string(),
+        );
+    assert!(stale_preview_request.error.code.is_empty());
+    let stale_preview =
+        crate::project_response::tests::poll_preview(&mut service, stale_preview_request.value);
+    assert!(stale_preview.error.code.is_empty());
     fs::write(&source, b"vertex 0 0 0\nvertex 3 0 0\nvertex 0 4 0\n")?;
-    let request = crate::project_service_begin_stl_import_response(
+    let request = crate::project_response::tests::confirm_test_preview(
         &mut service,
-        source.display().to_string(),
-        "millimeters".to_owned(),
+        stale_preview_request.value,
+        &source.display().to_string(),
+        "millimeters",
         false,
     );
     assert!(request.error.code.is_empty(), "{}", request.error);

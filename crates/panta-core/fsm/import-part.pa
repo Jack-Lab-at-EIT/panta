@@ -1,0 +1,65 @@
+version: 1
+kind: fsm
+name: import-part
+initial: Idle
+
+// 工程导入共享状态机：格式分发仅发生在预览和资产准备阶段。
+
+states:
+  Idle: active
+  Previewing: active
+  Prepared: active
+  Writing: active
+  Committing: active
+  Committed: terminal
+  Failed: terminal
+  Cancelled: terminal
+transitions:
+  preview-requested:
+    from: Idle
+    on: preview-requested
+    to: Previewing
+  preview-ready:
+    from: Previewing
+    on: preview-ready
+    to: Prepared
+  preview-failed:
+    from: Previewing
+    on: fail
+    to: Failed
+  preview-cancelled:
+    from: Previewing
+    on: cancel
+    to: Cancelled
+  prepared-cancelled:
+    from: Prepared
+    on: cancel
+    to: Cancelled
+  confirm:
+    from: Prepared
+    on: confirm
+    to: Writing
+  admission-rejected:
+    from: Writing
+    on: admission-rejected
+    to: Prepared
+  writing-cancelled:
+    from: Writing
+    on: cancel
+    to: Cancelled
+  writing-failed:
+    from: Writing
+    on: fail
+    to: Failed
+  begin-commit:
+    from: Writing
+    on: begin-commit
+    to: Committing
+  commit-succeeded:
+    from: Committing
+    on: committed
+    to: Committed
+  commit-rejected:
+    from: Committing
+    on: fail
+    to: Failed

@@ -1,19 +1,28 @@
-#include "window_chrome_metrics.hpp"
+#include "panta/qt_adapter/window_chrome.hpp"
 #import <AppKit/AppKit.h>
 #include <QGuiApplication>
-#include <QQuickWindow>
 #include <algorithm>
 
-namespace panta {
+namespace panta::qt_adapter {
 
-void WindowChromeMetrics::performTitlebarDoubleClickAction() {
-    QQuickWindow* window = window_.data();
+namespace {
+
+NSView* view_from_qt_window(QWindow* window) {
+    // Cocoa 的 WId 编码 NSView*。ARC 禁止直接从整数转换，故通过 void* 借用 Qt 的视图。
+    // NOLINTNEXTLINE(performance-no-int-to-ptr)
+    auto* handle = reinterpret_cast<void*>(window->winId());
+    return (__bridge NSView*)handle;
+}
+
+} // namespace
+
+void perform_titlebar_double_click_action(QWindow* window) {
     if (window == nullptr || QGuiApplication::platformName() != QStringLiteral("cocoa") ||
         window->handle() == nullptr) {
         return;
     }
 
-    auto* view = reinterpret_cast<NSView*>(window->winId()); // NOLINT(performance-no-int-to-ptr)
+    NSView* view = view_from_qt_window(window);
     NSWindow* native_window = view.window;
     NSButton* zoom_button = [native_window standardWindowButton:NSWindowZoomButton];
     if (native_window == nil || zoom_button == nil || ![zoom_button isEnabled]) {
@@ -36,8 +45,7 @@ void WindowChromeMetrics::performTitlebarDoubleClickAction() {
     }
 }
 
-auto WindowChromeMetrics::leadingSystemControlsInset() const -> qreal {
-    QQuickWindow* window = window_.data();
+qreal leading_system_controls_inset(QWindow* window) {
     if (window == nullptr || QGuiApplication::platformName() != QStringLiteral("cocoa") ||
         !window->isExposed() || window->handle() == nullptr) {
         return 0;
@@ -45,8 +53,7 @@ auto WindowChromeMetrics::leadingSystemControlsInset() const -> qreal {
 
     // macOS 的 QWindow 原生句柄是其 NSView；从实际标准标题栏按钮位置计算避让，
     // 不把 safeAreaInsets 或平台固定像素当作交通灯宽度。
-    // Cocoa 的 WId 编码 NSView*；这里只恢复 Qt 的句柄，不计算数值地址。
-    auto* view = reinterpret_cast<NSView*>(window->winId()); // NOLINT(performance-no-int-to-ptr)
+    NSView* view = view_from_qt_window(window);
     NSWindow* native_window = view.window;
     NSView* content_view = native_window.contentView;
     if (native_window == nil || content_view == nil) {
@@ -72,4 +79,4 @@ auto WindowChromeMetrics::leadingSystemControlsInset() const -> qreal {
     return has_button ? right_edge + left_edge : 0;
 }
 
-} // namespace panta
+} // namespace panta::qt_adapter

@@ -208,13 +208,49 @@ fn native_analysis_follows_build_and_generated_header_inputs() {
             assert_eq!(scope, NativeLintScope::All, "{input}");
         }
     }
-    let source = "native/app/window_chrome_metrics_mac.mm";
+    let source = "native/qt-adapter/src/window_chrome_macos.mm";
     assert_eq!(
         native_scope_for_paths(&[source.into()]),
         NativeLintScope::Sources(BTreeSet::from([source.into()]))
     );
     assert!(native_scope_for_paths(&["crates/panta-core/src/project.rs".into()]).is_empty());
     assert!(native_scope_for_paths(&["qml/App.qml".into()]).is_empty());
+}
+
+#[test]
+fn window_chrome_adapter_changes_select_qt_adapter_consumers() -> Result<(), Box<dyn Error>> {
+    let root = repository_root()?;
+    for input in [
+        "native/qt-adapter/src/window_chrome.cpp",
+        "native/qt-adapter/src/window_chrome_macos.mm",
+        "native/qt-adapter/include/panta/qt_adapter/window_chrome.hpp",
+        "tests/cpp/qt-adapter/window_chrome_test.cpp",
+    ] {
+        let plan = make_plan(&[input.into()], &root)?;
+        assert!(plan.native, "{input}: {plan:?}");
+        assert!(
+            plan.native_labels.contains("qt-adapter"),
+            "{input}: {plan:?}"
+        );
+        assert!(plan.native_labels.contains("app"), "{input}: {plan:?}");
+        assert!(!plan.full, "{input}: {plan:?}");
+    }
+    let cmake = make_plan(&["native/qt-adapter/CMakeLists.txt".into()], &root)?;
+    assert!(
+        cmake.cmake && cmake.layering && cmake.cpp_lint_all,
+        "{cmake:?}"
+    );
+    assert!(cmake.native_labels.contains("qt-adapter"), "{cmake:?}");
+    assert!(cmake.native_labels.contains("app"), "{cmake:?}");
+    assert!(!cmake.full, "{cmake:?}");
+
+    let layering = make_plan(&["native/cmake/layering.cmake".into()], &root)?;
+    assert!(layering.cmake && layering.layering && layering.cpp_lint_all);
+    assert!(
+        layering.full,
+        "shared CMake boundary must select the full native scope"
+    );
+    Ok(())
 }
 
 #[test]

@@ -42,9 +42,10 @@ Rust Solver Client → 进程协议 → [External] MoldSolver
 
 `yuki-platform` 统一 Rust 的宿主识别、文件、进程、崩溃记录和系统 SDK 原语。
 `panta-ffi` 以应用标识装配崩溃日志并将安全入口映射到 CXX。`panta-core`
-保持领域模型职责和无手写 `unsafe`。VTK 只存在于
-`native/visualization/src/vtk/` 适配器，`RenderScene`、`ViewportBackend` 和
-QML 公共头不暴露 VTK 类型。当前 `App.qml` 已创建 `CaeViewport`，但 Linux 当前锁定 Wayland，纯 X11 需要单独制品变体；模块加载/类型创建测试仍保留，供
+保持领域模型职责和无手写 `unsafe`。VTK 文件交换与结果表面提取由无 Qt / WebGPU 的
+`panta_vtk_io` 适配器承担；视口窗口、输入和渲染生命周期由
+`panta_visualization` 的 VTK 后端承担。两层的 C++ 公共接口均不向 Rust 或 QML
+暴露 VTK 类型。当前 `App.qml` 已创建 `CaeViewport`，但 Linux 当前锁定 Wayland，纯 X11 需要单独制品变体；模块加载/类型创建测试仍保留，供
 构建和边界回归使用。旧 QQuickVTKItem、Qt OpenGL 场景图依赖和失效 SDK 引用已从代码与消费配置删除，不保留双路径。
 
 ## 技术基线

@@ -3,8 +3,8 @@ use crate::{FfiRequest, FfiResponse, MAX_LABEL_BYTES, MAX_REPEAT, bridge};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// 仅转发退出收尾；领域关闭和已接受写入的所有权由 core 管理。
-pub(super) fn finish_background_writes() {
-    panta_core::finish_background_writes();
+pub(super) fn finish_background_work() {
+    panta_core::finish_background_work();
 }
 
 /// 任务 047：错误以文本跨边界（C++ 侧 qWarning 呈现，不静默）。
@@ -80,13 +80,14 @@ pub(super) fn session_live_count() -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::finish_background_writes;
+    use super::finish_background_work;
     use crate::temp_directory::Fixture;
     use crate::{
         FfiRequest, FfiResponse, MAX_LABEL_BYTES, install_crash_handler, panic_probe, process,
         session_close, session_create, session_label, session_live_count,
     };
-    use std::sync::{Mutex, MutexGuard};
+    use std::sync::{Mutex, MutexGuard, mpsc};
+    use std::time::{Duration, Instant};
 
     /// 存活计数是进程级共享状态；触碰它的测试先取锁串行化，避免并行互扰。
     fn session_lock() -> MutexGuard<'static, ()> {
@@ -265,19 +266,33 @@ mod tests {
     }
 
     #[test]
-    fn shutdown_bridge_finishes_an_accepted_project_write() -> Result<(), Box<dyn std::error::Error>>
-    {
-        const ROOT_ENV: &str = "PANTA_FFI_TEST_WRITE_SHUTDOWN";
+    fn shutdown_bridge_waits_for_reads_and_writes() -> Result<(), Box<dyn std::error::Error>> {
+        const ROOT_ENV: &str = "PANTA_FFI_TEST_SHUTDOWN";
 
         if let Some(root) = std::env::var_os(ROOT_ENV) {
+            use panta_core::project::{ProjectError, ProjectService};
+
             let root = std::path::PathBuf::from(root);
             let source = root.join("shutdown.stl");
             std::fs::write(&source, b"vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n")?;
-            let mut service = panta_core::project::ProjectService::new();
+            let mut service = ProjectService::new();
             let project = service.create(&root, "Shutdown")?;
             let record = service.import_stl(&source, "millimeters", false)?;
             let revision = service.current()?.revision;
             let material = panta_core::project::default_material()?;
+            let (decode_started, started) = mpsc::channel();
+            let (release, gate) = mpsc::channel();
+            let (decode_finished, decoded) = mpsc::channel();
+            let native_source = root.join("shutdown.iges");
+            service.begin_import_preview(&native_source, move |scope, _| {
+                let cancellation = scope.cancellation();
+                let _ = decode_started.send(());
+                let _ = gate.recv();
+                let _ = decode_finished.send(cancellation.is_cancelled());
+                Err(ProjectError::Io("decode fixture released".to_owned()))
+            })?;
+            let timeout = Duration::from_secs(5);
+            started.recv_timeout(timeout)?;
             service.begin_material_confirmation(
                 &project.path,
                 revision,
@@ -286,9 +301,39 @@ mod tests {
             )?;
             drop(service);
 
-            finish_background_writes();
+            let (shutdown_finished, finished) = mpsc::channel();
+            let shutdown = std::thread::spawn(move || {
+                finish_background_work();
+                let _ = shutdown_finished.send(());
+            });
+            let mut probe = ProjectService::new();
+            let deadline = Instant::now() + timeout;
+            // 用读取准入关闭作为关停到达读取通道的同步点，慢解码在此之前不能退出。
+            loop {
+                assert!(matches!(
+                    finished.try_recv(),
+                    Err(mpsc::TryRecvError::Empty)
+                ));
+                match probe.begin_import_preview(&native_source, |_, _| {
+                    Err(ProjectError::Io("admission probe".to_owned()))
+                }) {
+                    Ok(request) => assert!(probe.cancel_import_preview(request)),
+                    Err(error) if error.detail().contains("background executor closed") => break,
+                    Err(error) => assert!(error.detail().contains("background capacity exhausted")),
+                }
+                assert!(Instant::now() < deadline, "read admission did not close");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert!(matches!(
+                finished.try_recv(),
+                Err(mpsc::TryRecvError::Empty)
+            ));
+            release.send(())?;
+            assert!(decoded.recv_timeout(timeout)?, "preview was not cancelled");
+            finished.recv_timeout(timeout)?;
+            shutdown.join().map_err(|_| "shutdown thread panicked")?;
 
-            let mut reopened = panta_core::project::ProjectService::new();
+            let mut reopened = ProjectService::new();
             reopened.open(&project.path)?;
             let plan = reopened
                 .plan_settings(&record.id)
@@ -302,7 +347,7 @@ mod tests {
         let output = std::process::Command::new(std::env::current_exe()?)
             .args([
                 "--exact",
-                "support::tests::shutdown_bridge_finishes_an_accepted_project_write",
+                "support::tests::shutdown_bridge_waits_for_reads_and_writes",
                 "--nocapture",
             ])
             .env(ROOT_ENV, &fixture.root)

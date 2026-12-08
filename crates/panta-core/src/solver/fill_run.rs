@@ -608,7 +608,7 @@ mod tests {
         let request = project.begin_indexed_import(prepared, false, None)?;
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
         let imported = loop {
-            if let Some(imported) = project.finish_stl_import(request)? {
+            if let Some(imported) = project.finish_import(request)? {
                 break imported;
             }
             assert!(std::time::Instant::now() < deadline, "VTU import timed out");

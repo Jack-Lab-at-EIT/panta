@@ -115,9 +115,6 @@ qt_add_qml_module(
   ../native/app/edit_command_router.cpp)
 target_sources(panta_shell PRIVATE ../native/app/window_chrome_metrics.cpp
                                    ../native/app/window_chrome_metrics.hpp)
-if(APPLE)
-  target_sources(panta_shell PRIVATE ../native/app/window_chrome_metrics_mac.mm)
-endif()
 
 set_target_properties(panta_shell PROPERTIES EXPORT_NAME shell)
 panta_native_defaults(panta_shell)
@@ -126,7 +123,7 @@ target_sources(panta_shell PRIVATE ../native/app/icon_provider.cpp ../native/app
 target_include_directories(panta_shell PUBLIC ../native/app)
 target_include_directories(panta_shell PRIVATE "${PANTA_FFI_INCLUDE_DIR}"
                                                "${CMAKE_SOURCE_DIR}/../crates/panta-ffi/include")
-target_link_libraries(panta_shell PRIVATE Qt6::Svg Qt6::Quick Qt6::QuickDialogs2
+target_link_libraries(panta_shell PRIVATE panta::qt_adapter Qt6::Svg Qt6::Quick Qt6::QuickDialogs2
                                           ${PANTA_FFI_LINK_LIBRARIES})
 
 # 视觉 token 的默认值由 Rust 主题 schema 校验；QML Theme 只消费 C++ ViewModel 快照。

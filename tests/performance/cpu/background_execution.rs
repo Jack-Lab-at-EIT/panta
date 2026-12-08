@@ -28,16 +28,24 @@ fn source(path: &std::path::Path, triangles: u32) -> Result<(), Box<dyn Error>> 
 
 fn main() -> Result<(), Box<dyn Error>> {
     let fixture = temp_directory::Fixture::new()?;
+    let project = ProjectService::new().create(&fixture.root, "Preview capacity")?;
     println!("triangles,requests,input_bytes,elapsed_ms,p50_ms,p95_ms");
     for triangles in [50_000_u32, 500_000] {
         let path = fixture.root.join("capacity.stl");
         source(&path, triangles)?;
         for count in [1, 4, 8, 64] {
+            let services = (0..count)
+                .map(|_| {
+                    let mut service = ProjectService::new();
+                    service.open(&project.path)?;
+                    Ok::<_, panta_core::project::ProjectError>(service)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
             let started = Instant::now();
             let mut pending = Vec::new();
-            for _ in 0..count {
-                let mut service = ProjectService::new();
-                let request = service.begin_stl_preview(&path)?;
+            for mut service in services {
+                let request = service
+                    .begin_import_preview(&path, |_, _| unreachable!("STL 使用 Rust 解码器"))?;
                 pending.push((service, request));
             }
             let mut latencies = Vec::new();
@@ -47,8 +55,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
                 for index in (0..pending.len()).rev() {
                     let (service, request) = &mut pending[index];
-                    if let Some(preview) = service.finish_stl_preview(*request)? {
-                        if preview.triangle_count != u64::from(triangles) {
+                    if let Some(preview) = service.finish_import_preview(*request)? {
+                        if preview.surface.triangle_count != u64::from(triangles) {
                             return Err("incorrect preview".into());
                         }
                         latencies.push(started.elapsed().as_secs_f64() * 1000.0);

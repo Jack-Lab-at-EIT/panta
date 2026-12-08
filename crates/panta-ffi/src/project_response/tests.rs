@@ -103,10 +103,13 @@ fn exhausted_revision_crosses_cxx_as_diagnostic_without_changing_the_project()
     Ok(())
 }
 
-fn poll_preview(service: &mut ProjectService, request: u64) -> bridge::StlPreviewPoll {
+pub(crate) fn poll_preview(
+    service: &mut ProjectService,
+    request: u64,
+) -> bridge::ImportPreviewPoll {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
-        let result = project_service_finish_stl_preview_response(service, request);
+        let result = project_service_finish_import_preview_response(service, request);
         if result.ready || !result.error.code.is_empty() {
             return result;
         }
@@ -118,10 +121,10 @@ fn poll_preview(service: &mut ProjectService, request: u64) -> bridge::StlPrevie
     }
 }
 
-pub(crate) fn poll_import(service: &mut ProjectService, request: u64) -> bridge::StlImportPoll {
+pub(crate) fn poll_import(service: &mut ProjectService, request: u64) -> bridge::ImportPoll {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
-        let result = project_service_finish_stl_import_response(service, request);
+        let result = project_service_finish_import_response(service, request);
         if result.ready {
             return result;
         }
@@ -137,13 +140,17 @@ pub(crate) fn preview_test_stl(
     service: &mut ProjectService,
     source: String,
 ) -> Result<bridge::StlImportPreview, bridge::ProjectDiagnostic> {
-    let request = project_service_begin_stl_preview_response(service, source);
+    if crate::native_import::file_import_format(&source) != bridge::FileImportFormat::Stl {
+        return Err(ProjectError::ImportInvalidFile(source).into());
+    }
+    let request =
+        project_service_begin_import_preview_response(service, &source, cxx::UniquePtr::null());
     if !request.error.code.is_empty() {
         return Err(request.error);
     }
     let result = poll_preview(service, request.value);
     if result.error.code.is_empty() {
-        Ok(result.value)
+        Ok(result.value.surface)
     } else {
         Err(result.error)
     }
@@ -155,7 +162,6 @@ pub(crate) fn import_test_stl(
     units: String,
     show_import_log: bool,
 ) -> Result<bridge::ProjectImport, bridge::ProjectDiagnostic> {
-    preview_test_stl(service, source.clone())?;
     let request =
         project_service_begin_stl_import_response(service, source, units, show_import_log);
     if !request.error.code.is_empty() {
@@ -169,6 +175,75 @@ pub(crate) fn import_test_stl(
     }
 }
 
+pub(crate) fn project_service_begin_stl_import_response(
+    service: &mut ProjectService,
+    source: String,
+    units: String,
+    show_import_log: bool,
+) -> bridge::ImportRequestResult {
+    let preview =
+        project_service_begin_import_preview_response(service, &source, cxx::UniquePtr::null());
+    if !preview.error.code.is_empty() {
+        return preview;
+    }
+    let ready = poll_preview(service, preview.value);
+    if !ready.error.code.is_empty() {
+        return bridge::ImportRequestResult {
+            error: ready.error,
+            ..Default::default()
+        };
+    }
+    project_service_confirm_import_preview(
+        service,
+        preview.value,
+        &source,
+        &units,
+        show_import_log,
+        0.0,
+    )
+}
+
+pub(crate) fn project_service_begin_stl_preview_response(
+    service: &mut ProjectService,
+    source: String,
+) -> bridge::ImportRequestResult {
+    project_service_begin_import_preview_response(service, &source, cxx::UniquePtr::null())
+}
+
+fn project_service_finish_stl_preview_response(
+    service: &mut ProjectService,
+    request: u64,
+) -> bridge::ImportPreviewPoll {
+    project_service_finish_import_preview_response(service, request)
+}
+
+fn project_service_cancel_stl_preview(service: &mut ProjectService, request: u64) -> bool {
+    project_service_cancel_import_preview_response(service, request)
+}
+
+pub(crate) fn confirm_test_preview(
+    service: &mut ProjectService,
+    request: u64,
+    source: &str,
+    units: &str,
+    show_import_log: bool,
+) -> bridge::ImportRequestResult {
+    project_service_confirm_import_preview(service, request, source, units, show_import_log, 0.0)
+}
+
+pub(crate) fn begin_test_native_preview(
+    service: &mut ProjectService,
+    source: &std::path::Path,
+    prepare: impl FnOnce(
+        panta_core::project::NativeImportScope,
+        &std::path::Path,
+    ) -> Result<panta_core::project::PreparedImport, ProjectError>
+    + Send
+    + 'static,
+) -> bridge::ImportRequestResult {
+    service.service.begin_import_preview(source, prepare).into()
+}
+
 #[test]
 fn step_snapshot_survives_source_removal_and_exports_through_cxx()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -176,11 +251,7 @@ fn step_snapshot_survives_source_removal_and_exports_through_cxx()
         export_cancel, export_cancellation_new, export_catalog, export_destination,
         export_is_cancelled, export_prepare,
     };
-    use crate::native_import::{
-        NativeImportPreview, file_import_format, geometry_import_prepare, native_import_bytes,
-        native_import_cancel, native_import_cancellation, native_import_preview,
-        native_import_scope, native_import_source, project_service_begin_native_import,
-    };
+    use crate::native_import::file_import_format;
     use std::fs;
 
     let fixture = crate::temp_directory::Fixture::new()?;
@@ -192,35 +263,54 @@ fn step_snapshot_survives_source_removal_and_exports_through_cxx()
     let project = service.service.create(&fixture.root, "STEP")?;
     let project_path = project.path.to_str().ok_or("non-UTF-8 project path")?;
 
-    let scope = native_import_scope(&service);
-    let cancel = native_import_cancellation(&scope);
-    native_import_cancel(&cancel);
-    assert!(native_import_source(scope, path).is_err());
     assert!(file_import_format(path) == bridge::FileImportFormat::Geometry);
     assert!(export_catalog(project_path, false)?.is_empty());
 
-    let source = native_import_source(native_import_scope(&service), path)?;
-    assert_eq!(native_import_bytes(&source), source_bytes);
     let brep = b"synthetic native geometry";
-    let step = geometry_import_prepare(
-        source,
-        bridge::GeometryImportData {
-            coordinates: vec![0., 0., 0., 2., 0., 0., 0., 3., 0.],
-            brep: brep.to_vec(),
-            embedded_triangle_count: 1,
-            can_mesh_solid: true,
-            source_units: "millimeters".into(),
-        },
-    )?;
-    let prepared = Box::new(NativeImportPreview::Geometry(step));
-    let preview = native_import_preview(&prepared);
+    let source_path = std::path::Path::new(path);
+    let prepared_brep = brep.to_vec();
+    let preview_request =
+        begin_test_native_preview(&mut service, source_path, move |scope, path| {
+            let source = panta_core::project::NativeImportSource::read(scope, path)?;
+            let prepared = source.prepare_geometry(panta_core::project::GeometryImportInput {
+                mesh: panta_mesh::SurfaceMesh {
+                    triangles: vec![[[0., 0., 0.], [2., 0., 0.], [0., 3., 0.]]],
+                },
+                brep: prepared_brep,
+                embedded_triangle_count: 1,
+                can_mesh_solid: true,
+                source_units: "millimeters".into(),
+            })?;
+            Ok(panta_core::project::PreparedImport::Geometry(Box::new(
+                prepared,
+            )))
+        });
+    assert!(
+        preview_request.error.code.is_empty(),
+        "{}",
+        preview_request.error.detail
+    );
+    let preview_poll = poll_preview(&mut service, preview_request.value);
+    assert!(
+        preview_poll.error.code.is_empty(),
+        "{}",
+        preview_poll.error.detail
+    );
+    let preview = preview_poll.value;
     assert_eq!(preview.surface.source_name, "part.stp");
     assert_eq!(preview.surface.triangle_count, 1);
     assert_eq!(preview.surface.size_y, 3.0);
     assert_eq!(preview.source_units, "millimeters");
     assert!(preview.has_embedded_mesh && preview.has_brep);
 
-    let request = project_service_begin_native_import(&mut service, prepared, true, 0.);
+    let request = project_service_confirm_import_preview(
+        &mut service,
+        preview_request.value,
+        path,
+        "millimeters",
+        true,
+        0.0,
+    );
     assert!(request.error.code.is_empty(), "{}", request.error.detail);
     let imported = poll_import(&mut service, request.value);
     assert!(imported.error.code.is_empty(), "{}", imported.error.detail);
@@ -288,23 +378,18 @@ fn step_snapshot_survives_source_removal_and_exports_through_cxx()
 fn vtu_bridge_keeps_point_and_cell_fields_separate_from_labels()
 -> Result<(), Box<dyn std::error::Error>> {
     use crate::indexed_import::{
-        PreparedIndexedImport, prepare_vtu_display, project_service_vtu_display_input,
-        project_service_vtu_fields, vtu_display_coordinates, vtu_display_info,
-        vtu_display_triangles, vtu_display_values, xml_grid_dataset,
-    };
-    use crate::native_import::{
-        NativeImportPreview, native_import_preview, native_import_scope, native_import_source,
-        project_service_begin_native_import,
+        prepare_vtu_display, project_service_vtu_display_input, project_service_vtu_fields,
+        vtu_display_coordinates, vtu_display_info, vtu_display_triangles, vtu_display_values,
+        xml_grid_dataset,
     };
     use std::fs;
 
     let fixture = crate::temp_directory::Fixture::new()?;
     let path = fixture.root.join("fields.vtu");
     fs::write(&path, b"decoded by the native VTU reader")?;
-    let path = path.to_str().ok_or("non-UTF-8 source path")?;
+    let source_path = path.clone();
     let mut service = crate::project_service_new();
     service.service.create(&fixture.root, "VTU")?;
-    let source = native_import_source(native_import_scope(&service), path)?;
     let data = xml_grid_dataset(bridge::GridImportData {
         coordinates: vec![0., 0., 0., 2., 0., 0., 0., 3., 0., 0., 0., 4.],
         cells: vec![bridge::GridInputCell {
@@ -343,24 +428,46 @@ fn vtu_bridge_keeps_point_and_cell_fields_separate_from_labels()
         has_time: true,
         time: 1.25,
     })?;
-    let vtu = source.0.prepare_xml_grid(data)?;
-    let prepared = Box::new(NativeImportPreview::Indexed(Box::new(
-        PreparedIndexedImport(vtu),
-    )));
-    let preview = native_import_preview(&prepared);
+    let preview_request =
+        begin_test_native_preview(&mut service, &source_path, move |scope, path| {
+            let source = panta_core::project::NativeImportSource::read(scope, path)?;
+            let prepared = source.prepare_xml_grid(data)?;
+            Ok(panta_core::project::PreparedImport::Indexed(Box::new(
+                prepared,
+            )))
+        });
+    assert!(
+        preview_request.error.code.is_empty(),
+        "{}",
+        preview_request.error.detail
+    );
+    let preview_poll = poll_preview(&mut service, preview_request.value);
+    assert!(
+        preview_poll.error.code.is_empty(),
+        "{}",
+        preview_poll.error.detail
+    );
+    let preview = preview_poll.value;
     assert_eq!(preview.tetrahedra, 1);
     assert_eq!(preview.surface.triangle_count, 4);
     assert_eq!(preview.fields.len(), 2);
     assert_eq!(preview.skipped_arrays, ["velocity"]);
     assert_eq!(preview.coordinate_scale_mm, 2.);
 
-    let request = project_service_begin_native_import(&mut service, prepared, false, 0.);
+    let request = project_service_confirm_import_preview(
+        &mut service,
+        preview_request.value,
+        source_path.to_str().ok_or("non-UTF-8 source path")?,
+        "",
+        false,
+        0.0,
+    );
     assert!(request.error.code.is_empty(), "{}", request.error.detail);
     let imported = poll_import(&mut service, request.value);
     assert!(imported.error.code.is_empty(), "{}", imported.error.detail);
     assert_eq!(imported.value.size_z, 8.);
     let part = imported.value.id;
-    fs::remove_file(path)?;
+    fs::remove_file(source_path)?;
     let fields = project_service_vtu_fields(&service, &part, 0);
     assert_eq!(fields.len(), 2);
     assert_eq!(
@@ -457,6 +564,13 @@ fn preview_bridge_distinguishes_pending_success_failure_and_cancelled_requests()
     let source = fixture.root.join("preview.stl");
     std::fs::write(&source, "vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n")?;
     let mut service = crate::project_service_new();
+    let project = complete_project_operation(
+        &mut service,
+        bridge::ProjectOperationKind::Create,
+        fixture.root.display().to_string(),
+        "Preview",
+    );
+    assert!(project.error.code.is_empty());
     let request =
         project_service_begin_stl_preview_response(&mut service, source.display().to_string());
     assert_eq!(request.error, bridge::ProjectDiagnostic::default());
@@ -464,8 +578,8 @@ fn preview_bridge_distinguishes_pending_success_failure_and_cancelled_requests()
     let result = poll_preview(&mut service, request.value);
     assert!(result.ready);
     assert_eq!(result.error, bridge::ProjectDiagnostic::default());
-    assert_eq!(result.value.source_name, "preview.stl");
-    assert_eq!(result.value.triangle_count, 1);
+    assert_eq!(result.value.surface.source_name, "preview.stl");
+    assert_eq!(result.value.surface.triangle_count, 1);
     assert!(project_service_cancel_stl_preview(
         &mut service,
         request.value
@@ -473,7 +587,7 @@ fn preview_bridge_distinguishes_pending_success_failure_and_cancelled_requests()
     let invalid = project_service_finish_stl_preview_response(&mut service, request.value);
     assert!(!invalid.ready);
     assert_eq!(invalid.error.code, "project.command_invalid");
-    assert!(invalid.value.source_name.is_empty());
+    assert!(invalid.value.surface.source_name.is_empty());
     let request = project_service_begin_stl_preview_response(
         &mut service,
         fixture.root.join("missing.stl").display().to_string(),
@@ -483,7 +597,7 @@ fn preview_bridge_distinguishes_pending_success_failure_and_cancelled_requests()
     assert_eq!(failed.error.code, "project.import_file_missing");
     assert_eq!(failed.error.category, "missing");
     assert!(failed.error.detail.ends_with("missing.stl"));
-    assert!(failed.value.source_name.is_empty());
+    assert!(failed.value.surface.source_name.is_empty());
     Ok(())
 }
 
@@ -635,7 +749,7 @@ fn all_response_shapes_distinguish_failure_from_empty_success() {
     }
     check!(bridge::ProjectSnapshotResult, bridge::ProjectSnapshot);
     check!(bridge::ProjectImportsResult, Vec<bridge::ProjectImport>);
-    check!(bridge::StlPreviewRequestResult, u64);
+    check!(bridge::ImportRequestResult, u64);
     check!(bridge::MaterialDefinitionResult, bridge::MaterialDefinition);
     check!(bridge::ProjectConfirmationResult, bool);
     check!(
@@ -718,15 +832,6 @@ fn confirmation_responses_fail_without_a_project() {
     );
     assert_eq!(opened.error.code, "project.file_missing");
     assert!(opened.value.path.is_empty());
-
-    let imported = project_service_begin_stl_import_response(
-        &mut service,
-        "part.stl".into(),
-        "millimeters".into(),
-        false,
-    );
-    assert_eq!(imported.error.code, "project.no_project");
-    assert_eq!(imported.value, 0);
 
     let sequence_request = crate::project_service_begin_operation(
         &mut service,

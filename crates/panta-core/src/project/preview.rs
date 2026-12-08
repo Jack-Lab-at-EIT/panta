@@ -1,250 +1,292 @@
-//! 只读 STL 预检：后台拥有字节 / 网格，服务只接收仍有效的请求结果。
-use super::{ProjectError, ProjectService, StlImportPreview, import};
-use panta_file_exchange::import::CheckedReadError;
-use panta_file_exchange::import::stl::StlImportSession;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::{path::Path, sync::Arc};
+//! 文件导入的只读阶段。工程服务持有请求、作用域和准备完成的载荷。
 
-#[derive(Debug)]
-pub(super) struct PendingPreview {
-    request: u64,
-    cancelled: Arc<AtomicBool>,
-    receiver: Receiver<Result<(StlImportSession, StlImportPreview), ProjectError>>,
+use super::import_flow::ImportFlow;
+use super::import_states::{EventKind as Event, State};
+use super::{
+    ImportFormat, MeshResultField, NativeImportScope, PreparedGeometryImport,
+    PreparedIndexedImport, ProjectError, ProjectService, StlImportPreview, import,
+};
+use panta_file_exchange::import::{CheckedReadError, stl::StlImportSession};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+
+/// 后台预览的载荷。显示摘要可以复制，载荷仅在写入准入后转移。
+pub enum PreparedImport {
+    Stl(StlImportSession, StlImportPreview),
+    Geometry(Box<PreparedGeometryImport>),
+    Indexed(Box<PreparedIndexedImport>),
 }
 
-impl Drop for PendingPreview {
-    fn drop(&mut self) {
-        self.cancelled.store(true, Ordering::Release);
+#[derive(Debug)]
+pub struct ImportPreview {
+    pub surface: StlImportPreview,
+    pub kind: ImportPreviewKind,
+}
+
+#[derive(Debug)]
+pub enum ImportPreviewKind {
+    Stl,
+    Geometry {
+        has_brep: bool,
+        has_embedded_mesh: bool,
+        source_units: String,
+    },
+    Indexed {
+        coordinate_scale_mm: Option<f64>,
+        tetrahedra: usize,
+        fields: Vec<MeshResultField>,
+        skipped_arrays: Vec<String>,
+    },
+}
+
+impl PreparedImport {
+    fn matches_preview(&self, identity: &PreviewIdentity) -> bool {
+        match self {
+            Self::Stl(session, _) => session.has_preview_for(&identity.source),
+            Self::Geometry(preview) => preview.matches_preview(&identity.scope, &identity.source),
+            Self::Indexed(preview) => {
+                preview.source.snapshot.path == identity.source
+                    && preview.source.scope.same_request(&identity.scope)
+            }
+        }
+    }
+
+    fn summary(&self) -> ImportPreview {
+        let (surface, kind) = match self {
+            Self::Stl(_, preview) => (preview.clone(), ImportPreviewKind::Stl),
+            Self::Geometry(preview) => (
+                StlImportPreview::from_summary(preview.name().to_owned(), *preview.summary()),
+                ImportPreviewKind::Geometry {
+                    has_brep: preview.has_brep(),
+                    has_embedded_mesh: preview.has_embedded_mesh(),
+                    source_units: preview.source_units().to_owned(),
+                },
+            ),
+            Self::Indexed(preview) => (
+                StlImportPreview::from_summary(preview.name().to_owned(), preview.summary()),
+                ImportPreviewKind::Indexed {
+                    coordinate_scale_mm: preview.coordinate_scale_mm(),
+                    tetrahedra: preview.tetrahedra(),
+                    fields: preview.fields().collect(),
+                    skipped_arrays: preview.skipped_arrays().to_vec(),
+                },
+            ),
+        };
+        ImportPreview { surface, kind }
     }
 }
 
+#[derive(Debug)]
+struct PreviewIdentity {
+    request: u64,
+    source: PathBuf,
+    scope: NativeImportScope,
+    flow: Arc<ImportFlow>,
+}
+
+pub(super) struct ReadyPreview {
+    identity: PreviewIdentity,
+    pub(super) prepared: PreparedImport,
+}
+
+impl ReadyPreview {
+    pub(super) fn flow(&self) -> Arc<ImportFlow> {
+        Arc::clone(&self.identity.flow)
+    }
+}
+
+impl std::fmt::Debug for ReadyPreview {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReadyPreview")
+            .field("identity", &self.identity)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct PendingPreview {
+    identity: PreviewIdentity,
+    receiver: Receiver<Result<PreparedImport, ProjectError>>,
+}
+
 impl ProjectService {
-    /// 发起只读预检，替换前一请求；不在调用线程读取或解析文件。
-    /// 返回运行期请求编号；由 finish 拉取，服务销毁会请求取消并丢弃迟到结果。
-    pub fn begin_stl_preview(&mut self, source: &Path) -> Result<u64, ProjectError> {
+    /// 用同一读取执行器预检来源，也可在尚无工程时调用。原生解码器在读取线程调用，
+    /// 仅能交回使用本次作用域和来源准备的载荷。
+    pub fn begin_import_preview(
+        &mut self,
+        source: &Path,
+        prepare_native: impl FnOnce(NativeImportScope, &Path) -> Result<PreparedImport, ProjectError>
+        + Send
+        + 'static,
+    ) -> Result<u64, ProjectError> {
+        let scope = self.import_preview_scope()?;
         let request = self
             .preview_request
             .checked_add(1)
             .ok_or_else(|| ProjectError::CommandInvalid("preview request exhausted".to_owned()))?;
-        self.clear_stl_preview();
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let worker_cancelled = Arc::clone(&cancelled);
-        let source = source.to_path_buf();
+        self.clear_import_preview();
+        let flow = Arc::new(ImportFlow::new(State::Idle));
+        flow.apply(State::Idle, Event::PreviewRequested);
+        let identity = PreviewIdentity {
+            request,
+            source: source.to_owned(),
+            scope,
+            flow,
+        };
+        let worker_scope = identity.scope.clone();
+        let source = identity.source.clone();
         let (sender, receiver) = mpsc::channel();
         self.execution
             .reads
             .submit(move || {
-                let mut session = StlImportSession::default();
-                let result =
-                    session.preview_checked(&source, || worker_cancelled.load(Ordering::Acquire));
-                let result = match result {
-                    Ok(preview) => Ok((session, preview)),
-                    Err(CheckedReadError::Failed(error)) => Err(import::map_import_error(error)),
-                    Err(CheckedReadError::Cancelled(_)) => return,
-                };
-                // 取消时接收端已移除；失败发送会在后台释放大快照。
-                if worker_cancelled.load(Ordering::Acquire) {
+                let cancellation = worker_scope.cancellation();
+                if cancellation.is_cancelled() {
                     return;
                 }
-                let _ = sender.send(result);
+                let result = match ImportFormat::detect(&source).map_err(import::map_import_error) {
+                    Ok(ImportFormat::Stl) => {
+                        let mut session = StlImportSession::default();
+                        match session.preview_checked(&source, || cancellation.is_cancelled()) {
+                            Ok(preview) => Ok(PreparedImport::Stl(session, preview)),
+                            Err(CheckedReadError::Failed(error)) => {
+                                Err(import::map_import_error(error))
+                            }
+                            Err(CheckedReadError::Cancelled(_)) => return,
+                        }
+                    }
+                    Ok(_) => prepare_native(worker_scope, &source),
+                    Err(error) => Err(error),
+                };
+                // 取消后由 worker 释放未交付的载荷，服务不等待 native 解码退出。
+                if !cancellation.is_cancelled() {
+                    let _ = sender.send(result);
+                }
             })
-            .map_err(|error| ProjectError::Io(format!("start STL preview: {error}")))?;
+            .map_err(|error| ProjectError::Io(format!("start import preview: {error}")))?;
         self.preview_request = request;
-        self.pending_preview = Some(PendingPreview {
-            request,
-            cancelled,
-            receiver,
-        });
+        self.pending_preview = Some(PendingPreview { identity, receiver });
         Ok(request)
     }
 
-    /// 拉取指定请求：None 表示尚未完成；成功会保存同一来源快照供确认导入。
-    /// 旧编号被拒绝，不消费当前请求；失败保留当前工程与已提交 Mesh。
-    pub fn finish_stl_preview(
+    /// 仅消费对应的读取回执。成功后保留载荷，只把显示摘要交给调用方。
+    pub fn finish_import_preview(
         &mut self,
         request: u64,
-    ) -> Result<Option<StlImportPreview>, ProjectError> {
+    ) -> Result<Option<ImportPreview>, ProjectError> {
         let pending = self
             .pending_preview
             .as_ref()
-            .filter(|job| job.request == request)
+            .filter(|pending| pending.identity.request == request)
             .ok_or_else(|| {
-                ProjectError::CommandInvalid("no matching STL preview pending".to_owned())
+                ProjectError::CommandInvalid("no matching import preview pending".to_owned())
             })?;
         let result = match pending.receiver.try_recv() {
             Ok(result) => result,
             Err(TryRecvError::Empty) => return Ok(None),
             Err(TryRecvError::Disconnected) => Err(ProjectError::Io(
-                "STL preview worker disconnected".to_owned(),
+                "import preview worker disconnected".to_owned(),
             )),
         };
-        self.pending_preview = None;
-        let (session, preview) = result?;
-        self.import_session = session;
-        Ok(Some(preview))
+        let pending = self.pending_preview.take().ok_or_else(|| {
+            ProjectError::CommandInvalid("no matching import preview pending".to_owned())
+        })?;
+        let prepared = pending
+            .identity
+            .scope
+            .verify(self)
+            .and(result)
+            .and_then(|prepared| {
+                if prepared.matches_preview(&pending.identity) {
+                    Ok(prepared)
+                } else {
+                    Err(ProjectError::CommandInvalid(
+                        "preview reply does not match import source".to_owned(),
+                    ))
+                }
+            });
+        let prepared = match prepared {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                pending.identity.flow.apply(State::Previewing, Event::Fail);
+                return Err(error);
+            }
+        };
+        pending
+            .identity
+            .flow
+            .apply(State::Previewing, Event::PreviewReady);
+        let summary = prepared.summary();
+        self.ready_import = Some(ReadyPreview {
+            identity: pending.identity,
+            prepared,
+        });
+        Ok(Some(summary))
     }
 
-    /// 取消当前编号的请求或清除其已完成快照，不等待线程。
-    /// 返回编号是否匹配；旧编号不能清除后续请求或其导入快照。
-    pub fn cancel_stl_preview(&mut self, request: u64) -> bool {
-        if request != 0 && self.preview_request == request {
-            self.clear_stl_preview();
+    pub fn import_preview_ready(&self, request: u64) -> bool {
+        self.ready_import.as_ref().is_some_and(|ready| {
+            ready.identity.request == request
+                && ready.identity.flow.is(State::Prepared)
+                && ready.identity.scope.verify(self).is_ok()
+        })
+    }
+
+    /// 取消匹配的读取或预览。待确认载荷不会逃逸给调用方。
+    pub fn cancel_import_preview(&mut self, request: u64) -> bool {
+        if self
+            .pending_preview
+            .as_ref()
+            .is_some_and(|pending| pending.identity.request == request)
+            || self
+                .ready_import
+                .as_ref()
+                .is_some_and(|ready| ready.identity.request == request)
+        {
+            self.clear_import_preview();
             return true;
         }
         false
     }
 
-    pub(super) fn clear_stl_preview(&mut self) {
-        self.pending_preview = None;
+    pub(super) fn take_import_preview(
+        &mut self,
+        request: u64,
+        source: &Path,
+    ) -> Result<ReadyPreview, ProjectError> {
+        let ready = self
+            .ready_import
+            .take_if(|ready| ready.identity.request == request)
+            .ok_or_else(|| {
+                ProjectError::CommandInvalid("no matching import preview ready".to_owned())
+            })?;
+        if let Err(error) = ready.identity.scope.verify(self) {
+            ready.identity.flow.apply(State::Prepared, Event::Cancel);
+            return Err(error);
+        }
+        if ready.identity.source != source {
+            self.ready_import = Some(ready);
+            return Err(ProjectError::ImportSourceChanged(
+                source.display().to_string(),
+            ));
+        }
+        Ok(ready)
+    }
+
+    pub(super) fn clear_import_preview(&mut self) {
+        if let Some(pending) = self.pending_preview.take() {
+            pending
+                .identity
+                .flow
+                .apply(State::Previewing, Event::Cancel);
+            pending.identity.scope.cancellation().cancel();
+        }
+        if let Some(ready) = self.ready_import.take() {
+            ready.identity.flow.apply(State::Prepared, Event::Cancel);
+        }
         self.import_session.clear();
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::super::temp_directory;
-    use super::{PendingPreview, ProjectService, StlImportPreview};
-    use panta_file_exchange::import::stl::StlImportSession;
-    use std::{
-        path::Path,
-        sync::{
-            Arc,
-            atomic::{AtomicBool, Ordering},
-            mpsc,
-        },
-    };
-
-    #[test]
-    fn pending_poll_and_stale_request_do_not_consume_the_current_reply()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let (sender, receiver) = mpsc::channel();
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let mut service = ProjectService::new();
-        service.preview_request = 2;
-        service.pending_preview = Some(PendingPreview {
-            request: 2,
-            cancelled: Arc::clone(&cancelled),
-            receiver,
-        });
-        assert!(service.finish_stl_preview(2)?.is_none());
-        assert!(service.finish_stl_preview(1).is_err());
-        sender.send(Ok((
-            StlImportSession::default(),
-            StlImportPreview {
-                source_name: "current.stl".into(),
-                triangle_count: 1,
-                expanded_mesh_bytes: 136,
-                large_mesh_warning: false,
-                dimensions: [1.0, 1.0, 0.0],
-            },
-        )))?;
-        assert_eq!(
-            service
-                .finish_stl_preview(2)?
-                .ok_or("preview reply missing")?
-                .source_name,
-            "current.stl"
-        );
-        assert!(cancelled.load(Ordering::Acquire));
-        Ok(())
-    }
-
-    #[test]
-    fn disconnected_worker_and_request_exhaustion_are_recoverable() {
-        let (sender, receiver) = mpsc::channel();
-        drop(sender);
-        let mut service = ProjectService::new();
-        service.preview_request = 1;
-        service.pending_preview = Some(PendingPreview {
-            request: 1,
-            cancelled: Arc::new(AtomicBool::new(false)),
-            receiver,
-        });
-        assert_eq!(
-            service
-                .finish_stl_preview(1)
-                .err()
-                .map(|error| error.code()),
-            Some("project.io")
-        );
-        assert!(service.pending_preview.is_none());
-        service.preview_request = u64::MAX;
-        assert_eq!(
-            service
-                .begin_stl_preview(Path::new("unused.stl"))
-                .err()
-                .map(|error| error.code()),
-            Some("project.command_invalid")
-        );
-    }
-
-    #[test]
-    fn full_read_executor_rejects_preview_without_publishing_pending_state()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let executor = crate::execution::Executor::new("preview-capacity-test", 1, 1);
-        let (started, ready) = mpsc::channel();
-        let (release, gate) = mpsc::channel();
-        executor.submit(move || {
-            let _ = started.send(());
-            let _ = gate.recv();
-        })?;
-        ready.recv_timeout(std::time::Duration::from_secs(2))?;
-
-        let mut service = ProjectService::new();
-        service.execution.reads = Arc::clone(&executor);
-        let error = service
-            .begin_stl_preview(Path::new("unused.stl"))
-            .err()
-            .ok_or("preview unexpectedly entered a full executor")?;
-        assert_eq!(error.code(), "project.io");
-        assert_eq!(service.preview_request, 0);
-        assert!(service.pending_preview.is_none());
-
-        release.send(())?;
-        executor.close_and_wait();
-        Ok(())
-    }
-
-    #[test]
-    fn queued_replacement_cancels_old_work_and_preserves_the_latest_reply()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let fixture = temp_directory::Fixture::new()?;
-        let source = fixture.root.join("queued.stl");
-        std::fs::write(&source, "vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n")?;
-        let executor = crate::execution::Executor::new("preview-queue-test", 1, 4);
-        let (started, ready) = mpsc::channel();
-        let (release, gate) = mpsc::channel();
-        executor.submit(move || {
-            let _ = started.send(());
-            let _ = gate.recv();
-        })?;
-        ready.recv_timeout(std::time::Duration::from_secs(2))?;
-        let mut service = ProjectService::new();
-        service.execution.reads = executor;
-        let first = service.begin_stl_preview(&source)?;
-        let cancelled = Arc::clone(
-            &service
-                .pending_preview
-                .as_ref()
-                .ok_or("no preview")?
-                .cancelled,
-        );
-        let second = service.begin_stl_preview(&source)?;
-        assert!(cancelled.load(Ordering::Acquire));
-        assert!(service.finish_stl_preview(first).is_err());
-        release.send(())?;
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        loop {
-            if let Some(preview) = service.finish_stl_preview(second)? {
-                assert_eq!(preview.triangle_count, 1);
-                break;
-            }
-            if std::time::Instant::now() >= deadline {
-                return Err("latest reply missing".into());
-            }
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-        Ok(())
-    }
-}
+mod tests;

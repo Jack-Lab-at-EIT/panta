@@ -151,7 +151,7 @@ fn measure(root: &Path, volume: bool, field_count: usize) -> Result<(), Box<dyn 
     let request = service.begin_indexed_import(source.prepare_xml_grid(dataset)?, false, None)?;
     let wait = Instant::now();
     let record = loop {
-        if let Some(record) = service.finish_stl_import(request)? {
+        if let Some(record) = service.finish_import(request)? {
             break record;
         }
         if wait.elapsed() > Duration::from_secs(60) {

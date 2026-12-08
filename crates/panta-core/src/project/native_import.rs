@@ -11,11 +11,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[derive(Clone, Debug)]
 pub struct NativeImportScope {
     activation: Arc<ActivationCoordinator>,
+    project: Option<ImportProjectRevision>,
+    cancelled: Arc<AtomicBool>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ImportProjectRevision {
     generation: u64,
     revision: u64,
-    cancelled: Arc<AtomicBool>,
 }
 
 #[derive(Clone)]
@@ -34,6 +40,10 @@ impl NativeImportCancellation {
 impl NativeImportScope {
     pub fn cancellation(&self) -> NativeImportCancellation {
         NativeImportCancellation(Arc::clone(&self.cancelled))
+    }
+
+    pub(super) fn same_request(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.cancelled, &other.cancelled)
     }
 }
 
@@ -78,13 +88,32 @@ pub struct NativeImportSource {
 
 impl ProjectService {
     pub fn native_import_scope(&self) -> Result<NativeImportScope, ProjectError> {
+        let scope = self.import_preview_scope()?;
+        if scope.project.is_none() {
+            return Err(ProjectError::NoProject);
+        }
+        Ok(scope)
+    }
+
+    pub(super) fn import_preview_scope(&self) -> Result<NativeImportScope, ProjectError> {
         self.ensure_project_writable()?;
         Ok(NativeImportScope {
             activation: Arc::clone(&self.activation),
-            generation: self.session_generation()?,
-            revision: self.current()?.revision,
+            project: self.import_project_revision()?,
             cancelled: Arc::new(AtomicBool::new(false)),
         })
+    }
+
+    fn import_project_revision(&self) -> Result<Option<ImportProjectRevision>, ProjectError> {
+        self.current
+            .as_ref()
+            .map(|project| {
+                Ok(ImportProjectRevision {
+                    generation: self.session_generation()?,
+                    revision: project.revision,
+                })
+            })
+            .transpose()
     }
 }
 
@@ -131,8 +160,7 @@ impl NativeImportScope {
     pub(super) fn verify(&self, service: &ProjectService) -> Result<(), ProjectError> {
         if self.cancellation().is_cancelled()
             || !Arc::ptr_eq(&self.activation, &service.activation)
-            || self.generation != service.session_generation()?
-            || self.revision != service.current()?.revision
+            || self.project != service.import_project_revision()?
         {
             return Err(ProjectError::CommandInvalid(
                 "import preview has a stale project revision".to_owned(),

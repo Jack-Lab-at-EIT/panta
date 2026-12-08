@@ -170,7 +170,7 @@ mod tests {
     fn keeps_handwritten_cxx_and_tests_without_generated_code_or_headers() {
         let entries = [
             "native/app/main.cpp",
-            "native/app/window_chrome_metrics_mac.mm",
+            "native/qt-adapter/src/window_chrome_macos.mm",
             "tests/cpp/ffi/test.cc",
             "tests/qml/main.cpp",
             "tests/performance/gpu/viewport_benchmark.cpp",

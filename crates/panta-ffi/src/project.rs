@@ -214,36 +214,15 @@ pub(super) fn project_service_current(
     service.service.current().map(project_snapshot)
 }
 
-pub(super) fn project_service_begin_stl_import(
-    service: &mut ProjectService,
-    source: String,
-    units: String,
-    show_import_log: bool,
-) -> Result<u64, panta_core::project::ProjectError> {
-    service
-        .service
-        .begin_stl_import(std::path::Path::new(&source), &units, show_import_log)
-}
-
-pub(super) fn project_service_finish_stl_import(
+pub(super) fn project_service_finish_import(
     service: &mut ProjectService,
     request: u64,
 ) -> Result<Option<bridge::ProjectImport>, panta_core::project::ProjectError> {
-    service
-        .service
-        .finish_stl_import(request)
-        .and_then(|record| {
-            record
-                .map(|record| project_import(&service.service, record))
-                .transpose()
-        })
-}
-
-pub(super) fn project_service_cancel_stl_import(
-    service: &mut ProjectService,
-    request: u64,
-) -> bool {
-    service.service.cancel_stl_import(request)
+    service.service.finish_import(request).and_then(|record| {
+        record
+            .map(|record| project_import(&service.service, record))
+            .transpose()
+    })
 }
 
 pub(super) fn project_service_imports(
@@ -292,14 +271,6 @@ pub(super) fn project_service_workspace_open_import(
     title: &str,
 ) {
     service.service.open_import_document(import_id, title);
-}
-
-pub(super) fn project_service_workspace_publish_import(
-    service: &mut ProjectService,
-    import_id: &str,
-    title: &str,
-) {
-    service.service.publish_import_document(import_id, title);
 }
 
 pub(super) fn project_service_workspace_activate(service: &mut ProjectService, document_id: &str) {

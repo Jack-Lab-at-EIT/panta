@@ -104,9 +104,7 @@ endif()
 if(PANTA_ENABLE_BRIDGE_MODULE)
   list(APPEND _panta_qt_components StateMachine)
 endif()
-if(UNIX
-   AND NOT APPLE
-   AND PANTA_ENABLE_BRIDGE_MODULE)
+if(UNIX AND NOT APPLE)
   list(APPEND _panta_qt_components DBus)
 endif()
 find_package(Qt6 ${PANTA_QT_VERSION} EXACT REQUIRED COMPONENTS ${_panta_qt_components} PATHS
@@ -157,12 +155,13 @@ add_subdirectory(geometry)
 # Mesh IR 与 Netgen 适配（任务 010）：netgen 侧依赖 OCCT targets，
 # 在 geometry 之后加入构建图。
 add_subdirectory(mesh)
+# Qt 平台服务由 Shell 使用，Bridge 关闭时也须构建；先于 Bridge 声明目标以便解析链接边。
+add_subdirectory(qt-adapter)
 # VTK 原生视口核心（任务 007）：bridge 经 Panta.Bridge 注册 CaeViewport；
 # 诊断构建（AppNoBridge）不带 VTK。
 if(PANTA_ENABLE_BRIDGE_MODULE)
   # Qt 的应用依赖扫描从 app 目录遍历视口的链接接口，需要能解析 VTK targets。
   panta_require_sdk(vtk PANTA_VTK_STAGING)
-  add_subdirectory(qt-adapter)
   add_subdirectory(vtk-io)
   add_subdirectory(visualization)
   add_subdirectory(bridge)

@@ -4,7 +4,6 @@
 #include "mesh_frame_tracker.hpp"
 #include "panta/visualization/mesh_source.hpp"
 #include "panta/visualization/render_scene.hpp"
-#include "panta_ffi.h"
 #include "project_operation_helpers.hpp"
 #include "project_view_model.hpp"
 #include <QColor>
@@ -32,6 +31,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <functional>
 #include <future>
@@ -171,7 +171,7 @@ class ImportProjectionFailureViewModel : public ProjectViewModel {
     int refreshAttempts = 0;
 
   protected:
-    bool refresh_committed_import_projection(const panta::ffi::ProjectImport&) override {
+    bool refresh_committed_import_projection() override {
         ++refreshAttempts;
         return false;
     }
@@ -1355,6 +1355,35 @@ TEST(ProjectViewModelExternalSyncTest, ConfirmedImportCompletesThroughBackground
                           .filePath(QStringLiteral("assets/meshes/mesh-import-1-r1.pmesh"))));
 }
 
+TEST(ProjectViewModelExternalSyncTest, SameFormatMismatchedConfirmationKeepsThePreviewReady) {
+    QTemporaryDir fixture;
+    ASSERT_TRUE(fixture.isValid());
+    const auto previewPath = fixture.filePath(QStringLiteral("preview.stl"));
+    const auto otherPath = fixture.filePath(QStringLiteral("other.stl"));
+    for (const auto& path : {previewPath, otherPath}) {
+        QFile source(path);
+        ASSERT_TRUE(source.open(QIODevice::WriteOnly));
+        ASSERT_GT(source.write("vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n"), 0);
+    }
+
+    ProjectViewModel model;
+    ASSERT_TRUE(finish_project_operation(
+        model, model.createProject(QStringLiteral("Demo"), fixture.path())));
+    ASSERT_TRUE(model.inspectPart(previewPath));
+    QTRY_VERIFY(!model.importPreviewPending());
+    ASSERT_TRUE(model.importPreviewReady());
+
+    EXPECT_FALSE(model.beginImportPart(otherPath, QStringLiteral("millimeters"), false));
+    EXPECT_EQ(model.errorCode(), QStringLiteral("project.import_source_changed"));
+    EXPECT_TRUE(model.importPreviewReady());
+
+    QSignalSpy finished(&model, &ProjectViewModel::projectImportFinished);
+    ASSERT_TRUE(model.beginImportPart(previewPath, QStringLiteral("millimeters"), false));
+    QTRY_COMPARE(finished.count(), 1);
+    EXPECT_TRUE(finished.at(0).at(1).toBool());
+    EXPECT_EQ(model.importedPartNames(), QStringList{QStringLiteral("preview")});
+}
+
 TEST(ProjectViewModelExternalSyncTest, ImportInteractionStateMachineGatesAndSerializesCommands) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
@@ -1458,6 +1487,53 @@ TEST(ProjectViewModelExternalSyncTest, ImportProjectionRefreshFailureDoesNotRepe
     ASSERT_TRUE(finish_project_operation(
         reopened, reopened.openProjectUrl(QUrl::fromLocalFile(projectPath))));
     EXPECT_EQ(reopened.importedPartNames(), QStringList{QStringLiteral("projection-failure")});
+}
+
+TEST(ProjectViewModelExternalSyncTest, ClosingBeforeImportAdmissionDoesNotStartAWrite) {
+    QTemporaryDir fixture;
+    ASSERT_TRUE(fixture.isValid());
+    const auto path = fixture.filePath(QStringLiteral("cancel-before-admission.stl"));
+    ASSERT_TRUE(write_fixture_file(path, "vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n"));
+    using Interaction = panta::bridge::ImportInteractionController;
+
+    enum class CloseAt : std::uint8_t { StateNotification, ErrorNotification };
+    for (const auto closeAt : {CloseAt::StateNotification, CloseAt::ErrorNotification}) {
+        SCOPED_TRACE(static_cast<int>(closeAt));
+        bool acceptedClose = false;
+        ProjectViewModel model;
+        const auto name = QStringLiteral("Admission%1").arg(static_cast<int>(closeAt));
+        ASSERT_TRUE(finish_project_operation(model, model.createProject(name, fixture.path())));
+        auto* interaction = model.importInteraction();
+        ASSERT_TRUE(interaction->open());
+        QTRY_COMPARE(interaction->state(), Interaction::State::Editing);
+        ASSERT_TRUE(interaction->previewFile(path));
+        QTRY_COMPARE(interaction->state(), Interaction::State::Ready);
+
+        if (closeAt == CloseAt::StateNotification) {
+            QObject::connect(
+                interaction, &Interaction::stateChanged, &model, [interaction, &acceptedClose] {
+                    if (interaction->state() == Interaction::State::Submitting && !acceptedClose) {
+                        acceptedClose = interaction->close();
+                    }
+                });
+        } else {
+            ASSERT_FALSE(model.beginImportPart(path, QStringLiteral("invalid"), false));
+            ASSERT_FALSE(model.errorCode().isEmpty());
+            ASSERT_TRUE(model.importPreviewReady());
+            QObject::connect(&model, &ProjectViewModel::errorChanged, &model,
+                             [&model, interaction, &acceptedClose] {
+                                 if (model.errorCode().isEmpty() && !acceptedClose) {
+                                     acceptedClose = interaction->close();
+                                 }
+                             });
+        }
+        QSignalSpy pending(&model, &ProjectViewModel::importPendingChanged);
+        ASSERT_TRUE(interaction->submit());
+        QTRY_COMPARE(interaction->state(), Interaction::State::Closed);
+        EXPECT_TRUE(acceptedClose);
+        EXPECT_EQ(pending.count(), 0);
+        EXPECT_TRUE(model.importedPartNames().isEmpty());
+    }
 }
 
 TEST(ProjectViewModelTest, ImportInteractionQueuesOpenBeforeStateMachineStarts) {
