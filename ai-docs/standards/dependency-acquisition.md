@@ -1,6 +1,6 @@
 # 依赖获取与主平台环境
 
-更新日期：2026-11-30。本文维护依赖供给规则和配置入口；技术选择见[版本基线](baseline.md)，构建职责与命令见[构建说明](../architecture/build-and-development.md)，实施证据见责任任务。
+更新日期：2026-12-09。本文维护依赖供给规则和配置入口；技术选择见[版本基线](baseline.md)，构建职责与命令见[构建说明](../architecture/build-and-development.md)，实施证据见责任任务。
 
 ## 托管原则
 
@@ -16,8 +16,10 @@
 |---|---|
 | 全部 | git、rustup；Rust 版本和组件由根 [rust-toolchain.toml](../../rust-toolchain.toml) 固定。首次供给需联网，完整依赖缓存可供离线构建。 |
 | macOS | Apple 命令行工具、SDK 与系统运行库；独立 Qt 源码生产还需系统 Perl。 |
-| Linux | glibc/sysroot、Rust 链接用 C 编译器、OpenGL 开发文件；Qt Gui 的 WrapOpenGL 在 configure 时需要 GL。QML 运行另需 EGL、xkbcommon 和软件渲染驱动，Ubuntu 对应 `libgl-dev`、`libegl1`、`libxkbcommon0`、`libgl1-mesa-dri`。 |
+| Linux | glibc/sysroot、Rust 链接用 C 编译器，以及运行仓库 composite action 所需的 Bash。Qt configure / VTK Wayland 探测需要系统 GL 与 Wayland 开发文件；QML 运行另需 EGL、xkbcommon 和软件渲染驱动。Ubuntu CI 通过[统一宿主依赖 action](../../.github/actions/linux-gl-prereqs/action.yml)安装[清单](../../.github/actions/linux-gl-prereqs/packages.txt)中的包。这些系统包是宿主能力，不属于 Cargo 固定工具或 native SDK。 |
 | Windows | MSVC Build Tools、Windows SDK 与 CRT；项目编译器为托管 clang-cl。 |
+
+Ubuntu 宿主依赖的缓存仅保存 `.deb` 归档，按 Ubuntu 版本、runner 架构与包清单隔离。main 的指定构建测试与 Nightly 作业写入，PR 作业可以恢复。每个缓存包都按当前 APT 软件源元数据校验 SHA-256。缺少匹配归档时由 APT 下载，索引与安装状态留在各 runner。前置包已全部安装时跳过缓存恢复和安装。
 
 托管解析器仅在显式设置 `PANTA_USE_SYSTEM_TOOLS=1` 时读取 `CMAKE`、`CC`、`CXX` 或 PATH 中的本机工具。Windows 的 [Cargo 启动入口](../architecture/build-and-development.md#cargo-入口) 每次调用同一个解析器，并把目标专用编译器路径传给子 Cargo 进程。Linux aarch64 缺少固定工具资产时需走显式旁路；它只解决工具选择，不保证 Qt / native SDK 对该平台的完整支持。
 
@@ -48,7 +50,7 @@ Qt 缓存为 `.toolchain/deps/qt/staging`，跨 profile 共享。所有归档成
 
 ## CI 与干净重建
 
-[ci.yml](../../.github/workflows/ci.yml) 在 Ubuntu 构建并按影响范围执行测试及质量检查；Windows/macOS 完整测试与 macOS Objective-C++ 检查由 [nightly.yml](../../.github/workflows/nightly.yml) 承担，nightly 覆盖三平台。纯文档规则与代码目录内 Markdown 夹具的例外以 workflow 为准；选择器与日常验证见 AGENTS.md。CI 的 Linux 宿主前置由独立 action 安装，不属于项目 SDK；工具、Qt 与 SDK 仍经 Cargo 入口供给。
+[ci.yml](../../.github/workflows/ci.yml) 在 Ubuntu 构建并按影响范围执行测试及质量检查；Windows/macOS 完整测试与 macOS Objective-C++ 检查由 [nightly.yml](../../.github/workflows/nightly.yml) 承担，nightly 覆盖三平台。纯文档规则与代码目录内 Markdown 夹具的例外以 workflow 为准；选择器与日常验证见 AGENTS.md。固定编译工具、Qt 与 native SDK 由 Cargo 入口供给。
 
 干净检出后安装上述宿主前置，在仓库内由 rustup 按工具链文件补齐组件。Windows 推荐使用 `cargo panta-run`，由入口为本次 Cargo 依赖构建准备托管 clang-cl。构建目录、无桥接诊断和安装命令统一见[构建说明](../architecture/build-and-development.md)。回退时恢复上一版配套配置并重建；删除构建树不影响源码。跨平台窗口及部署限制分别记录在 007 / 013。
 

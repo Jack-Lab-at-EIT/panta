@@ -1,7 +1,8 @@
 # 质量与构建门禁（任务 011/018/032/043/046）。公共步骤封装在
 # .github/actions/*：changed-paths（路径分类门控）、panta-toolchain、
-# linux-gl-prereqs、panta-cache-restore / panta-cache-save（cargo-home 与 SDK 缓存，
-# 仅 check 在 main push 保存）、panta-cargo-tool-cache（质量工具独立缓存）。
+# linux-gl-prereqs（宿主 deb 缓存仅 check 的 main push 与 nightly native coverage 保存）、
+# panta-cache-restore / panta-cache-save（cargo-home 与 SDK 缓存，仅 check 在 main push 保存）、
+# panta-cargo-tool-cache（质量工具独立缓存）。
 # - changes：按变更路径拆分触发，未知路径一律保守触发全量检查并输出测试闭包；
 # - check：Ubuntu 执行 build/工具核验、受影响测试与 qmllint；Clippy 检查 Rust targets；
 # - lint：Ubuntu 上每个工具独立成一个矩阵检查，失败项可直接定位，按域触发；
@@ -358,6 +359,8 @@ jobs:
 
       - if: needs.changes.outputs.native_labels != '[]' || needs.changes.outputs.qml_lint == 'true'
         uses: ./.github/actions/linux-gl-prereqs
+        with:
+          save-cache: "true"
 
       - id: caches
         uses: ./.github/actions/panta-cache-restore
