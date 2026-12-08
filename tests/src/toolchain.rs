@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::paths::{native_build_dir, repository_root, target_root};
+use yuki_platform::host::{HOST_ARCH, HOST_OS, HOST_OS_NAME, HostOs};
 
 #[path = "../support/rust/temp_directory.rs"]
 mod temp_directory;
@@ -46,21 +47,14 @@ fn cargo_with_compilers(clang_cl: Option<&Path>) -> Command {
 pub(super) fn run_cargo(
     arguments: impl IntoIterator<Item = OsString>,
 ) -> Result<(), Box<dyn Error>> {
-    let compiler = cfg!(windows).then(windows_clang_cl).transpose()?;
+    let compiler = (HOST_OS == HostOs::Windows)
+        .then(windows_clang_cl)
+        .transpose()?;
     let mut command = cargo_with_compilers(compiler.as_deref());
     command.args(arguments);
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        Err(format!("Cargo 启动失败：{}", command.exec()).into())
-    }
-    #[cfg(not(unix))]
-    {
-        let status = command
-            .status()
-            .map_err(|error| format!("Cargo 启动失败：{error}"))?;
-        std::process::exit(status.code().unwrap_or(1))
-    }
+    let status = yuki_platform::process::exec_or_wait(&mut command)
+        .map_err(|error| format!("Cargo 启动失败：{error}"))?;
+    std::process::exit(status.code().unwrap_or(1))
 }
 
 fn verify_windows_cargo() -> Result<(), Box<dyn Error>> {
@@ -181,11 +175,13 @@ fn verify_toolchain_in(native_dir: &Path) -> Result<(), Box<dyn Error>> {
     let managed_llvm = managed_root.join("llvm");
     let ninja = panta_build::resolve_ninja(target_root, &cmake)?;
     let qt_bin = toolchain_root.join("deps/qt/staging/bin");
-    let googletest_triple = match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("macos", "aarch64") => "macos-arm64",
-        ("linux", "x86_64") => "linux-x86_64",
-        ("windows", "x86_64") => "windows-x86_64",
-        (os, arch) => return Err(format!("不支持的 GoogleTest SDK 平台：{os}/{arch}").into()),
+    let googletest_triple = match (HOST_OS, HOST_ARCH) {
+        (HostOs::Macos, "aarch64") => "macos-arm64",
+        (HostOs::Linux, "x86_64") => "linux-x86_64",
+        (HostOs::Windows, "x86_64") => "windows-x86_64",
+        _ => {
+            return Err(format!("不支持的 GoogleTest SDK 平台：{HOST_OS_NAME}/{HOST_ARCH}").into());
+        }
     };
     let googletest = toolchain_root
         .join("deps/sdk/googletest/1.18.0")
@@ -198,33 +194,42 @@ fn verify_toolchain_in(native_dir: &Path) -> Result<(), Box<dyn Error>> {
     require_file("托管 clang-format", clang_format)?;
     require_file(
         "托管 clang",
-        &llvm_root.join("bin").join(panta_build::exe_name("clang")),
+        &llvm_root
+            .join("bin")
+            .join(yuki_platform::host::executable_name("clang")),
     )?;
     require_file(
         "托管 clang++",
-        &llvm_root.join("bin").join(panta_build::exe_name("clang++")),
+        &llvm_root
+            .join("bin")
+            .join(yuki_platform::host::executable_name("clang++")),
     )?;
-    if cfg!(windows) {
+    if HOST_OS == HostOs::Windows {
         require_file(
             "托管 clang-cl",
             &llvm_root
                 .join("bin")
-                .join(panta_build::exe_name("clang-cl")),
+                .join(yuki_platform::host::executable_name("clang-cl")),
         )?;
     }
-    let version_binary = if cfg!(windows) {
+    let version_binary = if HOST_OS == HostOs::Windows {
         llvm_root
             .join("bin")
-            .join(panta_build::exe_name("clang-cl"))
+            .join(yuki_platform::host::executable_name("clang-cl"))
     } else {
-        llvm_root.join("bin").join(panta_build::exe_name("clang++"))
+        llvm_root
+            .join("bin")
+            .join(yuki_platform::host::executable_name("clang++"))
     };
     require_tool_version(&version_binary, llvm_version)?;
     require_file(
         "Qt qmlformat",
-        &qt_bin.join(panta_build::exe_name("qmlformat")),
+        &qt_bin.join(yuki_platform::host::executable_name("qmlformat")),
     )?;
-    require_file("Qt qmllint", &qt_bin.join(panta_build::exe_name("qmllint")))?;
+    require_file(
+        "Qt qmllint",
+        &qt_bin.join(yuki_platform::host::executable_name("qmllint")),
+    )?;
     require_file("GoogleTest SDK", &googletest)?;
     require_file("native compile_commands.json", &compile_database)?;
     if !cmake.starts_with(&managed_cmake) {
@@ -245,7 +250,10 @@ fn verify_toolchain_in(native_dir: &Path) -> Result<(), Box<dyn Error>> {
         .into());
     }
     for tool in ["clang-tidy", "llvm-cov", "llvm-profdata"] {
-        let path = llvm.root.join("bin").join(panta_build::exe_name(tool));
+        let path = llvm
+            .root
+            .join("bin")
+            .join(yuki_platform::host::executable_name(tool));
         require_file(tool, &path)?;
         require_tool_version(&path, llvm_version)?;
     }
@@ -254,7 +262,7 @@ fn verify_toolchain_in(native_dir: &Path) -> Result<(), Box<dyn Error>> {
         ("CMAKE_CXX_COMPILER", version_binary.as_path()),
         (
             "CMAKE_C_COMPILER",
-            if cfg!(windows) {
+            if HOST_OS == HostOs::Windows {
                 version_binary.as_path()
             } else {
                 llvm.clang.as_path()

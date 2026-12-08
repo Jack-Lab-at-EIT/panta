@@ -78,6 +78,8 @@ jobs:
       test_packages: ${{ steps.filter.outputs.test_packages }}
       test_packages_l1: ${{ steps.filter.outputs.test_packages_l1 }}
       test_packages_l2: ${{ steps.filter.outputs.test_packages_l2 }}
+      test_features_l1: ${{ steps.filter.outputs.test_features_l1 }}
+      test_features_l2: ${{ steps.filter.outputs.test_features_l2 }}
       native_labels: ${{ steps.filter.outputs.native_labels }}
       full_tests: ${{ steps.filter.outputs.full_tests }}
       changed_paths: ${{ steps.filter.outputs.changed_paths }}
@@ -119,7 +121,10 @@ jobs:
   windows-cargo-compilers:
     name: Cargo dependency compilers (Windows)
     needs: [changes]
-    if: needs.changes.outputs.windows_cargo_compilers == 'true'
+    if: >-
+      needs.changes.outputs.reused != 'true' &&
+      (needs.changes.outputs.windows_cargo_compilers == 'true' ||
+      contains(fromJSON(needs.changes.outputs.test_packages_l1 || '[]'), 'yuki-platform'))
     runs-on: windows-2022
     timeout-minutes: 65
     steps:
@@ -130,8 +135,14 @@ jobs:
       - uses: ./.github/actions/panta-cache-restore
 
       - name: Compile Cargo C and C++ dependencies with managed LLVM
+        if: needs.changes.outputs.windows_cargo_compilers == 'true'
         shell: bash
         run: cargo run --quiet --locked -p panta-tests -- toolchain windows-check
+
+      - name: Test platform primitives on Windows
+        if: contains(fromJSON(needs.changes.outputs.test_packages || '[]'), 'yuki-platform')
+        timeout-minutes: 10
+        run: cargo test --locked -p yuki-platform --all-features
 
   dependency-audit:
     name: cargo audit (ubuntu)
@@ -388,6 +399,7 @@ jobs:
         shell: bash
         env:
           TEST_PACKAGES: ${{ needs.changes.outputs.test_packages_l1 }}
+          TEST_FEATURES: ${{ needs.changes.outputs.test_features_l1 }}
         run: |
           selected=()
           test_runner=false
@@ -401,6 +413,9 @@ jobs:
             printf 'Selected L1 Rust package: %s\n' "$package"
           done < <(jq -j '.[] | ., "\u0000"' <<< "$TEST_PACKAGES")
           if (( ${#selected[@]} > 0 )); then
+            if [[ -n "$TEST_FEATURES" ]]; then
+              selected+=(--features "$TEST_FEATURES")
+            fi
             cargo test --locked "${selected[@]}"
           fi
           if $test_runner; then
@@ -412,6 +427,7 @@ jobs:
         shell: bash
         env:
           TEST_PACKAGES: ${{ needs.changes.outputs.test_packages_l2 }}
+          TEST_FEATURES: ${{ needs.changes.outputs.test_features_l2 }}
         run: |
           selected=()
           test_runner=false
@@ -425,6 +441,9 @@ jobs:
             printf 'Selected L2 Rust package: %s\n' "$package"
           done < <(jq -j '.[] | ., "\u0000"' <<< "$TEST_PACKAGES")
           if (( ${#selected[@]} > 0 )); then
+            if [[ -n "$TEST_FEATURES" ]]; then
+              selected+=(--features "$TEST_FEATURES")
+            fi
             cargo test --locked "${selected[@]}"
           fi
           if $test_runner; then

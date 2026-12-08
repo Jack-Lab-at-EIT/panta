@@ -1,6 +1,6 @@
 # 分层与依赖方向
 
-更新日期：2026-10-20。来源：维护者给定结构与任务 066、118、126、127 的边界审计，对全部任务生效；违反即评审问题。当前实现与迁移顺序见 [重库适配与 Rust 领域模块](../architecture/native-domain-boundaries.md)。
+更新日期：2026-12-08。项目约定来自维护者决策与任务 066、118、126、127、187。当前职责与迁移顺序见[重库适配与 Rust 领域模块](../architecture/native-domain-boundaries.md)。
 
 ## 结构
 
@@ -20,16 +20,23 @@ Rust Solver Client → 进程协议 → [External] MoldSolver
 
 以下层级依据当前 `Cargo.toml` workspace dependencies、native `target_link_libraries` 与 QML module 声明核对。层号分别在 Rust 图和 Native 图内解释；Rust staticlib、CXX、Qt/QML 是显式跨边界连接，不用层号伪装成同一种依赖。表内“→”表示左侧依赖右侧。测试 target 可依赖被测 target 与测试框架，不反向进入生产依赖图。
 
+### Rust crate 命名与提取
+
+- `yuki-*` 用于可脱离 Panta 独立构建、测试和维护的 Rust 库。公共接口使用库自身的类型，工程、格式或界面策略由调用方拥有。`yuki-*` 禁止依赖 `panta-*`，该约束按 Cargo 的真实包名覆盖普通、构建、开发、可选和目标特定依赖。
+- `panta-*` 用于产品领域、应用、适配器及工程工具。实际复用关系写入允许边。优先在现有模块内收敛接口，出现明确的独立消费者、生命周期或编译隔离需求时再建 crate。
+- `yuki-platform` 集中 Rust 侧的宿主、路径、文件、进程和系统 SDK 原语。`file-publication`、`crash-reporting` 与 `sdk-discovery` 按消费者启用目标平台能力。Panta 在自身模块选择工具制品、工作目录、日志标识和部署流程。可提取库自行声明 Cargo 包元数据，测试可独立运行。独立仓库与发布方式由后续实际维护需求决定。[任务 187](../task/187-platform-crate-boundaries.md)
+
 ### Rust 层级
 
 | 层级 | 当前成员 | 允许的仓库内依赖 | 说明 |
 |---|---|---|---|
-| Rust L1：基础与叶子库 | `panta-foundation`、`panta-build`、`panta-dsl-core`、`panta-mesh` | 不依赖其他 workspace crate | 基础设施、构建工具、DSL 核心、网格 IR 与内部资产 |
-| Rust L2：领域适配与工具入口 | `panta-file-exchange`、`panta-dslc` | `panta-file-exchange → panta-mesh`；`panta-dslc → panta-dsl-core` | 外部文件交换与 DSL 命令行工具 |
-| Rust L3：应用 / 工程服务 | `panta-core` | `panta-core → panta-file-exchange, panta-mesh, panta-dsl-core, panta-foundation` | 编排工程状态、资产和领域服务 |
-| Rust L4：语言边界 | `panta-ffi` | `panta-ffi → panta-core, panta-mesh, panta-foundation, panta-build` | DTO、错误、句柄转换与服务转发，不承载领域算法 |
-| Rust L5：应用消费者与桌面启动组合根 | `panta-cli`、`panta-launcher` | `panta-cli → panta-core`；`panta-launcher → panta-ffi, panta-build, panta-dsl-core` | CLI 适配应用命令；launcher 组装并启动 native app |
-| 测试工具（生产层外） | `panta-tests`、`tests/` | `panta-tests → panta-build`；测试可依赖被测 crate | 只作为验证消费者，不得被生产 crate 依赖 |
+| Rust L1：可提取的平台库 | `yuki-platform` | 不依赖其他 workspace crate | Rust 宿主、路径、文件、进程及系统 SDK 原语 |
+| Rust L1：产品基础库 | `panta-build`、`panta-dsl-core`、`panta-mesh` | `panta-build → yuki-platform` | 构建工具、DSL 核心、网格 IR 与内部资产 |
+| Rust L2：领域适配与工具入口 | `panta-file-exchange`、`panta-dslc` | `panta-file-exchange → panta-mesh, yuki-platform`，`panta-dslc → panta-dsl-core` | 外部文件交换与 DSL 命令行工具 |
+| Rust L3：应用 / 工程服务 | `panta-core` | `panta-core → panta-file-exchange, panta-mesh, panta-dsl-core, yuki-platform` | 编排工程状态、资产和领域服务 |
+| Rust L4：语言边界 | `panta-ffi` | `panta-ffi → panta-core, panta-mesh, panta-build, yuki-platform` | DTO、错误、句柄转换与服务转发 |
+| Rust L5：应用消费者与桌面启动组合根 | `panta-cli`、`panta-launcher` | `panta-cli → panta-core`，`panta-launcher → panta-ffi, panta-build, panta-dsl-core, yuki-platform` | CLI 适配应用命令，launcher 组装并启动 native app |
+| 测试工具（生产层外） | `panta-tests`、`tests/` | `panta-tests → panta-build, yuki-platform`，测试可依赖被测 crate | 验证消费者 |
 
 ### Native 层级
 
@@ -58,7 +65,7 @@ Cargo 表覆盖 workspace manifest 中声明的正常、build 与 dev 依赖；C
 - 小数据使用值语义；大对象可使用自有 opaque 所有者。接口必须说明创建、释放、跨调用有效期、借用、可否共享 / 修改、线程以及失效后的行为。只保存整数句柄时必须拒绝释放后复用导致的陈旧引用；进程句柄不能持久化为工程身份。
 - 可恢复 C++ 错误在适配边界统一成结构化错误或受控 CXX Result；非标准库异常也须显式覆盖。panic 不作可恢复错误，CXX Result 不承诺捕获 Rust panic。具体约束见 [CXX](cxx.md) 与 [FFI](ffi.md)。
 - 领域 crate 不依赖 Qt、VTK、CXX 或 `panta-ffi`；业务通过注入的后端接口使用 native 能力。禁止 `panta-core → panta-ffi → panta-core`，也禁止新增领域 crate 与 core 双向依赖；规划依赖图见架构文档。
-- `panta-core` 内的 project/path/runtime/FSM 与存储实现保持安全 Rust。通用平台进程和文件发布原语归 `panta-foundation`，求解协议专用的作业生命周期归 `panta-core::solver`。`panta-core` 与 `panta-ffi` 通过安全接口使用平台原语。操作调度与求解边界分别见[应用与存储架构](../architecture/application-and-storage.md)和[求解器架构](../architecture/solver-integration.md)。
+- `panta-core` 内的 project/path/runtime/FSM 与存储实现保持安全 Rust。工程事务归 `panta-core`，求解协议专用的作业生命周期归 `panta-core::solver`，系统级接口经 `yuki-platform` 提供。操作调度与求解边界分别见[应用与存储架构](../architecture/application-and-storage.md)和[求解器架构](../architecture/solver-integration.md)。
 
 ## Rust 导入职责（067、178）
 
@@ -89,7 +96,7 @@ Cargo 表覆盖 workspace manifest 中声明的正常、build 与 dev 依赖；C
 - surface 坐标、窗口尺寸、设备像素以及 Wayland/Win32/Cocoa 对象归 C++ 平台适配层，不搬入主题 token 或 Rust 逐帧路径。
 - Qt Quick 与 VTK hardware window 生命周期紧密耦合的原生 surface 代码归 `native/visualization`，不得为了平台 API 归类而让通用 Qt adapter 反向依赖 VTK。
 - 用户设置由 Rust 定义 schema、默认值与校验；C++ Qt adapter 通过单个版本化 QSettings 快照值负责平台存取，Bridge 暴露状态给 QML。QML 与 Rust core 不直接依赖 `QSettings`。设置服务与持久化边界见[任务 125](../task/125-settings-service-and-qt-adapter.md)，界面和菜单入口分别见 087 与 115。
-- 手写 unsafe 仅在登记的边界模块（当前 `panta-foundation::crash`），逐块说明安全前提；CXX 的 unsafe 声明与生成胶水按 FFI 规则审查，不扩散到业务调用方。
+- 手写 `unsafe` 集中在登记的边界模块。`yuki-platform::crash` 对接系统崩溃处理，`yuki-platform::file_publication` 对接 Windows 无覆盖移动。每块说明安全前提，调用方使用安全接口。CXX 的 `unsafe` 声明与生成胶水按 FFI 规则审查。
 - External MoldSolver 只经进程协议接入，不链接其 ABI。
 
 ## 例外登记

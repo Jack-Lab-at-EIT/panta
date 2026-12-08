@@ -50,10 +50,6 @@ const RUST_NATIVE_LABELS: &[(&str, &[&str])] = &[
         &["mesh", "ffi", "bridge", "app", "mesh-cli", "qml"],
     ),
     (
-        "panta-foundation",
-        &["mesh", "ffi", "bridge", "app", "mesh-cli", "qml"],
-    ),
-    (
         "panta-file-exchange",
         &["mesh", "ffi", "bridge", "app", "mesh-cli", "qml"],
     ),
@@ -65,6 +61,16 @@ const RUST_NATIVE_LABELS: &[(&str, &[&str])] = &[
         "panta-launcher",
         &["i18n", "qt-adapter", "app", "mesh-cli", "qml"],
     ),
+];
+
+const YUKI_PLATFORM_TEST_FEATURES: &str =
+    "yuki-platform/crash-reporting,yuki-platform/file-publication,yuki-platform/sdk-discovery";
+const YUKI_PLATFORM_SHARED_BUILD_INPUTS: &[&str] = &[
+    "crates/yuki-platform/Cargo.toml",
+    "crates/yuki-platform/src/lib.rs",
+    "crates/yuki-platform/src/host.rs",
+    "crates/yuki-platform/src/sdk.rs",
+    "crates/yuki-platform/src/filesystem.rs",
 ];
 
 #[derive(Debug, Default)]
@@ -103,6 +109,12 @@ impl Plan {
         let packages_l1 = json_array(&self.packages_l1)?;
         let packages_l2 = json_array(&self.packages_l2)?;
         let native_labels = json_array(&self.native_labels)?;
+        let test_features_l1 =
+            test_features_for_package_names(self.packages_l1.iter().map(String::as_str))
+                .unwrap_or_default();
+        let test_features_l2 =
+            test_features_for_package_names(self.packages_l2.iter().map(String::as_str))
+                .unwrap_or_default();
         println!("code={}", self.code);
         println!("cargo_deps={}", self.cargo_deps);
         println!("rust={}", self.rust);
@@ -130,6 +142,8 @@ impl Plan {
         println!("test_packages={packages}");
         println!("test_packages_l1={packages_l1}");
         println!("test_packages_l2={packages_l2}");
+        println!("test_features_l1={test_features_l1}");
+        println!("test_features_l2={test_features_l2}");
         println!("native_labels={native_labels}");
         println!("full_tests={}", self.full);
         Ok(())
@@ -176,6 +190,7 @@ fn native_scope_for_paths(paths: &[String]) -> NativeLintScope {
         is_cmake_path(path)
             || panta_build::database::is_header(source)
             || path.starts_with("crates/panta-build/")
+            || is_yuki_platform_shared_build_input(path)
             || path.starts_with("crates/launcher/")
             || (path.starts_with("crates/panta-ffi/")
                 && (path.ends_with(".rs") || path.ends_with("/Cargo.toml")))
@@ -350,7 +365,7 @@ pub(super) fn run_scope(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
             ])?;
             tested_runner = true;
         } else {
-            run_cargo(["test", "--locked", "--package", package.as_str()])?;
+            run_package_test(&package)?;
         }
     }
     if !tested_runner && plan.runner_tests {
@@ -412,6 +427,23 @@ fn selected_packages(scope: &str, plan: &Plan) -> Result<BTreeSet<String>, Box<d
         "all" => Ok(plan.packages()),
         _ => Err("范围须为 l1、l2 或 all".into()),
     }
+}
+
+fn test_features_for_package_names<'a>(
+    packages: impl IntoIterator<Item = &'a str>,
+) -> Option<String> {
+    packages
+        .into_iter()
+        .any(|package| package == "yuki-platform")
+        .then(|| YUKI_PLATFORM_TEST_FEATURES.to_owned())
+}
+
+fn run_package_test(package: &str) -> Result<(), Box<dyn Error>> {
+    let mut command = cargo_command(["test", "--locked", "--package", package])?;
+    if let Some(features) = test_features_for_package_names([package]) {
+        command.args(["--features", &features]);
+    }
+    command.status_checked("Cargo 测试")
 }
 
 fn scope_runs_native(scope: &str, plan: &Plan) -> bool {
@@ -485,6 +517,9 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
         plan.cpp |= cpp_input;
         plan.cpp_lint |= cpp_input;
         plan.windows_cargo_compilers |= windows_cargo_compiler_input(path);
+        if is_yuki_platform_shared_build_input(path) {
+            expand_yuki_platform_native_scope(&mut plan, &all_native_labels);
+        }
         match Path::new(path).file_name().and_then(|name| name.to_str()) {
             Some(".clang-format") => {
                 plan.cpp = true;
@@ -867,6 +902,7 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
 
 fn windows_cargo_compiler_input(path: &str) -> bool {
     path.starts_with("crates/panta-build/")
+        || is_yuki_platform_shared_build_input(path)
         || matches!(
             path,
             ".cargo/config.toml"
@@ -885,6 +921,22 @@ fn windows_cargo_compiler_input(path: &str) -> bool {
                 | "tests/src/test_scope.rs"
                 | "tests/src/toolchain.rs"
         )
+}
+
+fn is_yuki_platform_shared_build_input(path: &str) -> bool {
+    YUKI_PLATFORM_SHARED_BUILD_INPUTS.contains(&path)
+}
+
+fn expand_yuki_platform_native_scope(plan: &mut Plan, all_native_labels: &BTreeSet<String>) {
+    plan.cpp = true;
+    plan.cpp_lint = true;
+    plan.cpp_lint_all = true;
+    plan.cmake = true;
+    plan.layering = true;
+    plan.native = true;
+    plan.qml = true;
+    plan.qml_lint = true;
+    plan.native_labels.extend(all_native_labels.iter().cloned());
 }
 
 fn package_path_affects_qml_bridge(package: &str, path: &str) -> bool {
@@ -921,7 +973,7 @@ fn package_requires_native_tests(package: &str) -> bool {
     matches!(
         package,
         "panta-dsl-core"
-            | "panta-foundation"
+            | "yuki-platform"
             | "panta-mesh"
             | "panta-ffi"
             | "panta-file-exchange"

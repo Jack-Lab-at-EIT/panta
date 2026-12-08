@@ -164,7 +164,7 @@ impl GeometryAsset {
                 .extension()
                 .is_some_and(|extension| extension == "pbrep")
             && self.embedded_triangle_count <= record.triangle_count
-            && super::service::is_sha256_digest(&self.digest)
+            && super::model::is_sha256_digest(&self.digest)
     }
 
     pub(super) fn read(&self, root: &Path) -> Result<Vec<u8>, ProjectError> {

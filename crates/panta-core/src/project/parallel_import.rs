@@ -7,6 +7,7 @@ use panta_file_exchange::import::source_digest;
 use panta_file_exchange::parser::parallel::{ParallelGrid, parse_parallel_index};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use yuki_platform::{ContainmentError, canonicalize_within};
 
 const MAX_PIECE_SOURCE_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_DECODED_PIECE_BYTES: usize = 512 * 1024 * 1024;
@@ -159,17 +160,16 @@ impl ParallelSources {
 }
 
 fn resolve_piece(root: &Path, reference: &str, index: usize) -> Result<PathBuf, ProjectError> {
-    let canonical = root.join(reference).canonicalize().map_err(|error| {
-        ProjectError::ImportFileMissing(piece_context(index, reference, &error.to_string()))
-    })?;
-    if !canonical.starts_with(root) {
-        return Err(ProjectError::ImportInvalidFile(piece_context(
+    canonicalize_within(root, &root.join(reference)).map_err(|error| match error {
+        ContainmentError::Io(error) => {
+            ProjectError::ImportFileMissing(piece_context(index, reference, &error.to_string()))
+        }
+        ContainmentError::NotContained(_) => ProjectError::ImportInvalidFile(piece_context(
             index,
             reference,
             "piece resolves outside the parallel VTK directory",
-        )));
-    }
-    Ok(canonical)
+        )),
+    })
 }
 
 fn piece_context(index: usize, reference: &str, detail: &str) -> String {

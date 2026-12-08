@@ -2,7 +2,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use yuki_platform::host::{HOST_OS, HostOs};
+use yuki_platform::sdk;
 
 use crate::paths::toolchain_root;
 
@@ -40,18 +41,6 @@ pub fn use_system_tools() -> bool {
     )
 }
 
-/// Ninja 使用 Visual Studio 的 SDK/CRT 搜索环境，但编译器始终显式指定托管 clang-cl。
-pub fn windows_sdk_env(
-    target: &str,
-) -> Result<Vec<(std::ffi::OsString, std::ffi::OsString)>, String> {
-    if !target.contains("windows-msvc") {
-        return Ok(Vec::new());
-    }
-    cc::windows_registry::find_tool(target, "cl.exe")
-        .map(|tool| tool.env().to_vec())
-        .ok_or_else(|| "未找到 MSVC Build Tools / Windows SDK；请安装平台 SDK 后重试".to_owned())
-}
-
 /// 将目录前置到环境变量列表的 PATH（大小写不敏感识别既有 PATH；列表缺失
 /// 时回退进程 PATH），整体替换后下发。测试子进程与构建脚本共用。
 pub fn prepend_path(
@@ -82,8 +71,8 @@ pub fn native_test_env(
     target_root: &Path,
     target: &str,
 ) -> Result<Vec<(std::ffi::OsString, std::ffi::OsString)>, String> {
-    let environment = windows_sdk_env(target)?;
-    if !cfg!(windows) {
+    let environment = sdk::msvc_environment(target)?;
+    if HOST_OS != HostOs::Windows {
         return Ok(environment);
     }
 
@@ -150,25 +139,6 @@ fn collect_dll_dirs(dir: &Path, depth: u8, dirs: &mut Vec<PathBuf>) {
 
 fn env_key_eq(key: &std::ffi::OsStr, expected: &str) -> bool {
     key.to_string_lossy().eq_ignore_ascii_case(expected)
-}
-
-/// 官方 LLVM 不替代 Apple SDK；显式 sysroot 保证 CXX 和 CMake 使用同一套平台头文件。
-pub fn macos_sdk() -> Result<Option<PathBuf>, String> {
-    if !cfg!(target_os = "macos") {
-        return Ok(None);
-    }
-    let output = Command::new("xcrun")
-        .args(["--sdk", "macosx", "--show-sdk-path"])
-        .output()
-        .map_err(|e| format!("无法定位 Apple SDK：{e}"))?;
-    if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).into_owned());
-    }
-    let path = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
-    if !path.is_dir() {
-        return Err(format!("Apple SDK 不存在：{}", path.display()));
-    }
-    Ok(Some(path))
 }
 
 /// 从 Cargo 的编译单元 OUT_DIR 定位构建根。显式主机目标可以增加 triple 层。

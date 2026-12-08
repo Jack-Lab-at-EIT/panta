@@ -7,6 +7,8 @@
 - 负责人：Yuki
 - 创建 / 更新：2026-09-19 / 2026-10-14
 
+当前崩溃处理实现与 Cargo 测试入口由[任务 187](187-platform-crate-boundaries.md)维护，以下保留原实现和验证记录。
+
 ## 目标与背景
 
 原生崩溃（SIGSEGV/SIGTRAP 等）在控制台零输出，证据只进 macOS

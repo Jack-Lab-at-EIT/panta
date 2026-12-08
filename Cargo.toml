@@ -1,10 +1,10 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/yuki-platform",
     "crates/launcher",
     "crates/panta-build",
     "crates/panta-core",
-    "crates/panta-foundation",
     "crates/panta-mesh",
     "crates/panta-file-exchange",
     "crates/panta-dsl-core",
@@ -33,10 +33,9 @@ license = "Apache-2.0"
 repository = "https://github.com/Yuki-Nagori/panta"
 
 [workspace.dependencies]
-libc = "0.2"
+yuki-platform = { path = "crates/yuki-platform", version = "0.1.0" }
 fs4 = { version = "1.1.0", default-features = false, features = ["sync"] }
 panta-build = { path = "crates/panta-build", version = "0.1.0" }
-panta-foundation = { path = "crates/panta-foundation", version = "0.1.0" }
 panta-mesh = { path = "crates/panta-mesh", version = "0.1.0" }
 panta-file-exchange = { path = "crates/panta-file-exchange", version = "0.1.0" }
 serde_json = "1.0.157"
@@ -54,9 +53,8 @@ sha2 = "0.10"
 zstd = "0.14.3"
 
 [workspace.lints.rust]
-# 默认拒绝 unsafe；已登记例外只有 FFI 边界（任务 006）的 CXX 生成胶水，以及
-# 任务 047 的 panta-foundation::crash 专用模块。两处均只在模块级 allow 放开，
-# 手写 unsafe 必须逐块写 // SAFETY:，规范见 standards/rust.md。
+# 默认拒绝 unsafe。CXX 生成胶水与系统调用边界按分层规范登记，
+# 手写 unsafe 逐块说明安全前提。
 unsafe_code = "deny"
 
 [workspace.lints.clippy]

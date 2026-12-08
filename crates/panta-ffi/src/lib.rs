@@ -119,7 +119,7 @@ const MAX_LABEL_BYTES: usize = 64;
 
 // unsafe 由 CXX 桥接宏生成的胶水产生（边界安全前提由 cxx 运行时的类型
 // 检查与 ffi.hpp 签名一致性承担）。崩溃设施的手写 unsafe 位于
-// panta-foundation::crash，本 crate 对外只暴露安全签名。
+// yuki-platform::crash，本 crate 对外只暴露安全签名。
 #[allow(unsafe_code)]
 #[cxx::bridge(namespace = "panta::ffi")]
 mod project_bridge {
@@ -845,7 +845,7 @@ mod project_bridge {
         /// QML 服务销毁、事件循环退出后等待已接受写入；禁止在写入 worker 调用。
         fn finish_background_writes();
 
-        /// 崩溃信号处理器安装（任务 047，panta_foundation::crash 的 FFI 面）：
+        /// 崩溃信号处理器安装（任务 047，yuki_platform::crash 的 FFI 面）：
         /// 返回日志路径；log_dir 为空时用系统临时目录。
         fn install_crash_handler(log_dir: &str) -> Result<String>;
     }

@@ -29,6 +29,43 @@ fn atomically_replaces_existing_document() -> Result<(), Box<dyn std::error::Err
     Ok(())
 }
 
+#[cfg(unix)]
+#[test]
+fn project_save_rejects_external_variable_document_symlink_without_changing_target()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::project::ProjectService;
+    use std::os::unix::fs::symlink;
+
+    let fixture = Fixture::new()?;
+    let mut service = ProjectService::new();
+    service.create(&fixture.root, "Demo")?;
+    let project_dir = fixture.root.join("Demo");
+    let external_file = fixture.root.join("outside.pa");
+    let external_contents = b"external variable document";
+    fs::write(&external_file, external_contents)?;
+    symlink(&external_file, project_dir.join("variables.pa"))?;
+
+    let generation = service.variable_document_generation();
+    let result = service.save_variable_document(generation, 0, VALID_SOURCE);
+
+    assert!(matches!(
+        result,
+        Err(crate::project::VariableDocumentError::Project(
+            crate::project::ProjectError::Io(message)
+        )) if message.starts_with("variable document escapes project root: ")
+    ));
+    assert_eq!(fs::read(&external_file)?, external_contents);
+    assert_eq!(
+        service
+            .runtime_context()
+            .ok_or("runtime context missing after project creation")?
+            .variables()
+            .revision(),
+        0
+    );
+    Ok(())
+}
+
 #[test]
 fn variable_document_read_is_bounded_by_the_parser_source_limit()
 -> Result<(), Box<dyn std::error::Error>> {

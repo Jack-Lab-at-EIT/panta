@@ -78,7 +78,7 @@ fn build(targets: &[&str]) -> Result<(), Box<dyn Error>> {
 fn native_command(target: &str) -> Result<Command, Box<dyn Error>> {
     let executable = crate::paths::native_build_dir()
         .join("performance")
-        .join(panta_build::exe_name(target));
+        .join(yuki_platform::host::executable_name(target));
     if !executable.is_file() {
         return Err(format!("性能目标不存在：{}", executable.display()).into());
     }

@@ -3,14 +3,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// 平台可执行名；测试运行器与本 crate 的工具定位共用同一后缀规则。
-pub fn exe_name(name: &str) -> String {
-    if cfg!(windows) {
-        format!("{name}.exe")
-    } else {
-        name.to_owned()
-    }
-}
+use yuki_platform::filesystem::set_unix_mode;
+use yuki_platform::host::executable_name;
 
 /// 独立于 Cargo 构建树的共享安装根。`PANTA_TOOLCHAIN_ROOT` 供隔离构建
 /// （如 coverage）显式保持同一安装目录；常规构建使用 Cargo target 的兄弟目录。
@@ -58,7 +52,7 @@ pub(super) fn find_cmake_binary(dir: &Path, exe: &str, depth: usize) -> Option<P
 /// 在 LLVM 解包目录中查找工具；官方压缩包在顶层带有版本目录，Windows
 /// 归档和 Unix 归档的布局因此统一按相对路径处理。
 pub(super) fn find_binary(dir: &Path, name: &str) -> Option<PathBuf> {
-    let exe = exe_name(name);
+    let exe = executable_name(name);
     let mut directories = vec![(dir.to_owned(), 0usize)];
     while let Some((directory, depth)) = directories.pop() {
         if depth > 6 {
@@ -87,29 +81,15 @@ pub(super) fn find_binary(dir: &Path, name: &str) -> Option<PathBuf> {
 
 pub(super) fn find_on_path(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
-    let exe = exe_name(name);
+    let exe = executable_name(name);
     std::env::split_paths(&path)
         .map(|directory| directory.join(&exe))
         .find(|candidate| candidate.is_file())
 }
 
 pub(super) fn set_executable(path: &Path) -> Result<(), String> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut permissions = fs::metadata(path)
-            .map_err(|error| format!("读取 {} 失败：{error}", path.display()))?
-            .permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(path, permissions)
-            .map_err(|error| format!("设置 {} 可执行位失败：{error}", path.display()))?;
-    }
-    #[cfg(not(unix))]
-    {
-        // Windows zip 内的 .exe 自带可执行语义，无需额外处理。
-        let _ = path;
-    }
-    Ok(())
+    set_unix_mode(path, 0o755)
+        .map_err(|error| format!("设置 {} 可执行位失败：{error}", path.display()))
 }
 
 #[cfg(test)]
@@ -133,10 +113,10 @@ mod tests {
             .join("Contents")
             .join("bin");
         fs::create_dir_all(&nested).unwrap_or_else(|error| panic!("mkdir failed: {error}"));
-        let binary = nested.join(exe_name("cmake"));
+        let binary = nested.join(executable_name("cmake"));
         fs::write(&binary, b"MZ").unwrap_or_else(|error| panic!("write failed: {error}"));
 
-        let found = find_cmake_binary(&dir, &exe_name("cmake"), 0);
+        let found = find_cmake_binary(&dir, &executable_name("cmake"), 0);
         assert_eq!(found, Some(binary));
         let _ = fs::remove_dir_all(&dir);
     }
@@ -146,11 +126,14 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("panta-provision-empty-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap_or_else(|error| panic!("mkdir failed: {error}"));
-        assert_eq!(find_cmake_binary(&dir, exe_name("cmake").as_str(), 0), None);
+        assert_eq!(
+            find_cmake_binary(&dir, executable_name("cmake").as_str(), 0),
+            None
+        );
         assert_eq!(
             find_cmake_binary(
                 &PathBuf::from("/nonexistent-panta"),
-                exe_name("cmake").as_str(),
+                executable_name("cmake").as_str(),
                 0
             ),
             None

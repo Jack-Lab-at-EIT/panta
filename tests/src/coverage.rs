@@ -316,7 +316,7 @@ pub(super) fn native_coverage() -> Result<(), Box<dyn Error>> {
     let mut merge = Command::new(
         llvm.root
             .join("bin")
-            .join(panta_build::exe_name("llvm-profdata")),
+            .join(yuki_platform::host::executable_name("llvm-profdata")),
     );
     merge
         .args(["merge", "-sparse"])
@@ -331,7 +331,7 @@ pub(super) fn native_coverage() -> Result<(), Box<dyn Error>> {
     let llvm_cov = llvm
         .root
         .join("bin")
-        .join(panta_build::exe_name("llvm-cov"));
+        .join(yuki_platform::host::executable_name("llvm-cov"));
     let mut report = native_llvm_cov_command(&llvm_cov, "report", first, &binaries, &merged);
     report.args([
         "--ignore-filename-regex=(/target/|googletest|/usr/)",

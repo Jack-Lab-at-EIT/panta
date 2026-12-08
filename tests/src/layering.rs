@@ -11,11 +11,11 @@ use crate::command::run;
 use crate::paths::{repository_root, target_root};
 
 const ALLOWED_RUST_EDGES: &[(&str, &[&str])] = &[
-    ("panta-foundation", &[]),
-    ("panta-build", &[]),
+    ("yuki-platform", &[]),
+    ("panta-build", &["yuki-platform"]),
     ("panta-dsl-core", &[]),
     ("panta-mesh", &[]),
-    ("panta-file-exchange", &["panta-mesh"]),
+    ("panta-file-exchange", &["panta-mesh", "yuki-platform"]),
     ("panta-dslc", &["panta-dsl-core"]),
     (
         "panta-core",
@@ -23,24 +23,24 @@ const ALLOWED_RUST_EDGES: &[(&str, &[&str])] = &[
             "panta-file-exchange",
             "panta-mesh",
             "panta-dsl-core",
-            "panta-foundation",
+            "yuki-platform",
         ],
     ),
     (
         "panta-ffi",
-        &[
-            "panta-core",
-            "panta-mesh",
-            "panta-foundation",
-            "panta-build",
-        ],
+        &["panta-core", "panta-mesh", "panta-build", "yuki-platform"],
     ),
     (
         "panta-launcher",
-        &["panta-ffi", "panta-build", "panta-dsl-core"],
+        &[
+            "panta-ffi",
+            "panta-build",
+            "panta-dsl-core",
+            "yuki-platform",
+        ],
     ),
     ("panta-cli", &["panta-core"]),
-    ("panta-tests", &["panta-build"]),
+    ("panta-tests", &["panta-build", "yuki-platform"]),
 ];
 
 pub(super) fn run_lint() -> Result<(), Box<dyn Error>> {
@@ -104,6 +104,13 @@ fn validate_cargo_metadata(metadata: &Value) -> Result<BTreeSet<(String, String)
         let name = required_string(package, "name")?;
         package_names.insert(id.to_owned(), name.to_owned());
     }
+    for name in package_names.values() {
+        if !name.starts_with("yuki-") && !name.starts_with("panta-") {
+            return Err(format!(
+                "workspace crate 名必须属于 yuki-* 或 panta-*：{name}"
+            ));
+        }
+    }
     if let Some(missing) = member_ids
         .iter()
         .find(|id| !package_names.contains_key(*id))
@@ -128,14 +135,28 @@ fn validate_cargo_metadata(metadata: &Value) -> Result<BTreeSet<(String, String)
             .ok_or_else(|| format!("{source} 缺少 dependencies 数组"))?;
         for dependency in dependencies {
             let destination = required_string(dependency, "name")?;
+            let kind = dependency
+                .get("kind")
+                .and_then(Value::as_str)
+                .unwrap_or("normal");
+            if source.starts_with("yuki-") && destination.starts_with("panta-") {
+                return Err(format!(
+                    "平台 crate 不允许依赖领域 crate：{source} -> {destination}（{kind}）"
+                ));
+            }
+            if matches!(
+                source.as_str(),
+                "panta-core" | "panta-file-exchange" | "panta-mesh" | "panta-dsl-core"
+            ) && matches!(destination, "cxx" | "cxx-build")
+            {
+                return Err(format!(
+                    "纯 Rust crate 不允许依赖 CXX：{source} -> {destination}（{kind}）"
+                ));
+            }
             if !workspace_names.contains(destination) {
                 continue;
             }
             if !allowed.contains(&destination) {
-                let kind = dependency
-                    .get("kind")
-                    .and_then(Value::as_str)
-                    .unwrap_or("normal");
                 return Err(format!(
                     "禁止的 workspace 依赖边：{source} -> {destination}（{kind}）"
                 ));
@@ -198,7 +219,8 @@ mod tests {
     }
 
     #[test]
-    fn rejects_forbidden_workspace_edge_with_source_and_kind() {
+    fn rejects_forbidden_workspace_edge_with_source_and_kind()
+    -> Result<(), Box<dyn std::error::Error>> {
         let metadata = json!({
             "workspace_members": ["mesh-id", "core-id"],
             "packages": [
@@ -213,13 +235,15 @@ mod tests {
             error.is_err(),
             "forbidden architecture edge unexpectedly passed"
         );
-        let message = error.err().unwrap_or_default();
+        let message = error.err().ok_or("expected forbidden architecture edge")?;
         assert!(message.contains("panta-mesh -> panta-core"));
         assert!(message.contains("build"));
+        Ok(())
     }
 
     #[test]
-    fn rejects_workspace_crate_missing_from_allowed_layer_table() {
+    fn rejects_workspace_crate_missing_from_allowed_layer_table()
+    -> Result<(), Box<dyn std::error::Error>> {
         let metadata = json!({
             "workspace_members": ["unknown-id"],
             "packages": [{"id": "unknown-id", "name": "panta-new-crate", "dependencies": []}]
@@ -229,6 +253,74 @@ mod tests {
             error.is_err(),
             "unregistered workspace crate unexpectedly passed"
         );
-        assert!(error.err().unwrap_or_default().contains("panta-new-crate"));
+        let message = error.err().ok_or("expected unknown workspace crate")?;
+        assert!(message.contains("panta-new-crate"));
+        Ok(())
+    }
+
+    #[test]
+    fn accepts_platform_external_dependencies_and_rejects_domain_dependencies()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let valid = json!({"workspace_members":["platform","core","exchange"],"packages":[
+            {"id":"platform","name":"yuki-platform","dependencies":[
+                {"name":"rustix","kind":null,"optional":true},
+                {"name":"windows-sys","kind":null,"optional":true,"target":"cfg(windows)"},
+                {"name":"serde","kind":"build","target":"cfg(unix)"}
+            ]},
+            {"id":"core","name":"panta-core","dependencies":[{"name":"yuki-platform","kind":null}]},
+            {"id":"exchange","name":"panta-file-exchange","dependencies":[{"name":"yuki-platform","kind":null}]}
+        ]});
+        validate_cargo_metadata(&valid).map_err(|error| error.to_owned())?;
+        for dependency in [
+            json!({"name":"panta-outside","kind":null}),
+            json!({"name":"panta-outside","kind":"build"}),
+            json!({"name":"panta-outside","kind":"dev"}),
+            json!({"name":"panta-outside","kind":null,"optional":true}),
+            json!({"name":"panta-outside","kind":null,"target":"cfg(unix)"}),
+            json!({"name":"panta-outside","kind":"build","rename":"alias"}),
+        ] {
+            let invalid = json!({"workspace_members":["platform"],"packages":[{"id":"platform","name":"yuki-platform","dependencies":[dependency]}]});
+            let error = match validate_cargo_metadata(&invalid) {
+                Ok(_) => return Err("yuki-platform unexpectedly accepted a dependency".into()),
+                Err(error) => error,
+            };
+            assert!(error.contains("yuki-platform -> panta-outside"), "{error}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn pure_rust_domains_reject_cxx_but_ffi_may_use_it() -> Result<(), Box<dyn std::error::Error>> {
+        for source in [
+            "panta-core",
+            "panta-file-exchange",
+            "panta-mesh",
+            "panta-dsl-core",
+        ] {
+            let metadata = json!({"workspace_members":["source"],"packages":[{"id":"source","name":source,"dependencies":[{"name":"cxx-build","kind":"build"}]}]});
+            let error = match validate_cargo_metadata(&metadata) {
+                Ok(_) => return Err(format!("{source} unexpectedly accepted cxx-build").into()),
+                Err(error) => error,
+            };
+            assert!(
+                error.contains(source) && error.contains("cxx-build"),
+                "{error}"
+            );
+        }
+        let ffi = json!({"workspace_members":["ffi"],"packages":[{"id":"ffi","name":"panta-ffi","dependencies":[{"name":"cxx-build","kind":"build"}]}]});
+        validate_cargo_metadata(&ffi).map_err(|error| error.to_owned())?;
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_workspace_member_outside_reserved_namespaces()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let metadata = json!({"workspace_members":["other"],"packages":[{"id":"other","name":"third-party","dependencies":[]}]});
+        let error = match validate_cargo_metadata(&metadata) {
+            Ok(_) => return Err("unexpectedly accepted unnamespaced workspace member".into()),
+            Err(error) => error,
+        };
+        assert!(error.contains("third-party"));
+        Ok(())
     }
 }

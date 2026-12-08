@@ -194,6 +194,7 @@
 | 184 | [架构、结构与性能全面优化](task/184-architecture-performance-remediation.md) | 应用平台与验证维护 | 183 | done |
 | 185 | [Brooks-Health 重复目录与测试断言收口](task/185-brooks-health-duplication-and-tests.md) | 应用平台与验证维护 | 184 | done |
 | 186 | [升级 VTK 9.7.2 SDK 并验证 Panta 接入](task/186-vtk-sdk-upgrade.md) | 交付基础 | 038 | in-progress |
+| 187 | [Rust crate 边界与工程会话职责](task/187-platform-crate-boundaries.md) | Rust 架构整理 | 023, 047, 111, 117, 119, 120, 121, 170 | implemented |
 
 ## 仓库与文档维护
 

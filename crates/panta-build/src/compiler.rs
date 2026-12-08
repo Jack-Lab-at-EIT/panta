@@ -7,6 +7,7 @@ use crate::assets::{LLVM_VERSION, Tool};
 use crate::environment::use_system_tools;
 use crate::install::ensure_tool;
 use crate::paths::{find_binary, find_on_path, set_executable};
+use yuki_platform::host::{HOST_OS, HostOs};
 
 /// 两条 C++ 构建链必须消费同一份 LLVM 目录中的工具。
 #[derive(Clone, Debug)]
@@ -60,8 +61,16 @@ pub fn resolve_llvm_compilers(target_root: &Path) -> Result<LlvmCompilers, Strin
 }
 
 fn resolve_system_llvm() -> Result<LlvmCompilers, String> {
-    let cxx_name = if cfg!(windows) { "clang-cl" } else { "clang++" };
-    let c_name = if cfg!(windows) { "clang-cl" } else { "clang" };
+    let cxx_name = if HOST_OS == HostOs::Windows {
+        "clang-cl"
+    } else {
+        "clang++"
+    };
+    let c_name = if HOST_OS == HostOs::Windows {
+        "clang-cl"
+    } else {
+        "clang"
+    };
     let clangxx = env_or_path("CXX", cxx_name)?;
     let clang = env_or_path("CC", c_name)?;
     let clang_format = env_or_path("CLANG_FORMAT", "clang-format")?;
@@ -70,7 +79,7 @@ fn resolve_system_llvm() -> Result<LlvmCompilers, String> {
         .and_then(Path::parent)
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from("."));
-    let clang_cl = cfg!(windows).then_some(clangxx.clone());
+    let clang_cl = (HOST_OS == HostOs::Windows).then_some(clangxx.clone());
     Ok(LlvmCompilers {
         root,
         clang,

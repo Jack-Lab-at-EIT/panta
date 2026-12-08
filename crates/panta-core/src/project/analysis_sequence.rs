@@ -1,7 +1,8 @@
 //! 方案分析序列目录与持久化命令；当前方案快照见 plan_settings。
 use super::model::next_revision;
 use super::storage::write_manifest;
-use super::{ProjectError, ProjectManifest, ProjectService, ProjectSnapshot};
+use super::{ImportRecord, ProjectError, ProjectService, ProjectSnapshot};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// 稳定领域 ID 与英文源文案；翻译由 Qt 展示层处理。
@@ -60,10 +61,12 @@ pub(super) fn definition(id: &str) -> Option<&'static AnalysisSequenceDefinition
     ANALYSIS_SEQUENCES.iter().find(|entry| entry.id == id)
 }
 
-pub(super) fn validate_sequences(manifest: &ProjectManifest) -> Result<(), ProjectError> {
-    for (id, sequence) in &manifest.analysis_sequences {
-        if !manifest.imports.iter().any(|record| record.id == *id) || definition(sequence).is_none()
-        {
+pub(super) fn validate_sequences(
+    imports: &[ImportRecord],
+    sequences: &BTreeMap<String, String>,
+) -> Result<(), ProjectError> {
+    for (id, sequence) in sequences {
+        if !imports.iter().any(|record| record.id == *id) || definition(sequence).is_none() {
             return Err(ProjectError::ManifestInvalid(format!(
                 "invalid analysis sequence for {id}"
             )));

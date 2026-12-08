@@ -144,11 +144,7 @@ impl SolverAdapter {
             return Err(invalid("求解器可执行文件必须与描述文件同目录"));
         }
         let executable = profile_path.with_file_name(executable_name);
-        if cfg!(windows)
-            && !executable
-                .extension()
-                .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"))
-        {
+        if !yuki_platform::host::executable_extension_matches(&executable) {
             return Err(invalid("Windows 求解器必须是 .exe 程序"));
         }
         require_file(&executable)?;

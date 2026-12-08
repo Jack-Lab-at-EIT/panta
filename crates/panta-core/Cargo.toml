@@ -15,7 +15,7 @@ sha2.workspace = true
 panta-mesh.workspace = true
 panta-file-exchange.workspace = true
 panta-dsl-core.workspace = true
-panta-foundation.workspace = true
+yuki-platform = { workspace = true, features = ["file-publication"] }
 
 [build-dependencies]
 panta-dsl-core.workspace = true

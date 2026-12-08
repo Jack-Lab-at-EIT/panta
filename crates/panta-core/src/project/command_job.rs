@@ -1,12 +1,10 @@
 //! 后台工程命令只准备拥有式结果，服务线程校验请求身份后发布。
 
 use super::model::validate_name;
-use super::service::{resolve_asset_path, validate_mesh_assets};
 use super::storage::write_manifest;
 use super::{
-    PROJECT_FILE_EXTENSION, PROJECT_SCHEMA_VERSION, ProjectError, ProjectManifest, ProjectService,
-    ProjectSnapshot, ProjectState, analysis_mesh_type, analysis_sequence, gate_location, material,
-    process_settings,
+    PROJECT_FILE_EXTENSION, ProjectError, ProjectService, ProjectSnapshot, ProjectState,
+    analysis_mesh_type, analysis_sequence,
 };
 use crate::path::{PathService, RootCategory};
 use std::collections::BTreeMap;
@@ -293,55 +291,10 @@ pub(super) fn prepare_open(path: &Path) -> Result<PreparedReplacement, ProjectEr
     if !is_panta_file {
         return Err(ProjectError::InvalidFile(path.display().to_string()));
     }
-    let bytes =
-        fs::read(path).map_err(|error| ProjectError::Io(format!("{}: {error}", path.display())))?;
-    // 先只读取版本号，确保旧 schema 不会因其记录形状与当前模型不同而
-    // 被误报为当前清单损坏。
-    #[derive(serde::Deserialize)]
-    struct SchemaEnvelope {
-        schema: u32,
-    }
-
-    let envelope: SchemaEnvelope = serde_json::from_slice(&bytes)
-        .map_err(|error| ProjectError::ManifestInvalid(format!("{}: {error}", path.display())))?;
-    if envelope.schema != PROJECT_SCHEMA_VERSION {
-        return Err(ProjectError::UnsupportedSchema(envelope.schema));
-    }
-    let manifest: ProjectManifest = serde_json::from_slice(&bytes)
-        .map_err(|error| ProjectError::ManifestInvalid(format!("{}: {error}", path.display())))?;
-    validate_mesh_assets(&manifest.imports, &manifest.mesh_assets)?;
-    validate_name(&manifest.name)?;
-    analysis_sequence::validate_sequences(&manifest)?;
-    analysis_mesh_type::validate_mesh_types(&manifest)?;
-    material::validate_materials(&manifest)?;
-    process_settings::validate_settings(&manifest.imports, &manifest.fill_settings)?;
-    gate_location::validate_settings(&manifest.imports, &manifest.gate_location_settings)?;
+    let state = super::repository::read_project(path)?;
     let project_root = path
         .parent()
         .ok_or_else(|| ProjectError::Io("project has no package directory".to_owned()))?;
-    for asset in manifest.mesh_assets.values() {
-        resolve_asset_path(project_root, &asset.relative_path)?;
-        if let Some(geometry) = &asset.geometry {
-            resolve_asset_path(project_root, &geometry.relative_path)?;
-        }
-        if let Some(indexed) = &asset.indexed_import {
-            indexed.validate(project_root)?;
-        }
-    }
-    let state = ProjectState {
-        path: path.to_path_buf(),
-        name: manifest.name,
-        revision: manifest.revision,
-        persisted_revision: Some(manifest.revision),
-        dirty: false,
-        imports: manifest.imports,
-        mesh_assets: manifest.mesh_assets,
-        analysis_sequences: manifest.analysis_sequences,
-        analysis_mesh_types: manifest.analysis_mesh_types,
-        materials: manifest.materials,
-        fill_settings: manifest.fill_settings,
-        gate_location_settings: manifest.gate_location_settings,
-    };
     let paths = prepare_paths(project_root)?;
     Ok(PreparedReplacement { state, paths })
 }

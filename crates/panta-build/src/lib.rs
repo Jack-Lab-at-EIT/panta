@@ -22,11 +22,10 @@ pub use compiler::{
     LlvmCompilers, compiler_rt_dll_dir, resolve_cmake, resolve_llvm_compilers, resolve_ninja,
 };
 pub use environment::{
-    macos_deployment_target, macos_sdk, native_test_env, prepend_path, target_root,
-    use_system_tools, windows_sdk_env,
+    macos_deployment_target, native_test_env, prepend_path, target_root, use_system_tools,
 };
 pub use install::{install_directory, install_lock};
-pub use paths::{exe_name, toolchain_root};
+pub use paths::toolchain_root;
 
 /// 解析按需安装并经 SHA256 校验的 hyperfine 命令。
 pub fn resolve_hyperfine(target_root: &Path) -> Result<PathBuf, String> {

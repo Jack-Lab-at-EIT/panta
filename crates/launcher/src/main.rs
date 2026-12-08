@@ -7,8 +7,9 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use yuki_platform::host::{HOST_OS, HostOs};
+use yuki_platform::process::forwarded_exit_code;
 
-#[cfg(target_os = "macos")]
 mod macos_package;
 #[cfg(all(test, not(miri)))]
 mod package_tests;
@@ -92,18 +93,22 @@ fn install_package_from(
         .arg("--component")
         .arg("Runtime")
         .arg("--prefix");
-    #[cfg(target_os = "macos")]
-    let status = macos_package::install(&mut install, prefix)?;
-    #[cfg(not(target_os = "macos"))]
-    let status = install
-        .arg(prefix)
-        .status()
-        .map_err(|error| format!("无法启动 CMake install：{error}"))?;
+    let status = if matches!(HOST_OS, HostOs::Macos) {
+        macos_package::install(&mut install, prefix)?
+    } else {
+        install
+            .arg(prefix)
+            .status()
+            .map_err(|error| format!("无法启动 CMake install：{error}"))?
+    };
     if status.success() {
         println!("panta 安装目录：{}", prefix.display());
         Ok(ExitCode::SUCCESS)
     } else {
-        Ok(exit_code_of(&status))
+        Ok(forwarded_exit_code(
+            &status,
+            ExitCode::from(EXIT_SIGNAL_FALLBACK),
+        ))
     }
 }
 
@@ -143,26 +148,12 @@ fn run(product: Option<&Path>, arguments: &[OsString]) -> Result<ExitCode, Strin
     let mut command = std::process::Command::new(product);
     command.args(arguments);
     match command.status() {
-        Ok(status) => Ok(exit_code_of(&status)),
+        Ok(status) => Ok(forwarded_exit_code(
+            &status,
+            ExitCode::from(EXIT_SIGNAL_FALLBACK),
+        )),
         Err(error) => Err(format!("无法启动 {}：{error}", product.display())),
     }
-}
-
-/// 退出码转发规则：平台退出码取低 8 位（POSIX 语义；Windows 上超出 255 的
-/// 系统码会被截断，桌面化时由 005 重新审视）；信号终止映射为 128+信号号，
-/// 无信号号信息时回退到 SIGINT 约定的 130。
-fn exit_code_of(status: &std::process::ExitStatus) -> ExitCode {
-    if let Some(code) = status.code() {
-        return ExitCode::from((code & 0xFF) as u8);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        if let Some(signal) = status.signal() {
-            return ExitCode::from((128 + signal).min(u8::MAX.into()) as u8);
-        }
-    }
-    ExitCode::from(EXIT_SIGNAL_FALLBACK)
 }
 
 #[cfg(test)]

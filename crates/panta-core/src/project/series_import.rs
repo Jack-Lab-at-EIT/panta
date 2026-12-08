@@ -7,6 +7,7 @@ use panta_file_exchange::import::{PvdFrame as Frame, parse_pvd_index, source_dig
 use panta_file_exchange::parser::grid::validate_surface_summary;
 use panta_mesh::{FieldAssociation, IndexedMesh, ScalarField};
 use std::path::{Path, PathBuf};
+use yuki_platform::{ContainmentError, canonicalize_within};
 
 pub(super) const MAX_PVD_FRAMES: usize = 4096;
 const MAX_SERIES_SOURCE_BYTES: u64 = 1024 * 1024 * 1024;
@@ -273,16 +274,15 @@ fn read_frame(
 
 fn resolve_frame(root: &Path, entry: &Frame) -> Result<PathBuf, ProjectError> {
     let path = root.join(&entry.file);
-    let canonical = path.canonicalize().map_err(|error| {
-        ProjectError::ImportFileMissing(frame_context(entry, &error.to_string()))
-    })?;
-    if !canonical.starts_with(root) {
-        return Err(ProjectError::ImportInvalidFile(frame_context(
+    canonicalize_within(root, &path).map_err(|error| match error {
+        ContainmentError::Io(error) => {
+            ProjectError::ImportFileMissing(frame_context(entry, &error.to_string()))
+        }
+        ContainmentError::NotContained(_) => ProjectError::ImportInvalidFile(frame_context(
             entry,
             "frame resolves outside the PVD directory",
-        )));
-    }
-    Ok(canonical)
+        )),
+    })
 }
 
 fn frame_context(entry: &Frame, detail: &str) -> String {

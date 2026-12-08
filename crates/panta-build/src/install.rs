@@ -7,13 +7,14 @@ use fs4::{FileExt, TryLockError};
 
 use crate::archive::{download, extract, extract_llvm_nsis, sha256_file};
 use crate::assets::Tool;
-use crate::paths::{exe_name, find_binary, find_cmake_binary, set_executable, tools_root};
+use crate::paths::{find_binary, find_cmake_binary, set_executable, tools_root};
+use yuki_platform::host::{HOST_ARCH, HOST_OS, HOST_OS_NAME, HostOs, executable_name};
 
 impl Tool {
     /// 解包后二进制的定位：CMake 在 `<top>/bin/`（macOS 额外嵌套
     /// CMake.app/Contents），Ninja 在解包根。
     fn locate_installed(self, root: &Path) -> Option<PathBuf> {
-        let exe = exe_name(self.name());
+        let exe = executable_name(self.name());
         match self {
             Tool::Ninja => {
                 let candidate = root.join(&exe);
@@ -27,7 +28,11 @@ impl Tool {
             Tool::Hyperfine => find_binary(root, "hyperfine"),
             Tool::Cmake => find_cmake_binary(root, &exe, 0),
             Tool::Llvm => {
-                let compiler = if cfg!(windows) { "clang-cl" } else { "clang++" };
+                let compiler = if HOST_OS == HostOs::Windows {
+                    "clang-cl"
+                } else {
+                    "clang++"
+                };
                 find_binary(root, compiler)
             }
         }
@@ -50,8 +55,7 @@ pub(super) fn ensure_tool(
             "本平台（{}/{}/托管清单）没有固定的 {name} 预编译资产；\
              请登记固定资产，或显式设置 PANTA_USE_SYSTEM_TOOLS=1 后用 CMAKE/PATH 提供本机工具；\
              供给资产登记见 ai-docs/standards/dependency-acquisition.md",
-            std::env::consts::OS,
-            std::env::consts::ARCH
+            HOST_OS_NAME, HOST_ARCH
         ));
     };
 
@@ -59,7 +63,7 @@ pub(super) fn ensure_tool(
     let install = |staging: &Path| -> Result<(), String> {
         let archives = tools_root(target_root).join("archives");
         fs::create_dir_all(&archives).map_err(|e| e.to_string())?;
-        let suffix = if cfg!(windows) && matches!(tool, Tool::Llvm) {
+        let suffix = if HOST_OS == HostOs::Windows && matches!(tool, Tool::Llvm) {
             "exe"
         } else {
             "archive"
@@ -83,7 +87,7 @@ pub(super) fn ensure_tool(
             }
             fs::rename(&partial, &archive).map_err(|e| e.to_string())?;
         }
-        if cfg!(windows) && matches!(tool, Tool::Llvm) {
+        if HOST_OS == HostOs::Windows && matches!(tool, Tool::Llvm) {
             // 只有 LLVM 冷缓存或损坏重装需要解包器。锁顺序固定为 LLVM → 7-Zip。
             let seven_zip = ensure_tool(Tool::SevenZip, target_root, None)?;
             extract_llvm_nsis(&seven_zip, &archive, staging)?;

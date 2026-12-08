@@ -16,11 +16,12 @@ crate-type = ["rlib", "staticlib"]
 cxx.workspace = true
 panta-core.workspace = true
 panta-mesh.workspace = true
-panta-foundation.workspace = true
+yuki-platform = { workspace = true, features = ["crash-reporting"] }
 
 [build-dependencies]
 cxx-build.workspace = true
 panta-build.workspace = true
+yuki-platform = { workspace = true, features = ["sdk-discovery"] }
 
 [lints]
 workspace = true

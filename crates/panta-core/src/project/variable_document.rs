@@ -8,6 +8,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
+use yuki_platform::{ContainmentError, canonicalize_within};
 
 static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
 const FILE_NAME: &str = "variables.pa";
@@ -24,13 +25,17 @@ pub(super) fn path(project_file: &Path) -> Result<PathBuf, ProjectError> {
     // 读取现存文件时拒绝指向工程目录外的链接；写入会以 rename 替换目标，
     // 不会跟随链接，但同样验证它以保持读写路径语义一致。
     if target.exists() {
-        let canonical_target = fs::canonicalize(&target)
-            .map_err(|error| ProjectError::Io(format!("{}: {error}", target.display())))?;
-        if !canonical_target.starts_with(&canonical_root) {
-            return Err(ProjectError::Io(format!(
-                "variable document escapes project root: {}",
-                target.display()
-            )));
+        match canonicalize_within(&canonical_root, &target) {
+            Ok(_) => {}
+            Err(ContainmentError::Io(error)) => {
+                return Err(ProjectError::Io(format!("{}: {error}", target.display())));
+            }
+            Err(ContainmentError::NotContained(_)) => {
+                return Err(ProjectError::Io(format!(
+                    "variable document escapes project root: {}",
+                    target.display()
+                )));
+            }
         }
     }
     Ok(target)

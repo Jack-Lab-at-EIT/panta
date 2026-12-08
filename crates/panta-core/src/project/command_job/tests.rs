@@ -274,11 +274,8 @@ fn sequence_validates_frozen_identity_and_persists_in_worker()
         assert_eq!(result.is_ok(), valid);
     }
     assert_eq!(service.current()?.revision, 1);
-    let manifest: ProjectManifest = serde_json::from_slice(&fs::read(project.path)?)?;
-    assert_eq!(
-        manifest.analysis_sequences.get("part").map(String::as_str),
-        Some("cool")
-    );
+    let manifest: serde_json::Value = serde_json::from_slice(&fs::read(project.path)?)?;
+    assert_eq!(manifest["analysis_sequences"]["part"], "cool");
     Ok(())
 }
 

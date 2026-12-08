@@ -6,7 +6,7 @@
 
 | 主题 | 文档 | 范围 |
 |---|---|---|
-| Rust 领域与 C++ 重库边界 | [适配边界与 crate 规划](native-domain-boundaries.md) | 本仓库；当前审计与目标 |
+| Rust crate 与 C++ 重库边界 | [crate 命名与分层](../standards/layering.md#rust-crate-命名与提取)、[重库适配边界](native-domain-boundaries.md) | 可提取库、产品模块与 native 适配 |
 | 目录与模块归属 | [目录规划](repository-layout.md) | 本仓库 |
 | Rust 应用命令层 | [GUI / CLI 共享命令设计](command-layer.md) | 当前 GUI / CLI 边界与后续扩展 |
 | Cargo/CMake、运行与部署 | [构建与开发](build-and-development.md) | 本仓库 |
@@ -39,8 +39,8 @@ Rust Solver Client → 进程协议 → [External] MoldSolver
 
 这是目标职责；现有 native STEP 摘要、Mesh IR 与 Rust 服务的接入状态见 [重库适配与 Rust 领域模块](native-domain-boundaries.md)。Rust 拥有业务、数据与编排，C++ 适配器实际调用重库并封装其类型 / 异常 / 生命周期。VTK 后端还负责窗口、输入与逐帧显示，不为每帧形成 QML → C++ → Rust → C++ → VTK 的往返。
 
-进程级设施单独归 Rust 基础设施层：`panta-foundation` 实现崩溃信号、日志
-等需要操作系统边界的能力，`panta-ffi` 只把安全入口映射到 CXX；`panta-core`
+`yuki-platform` 统一 Rust 的宿主识别、文件、进程、崩溃记录和系统 SDK 原语。
+`panta-ffi` 以应用标识装配崩溃日志并将安全入口映射到 CXX。`panta-core`
 保持领域模型职责和无手写 `unsafe`。VTK 只存在于
 `native/visualization/src/vtk/` 适配器，`RenderScene`、`ViewportBackend` 和
 QML 公共头不暴露 VTK 类型。当前 `App.qml` 已创建 `CaeViewport`，但 Linux 当前锁定 Wayland，纯 X11 需要单独制品变体；模块加载/类型创建测试仍保留，供

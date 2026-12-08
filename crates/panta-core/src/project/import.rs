@@ -387,9 +387,8 @@ fn write_import_mesh_asset(
         };
         record.mesh_asset_id = asset_id;
         let mut asset_reference = new_import_asset_ref(record, mesh);
-        let asset_path =
-            super::service::resolve_asset_path(project_root, &asset_reference.relative_path)
-                .map_err(|error| ProjectError::ImportAssetWriteFailed(error.to_string()))?;
+        let asset_path = super::resolve_asset_path(project_root, &asset_reference.relative_path)
+            .map_err(|error| ProjectError::ImportAssetWriteFailed(error.to_string()))?;
         let write_result = mesh_assets::write_mesh_asset_or_reuse(&asset_path, mesh)
             .map_err(|error| ProjectError::ImportAssetWriteFailed(error.to_string()))?;
         if let Some((digest, created)) = write_result {

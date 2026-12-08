@@ -1,7 +1,8 @@
 //! 内置材料的展示目录和按导入记录保存的选择；不执行材料本构计算。
 use super::model::next_revision;
-use super::{ProjectError, ProjectManifest, ProjectService, storage};
+use super::{ImportRecord, ProjectError, ProjectService, storage};
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -102,11 +103,12 @@ pub fn default_material() -> Result<&'static MaterialDefinition, ProjectError> {
         .map_err(|error| ProjectError::ManifestInvalid(error.clone()))
 }
 
-pub(super) fn validate_materials(manifest: &ProjectManifest) -> Result<(), ProjectError> {
-    for (id, material) in &manifest.materials {
-        if !manifest.imports.iter().any(|record| record.id == *id)
-            || material != &default_material()?.id
-        {
+pub(super) fn validate_materials(
+    imports: &[ImportRecord],
+    materials: &BTreeMap<String, String>,
+) -> Result<(), ProjectError> {
+    for (id, material) in materials {
+        if !imports.iter().any(|record| record.id == *id) || material != &default_material()?.id {
             return Err(ProjectError::ManifestInvalid(format!(
                 "invalid material for {id}"
             )));

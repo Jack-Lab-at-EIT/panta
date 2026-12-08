@@ -100,7 +100,7 @@ void write_stderr_utf8(std::string_view message) {
 } // namespace
 
 int main(int argc, char* argv[]) {
-    // 原生崩溃此前控制台零输出（任务 047，Rust 实现 panta_foundation::crash）：
+    // 原生崩溃记录由 yuki_platform::crash 提供（任务 047、187）：
     // 先于一切逻辑安装；失败直接写 stderr，此时 Qt 应用尚未创建。
     try {
         panta::ffi::install_crash_handler(rust::String(""));

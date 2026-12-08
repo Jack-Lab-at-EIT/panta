@@ -10,6 +10,7 @@ use crate::command::{cargo_command, cargo_scanner, run, run_scanner};
 use crate::format::run_cmake_tool;
 use crate::paths::{native_build_dir, repository_root, target_root};
 use crate::test_scope::{NativeLintScope, is_cmake_path};
+use yuki_platform::host::{HOST_OS, HostOs};
 
 #[derive(Clone, Copy)]
 enum LlvmChecks {
@@ -27,7 +28,7 @@ pub(super) fn lint(
     let objcxx_only = match (tool, arguments) {
         (_, []) => false,
         (Some("clang-tidy" | "includes"), [argument])
-            if cfg!(target_os = "macos") && argument == "--objcxx-only" =>
+            if HOST_OS == HostOs::Macos && argument == "--objcxx-only" =>
         {
             true
         }
@@ -237,7 +238,7 @@ fn active_native_scope(mut scope: NativeLintScope, objcxx_only: bool) -> NativeL
             if objcxx_only {
                 objcxx
             } else {
-                !objcxx || cfg!(target_os = "macos")
+                !objcxx || HOST_OS == HostOs::Macos
             }
         });
     }
@@ -336,7 +337,7 @@ fn scan_clang_tidy(
     let tool = llvm
         .root
         .join("bin")
-        .join(panta_build::exe_name("clang-tidy"));
+        .join(yuki_platform::host::executable_name("clang-tidy"));
     let env = panta_build::native_test_env(target_root(), env!("PANTA_TEST_HOST"))?;
     // 翻译单元的分析耗时不同，按完成顺序领取下一项。修复可能写入共用头文件。
     let workers = if check {
@@ -460,7 +461,7 @@ fn scan_cppcheck() -> Result<(), Box<dyn Error>> {
         "--library=qt,googletest,{}",
         root.join("tests/cppcheck-qt.cfg").display()
     ));
-    command.arg(if cfg!(windows) {
+    command.arg(if HOST_OS == HostOs::Windows {
         "--platform=win64"
     } else {
         "--platform=unix64"
