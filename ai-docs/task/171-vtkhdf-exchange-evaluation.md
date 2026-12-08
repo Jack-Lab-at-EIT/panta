@@ -1,6 +1,6 @@
 # 171 — VTKHDF 大规模结果交换验证
 
-- 状态：in-progress
+- 状态：done
 - 阶段：CAE 数据交换
 - 依赖：[164](164-indexed-pmesh-vtu.md)、[169](169-pvd-result-series-import.md)、[186](186-vtk-sdk-upgrade.md)
 - 优先级：P2
@@ -16,8 +16,8 @@
 
 ## 验收
 
-- [ ] Task 186 完成 Panta SDK 换版后，用同一网格和时序结果执行正式性能对照，核对时间、点场与单元场、精度及单位。
-- [ ] 基于换版后的回读与实测重新确认交付方案。记录 ParaView、VTKHDF 版本和复合数据、分块及独立时间步的已验收能力。
+- [x] ParaView 6.2.1 / VTK 9.7.2 对同一网格和时序结果完成正式性能对照，核对时间、点场与单元场、精度及单位。
+- [x] ParaView 6.2.1 实际回读 SDK 写出的完整 Fill 时序；复核复合数据、分块、外置时间步与整组搬移，并依据结果确认交付方案。
 
 ## 换版前对照的夹具与方法
 
@@ -49,10 +49,19 @@
 
 体积用十进制 MB。7 轮的首帧样本范围分别为 96.83–98.77 ms 和 64.65–71.84 ms。每轮切帧中位数的范围分别为 64.20–65.35 ms 和 36.66–37.69 ms。这些数值只作为换版前对照。
 
-## 复测安排
+## 换版前结论
 
-固定网格 Fill 历史继续交付 VTU/PVD。单文件 VTKHDF 在合成工况中节省约 84% 存储，且首帧和切帧更快。目标 ParaView 的字段单位、近邻时刻和外置时间步仍需补齐交换验证，工程资产协议沿用现行版本。[任务 186](186-vtk-sdk-upgrade.md) 跟踪 SDK 升级和 IOHDF 制品，本任务的 SDK 实测仅对应 Panta 当前锁定的 9.7.0 制品。后续采用新制品时，用目标 ParaView 和实际作业复核字段单位、时间轴精度、分块元数据层级和整组搬移。合成基准脚本和数据只在临时环境运行。
+固定网格 Fill 历史采用 VTU/PVD。换版前锁定的 9.7.0 制品仅能执行 VTU 读入验证，VTKHDF 对照在 ParaView 6.2.1 中执行。独立评审使用原始样本复算了性能表和存储降幅，并复核逐帧断言、分块探针和 HDF 数据集。正式对照使用任务 186 提供的新制品。[任务 186](186-vtk-sdk-upgrade.md)
 
-独立评审使用原始样本复算了换版前性能表和存储降幅，复核逐帧断言、分块探针、HDF 数据集及锁定 SDK 的读入证据。正式基准与结案等待任务 186。
+## VTK 9.7.2 SDK 复核
 
-2026-12-08，Panta 文档变更通过 `git diff --check`、相对链接和任务索引一致性检查。`cargo test-plan` 识别为纯文档变更，无受影响的 Rust 包或 native 测试。
+- 2026-12-08 在 macOS arm64 使用任务 186 提供的 VTK 9.7.2 SDK 归档；SHA-256 `b5d023b2b572218ee258d6fa3e09476ff0712dc7396734531edef21ab25569f2` 匹配。该包包含 `IOXML`、`IOXMLParser`、`IOHDF`，其 VTK 构建说明注明内置 HDF5 1.14.6。配置报告 `VTK 9.7.2 IOXML=1 IOHDF=1`，此前锁定 9.7.0 配置是 `IOHDF=0`。
+- 用新 SDK 编译任务 171 的 Panta `read_vtu` 小工具，并逐帧读回同一组 16 个大型 VTU 输入。16 帧均通过字段及单位标签、关联、元组数量、压力 NaN、时间顺序和首个 Tet4 断言；每帧为 132,405 点和 737,280 单元，时间从 0 到 0.328125 秒。本次临时验证命令为 `cmake -S /private/tmp/panta171.7717S4/sdk-check-972 -B /private/tmp/panta171.7717S4/sdk-check-972/build -DVTK_DIR=/private/tmp/panta171.7717S4/sdk-9.7.2/lib/cmake/vtk-9.7 -DPANTA_ROOT=/Users/yuki/eit/panta && cmake --build /private/tmp/panta171.7717S4/sdk-check-972/build --parallel 4 && /private/tmp/panta171.7717S4/sdk-check-972/build/vtu_check /private/tmp/panta171.7717S4/fill-large/pvd/frame-*.vtu`；源码和样本都只在本次临时目录中，仓库不含可直接重放的入口或夹具。
+- 使用该 SDK 编译的 C++ `vtkHDFWriter` / `vtkHDFReader` 探针成功写入并回读一组四点 Tet4：逐项断言双精度坐标、连接顺序、点温度、单元压力及 `panta_mm_per_unit=1000` 均通过。ParaView 6.2.1 对该 SDK 写出的文件读回 `vtkUnstructuredGrid`、4 点、1 单元和比例值 1000。
+- ParaView 6.2.1 所带 VTK 9.7.2 重新生成同一 96 × 64 × 20 固定 Tet4 网格、16 帧样本并逐帧回读。PVD 为 17 个文件 / 89,238,093 字节，时间轴最大误差 0，三个字段单位标签为 K、1、Pa。单文件 VTKHDF 为 1 个文件 / 13,971,123 字节，逐帧拓扑、数值、精度、缺失压力和比例 / 修订元数据回读通过，但三个字段单位标签缺失，时间轴最大误差 1.4305 × 10⁻⁸ 秒。用 h5py 检查 SDK 输出：点数 132,405、单元数 737,280；`Points` 为 Float64，`Steps/Values` 为 Float32，16 帧的 `Steps/PointOffsets`、`Steps/CellOffsets` 与 `Steps/ConnectivityIdOffsets` 全为 0，`PointDataOffsets/temperature_K` 和 `CellDataOffsets/fill_fraction` 按帧增长，表示仅固定网格坐标和拓扑共享存储。SDK 输出经 ParaView 完整逐帧断言通过，大小与 ParaView 写出的 VTKHDF 相同。
+- 小网格探针在 ParaView 6.2.1 / VTK 9.7.2 上重新通过：两分块的 `vtkPartitionedDataSet` 保留分块顺序和值；`UseExternalPartitions` 共 3 文件并在整组目录改名后可读取；`vtkPartitionedDataSetCollection` 与 `vtkMultiBlockDataSet` 还原类型和叶节点数据。分块及叶数据中的三个单位标签均缺失，坐标比例、修订与时间元数据被提升或不能按叶节点原层级取回。三个外置时间文件可直接读回各自拓扑、数值和 `TimeValue`，但主文件读取失败，因 `/VTKHDF/NumberOfPoints` 不存在；近邻时间 1.0 与 1.00000001 秒仍被读取为两个 1.0 秒。
+- 正式性能对照每格式预热一次，随后七轮交替格式顺序；每轮由新 `pvpython` 进程测首帧、16 次切帧和 RSS 高水位。取七个进程首帧、每进程切帧中位数、RSS 中位数的中位数。VTU/PVD 首帧 104.63 ms（范围 102.20–122.43），切帧 69.50 ms（68.29–75.80），峰值 RSS 414.16 MiB（413.47–414.28）；VTKHDF 首帧 68.87 ms（68.46–80.77），切帧 39.69 ms（38.58–41.86），峰值 RSS 396.94 MiB（396.78–398.53）。该轮测量在新生成样本上完成，暖页缓存和负载会影响绝对耗时，格式排序在各轮间保持一致。相比 PVD，VTKHDF 在此样本中约少 84.3% 字节、首帧约快 34%、切帧约快 43%，RSS 约低 4.1%。
+- 本次运行的临时输入、脚本与原始逐轮记录位于 `/private/tmp/panta171.7717S4`，不会随仓库提交；以上公式、网格尺寸、字段类型、缺失值和测量协议是样本说明，临时绝对路径是该次运行证据而非仓库内可复现入口。复合 / 分块 / 外置时间探针采用同一临时脚本，结果仅针对 ParaView 6.2.1。
+- 已确认单文件 VTKHDF 在代表性合成工况中存储、首帧和切帧表现较好，但其单位标签和时间精度仍不满足现有交换契约，且外置时间序列主文件不可读。SDK 生成的完整 16 帧文件已由目标 ParaView 交叉回读；生产资产协议仍沿用 VTU/PVD，因此完成本任务的格式评估，不引入产品格式或 UI 变更。
+
+2026-12-08，换版前评估文档通过 diff、链接和索引检查，其纯文档变更未触发产品测试。换版后的测试、基准及回读证据见上文与 [任务 186](186-vtk-sdk-upgrade.md)。

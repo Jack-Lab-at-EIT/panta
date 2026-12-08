@@ -1,6 +1,6 @@
 # 187 — Rust crate 边界与工程会话职责
 
-- 状态：implemented
+- 状态：done
 - 阶段：Rust 架构整理
 - 依赖：023、047、111、117、119、120、121、170
 - 优先级：P1
@@ -43,6 +43,8 @@
 | 只向 `cargo test-plan --ci` 输入 `crates/yuki-platform/src/crash.rs`，用 L1 输出执行 `cargo test --locked --offline -p yuki-platform --features <test_features_l1>` | L1 选择平台库与三个 feature，L2 包含实际消费者。15 项单元测试、1 项集成测试通过。 |
 | `cargo test --locked -p panta-tests --bin panta-tests` 与 `actionlint .github/workflows/ci.yml` | 54 项通过，3 项性能入口测试按原约定忽略。workflow 检查通过。单独输入 `crates/yuki-platform/src/sdk.rs` 时确认启用全 native labels、全量 LLVM 扫描和 Windows 编译器探测，仍保留精确的 Rust 包闭包。 |
 | `cargo fmt --all -- --check`、变更包 Clippy 及 `git diff --check HEAD` | 最后一次 Rust、CI 路由和测试修改后通过。 |
+| PR #150 与合并后 `main` CI | PR 的 11 项检查通过。Linux 完成 Rust 与相关 native/QML 测试。Windows 完成托管 Clang/MSVC 编译器探测，以及 `yuki-platform` 全功能运行测试（11 项通过，崩溃子入口由父测试驱动）。实际覆盖 SEH 日志和退出、文件无覆盖发布与路径包含判断。合并后 `main` CI 通过。[PR CI](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/48018889351) · [main CI](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/48019916326) |
+| PR #151 Windows CI，提交 `7b20324e` | Windows Server 2022 执行 `cargo test --locked -p yuki-platform --all-features`，11 项通过。路径包含性用例创建实际目录 junction，将指向根目录外部的目标解析为越界并拒绝。[Windows 作业](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/48025135060/job/147335957483) |
 
 ## 独立评审
 
@@ -58,4 +60,4 @@
 
 ## 完成摘要
 
-已在 macOS 完成 Rust、native 与无头 QML 验证。Windows 和 Linux 完成平台库及构建工具交叉 Clippy 检查，尚待对应平台实机运行测试，尤其是 Windows SEH、junction、Win32 无覆盖发布和 MSVC SDK 发现。本任务状态为 `implemented`。
+架构调整已通过 macOS、Linux 和 Windows 平台验证，并随 PR #150 合并。Windows 目录 junction 越界回归在 PR #151 的 Windows 作业通过。[PR #150](https://github.com/Jack-Lab-at-EIT/panta/pull/150) · [PR #151](https://github.com/Jack-Lab-at-EIT/panta/pull/151)

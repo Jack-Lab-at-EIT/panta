@@ -342,6 +342,14 @@ function(panta_require_sdk name staging_var)
     list(PREPEND _components_list COMPONENTS)
     set(_find_args "${_components_list}")
   endif()
+  # NO_DEFAULT_PATH 仍会接受缓存的 <Package>_DIR。重新限定前缀，
+  # 避免增量配置继续链接并存的旧版 SDK。
+  set(${_package}_DIR "${_package}_DIR-NOTFOUND")
+  if(name STREQUAL "vtk")
+    # VTK 的传递查找也可能命中旧缓存。Dawn 必须来自同一份归档。
+    set(Dawn_DIR "Dawn_DIR-NOTFOUND")
+    find_package(Dawn CONFIG REQUIRED PATHS "${_prefix}" NO_DEFAULT_PATH)
+  endif()
   find_package(
     ${_package}
     CONFIG
@@ -383,95 +391,84 @@ endfunction()
 # ── 固定 manifest（升级 = 修改本节并同一 commit 完成集成验证后回写
 #    ai-docs/standards/dependency-acquisition.md；登记数据必须来自下载实测）──
 
-panta_sdk_declare_version(vtk 9.7.0)
-# VTK 9.7.0 WebGPU 制品（038 受信 CI 生产，Release sdk-vtk-9.7.0-webgpu，
-# 2026-09-20 三平台 production/selfcheck/package success；2026-09-21 随任务
-# 049 单一 tag 重产覆盖。2026-10-14 以 macOS 13.0 为部署目标再次重产，
-# workflow run 38509650210 三平台自检、打包、发布全绿；下方 SHA 按 sidecar
-# 与 Release API digest 实测回填。发布说明与合规元数据见外部生产记录：
-# https://github.com/Jack-Lab-at-EIT/sdk-packaging/blob/main/tools/sdk/releases/vtk-9.7.0.md。
-# 2026-10-25 外部生产 run 40123093281 的三平台构建、自检、打包及发布通过；
-# 当前 SHA 与外部 Release sidecar / API digest 一致。
-# 2026-10-25 run 40164985126 按 Ubuntu 24.04 / GCC 13 基线重产；12 个资产的
-# Panta SHA 已按新 sidecar 与 Release API digest 更新。
-# 源码 tag
-# v9.7.0 → commit 23f0a095621e91bbdbeace8451e22b950c8e5f46（unmodified）；
-# Release/共享库/C++20/WebGPU hardware-window，不链接 Qt；Dawn 与 VTK 同包，
-# 三平台 REQUIRED_TARGETS 以真实归档内的 imported targets 为准。
-# Linux SDK 固定由 Ubuntu 24.04 / GCC 13 生产，glibc 兼容下限为 2.39；
-# Qt 自身要求的 RHEL9 / glibc 2.34 不能代表整个应用的实际下限。
+# IOHDF 使用同包内置 HDF5。Linux 的 glibc 2.39 下限取决于 VTK 制品，
+# 即使 Qt 自身兼容更早的 glibc。制品内容和校验证据见任务 186。
+panta_sdk_declare_version(vtk 9.7.2)
+set(_panta_vtk_required_targets
+    VTK::RenderingWebGPU
+    VTK::RenderingUI
+    VTK::RenderingAnnotation
+    VTK::FiltersGeometry
+    VTK::IOXML
+    VTK::IOXMLParser
+    VTK::IOHDF
+    dawn::webgpu_dawn)
+string(
+  JOIN
+  " "
+  _panta_vtk_licenses
+  share/licenses/VTK/Copyright.txt
+  share/licenses/Dawn/LICENSE
+  share/licenses/HDF5/COPYING
+  share/licenses/HDF5/COPYING_LBNL_HDF5
+  share/licenses/HDF5/mercury-LICENSE.txt)
 panta_sdk_declare_asset(
   vtk
   macos-arm64
   URL
-  https://github.com/Jack-Lab-at-EIT/sdk-packaging/releases/download/sdk-vtk-9.7.0-webgpu/vtk-9.7.0-macos-arm64.tar.gz
+  https://github.com/Jack-Lab-at-EIT/sdk-packaging/releases/download/sdk-vtk-9.7.2-webgpu/vtk-9.7.2-macos-arm64.tar.gz
   SHA256
-  bb1adce48b3bef600235ecf106f098cce31efc0e89d8ba997726522d775cc0b4
+  b5d023b2b572218ee258d6fa3e09476ff0712dc7396734531edef21ab25569f2
   PACKAGE
   VTK
   REQUIRED_TARGETS
-  VTK::RenderingWebGPU
-  VTK::RenderingUI
-  dawn::webgpu_dawn
+  ${_panta_vtk_required_targets}
   ABI
   macos-15-apple-clang-arm64-Release-shared
   MODULES
-  RenderingWebGPU/RenderingUI/RenderingCore
+  RenderingWebGPU/RenderingUI/RenderingAnnotation/FiltersGeometry/IOXML/IOXMLParser/IOHDF
   及
   vtkCocoaHardwareWindow（Cocoa）
   LICENSE
-  share/licenses/VTK/Copyright.txt
-  share/licenses/Dawn/LICENSE（Dawn
-  上游许可证）
-  (BSD-3))
+  "${_panta_vtk_licenses}")
 panta_sdk_declare_asset(
   vtk
   linux-x86_64
   URL
-  https://github.com/Jack-Lab-at-EIT/sdk-packaging/releases/download/sdk-vtk-9.7.0-webgpu/vtk-9.7.0-linux-x86_64.tar.gz
+  https://github.com/Jack-Lab-at-EIT/sdk-packaging/releases/download/sdk-vtk-9.7.2-webgpu/vtk-9.7.2-linux-x86_64.tar.gz
   SHA256
-  785b45f8c1b445c04124f32c585572ee4c74ab7179fc93fd7faa485d62897d36
+  e0393d05a1588363313742e4f1564d7fa2c9a2009d2dbe2e4e7862aae7635ed5
   PACKAGE
   VTK
   REQUIRED_TARGETS
-  VTK::RenderingWebGPU
-  VTK::RenderingUI
-  dawn::webgpu_dawn
+  ${_panta_vtk_required_targets}
   ABI
   ubuntu-24.04-gcc13-x86_64-Release-shared
   MODULES
-  RenderingWebGPU/RenderingUI/RenderingCore
+  RenderingWebGPU/RenderingUI/RenderingAnnotation/FiltersGeometry/IOXML/IOXMLParser/IOHDF
   及
   vtkWaylandHardwareWindow（Wayland，VTK_USE_X=OFF）
   LICENSE
-  share/licenses/VTK/Copyright.txt
-  share/licenses/Dawn/LICENSE（Dawn
-  上游许可证）
-  (BSD-3))
+  "${_panta_vtk_licenses}")
 panta_sdk_declare_asset(
   vtk
   windows-x86_64
   URL
-  https://github.com/Jack-Lab-at-EIT/sdk-packaging/releases/download/sdk-vtk-9.7.0-webgpu/vtk-9.7.0-windows-x86_64.tar.gz
+  https://github.com/Jack-Lab-at-EIT/sdk-packaging/releases/download/sdk-vtk-9.7.2-webgpu/vtk-9.7.2-windows-x86_64.tar.gz
   SHA256
-  86814097d9c3ab7d79af40ba2afe63c88f9b8f439d78320658822e81aae90438
+  7d5410ef349021022478a0c13073c1e5dc6190aaeab1593109134b19e313fe16
   PACKAGE
   VTK
   REQUIRED_TARGETS
-  VTK::RenderingWebGPU
-  VTK::RenderingUI
-  dawn::webgpu_dawn
+  ${_panta_vtk_required_targets}
   ABI
   windows-msvc2022-v143-x64-Release-shared-MD
   MODULES
-  RenderingWebGPU/RenderingUI/RenderingCore
+  RenderingWebGPU/RenderingUI/RenderingAnnotation/FiltersGeometry/IOXML/IOXMLParser/IOHDF
   及
   vtkWin32HardwareWindow（Win32）
   LICENSE
-  share/licenses/VTK/Copyright.txt
-  share/licenses/Dawn/LICENSE（Dawn
-  上游许可证）
-  (BSD-3))
+  "${_panta_vtk_licenses}")
 
 panta_sdk_declare_version(occt 8.0.1)
 # OCCT 8.0.1 制品（038 受信 CI 生产，Release sdk-occt-netgen-8.0.1-6.2.2604，

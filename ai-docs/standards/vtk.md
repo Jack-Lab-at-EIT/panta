@@ -1,18 +1,18 @@
 # VTK WebGPU 硬件窗口与渲染数据
 
-查阅 / 更新日期：2026-09-20。状态：VTK 9.7.0 WebGPU 硬件窗口制品已发布并由任务 007 完成三平台 CI 集成（Windows 测试挂起结案，run 35510679878 全绿）；`QQuickVTKItem`/Qt OpenGL scenegraph 集成已删除，当前 native 工程为原生 surface/view/layer 桥接，真实窗口验收仍进行中。
+更新日期：2026-12-08。Panta 锁定 VTK 9.7.2 WebGPU 制品，使用原生 surface/view/layer 桥接 Qt Quick。SDK 新增 IOHDF 和内置 HDF5。Panta 的 VTK 原生交换适配器使用 IOXML，产品支持范围见 File Exchange。[File Exchange 文件交换](../architecture/file-exchange.md)
 
 适用于 VTK adapter 和 `CaeViewport`；VTK 不是公共数据模型。QML 不直接操作
 VTK 对象，原生视口负责 VTK WebGPU 生命周期、平台 surface 与 Qt Quick 的叠加。
 
 ## 消费约定（007 落地）
 
-- 消费统一走 `panta_require_sdk("vtk")`：manifest 固定 Release `sdk-vtk-9.7.0-webgpu`（C++20、`VTK_ENABLE_WEBGPU=ON`、Dawn 同包，required targets 为 `VTK::RenderingWebGPU`/`VTK::RenderingUI`/`dawn::webgpu_dawn`；Linux 制品 Wayland-only，`VTK_USE_X=OFF`，纯 X11 需另行生产变体）。
+- 消费统一走 `panta_require_sdk(vtk ...)`。manifest 锁定 Release `sdk-vtk-9.7.2-webgpu` 及三个资产的 SHA-256。配置检查 WebGPU 渲染、IOXML、IOHDF 和同包 Dawn 的 imported targets。Linux 制品仅支持 Wayland，`VTK_USE_X=OFF`。[SDK Release](https://github.com/Jack-Lab-at-EIT/sdk-packaging/releases/tag/sdk-vtk-9.7.2-webgpu)
 - 链接边界：VTK/Dawn 全部 PRIVATE（公共头只有 Qt 类型，`Qt6::Quick` 因公共头基类保持 PUBLIC），静态库符号经 LINK_ONLY 传播给最终链接者；消费 `VTK::RenderingWebGPU` 的 target 必须调用 `vtk_module_autoinit`（缺省时 render window 可创建、帧可提交，但 renderer/mapper 工厂未注册，场景空白）。
-- 运行库形态：Windows 制品为 DLL（`vtk*-9.7.dll`，Dawn 静态编入 VTK DLL），测试进程 PATH 须含 SDK bin 目录（`native_test_env` 注入）；macOS/Linux dylib/so 为 `@rpath` 安装名，构建 rpath 自动解析。
+- Windows 的 VTK DLL 使用 `vtk*-9.7.dll` 文件名。同一构建树的 CMake 配置为 `native_test_env` 提供锁定的 SDK DLL 目录。Dawn 静态链接，macOS 和 Linux 的 VTK 动态库通过构建 rpath 解析。
 - 适配层结构：公共契约在 `include/panta/visualization/`，第三方头收敛在 `src/vtk/`（与 `geometry/src/occt`、`mesh/src/netgen` 同构）。
 
-## 9.7.0 WebGPU 硬件窗口路线（以新 SDK 头文件为准）
+## WebGPU 硬件窗口路线
 
 - SDK 必须提供 `VTK::RenderingWebGPU`、`VTK::RenderingUI` 以及对应头文件；生产配置启用 `VTK_ENABLE_WEBGPU=ON`，关闭 Qt 组，不链接 `GUISupportQtQuick`/`RenderingQt`。
 - VTK render window 使用 `vtkWebGPURenderWindow`；macOS 使用 `vtkCocoaHardwareWindow`/`vtkCocoaHardwareView` 承载原生 Cocoa surface，并通过 Metal layer 与 Qt Quick 窗口协调；Linux 使用 `vtkWaylandHardwareWindow` 的 Wayland surface，但嵌入 Qt Quick 时必须挂到 `wl_subsurface`，不能直接复用覆盖整个窗口的顶层 `wl_surface`；当前构建关闭 X11；Windows 使用 `vtkWin32HardwareWindow` 子 HWND。

@@ -207,6 +207,9 @@ jobs:
           for license in \
             VTK/Copyright.txt \
             Dawn/LICENSE \
+            HDF5/COPYING \
+            HDF5/COPYING_LBNL_HDF5 \
+            HDF5/mercury-LICENSE.txt \
             OCCT/LICENSE_LGPL_21.txt \
             OCCT/OCCT_LGPL_EXCEPTION.txt \
             Netgen/LICENSE; do
@@ -218,8 +221,9 @@ jobs:
             test -s "$metadata"
           done
 
-          find "$resource_dir/sbom" -type f \
-            \( -name '*.spdx.json' -o -name '*.cdx.json' \) -print -quit | grep -q .
+          sbom_file=$(find "$resource_dir/sbom" -type f \
+            \( -name '*.spdx.json' -o -name '*.cdx.json' \) -print -quit)
+          test -n "$sbom_file"
 
       - name: Prepare archive directory
         shell: bash

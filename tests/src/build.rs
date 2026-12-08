@@ -86,6 +86,7 @@ fn cmake_build_command_in(native_dir: &Path) -> Result<Command, Box<dyn Error>> 
         .envs(panta_build::native_test_env(
             target_root(),
             env!("PANTA_TEST_HOST"),
+            native_dir,
         )?)
         .current_dir(native_dir)
         .args(["--build"])
@@ -108,7 +109,7 @@ pub(super) fn qmllint_in(native_dir: &Path) -> Result<(), Box<dyn Error>> {
 
 fn run_ctest(regex: Option<&str>) -> Result<(), Box<dyn Error>> {
     let native_dir = native_build_dir();
-    let envs = panta_build::native_test_env(target_root(), env!("PANTA_TEST_HOST"))?;
+    let envs = panta_build::native_test_env(target_root(), env!("PANTA_TEST_HOST"), native_dir)?;
     run_ctest_in(
         native_dir,
         envs,

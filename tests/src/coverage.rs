@@ -296,7 +296,7 @@ pub(super) fn native_coverage() -> Result<(), Box<dyn Error>> {
         .env("PANTA_NATIVE_COVERAGE", "1");
     run_command("native coverage build", build)?;
     let native = target.join("native/debug-coverage");
-    let mut envs = panta_build::native_test_env(target, env!("PANTA_TEST_HOST"))?;
+    let mut envs = panta_build::native_test_env(target, env!("PANTA_TEST_HOST"), &native)?;
     envs.push((
         std::ffi::OsString::from("LLVM_PROFILE_FILE"),
         profile_file.into_os_string(),

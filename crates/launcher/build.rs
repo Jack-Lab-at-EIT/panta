@@ -258,7 +258,11 @@ fn orchestrate() -> Result<PathBuf, String> {
 
     let mut build = Command::new(&cmake);
     build
-        .envs(provision::native_test_env(&target_root, &target_triple)?)
+        .envs(provision::native_test_env(
+            &target_root,
+            &target_triple,
+            &binary_dir,
+        )?)
         .arg("--build")
         .arg(&binary_dir)
         .arg("--config")
