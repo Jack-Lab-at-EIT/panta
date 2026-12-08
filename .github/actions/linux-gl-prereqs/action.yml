@@ -2,21 +2,57 @@
 # libEGL/libxkbcommon 与软件渲染驱动、VTK Wayland find module 所需的
 # wayland-protocols 与 xkbcommon 开发文件。属宿主能力，不进项目依赖。
 name: Install Linux GL prerequisites
-description: apt 安装 Qt configure 与 QML 运行所需的宿主 GL 前置
+description: 安装 Qt configure 与 QML 运行所需的 Ubuntu 宿主 GL 前置
+inputs:
+  save-cache:
+    description: 允许指定的 main 作业保存已校验的 deb 归档
+    required: false
+    default: "false"
 runs:
   using: composite
   steps:
-    - shell: bash
+    - id: precheck
+      shell: bash
+      env:
+        CACHE_PREFIX: panta-apt-debs-v1-${{ runner.arch }}-ubuntu-24.04-${{ hashFiles('.github/actions/linux-gl-prereqs/packages.txt') }}-
+        SAVE_CACHE_ALLOWED: ${{ inputs.save-cache == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
       run: |
-        packages=(libgl-dev libegl1 libxkbcommon-dev libxkbcommon0 libgl1-mesa-dri libwayland-dev
-                  wayland-protocols)
-        # Hosted runner 镜像已有完整前置时无需更新 apt 索引或重复安装。
-        if status=$(dpkg-query -W -f='${db:Status-Status}\n' "${packages[@]}" 2>/dev/null) &&
-           [[ $(grep -cx installed <<< "$status") == "${#packages[@]}" ]]; then
-          exit 0
+        set -euo pipefail
+        missing=$(bash "$GITHUB_ACTION_PATH/install.sh" --missing-packages)
+        if [[ -n "$missing" ]]; then
+          week=$(date -u +%G-%V)
+          printf 'needed=true\ncache-prefix=%s\ncache-key=%s\nsave-cache-allowed=%s\n' \
+            "$CACHE_PREFIX" "$CACHE_PREFIX$week" "$SAVE_CACHE_ALLOWED" >> "$GITHUB_OUTPUT"
+          echo "Linux GL prerequisites needed: $missing"
+        else
+          echo "Linux GL prerequisites already installed; skipping deb cache restore and installer."
         fi
-        if sudo apt-get install -y --no-install-recommends "${packages[@]}"; then
-          exit 0
-        fi
-        sudo apt-get update
-        sudo apt-get install -y --no-install-recommends "${packages[@]}"
+
+    - id: deb-cache-restore
+      if: steps.precheck.outputs.needed == 'true'
+      continue-on-error: true
+      uses: actions/cache/restore@v4
+      env:
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: "1"
+      with:
+        path: ${{ runner.temp }}/panta-native-debs
+        key: ${{ steps.precheck.outputs.cache-key }}
+        restore-keys: ${{ steps.precheck.outputs.cache-prefix }}
+
+    - id: install
+      if: steps.precheck.outputs.needed == 'true'
+      shell: bash
+      env:
+        PANTA_APT_DEB_CACHE: ${{ runner.temp }}/panta-native-debs
+        PANTA_APT_SAVE_CACHE: ${{ steps.precheck.outputs.save-cache-allowed == 'true' && steps.deb-cache-restore.outputs.cache-hit != 'true' }}
+      run: bash "$GITHUB_ACTION_PATH/install.sh"
+
+    - if: >-
+        steps.install.outputs.apt_cache_exported == 'true' &&
+        steps.deb-cache-restore.outputs.cache-hit != 'true' &&
+        steps.precheck.outputs.save-cache-allowed == 'true'
+      continue-on-error: true
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ runner.temp }}/panta-native-debs
+        key: ${{ steps.precheck.outputs.cache-key }}

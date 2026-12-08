@@ -1,0 +1,7 @@
+libgl-dev
+libegl1
+libxkbcommon-dev
+libxkbcommon0
+libgl1-mesa-dri
+libwayland-dev
+wayland-protocols

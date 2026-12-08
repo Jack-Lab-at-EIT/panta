@@ -5,7 +5,7 @@
 - 依赖：[012](012-ci-reproducibility.md), [042](042-unified-llvm-toolchain.md), [120](120-pr-affected-test-selection.md)
 - 优先级：P1
 - 负责人：待分配
-- 创建 / 更新：2026-11-30 / 2026-12-08
+- 创建 / 更新：2026-11-30 / 2026-12-09
 
 ## 目标与背景
 
@@ -101,3 +101,23 @@
 ## 完成摘要
 
 PR 复用、Nightly 工作流和 Windows CTest 并行优化已验收。合并后的定时 Nightly 补齐 `PRE_TEST` 修复的 Windows workspace 与 ASan 证据。
+
+## Ubuntu 宿主依赖供给补充
+
+2026-12-09，PR #154 的 C++ 静态检查中，`linux-gl-prereqs` 用时 11 分 30 秒。APT 从 Ubuntu 区域镜像取得包时多次等待，共用 11 分 10 秒取得约 2.1 MB 的归档，随后数秒完成安装。同次 CI 的构建测试作业中，该步骤用时 15 秒。[静态检查日志](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/48097812771/job/147589028133) [构建测试作业](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/48097812771/job/147589028300)
+
+沿用构建、静态检查、打包和 Nightly 共用的 composite action。Ubuntu 宿主包由一个清单维护。runner 已安装时直接返回，缺包时只下载缺失项及其依赖，下载失败才尝试刷新 APT 索引并重试一次，之后从本机已下载的归档安装。各阶段限制 APT 连接、锁和进程等待时间，失败时保留阶段及退出状态。继续使用同一 Ubuntu 版本、软件源和 Cargo 托管 SDK。
+
+缺包时尝试从 GitHub Actions 恢复 Ubuntu 24.04 同架构、同包清单的 `.deb`，以 APT 软件源元数据中的 SHA-256 校验候选归档。缓存键含 UTC 周，可以恢复此前有效的归档。main 的 Ubuntu 构建测试和 native coverage 作业可以写入新归档，PR 作业只读。APT 下载缺少或校验失败的归档。刷新索引后清空暂存目录，按新索引重验缓存，再重试下载。安装状态与索引保留在各 runner。缓存下载段超时为 1 分钟。APT 每个阶段在 60 秒时收到 TERM，5 秒后仍未退出则收到 KILL。
+
+macOS 27.2.1 arm64 上的 `bash -n`、ShellCheck 0.12.0、actionlint 1.7.12、工作流调用点核对、文档链接和 `git diff HEAD --check` 通过。17 项隔离模拟覆盖已安装、缺包、冷缓存写入、命中、等长篡改、旧归档、符号链接、无效 URI 计划、刷新索引、重试与安装失败及缓存导出失败。分领域评审核对了 APT 归档校验与失败路径，以及三个工作流中的八处调用与缓存写入条件。
+
+最终独立评审发现索引刷新后，新的候选版本可能已存在于恢复的缓存，但原重试路径会重新请求镜像。修复后复用同一校验流程。隔离模拟分别确认旧归档无法沿用，以及新索引匹配的归档在镜像不可用时仍可安装。独立复审未发现剩余问题。
+
+`cargo test-plan` 对工作流改动扩大至完整范围。macOS 上 `cargo verify-changed` 的格式、质量检查和 Rust 测试通过，CTest 通过 132/133 项。`QtAdapter.UserSettingsStore` 因沙盒拒绝写入隔离的 macOS 测试偏好而失败，允许写入后使用托管 CTest 按名复跑通过。
+
+[PR #155 首轮 CI](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/48104997866) 无 `.deb` 缓存。Clippy 下载约 2.1 MB 并完成离线安装，但构建作业两次经过 US East 区域镜像时均在 60 秒后退出 124，刷新索引本身成功。[Clippy 日志](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/48104997866/job/147614560860) [构建日志](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/48104997866/job/147614561108)
+
+托管 runner 以 `mirror+file` 引用镜像清单。首次下载失败时，APT 在私有挂载命名空间内使用原清单中的 Ubuntu 公共 HTTPS 条目，沿用同一软件源标识和签名配置。没有匹配条目时继续按原清单重试。Bash 语法、ShellCheck、actionlint 和 20 项隔离模拟通过。新增模拟检查回退选中、临时镜像清单及原文件保留，并核对其他 runner 或没有公共镜像条目时的原路径。[Runner 镜像配置](https://github.com/actions/runner-images/blob/main/images/ubuntu/scripts/build/configure-apt-sources.sh)
+
+本次后续冷安装及镜像回退的远端证据随 [PR #155 验收记录](https://github.com/Jack-Lab-at-EIT/panta/pull/155#remote-validation) 保存。main 写入及后续 PR 恢复属于独立的缓存验证。

@@ -171,6 +171,8 @@ jobs:
       - uses: ./.github/actions/panta-toolchain
 
       - uses: ./.github/actions/linux-gl-prereqs
+        with:
+          save-cache: "true"
 
       - id: caches
         uses: ./.github/actions/panta-cache-restore
