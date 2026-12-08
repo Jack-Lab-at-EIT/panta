@@ -1,6 +1,6 @@
 # 186 — 升级 VTK 9.7.2 SDK 并验证 Panta 接入
 
-- 状态：in-progress
+- 状态：implemented
 - 阶段：交付基础
 - 依赖：[038](038-native-sdk-artifact-production.md)
 - 优先级：P1
@@ -37,3 +37,5 @@
 - `cargo test-plan` 将 SDK 供给和 CMake 公共边界变更归入完整影响范围。`cargo verify-changed` 的格式、lint、分层与 Rust 包测试通过。受影响的 CTest 通过 126/127，`QtAdapter.UserSettingsStore` 尝试写 macOS Preferences 测试文件时被沙箱拒绝。用 `ctest --test-dir target/native/debug --output-on-failure -R '^QtAdapter\.UserSettingsStore$'` 单独复跑通过。
 - 分领域独立检查覆盖 SDK、构建与打包、Windows 运行库及调用端、验证和文档。修订 OCCT 与 Netgen 的 Windows DLL 定位说明，使其与 CMake 导出的运行库目录一致。
 - 最终独立评审复算三个归档摘要，核对 required targets、许可证、Windows 运行库路径调用端和 junction 回归的 CI 路由。修订文件交换架构中已完成的交叉回读条件。评审复核后无阻塞发现。
+- PR #151 的代码提交 `7b20324e` 通过 11 项 CI。Linux 的构建、Rust、原生和 QML 测试通过。Windows 的托管编译器探测与 `yuki-platform` 全功能测试通过。[PR CI](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/48025135060)
+- 同一提交的 Linux x86_64 桌面包已通过打包与许可证检查。记录时 Windows 与 macOS 的 CI 打包仍在执行，macOS 本地安装包已通过核查。[三平台打包运行](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/48025134371)
