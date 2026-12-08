@@ -35,6 +35,8 @@ cargo run --locked -p panta-cli -- solver run <描述文件> <输入文件> <运
 
 ## 请求与事件语义
 
+桌面保存的材料选择按零件记录在工程清单中。本地 Fill 组装求解输入时使用运行配置的算例模板材料，并应用已确认的工艺参数。当前输入适配器没有把工程所选的材料替换到该算例中。
+
 示意 `StudyRequest` 包含 mesh、material、process、boundary_conditions、solver_options，同时需要作业 ID、输入修订、协议版本和数据资产引用。正式字段及必选条件应由共享契约定义。
 
 计划事件包括 Started、Progress、Iteration、TimeStep、Warning、ResultAvailable、Failed、Completed。每条事件应关联作业，必要时含序号和时间信息。Iteration 可携带残差，TimeStep 可携带物理时间，Progress 可缺省数值；无可靠进度时不要伪造百分比。
