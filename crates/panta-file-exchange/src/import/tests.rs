@@ -175,6 +175,14 @@ fn recognizes_supported_import_formats() {
         ImportFormat::detect(Path::new("a.VtP")).ok(),
         Some(ImportFormat::Vtp)
     );
+    assert_eq!(
+        ImportFormat::detect(Path::new("a.PVTU")).ok(),
+        Some(ImportFormat::Pvtu)
+    );
+    assert_eq!(
+        ImportFormat::detect(Path::new("a.PVTP")).ok(),
+        Some(ImportFormat::Pvtp)
+    );
     assert!(ImportFormat::detect(Path::new("a.txt")).is_err());
 }
 
@@ -184,7 +192,7 @@ fn dialog_projection_uses_the_detect_catalog() {
     assert_eq!(
         suffixes,
         [
-            "step", "stp", "iges", "igs", "stl", "vtu", "vtp", "vtk", "pvd"
+            "step", "stp", "iges", "igs", "stl", "vtu", "vtp", "vtk", "pvd", "pvtu", "pvtp"
         ]
     );
     let mut globs = Vec::new();

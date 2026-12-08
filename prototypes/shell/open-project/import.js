@@ -27,6 +27,8 @@ const importExamples = new Map([
   ["vtu", { name: "example-results.vtu", mesh: "48 tetrahedra", fields: "Temperature (point), Pressure (cell)", extents: [40, 25, 10] }],
   ["vtk", { name: "example-results.vtk", mesh: "48 tetrahedra", fields: "Temperature (point), Pressure (cell)", extents: [40, 25, 10] }],
   ["vtp", { name: "indexed_surface.vtp", mesh: "3 triangles", fields: "Temperature (point), Pressure (cell)", extents: [2, 1, 0] }],
+  ["pvtu", { name: "partitioned-volume.pvtu", mesh: "3 tetrahedra", fields: "GlobalNodeId (point), Temperature (point), GlobalElementId (cell), Pressure (cell)", extents: [2, 1, 2] }],
+  ["pvtp", { name: "partitioned-surface.pvtp", mesh: "3 triangles", fields: "GlobalNodeId (point), Temperature (point), GlobalElementId (cell), Pressure (cell)", extents: [2, 2, 0] }],
   ["pvd", { name: "fill-series.pvd", mesh: "48 tetrahedra", fields: "Temperature (point), Pressure (cell)", extents: [40, 25, 10] }],
   ["vtu-mesh", { name: "example-mesh.vtu", mesh: "48 tetrahedra", fields: "None", vtuUnits: "mm", extents: [40, 25, 10] }],
   ["vtu-surface", { name: "example-surface.vtu", mesh: "32 triangles", fields: "None", vtuUnits: "mm", extents: [40, 25, 10] }],
@@ -37,9 +39,10 @@ function updateImportForm() {
   const name = importPicker.files[0]?.name ?? example?.name ?? "";
   const stlSelected = /\.stl$/i.test(name);
   const geometrySelected = /\.(step|stp|iges|igs)$/i.test(name);
-  const polyDataSelected = /\.vtp$/i.test(name);
+  const polyDataSelected = /\.p?vtp$/i.test(name);
+  const partitionedSelected = /\.pvt[up]$/i.test(name);
   const seriesSelected = /\.pvd$/i.test(name);
-  const vtuSelected = polyDataSelected || seriesSelected || /\.vt[uk]$/i.test(name);
+  const vtuSelected = polyDataSelected || partitionedSelected || seriesSelected || /\.vt[uk]$/i.test(name);
   const supportedFile = stlSelected || geometrySelected || vtuSelected;
   importSource.value = name;
   stlOptions.forEach((element) => { element.hidden = geometrySelected || vtuSelected; });
@@ -56,7 +59,7 @@ function updateImportForm() {
     ? `${example.extents.map(value => value * scale).join(" × ")} mm`
     : undefined;
   importDimensions.textContent = example?.dimensions ?? vtuDimensions ?? (supportedFile ? "—" : "Select a file");
-  importMessage.textContent = name && !supportedFile ? "Choose a STEP, IGES, STL, VTU, VTP, VTK, or PVD file." : "";
+  importMessage.textContent = name && !supportedFile ? "Choose a STEP, IGES, STL, VTU, VTP, VTK, PVD, PVTU, or PVTP file." : "";
   importMessage.hidden = !importMessage.textContent;
   importConfirm.disabled = !supportedFile || (vtuSelected && !scale);
   const destination = new URL("../imported-project/imported-project.html", location.href);
@@ -67,7 +70,7 @@ function updateImportForm() {
   }
   if (vtuSelected) {
     destination.searchParams.set("source", polyDataSelected || example?.mesh === "32 triangles" ? "surface" : "volume");
-    if (polyDataSelected || seriesSelected) destination.searchParams.set("source-name", name);
+    if (polyDataSelected || seriesSelected || partitionedSelected) destination.searchParams.set("source-name", name);
     if (example?.fields !== "None") destination.searchParams.set("external-result", "");
     if (seriesSelected) {
       destination.searchParams.set("result-series", "");

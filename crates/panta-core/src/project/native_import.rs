@@ -7,7 +7,7 @@ use panta_file_exchange::import::{
     read_native_source_checked, verify_source_unchanged,
 };
 use panta_mesh::SurfaceSummary;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -62,6 +62,13 @@ pub(super) fn read_source_snapshot(
         CheckedReadError::Failed(error) => import::map_import_error(error),
         CheckedReadError::Cancelled(_) => import::import_cancelled(),
     })
+}
+
+pub(super) fn source_root(index: &Path) -> Result<PathBuf, ProjectError> {
+    index
+        .parent()
+        .and_then(|parent| parent.canonicalize().ok())
+        .ok_or_else(|| ProjectError::ImportFileMissing(index.display().to_string()))
 }
 
 pub struct NativeImportSource {

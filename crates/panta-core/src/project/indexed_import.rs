@@ -6,6 +6,7 @@ use super::mesh_results::{
 };
 use super::model::MeshAssetRef;
 use super::native_import::NativeImportSource;
+use super::parallel_import::ParallelSources;
 use super::series_import::{PreparedSeriesImport, SeriesFramePayload};
 use super::{ImportRecord, ProjectError, ProjectService, resolve_asset_path};
 use panta_file_exchange::import::{ImportInput, ParsedImport, source_digest};
@@ -25,6 +26,7 @@ pub struct PreparedIndexedImport {
     pub(super) data: GridDataset,
     pub(super) summary: SurfaceSummary,
     pub(super) series: Option<PreparedSeriesImport>,
+    pub(super) parallel: Option<ParallelSources>,
 }
 
 pub(super) struct IndexedPayload {
@@ -110,6 +112,7 @@ impl NativeImportSource {
             data,
             summary,
             series: None,
+            parallel: None,
         })
     }
 
@@ -124,6 +127,7 @@ impl NativeImportSource {
             data,
             summary,
             series: None,
+            parallel: None,
         })
     }
 }
@@ -180,6 +184,9 @@ impl PreparedIndexedImport {
         let format = self.source.format().id();
         let source = self.source.snapshot;
         super::native_import::verify_source(&source, &cancelled)?;
+        if let Some(references) = &self.parallel {
+            references.verify(&source.path, &cancelled)?;
+        }
         let coordinate_scale_mm =
             self.data
                 .normalize_coordinates(requested_scale)

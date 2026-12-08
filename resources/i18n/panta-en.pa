@@ -179,8 +179,8 @@ description:
   tr: Import geometry, a mesh, or a result into the project.
 
 choose-file:
-  src: Choose a STEP, IGES, STL, VTU, VTP, VTK, or PVD file
-  tr: Choose a STEP, IGES, STL, VTU, VTP, VTK, or PVD file
+  src: Choose a STEP, IGES, STL, VTU, VTP, VTK, PVD, PVTU, or PVTP file
+  tr: Choose a STEP, IGES, STL, VTU, VTP, VTK, PVD, PVTU, or PVTP file
 
 asset:
   src: Asset
@@ -242,8 +242,8 @@ error-file-missing:
   tr: The selected file does not exist.
 
 error-invalid-file:
-  src: Choose a STEP, IGES, STL, VTU, VTP, VTK, or PVD file.
-  tr: Choose a STEP, IGES, STL, VTU, VTP, VTK, or PVD file.
+  src: Choose a STEP, IGES, STL, VTU, VTP, VTK, PVD, PVTU, or PVTP file.
+  tr: Choose a STEP, IGES, STL, VTU, VTP, VTK, PVD, PVTU, or PVTP file.
 
 error-parse:
   src: The selected file could not be read.
@@ -271,8 +271,8 @@ choose-title:
   tr: Choose Import File
 
 file-filter:
-  src: STEP, IGES, STL, VTU, VTP, VTK, and PVD files
-  tr: STEP, IGES, STL, VTU, VTP, VTK, and PVD files
+  src: STEP, IGES, STL, VTU, VTP, VTK, PVD, PVTU, and PVTP files
+  tr: STEP, IGES, STL, VTU, VTP, VTK, PVD, PVTU, and PVTP files
 
 [ImportDialogVtu]
 mesh:
@@ -954,8 +954,8 @@ import-file-missing:
   tr: The selected file does not exist.
 
 invalid-import-file:
-  src: Choose a STEP, IGES, STL, VTU, VTP, VTK, or PVD file.
-  tr: Choose a STEP, IGES, STL, VTU, VTP, VTK, or PVD file.
+  src: Choose a STEP, IGES, STL, VTU, VTP, VTK, PVD, PVTU, or PVTP file.
+  tr: Choose a STEP, IGES, STL, VTU, VTP, VTK, PVD, PVTU, or PVTP file.
 
 invalid-import-options:
   src: Choose valid STL import options.

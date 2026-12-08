@@ -628,8 +628,16 @@ fn vtk_io_changes_select_vtk_io_and_downstream_native_labels() -> Result<(), Box
         );
         assert_eq!(plan.native_labels, labels, "{path}");
     }
-    let fixture = make_plan(&["tests/fixtures/vtk-io/indexed_surface.vtp".into()], &root)?;
-    assert!(fixture.native && !fixture.full && !fixture.rust);
-    assert_eq!(fixture.native_labels, labels);
+    for path in [
+        "tests/fixtures/vtk-io/README.md",
+        "tests/fixtures/vtk-io/indexed_surface.vtp",
+        "tests/fixtures/vtk-io/partitioned/partitioned-surface.pvtp",
+        "tests/fixtures/vtk-io/partitioned/partitioned-volume.pvtu",
+        "tests/fixtures/vtk-io/partitioned/volume-0.vtu",
+    ] {
+        let fixture = make_plan(&[path.into()], &root)?;
+        assert!(fixture.native && !fixture.full && !fixture.rust, "{path}");
+        assert_eq!(fixture.native_labels, labels, "{path}");
+    }
     Ok(())
 }

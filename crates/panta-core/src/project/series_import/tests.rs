@@ -18,7 +18,7 @@ fn source(root: &Path) -> Result<PathBuf, Box<dyn std::error::Error>> {
     Ok(index)
 }
 
-fn decode(bytes: &[u8]) -> Result<PvdImportFrame, ProjectError> {
+fn decode(bytes: &[u8]) -> Result<DecodedXmlGrid, ProjectError> {
     let (size, millimetres_per_unit, name, association, values) = match bytes {
         [0] => (
             1.0,
@@ -47,7 +47,7 @@ fn decode(bytes: &[u8]) -> Result<PvdImportFrame, ProjectError> {
             ));
         }
     };
-    Ok(PvdImportFrame {
+    Ok(DecodedXmlGrid {
         skipped_arrays: Vec::new(),
         dataset: GridDataset {
             topology: IndexedMesh {

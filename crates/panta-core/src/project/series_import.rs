@@ -1,8 +1,8 @@
 //! PVD 来源边界及固定网格逐帧校验。
 
 use super::indexed_import::PreparedIndexedImport;
-use super::native_import::{NativeImportSource, read_source_snapshot};
-use super::{GridDataset, ImportFormat, ProjectError, import};
+use super::native_import::{NativeImportSource, read_source_snapshot, source_root};
+use super::{DecodedXmlGrid, GridDataset, ImportFormat, ProjectError, import};
 use panta_file_exchange::import::{PvdFrame as Frame, parse_pvd_index, source_digest};
 use panta_file_exchange::parser::grid::validate_surface_summary;
 use panta_mesh::{FieldAssociation, IndexedMesh, ScalarField};
@@ -11,14 +11,6 @@ use std::path::{Path, PathBuf};
 pub(super) const MAX_PVD_FRAMES: usize = 4096;
 const MAX_SERIES_SOURCE_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_DECODED_SERIES_BYTES: usize = 512 * 1024 * 1024;
-
-/// 适配器解码的一帧，以及 VTU PointData/CellData 声明的全局编号数组。
-pub struct PvdImportFrame {
-    pub dataset: GridDataset,
-    pub point_id_array: Option<String>,
-    pub cell_id_array: Option<String>,
-    pub skipped_arrays: Vec<(FieldAssociation, String)>,
-}
 
 pub(super) struct PreparedSeriesImport {
     root: PathBuf,
@@ -54,7 +46,7 @@ impl NativeImportSource {
     /// 索引、引用路径、网格、编号或字段校验失败，超出序列资源上限，或取消时返回诊断。
     pub fn prepare_pvd(
         self,
-        mut decode: impl FnMut(&[u8]) -> Result<PvdImportFrame, ProjectError>,
+        mut decode: impl FnMut(&[u8]) -> Result<DecodedXmlGrid, ProjectError>,
     ) -> Result<PreparedIndexedImport, ProjectError> {
         if self.format() != ImportFormat::Pvd {
             return Err(ProjectError::ImportInvalidFile(
@@ -108,6 +100,7 @@ impl NativeImportSource {
             source: self,
             data: first.dataset,
             summary,
+            parallel: None,
             series: Some(PreparedSeriesImport {
                 root,
                 first: first_source,
@@ -234,8 +227,8 @@ fn read_frame(
     entry: Frame,
     source_bytes: &mut u64,
     cancelled: impl Fn() -> bool,
-    decode: &mut impl FnMut(&[u8]) -> Result<PvdImportFrame, ProjectError>,
-) -> Result<(FrameSource, PvdImportFrame), ProjectError> {
+    decode: &mut impl FnMut(&[u8]) -> Result<DecodedXmlGrid, ProjectError>,
+) -> Result<(FrameSource, DecodedXmlGrid), ProjectError> {
     if cancelled() {
         return Err(import::import_cancelled());
     }
@@ -276,13 +269,6 @@ fn read_frame(
         .validate()
         .map_err(|error| source.parse_error(&error))?;
     Ok((source, frame))
-}
-
-fn source_root(index: &Path) -> Result<PathBuf, ProjectError> {
-    index
-        .parent()
-        .and_then(|parent| parent.canonicalize().ok())
-        .ok_or_else(|| ProjectError::ImportFileMissing(index.display().to_string()))
 }
 
 fn resolve_frame(root: &Path, entry: &Frame) -> Result<PathBuf, ProjectError> {
@@ -327,7 +313,7 @@ type FrameIds<'a> = (Numbering<'a>, Numbering<'a>);
 
 fn frame_ids<'a>(
     source: &FrameSource,
-    frame: &'a PvdImportFrame,
+    frame: &'a DecodedXmlGrid,
 ) -> Result<FrameIds<'a>, ProjectError> {
     let numbered_values = |association, explicit, common_names| {
         identity_arrays(frame, association, explicit, common_names)
@@ -348,7 +334,7 @@ fn frame_ids<'a>(
 }
 
 fn identity_arrays<'a>(
-    frame: &'a PvdImportFrame,
+    frame: &'a DecodedXmlGrid,
     association: FieldAssociation,
     explicit: Option<&str>,
     common_names: &[&str],
