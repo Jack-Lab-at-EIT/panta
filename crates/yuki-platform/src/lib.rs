@@ -162,6 +162,29 @@ mod tests {
                 Err(ContainmentError::NotContained(_))
             ));
         }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+
+            // Junction 无需创建 Windows 符号链接的系统权限，CI 可直接复现。
+            let result = std::process::Command::new("cmd.exe")
+                .current_dir(&base)
+                .env("PANTA_TEST_JUNCTION_TARGET", &outside)
+                .args(["/d", "/v:off", "/c"])
+                .raw_arg(r#"mklink /j root\escape "%PANTA_TEST_JUNCTION_TARGET%""#)
+                .output()?;
+            assert!(
+                result.status.success(),
+                "创建 junction 失败：{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            let junction = root.join("escape");
+            assert!(matches!(
+                canonicalize_within(&canonical_root, &junction.join("outside")),
+                Err(ContainmentError::NotContained(_))
+            ));
+            std::fs::remove_dir(junction)?;
+        }
         std::fs::remove_dir_all(base)
     }
 }

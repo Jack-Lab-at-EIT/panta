@@ -43,6 +43,7 @@
 | 只向 `cargo test-plan --ci` 输入 `crates/yuki-platform/src/crash.rs`，用 L1 输出执行 `cargo test --locked --offline -p yuki-platform --features <test_features_l1>` | L1 选择平台库与三个 feature，L2 包含实际消费者。15 项单元测试、1 项集成测试通过。 |
 | `cargo test --locked -p panta-tests --bin panta-tests` 与 `actionlint .github/workflows/ci.yml` | 54 项通过，3 项性能入口测试按原约定忽略。workflow 检查通过。单独输入 `crates/yuki-platform/src/sdk.rs` 时确认启用全 native labels、全量 LLVM 扫描和 Windows 编译器探测，仍保留精确的 Rust 包闭包。 |
 | `cargo fmt --all -- --check`、变更包 Clippy 及 `git diff --check HEAD` | 最后一次 Rust、CI 路由和测试修改后通过。 |
+| PR #150 与合并后 `main` CI | PR 的 11 项检查通过。Linux 完成 Rust 与相关 native/QML 测试。Windows 完成托管 Clang/MSVC 编译器探测，以及 `yuki-platform` 全功能运行测试（11 项通过，崩溃子入口由父测试驱动）。实际覆盖 SEH 日志和退出、文件无覆盖发布与路径包含判断。合并后 `main` CI 通过。[PR CI](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/48018889351) · [main CI](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/48019916326) |
 
 ## 独立评审
 
@@ -58,4 +59,4 @@
 
 ## 完成摘要
 
-已在 macOS 完成 Rust、native 与无头 QML 验证。Windows 和 Linux 完成平台库及构建工具交叉 Clippy 检查，尚待对应平台实机运行测试，尤其是 Windows SEH、junction、Win32 无覆盖发布和 MSVC SDK 发现。本任务状态为 `implemented`。
+[PR #150](https://github.com/Jack-Lab-at-EIT/panta/pull/150) 已合并至 `main`。macOS、Linux 和 Windows 已完成上述平台验证。Windows 目录 junction 越界场景已加入路径包含性回归，等待 Windows CI 运行记录。
