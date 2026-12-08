@@ -5,7 +5,8 @@ use std::io::{self, Write};
 use quick_xml::Writer;
 use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, Event};
 
-use crate::parser::pvd::{Frame, check_index_size, validate_frame};
+use crate::parser::pvd::{Frame, validate_frame};
+use crate::parser::xml_index::check_index_size;
 
 /// 写入 ParaView PVD 索引，保留时间顺序并转义 VTU 路径的 XML 属性值。
 ///

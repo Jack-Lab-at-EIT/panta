@@ -87,6 +87,8 @@ pub enum ImportFormat {
     Vtp,
     Vtk,
     Pvd,
+    Pvtu,
+    Pvtp,
     Step,
     Iges,
 }
@@ -133,6 +135,16 @@ const IMPORT_FILE_KINDS: &[ImportFileKind] = &[
         label: "PVD",
         suffixes: &["pvd"],
         format: ImportFormat::Pvd,
+    },
+    ImportFileKind {
+        label: "PVTU",
+        suffixes: &["pvtu"],
+        format: ImportFormat::Pvtu,
+    },
+    ImportFileKind {
+        label: "PVTP",
+        suffixes: &["pvtp"],
+        format: ImportFormat::Pvtp,
     },
 ];
 
@@ -200,6 +212,8 @@ impl ImportFormat {
             Self::Vtp => "vtp",
             Self::Vtk => "vtk",
             Self::Pvd => "pvd",
+            Self::Pvtu => "pvtu",
+            Self::Pvtp => "pvtp",
             Self::Step => "step",
             Self::Iges => "iges",
         }
@@ -253,8 +267,14 @@ pub fn parse(source: &SourceSnapshot, input: ImportInput<'_>) -> Result<ParsedIm
                 .map(ParsedImport::Native)
                 .map_err(ImportError::Decode)
         }
-        (format @ (ImportFormat::Vtu | ImportFormat::Vtp), ImportInput::XmlGrid(data)) => {
-            if format == ImportFormat::Vtp
+        (
+            format @ (ImportFormat::Vtu
+            | ImportFormat::Vtp
+            | ImportFormat::Pvtu
+            | ImportFormat::Pvtp),
+            ImportInput::XmlGrid(data),
+        ) => {
+            if matches!(format, ImportFormat::Vtp | ImportFormat::Pvtp)
                 && data
                     .topology
                     .cells
@@ -328,6 +348,8 @@ pub fn read_native_source_checked(
             | ImportFormat::Vtp
             | ImportFormat::Vtk
             | ImportFormat::Pvd
+            | ImportFormat::Pvtu
+            | ImportFormat::Pvtp
     ) {
         return Err(CheckedReadError::Failed(ImportError::UnsupportedFormat(
             path.display().to_string(),
@@ -385,7 +407,9 @@ fn read_snapshot(
     let (mut file, metadata) = open_source(path)?;
     let max_bytes = match format {
         ImportFormat::Vtu | ImportFormat::Vtp | ImportFormat::Vtk => Some(MAX_SOURCE_BYTES),
-        ImportFormat::Pvd => Some(crate::parser::pvd::MAX_INDEX_BYTES),
+        ImportFormat::Pvd | ImportFormat::Pvtu | ImportFormat::Pvtp => {
+            Some(crate::parser::xml_index::MAX_INDEX_BYTES)
+        }
         ImportFormat::Stl | ImportFormat::Step | ImportFormat::Iges => None,
     };
     let bytes = read_snapshot_bytes(path, &mut file, metadata.len(), max_bytes, is_cancelled)?;

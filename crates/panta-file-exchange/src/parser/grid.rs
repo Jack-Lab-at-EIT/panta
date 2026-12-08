@@ -29,6 +29,14 @@ pub struct GridDataset {
     pub millimetres_per_unit: Option<f64>,
 }
 
+/// 原生解码的串行 VTU/VTP，含全局编号属性及按关联记录的跳过数组。
+pub struct DecodedXmlGrid {
+    pub dataset: GridDataset,
+    pub point_id_array: Option<String>,
+    pub cell_id_array: Option<String>,
+    pub skipped_arrays: Vec<(FieldAssociation, String)>,
+}
+
 impl GridDataset {
     /// 按来源约定收录标量。保留的单元标识进入拓扑标签，其余标量进入结果字段。
     pub fn add_scalar_field(&mut self, field: ScalarField) {

@@ -1,8 +1,8 @@
 //! 原生格式的来源快照、解码分派和工程导入的 CXX 适配。
 
 use crate::indexed_import::{
-    PreparedIndexedImport, indexed_import_preview, project_service_begin_indexed_import,
-    pvd_import_prepare, xml_grid_import_prepare,
+    PreparedIndexedImport, indexed_import_prepare, indexed_import_preview,
+    project_service_begin_indexed_import,
 };
 use crate::{ProjectService, bridge};
 use panta_core::project::{self, ImportFormat, ProjectError};
@@ -23,9 +23,14 @@ pub(super) fn file_import_format(filename: &str) -> bridge::FileImportFormat {
     match ImportFormat::detect(Path::new(filename)) {
         Ok(ImportFormat::Stl) => bridge::FileImportFormat::Stl,
         Ok(ImportFormat::Step | ImportFormat::Iges) => bridge::FileImportFormat::Geometry,
-        Ok(ImportFormat::Vtu | ImportFormat::Vtp | ImportFormat::Vtk | ImportFormat::Pvd) => {
-            bridge::FileImportFormat::IndexedGrid
-        }
+        Ok(
+            ImportFormat::Vtu
+            | ImportFormat::Vtp
+            | ImportFormat::Vtk
+            | ImportFormat::Pvd
+            | ImportFormat::Pvtu
+            | ImportFormat::Pvtp,
+        ) => bridge::FileImportFormat::IndexedGrid,
         Err(_) => bridge::FileImportFormat::Unsupported,
     }
 }
@@ -56,18 +61,14 @@ fn prepare(
             let data = backend.decode_iges(bytes).map_err(decode_error)?;
             NativeImportPreview::Geometry(geometry_import_prepare(source, data)?)
         }
-        ImportFormat::Vtu => {
-            let data = backend.decode_vtu(bytes).map_err(decode_error)?;
-            NativeImportPreview::Indexed(xml_grid_import_prepare(source, data)?)
+        ImportFormat::Vtu
+        | ImportFormat::Vtp
+        | ImportFormat::Vtk
+        | ImportFormat::Pvd
+        | ImportFormat::Pvtu
+        | ImportFormat::Pvtp => {
+            NativeImportPreview::Indexed(indexed_import_prepare(source.0, backend)?)
         }
-        ImportFormat::Vtp => {
-            let data = backend.decode_vtp(bytes).map_err(decode_error)?;
-            NativeImportPreview::Indexed(xml_grid_import_prepare(source, data)?)
-        }
-        ImportFormat::Vtk => {
-            NativeImportPreview::Indexed(Box::new(PreparedIndexedImport(source.0.prepare_vtk()?)))
-        }
-        ImportFormat::Pvd => NativeImportPreview::Indexed(pvd_import_prepare(source, backend)?),
         ImportFormat::Stl => {
             return Err(ProjectError::ImportInvalidFile(filename.to_owned()));
         }

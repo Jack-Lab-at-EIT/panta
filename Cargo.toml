@@ -39,7 +39,7 @@ panta-build = { path = "crates/panta-build", version = "0.1.0" }
 panta-foundation = { path = "crates/panta-foundation", version = "0.1.0" }
 panta-mesh = { path = "crates/panta-mesh", version = "0.1.0" }
 panta-file-exchange = { path = "crates/panta-file-exchange", version = "0.1.0" }
-serde_json = "1.0"
+serde_json = "1.0.157"
 cxx = "1.0.202"
 cxx-build = "1.0.202"
 criterion = "0.8.2"

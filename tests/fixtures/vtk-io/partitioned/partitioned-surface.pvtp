@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<VTKFile type="PPolyData" version="1.0" byte_order="LittleEndian">
+  <PPolyData GhostLevel="1">
+    <PPointData GlobalIds="GlobalNodeId">
+      <PDataArray type="Int64" Name="GlobalNodeId"/>
+      <PDataArray type="Float64" Name="Temperature"/>
+      <PDataArray type="UInt8" Name="vtkGhostType"/>
+    </PPointData>
+    <PCellData GlobalIds="GlobalElementId">
+      <PDataArray type="Int64" Name="GlobalElementId"/>
+      <PDataArray type="Float64" Name="Pressure"/>
+      <PDataArray type="UInt32" Name="source_face_id"/>
+      <PDataArray type="UInt8" Name="vtkGhostType"/>
+    </PCellData>
+    <PPoints>
+      <PDataArray type="Float64" NumberOfComponents="3"/>
+    </PPoints>
+    <Piece Source="surface-0.vtp"/>
+    <Piece Source="surface-1.vtp"/>
+  </PPolyData>
+</VTKFile>

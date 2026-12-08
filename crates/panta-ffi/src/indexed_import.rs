@@ -1,54 +1,65 @@
 //! 索引网格的原生数据、工程事务和结果显示快照映射。
 
-use crate::{ProjectService, bridge, native_import::NativeImportSource};
+use crate::{ProjectService, bridge};
 use panta_core::project::{
-    self, GridDataset, ProjectError, PvdImportFrame, VtuAssociation, VtuCell, VtuField, VtuTopology,
+    self, DecodedXmlGrid, GridDataset, ImportFormat, ProjectError, VtuAssociation, VtuCell,
+    VtuField, VtuTopology,
 };
 
 pub struct PreparedIndexedImport(pub(super) project::PreparedIndexedImport);
 pub struct VtuDisplayInput(project::VtuDisplayInput);
 pub struct VtuDisplay(project::ImportedVtuDisplay);
 
-#[expect(clippy::boxed_local, reason = "CXX opaque 来源快照由调用方独占移交")]
-pub(super) fn xml_grid_import_prepare(
-    source: Box<NativeImportSource>,
-    data: bridge::GridImportData,
-) -> Result<Box<PreparedIndexedImport>, ProjectError> {
-    source
-        .0
-        .prepare_xml_grid(xml_grid_dataset(data)?)
-        .map(|preview| Box::new(PreparedIndexedImport(preview)))
-}
-
-#[expect(clippy::boxed_local, reason = "CXX opaque 来源快照由调用方独占移交")]
-pub(super) fn pvd_import_prepare(
-    source: Box<NativeImportSource>,
+pub(super) fn indexed_import_prepare(
+    source: project::NativeImportSource,
     backend: &bridge::FileExchangeBackend,
 ) -> Result<Box<PreparedIndexedImport>, ProjectError> {
-    source
-        .0
-        .prepare_pvd(|bytes| {
-            let mut data = backend
-                .decode_vtu(bytes)
-                .map_err(|error| ProjectError::ImportParseFailed(error.what().to_owned()))?;
-            let point_ids = std::mem::take(&mut data.point_id_array);
-            let cell_ids = std::mem::take(&mut data.cell_id_array);
-            let skipped_arrays = data
-                .skipped_arrays
-                .iter()
-                .map(|array| (association(array.point_data), array.name.clone()))
-                .collect();
-            Ok(PvdImportFrame {
-                skipped_arrays,
-                dataset: xml_grid_dataset(data)?,
-                point_id_array: (!point_ids.is_empty()).then_some(point_ids),
-                cell_id_array: (!cell_ids.is_empty()).then_some(cell_ids),
-            })
-        })
-        .map(|preview| Box::new(PreparedIndexedImport(preview)))
+    let prepared = match source.format() {
+        ImportFormat::Vtu | ImportFormat::Vtp => {
+            let data = decode_xml(backend, source.format(), source.bytes())?;
+            source.prepare_xml_grid(xml_grid_dataset(data)?)
+        }
+        ImportFormat::Vtk => source.prepare_vtk(),
+        ImportFormat::Pvd => source
+            .prepare_pvd(|bytes| decoded_xml_grid(decode_xml(backend, ImportFormat::Vtu, bytes)?)),
+        ImportFormat::Pvtu | ImportFormat::Pvtp => source.prepare_parallel(|format, bytes| {
+            decoded_xml_grid(decode_xml(backend, format, bytes)?)
+        }),
+        _ => unreachable!("indexed import dispatch requires a grid format"),
+    }?;
+    Ok(Box::new(PreparedIndexedImport(prepared)))
 }
 
-fn xml_grid_dataset(data: bridge::GridImportData) -> Result<GridDataset, ProjectError> {
+fn decode_xml(
+    backend: &bridge::FileExchangeBackend,
+    format: ImportFormat,
+    bytes: &[u8],
+) -> Result<bridge::GridImportData, ProjectError> {
+    match format {
+        ImportFormat::Vtu => backend.decode_vtu(bytes),
+        ImportFormat::Vtp => backend.decode_vtp(bytes),
+        _ => unreachable!("XML grid decoding requires a serial piece format"),
+    }
+    .map_err(|error| ProjectError::ImportParseFailed(error.what().to_owned()))
+}
+
+fn decoded_xml_grid(mut data: bridge::GridImportData) -> Result<DecodedXmlGrid, ProjectError> {
+    let point_ids = std::mem::take(&mut data.point_id_array);
+    let cell_ids = std::mem::take(&mut data.cell_id_array);
+    let skipped_arrays = data
+        .skipped_arrays
+        .iter()
+        .map(|array| (association(array.point_data), array.name.clone()))
+        .collect();
+    Ok(DecodedXmlGrid {
+        skipped_arrays,
+        dataset: xml_grid_dataset(data)?,
+        point_id_array: (!point_ids.is_empty()).then_some(point_ids),
+        cell_id_array: (!cell_ids.is_empty()).then_some(cell_ids),
+    })
+}
+
+pub(super) fn xml_grid_dataset(data: bridge::GridImportData) -> Result<GridDataset, ProjectError> {
     let (coordinates, rest) = data.coordinates.as_chunks::<3>();
     if !rest.is_empty() {
         return Err(ProjectError::ImportParseFailed(

@@ -24,7 +24,7 @@ pub use panta_file_exchange::import::{
     import_file_suffixes, import_invalid_file_source,
 };
 pub use panta_file_exchange::parser::geometry::GeometryImportInput;
-pub use panta_file_exchange::parser::grid::GridDataset;
+pub use panta_file_exchange::parser::grid::{DecodedXmlGrid, GridDataset};
 pub use panta_file_exchange::parser::stl::STL_IMPORT_PARSER_VERSION;
 pub use panta_file_exchange::parser::vtu::{VtuAssociation, VtuCell, VtuField, VtuTopology};
 pub(crate) use service::resolve_asset_path;
@@ -71,8 +71,8 @@ pub use geometry_import::PreparedGeometryImport;
 mod indexed_import;
 pub use indexed_import::{ImportedVtuDisplay, PreparedIndexedImport, VtuDisplayInput};
 mod mesh_results;
+mod parallel_import;
 mod series_import;
-pub use series_import::PvdImportFrame;
 mod step_mesh;
 pub use mesh_results::MeshResultField;
 pub use step_mesh::section::StepMeshSectionCompletion;

@@ -52,9 +52,9 @@ QString geometry_fixture(const QString& name) {
     return QDir(fixtures).filePath(name);
 }
 
-QString indexed_surface_fixture() {
+QString vtk_fixture(const QString& name) {
     const auto fixtures = QString::fromUtf8(PANTA_BRIDGE_STRINGIFY(PANTA_BRIDGE_VTK_IO_FIXTURES));
-    return QDir(fixtures).filePath(QStringLiteral("indexed_surface.vtp"));
+    return QDir(fixtures).filePath(name);
 }
 
 #undef PANTA_BRIDGE_STRINGIFY
@@ -464,7 +464,7 @@ TEST(ProjectViewModelExternalSyncTest, VtpSurfaceAndFieldsSurviveSourceRemovalAn
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
     const auto source = fixture.filePath(QStringLiteral("surface.VTP"));
-    ASSERT_TRUE(QFile::copy(indexed_surface_fixture(), source));
+    ASSERT_TRUE(QFile::copy(vtk_fixture(QStringLiteral("indexed_surface.vtp")), source));
     ProjectViewModel model;
     ASSERT_TRUE(finish_project_operation(
         model, model.createProject(QStringLiteral("VTP"), fixture.path())));
@@ -555,6 +555,118 @@ TEST(ProjectViewModelExternalSyncTest, VtpSurfaceAndFieldsSurviveSourceRemovalAn
     EXPECT_FALSE(roundTrip.fields[2].point_data);
     EXPECT_EQ(roundTrip.fields[2].units, "Pa");
     EXPECT_EQ(roundTrip.fields[2].values, (std::vector<double>{101, 202, 303}));
+}
+
+TEST(ProjectViewModelExternalSyncTest, ParallelVtkReopensAndExportsMergedTopologyAndFields) {
+    for (const bool volume : {true, false}) {
+        SCOPED_TRACE(volume ? "PVTU" : "PVTP");
+        QTemporaryDir fixture;
+        ASSERT_TRUE(fixture.isValid());
+        const auto prefix = volume ? QStringLiteral("volume") : QStringLiteral("surface");
+        const auto pieceSuffix = volume ? QStringLiteral("vtu") : QStringLiteral("vtp");
+        const auto indexName =
+            QStringLiteral("partitioned-") + prefix + QStringLiteral(".p") + pieceSuffix;
+        const auto source = fixture.filePath(indexName);
+        const auto first = prefix + QStringLiteral("-0.") + pieceSuffix;
+        const auto last = prefix + QStringLiteral("-1.") + pieceSuffix;
+        for (const auto& name : {indexName, first, last}) {
+            ASSERT_TRUE(QFile::copy(vtk_fixture(QStringLiteral("partitioned/") + name),
+                                    fixture.filePath(name)));
+        }
+        ProjectViewModel model;
+        ASSERT_TRUE(finish_project_operation(
+            model, model.createProject(QStringLiteral("Parallel"), fixture.path())));
+        ASSERT_TRUE(model.inspectPart(source));
+        QTRY_VERIFY(model.importPreviewReady());
+        EXPECT_TRUE(model.importPreviewIsIndexedGrid());
+        EXPECT_EQ(model.importPreviewTetrahedra(), volume ? 3U : 0U);
+        EXPECT_EQ(model.importPreviewTriangleCount(), volume ? 10U : 3U);
+        EXPECT_EQ(model.importPreviewFields().size(), 4);
+        ASSERT_TRUE(model.beginImportPart(source, {}, false, 25.4));
+        const auto part = QStringLiteral("import-1");
+        QTRY_COMPARE(model.importedPartIds(), QStringList{part});
+        for (const auto& name : {indexName, first, last}) {
+            ASSERT_TRUE(QFile::remove(fixture.filePath(name)));
+        }
+
+        QFile manifest(model.currentPath());
+        ASSERT_TRUE(manifest.open(QIODevice::ReadOnly));
+        const auto imports = QJsonDocument::fromJson(manifest.readAll())
+                                 .object()
+                                 .value(QStringLiteral("imports"))
+                                 .toArray();
+        ASSERT_EQ(imports.size(), 1);
+        EXPECT_EQ(imports.at(0).toObject().value(QStringLiteral("format")).toString(),
+                  QStringLiteral("p") + pieceSuffix);
+        const QDir assets(
+            QFileInfo(model.currentPath()).absoluteDir().filePath(QStringLiteral("assets")));
+        EXPECT_EQ(QDir(assets.filePath(QStringLiteral("meshes")))
+                      .entryList({QStringLiteral("*.pmesh")}, QDir::Files)
+                      .size(),
+                  1);
+        EXPECT_EQ(QDir(assets.filePath(QStringLiteral("results")))
+                      .entryList({QStringLiteral("*.presult")}, QDir::Files)
+                      .size(),
+                  1);
+
+        ProjectViewModel reopened;
+        ASSERT_TRUE(finish_project_operation(reopened, reopened.openProject(model.currentPath())));
+        reopened.openImportRecord(part);
+        ASSERT_TRUE(wait_for_active_mesh(reopened, part));
+        EXPECT_EQ(reopened.planSettings().value(QStringLiteral("canSelectSolid3d")).toBool(),
+                  volume);
+        reopened.vtuResult()->show(3);
+        QTRY_COMPARE(reopened.vtuResult()->selectedField(), 3);
+        const auto displayed = reopened.mesh_snapshot()->cell_scalars;
+        EXPECT_EQ(displayed.size(), volume ? 10U : 3U);
+        EXPECT_NE(std::ranges::find(displayed, 303.0), displayed.cend());
+        EXPECT_EQ(std::ranges::find(displayed, 999.0), displayed.cend());
+
+        const auto output = fixture.filePath(QStringLiteral("round-trip.vtu"));
+        const auto cancellation = panta::ffi::export_cancellation_new();
+        panta::bridge::run_file_export(reopened.currentPath(),
+                                       {panta::ffi::ExportKind::ImportedResult, "import-1", "", 0},
+                                       output, false, *cancellation);
+        QFile exported(output);
+        ASSERT_TRUE(exported.open(QIODevice::ReadOnly));
+        const auto grid = panta::vtk_io::read_vtu(exported.readAll().toStdString(),
+                                                  panta::ffi::vtu_source_byte_limit());
+        ASSERT_EQ(grid.points.size(), volume ? 9U : 6U);
+        if (volume) {
+            EXPECT_EQ(grid.points[3], grid.points[5]);
+            EXPECT_EQ(grid.points[4], grid.points[8]);
+            EXPECT_EQ(grid.points[4], (std::array<double, 3>{0.0, 0.0, -25.4}));
+        } else {
+            EXPECT_EQ(grid.points[1], grid.points[4]);
+            EXPECT_EQ(grid.points[5], (std::array<double, 3>{25.4, -25.4, 0.0}));
+        }
+        EXPECT_EQ(grid.points[1], (std::array<double, 3>{50.8, 0.0, 0.0}));
+        ASSERT_EQ(grid.cells.size(), 3U);
+        using Nodes = std::array<std::uint32_t, 4>;
+        EXPECT_EQ(grid.cells[0].nodes, (volume ? Nodes{0, 1, 2, 3} : Nodes{0, 1, 2, 0}));
+        EXPECT_EQ(grid.cells[1].nodes, (volume ? Nodes{0, 2, 1, 4} : Nodes{1, 3, 2, 0}));
+        EXPECT_EQ(grid.cells[2].nodes, (volume ? Nodes{6, 5, 7, 8} : Nodes{0, 5, 4, 0}));
+        EXPECT_EQ(grid.millimetres_per_unit, 1.0);
+        EXPECT_EQ(grid.time, 1.25);
+        ASSERT_EQ(grid.fields.size(), 5U);
+        EXPECT_EQ(grid.fields[0].name, "GlobalNodeId");
+        const auto nodeIds = volume ? std::vector<double>{10, 11, 12, 13, 14, 15, 16, 17, 18}
+                                    : std::vector<double>{10, 11, 12, 14, 15, 16};
+        EXPECT_EQ(grid.fields[0].values, nodeIds);
+        EXPECT_EQ(grid.fields[1].name, "Temperature");
+        EXPECT_EQ(grid.fields[1].units, "K");
+        ASSERT_EQ(grid.fields[1].values.size(), grid.points.size());
+        EXPECT_TRUE(std::isnan(grid.fields[1].values.front()));
+        EXPECT_EQ(grid.fields[1].values[volume ? 5U : 4U], 350);
+        EXPECT_EQ(grid.fields[2].name, volume ? "region_id" : "source_face_id");
+        EXPECT_EQ(grid.fields[2].values,
+                  (volume ? std::vector<double>{1, 1, 1} : std::vector<double>{7, 9, 11}));
+        EXPECT_EQ(grid.fields[3].name, "GlobalElementId");
+        EXPECT_EQ(grid.fields[3].values, (std::vector<double>{40, 41, 42}));
+        EXPECT_EQ(grid.fields[4].name, "Pressure");
+        EXPECT_EQ(grid.fields[4].units, "Pa");
+        EXPECT_EQ(grid.fields[4].values, (std::vector<double>{101, 202, 303}));
+    }
 }
 
 TEST(ProjectViewModelExternalSyncTest, PvdPlaysSharedMeshAfterReopenAndExportsSelectedFrame) {

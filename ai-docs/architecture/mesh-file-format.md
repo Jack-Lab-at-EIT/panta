@@ -39,6 +39,8 @@
 
 PVD 导入使用同一份 `.pmesh`，`indexed_import.series` 记录严格递增的帧时间，每个条目保存结果引用和字段目录。每帧使用现有的 `.presult` v2，绑定共享网格的 ID、修订及摘要。索引时间同时写入结果目录并在读取时核对。序列提交复用工程事务，打开时从清单取时间轴，显示或导出时按帧读取结果。单文件结果继续使用 `indexed_import.results` 和 `fields`。[任务 169](../task/169-pvd-result-series-import.md)
 
+PVTU/PVTP 分块合并为单份索引网格及结果。工程记录使用 `pvtu` / `pvtp` 标记索引来源，合并后的编号作为点场和单元场保存。工程重开与 VTU 或 Legacy VTK 导出沿用单文件索引网格契约。[任务 170](../task/170-parallel-vtk-import.md)
+
 ## 导入和导出边界
 
 外部格式、GUI 入口及 Rust 与原生后端的分工见 [File Exchange 文件交换](file-exchange.md)。

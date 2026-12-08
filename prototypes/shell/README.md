@@ -26,6 +26,8 @@
 - [历史结果](imported-project/imported-project.html?result-history)展示新网格日志打开时按原网格修订选择历史结果，并标明缺帧的归档。
 - [文件导出](imported-project/imported-project.html?file-export)演示 Home 的 `File Exchange` 分组、几何和网格导出，以及 Results 的历史帧和导入结果导出。点 `OK` 打开保存预览，输入 `existing.vtu` 可预览覆盖确认。[任务 173](../../ai-docs/task/173-file-exchange-export-dialog.md)
 - [切片设计](imported-project/imported-project.html?cutting-plane)为尚未迁移的独立设计，见 [任务 140](../../ai-docs/task/140-resident-mesh-section-scheduling.md)。[设置失败示例](application-menu/settings-dialog.html?preview-failure)展示设置提交失败。
+- [PVTU 体网格](open-project/open-project.html?import&example=pvtu)和 [PVTP 表面](open-project/open-project.html?import&example=pvtp)复用索引网格预览，展示合并后的单元数量、来源编号、温度与压力场。选择长度单位后确认导入。[任务 170](../../ai-docs/task/170-parallel-vtk-import.md)
+
 
 文件选择使用浏览器原生控件。页面内的示例网格、日志、终场和色标由固定数据生成。STL 解析、工程写入、求解和 VTK 渲染由桌面处理。
 

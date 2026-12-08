@@ -150,7 +150,7 @@
         <div class="form-grid">
           <label for="import-source">File</label>
           <div class="input-with-button">
-            <input id="import-source" type="text" placeholder="Choose a STEP, IGES, STL, VTU, VTP, VTK, or PVD file" readonly>
+            <input id="import-source" type="text" placeholder="Choose a STEP, IGES, STL, VTU, VTP, VTK, PVD, PVTU, or PVTP file" readonly>
             <button type="button" class="dialog-secondary" data-import-browse>Browse</button>
           </div>
           <label for="mesh-units" data-stl-option>Units</label>
@@ -185,7 +185,7 @@
           <button type="submit" class="dialog-primary" data-import-confirm disabled>OK</button>
           <button type="button" class="dialog-secondary" data-dialog-close>Cancel</button>
         </div>
-        <input type="file" accept=".step,.stp,.iges,.igs,.stl,.vtu,.vtp,.vtk,.pvd" data-import-picker aria-label="Choose STEP, IGES, STL, VTU, VTP, VTK, or PVD file" hidden>
+        <input type="file" accept=".step,.stp,.iges,.igs,.stl,.vtu,.vtp,.vtk,.pvd,.pvtu,.pvtp" data-import-picker aria-label="Choose a STEP, IGES, STL, VTU, VTP, VTK, PVD, PVTU, or PVTP file" hidden>
       </form>
     </section>
   </div>

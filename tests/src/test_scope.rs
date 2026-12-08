@@ -703,10 +703,11 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
             continue;
         }
         if path.starts_with("tests/fixtures/vtk-io/")
-            && matches!(
-                Path::new(path).extension().and_then(|ext| ext.to_str()),
-                Some("vtp")
-            )
+            && (path == "tests/fixtures/vtk-io/README.md"
+                || matches!(
+                    Path::new(path).extension().and_then(|ext| ext.to_str()),
+                    Some("vtp" | "vtu" | "pvtp" | "pvtu")
+                ))
             && let Some((_, labels)) = NATIVE_LABELS.iter().find(|(module, _)| *module == "vtk-io")
         {
             plan.native = true;
