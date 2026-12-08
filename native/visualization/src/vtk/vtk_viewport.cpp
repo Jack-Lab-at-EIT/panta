@@ -105,9 +105,10 @@ bool same_surface_geometry(const SurfaceMeshSnapshot& previous, const SurfaceMes
     return !previous.geometry && !next.geometry && previous.vertices == next.vertices;
 }
 
-// VTK 9.7.0 的 vtkWebGPUConfiguration::Initialize 在 RequestAdapter 失败后
+// VTK 9.7.2 的 vtkWebGPUConfiguration::Initialize 在 RequestAdapter 失败后
 // 仍对空 adapter 调用 PopulateRequiredLimits，Dawn 会空指针崩溃。预检使用
 // 独立 instance，结束即释放，避免碰 VTK 稍后创建的共享 instance。
+// VTK 修复 adapter 失败返回后移除，见任务 186 的上游代码核对。
 bool dawn_adapter_available(wgpu::BackendType backend) {
     wgpu::InstanceDescriptor descriptor;
     const wgpu::InstanceFeatureName feature = wgpu::InstanceFeatureName::TimedWaitAny;

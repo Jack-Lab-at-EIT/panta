@@ -145,7 +145,11 @@ fn sanitizer_test_env(
     target: &Path,
     profile: SanitizerProfile,
 ) -> Result<Vec<(std::ffi::OsString, std::ffi::OsString)>, Box<dyn Error>> {
-    let environment = panta_build::native_test_env(target, env!("PANTA_TEST_HOST"))?;
+    let native = target.join("native").join(format!(
+        "debug-sanitizer-{}",
+        profile.flags().replace(',', "-")
+    ));
+    let environment = panta_build::native_test_env(target, env!("PANTA_TEST_HOST"), &native)?;
     let llvm = panta_build::resolve_llvm_compilers(target)?;
     let mut prepend = vec![llvm.root.join("bin")];
     if HOST_OS == HostOs::Windows {

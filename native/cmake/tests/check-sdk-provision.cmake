@@ -1,6 +1,6 @@
 # Build.SdkProvision 驱动（任务 031）：构造 fixture SDK 归档，以真实
 # consumer configure 驱动 sdk-provision.cmake 的成功与失败路径。
-# 不编译（project NONE）；下载走 file://。覆盖：038 布局供给、发布即删
+# consumer 仅配置；下载走 file://。覆盖：038 布局供给、发布即删
 # 归档、marker 离线复用、marker 损坏经 URL 重下载重建、版本隔离、哈希
 # 不符清场、生产 manifest 缺资产诊断、OCCT 内层归档/包装目录布局、配置
 # 歧义、未登记名、manifest 参数校验。
@@ -115,7 +115,7 @@ set(_v2 "${_fixtures}/sdk-v2")
 file(WRITE "${_v2}/panta-sdk.json" "{\"name\":\"fixture\",\"version\":\"2.0.0\"}")
 file(WRITE "${_v2}/include/panta_fixture/version.h" "#define PANTA_FIXTURE_VERSION \"2.0.0\"\n")
 file(WRITE "${_v2}/lib/cmake/PantaFixture/PantaFixtureConfig.cmake"
-     "add_library(PantaFixture::core SHARED IMPORTED)\nset(PantaFixture_VERSION 2.0.0)\n")
+     "add_library(PantaFixture::v2 SHARED IMPORTED)\nset(PantaFixture_VERSION 2.0.0)\n")
 set(_v2_archive "${_fixtures}/fixture-v2.tgz")
 _tar_directory("${_v2}" "${_v2_archive}")
 file(SHA256 "${_v2_archive}" _v2_sha)
@@ -226,10 +226,10 @@ if(NOT _marker3 MATCHES "sha256=${_v1_sha}")
   message(FATAL_ERROR "marker 损坏重建：marker 未恢复：${_marker3}")
 endif()
 
-# ── 4. 版本隔离：v2 与 v1 staging 并存，v1 不被覆盖 ──
+# ── 4. 同一构建树切换版本时仍选中 v2；v1 staging 保留 ──
 set(_result4 "${TEST_BINARY_DIR}/case4.result")
 _configure_consumer(
-  "${TEST_BINARY_DIR}/case4-consumer"
+  "${TEST_BINARY_DIR}/case2-consumer"
   ${_common}
   "-DRESULT_FILE=${_result4}"
   "-DCONSUMER_KIND=fixture"
@@ -238,7 +238,7 @@ _configure_consumer(
   "-DASSET_URL=${_v2_url}"
   "-DASSET_SHA=${_v2_sha}"
   "-DPACKAGE=PantaFixture"
-  "-DCHECK_TARGET=PantaFixture::core"
+  "-DCHECK_TARGET=PantaFixture::v2"
   "-DPANTA_SDK_PROVISION_DIR=${_root1}")
 _expect_success("版本隔离")
 _read_result("${_result4}" staging _staging4)

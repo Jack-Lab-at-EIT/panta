@@ -17,7 +17,8 @@ fn native_and_qml_suite_passes() -> Result<(), Box<dyn Error>> {
     if !ctest.is_file() {
         return Err(format!("ctest 不存在：{}", ctest.display()).into());
     }
-    let native_env = panta_build::native_test_env(target_root, env!("PANTA_TEST_HOST"))?;
+    let native_env =
+        panta_build::native_test_env(target_root, env!("PANTA_TEST_HOST"), native_dir)?;
     let ctest_command = || {
         let mut command = Command::new(&ctest);
         command

@@ -8,6 +8,7 @@ use yuki_platform::sdk;
 use crate::paths::toolchain_root;
 
 const MACOS_DEPLOYMENT_TARGET: &str = "14.4";
+const WINDOWS_RUNTIME_DIRS_FILE: &str = "panta-runtime-dependency-dirs.txt";
 
 /// 解析 Cargo 的 macOS 部署目标。CXX 与 CMake 共用托管 Qt 的最低版本。
 pub fn macos_deployment_target() -> Result<String, String> {
@@ -70,6 +71,7 @@ pub fn prepend_path(
 pub fn native_test_env(
     target_root: &Path,
     target: &str,
+    native_binary_dir: &Path,
 ) -> Result<Vec<(std::ffi::OsString, std::ffi::OsString)>, String> {
     let environment = sdk::msvc_environment(target)?;
     if HOST_OS != HostOs::Windows {
@@ -82,59 +84,42 @@ pub fn native_test_env(
         return Err(format!("托管 Qt 运行库目录不存在：{}", qt_bin.display()));
     }
     let mut paths = vec![qt_bin];
-    paths.extend(windows_sdk_dll_dirs(&deps));
+    paths.extend(windows_sdk_dll_dirs(native_binary_dir)?);
     prepend_path(environment, paths)
 }
 
-/// SDK 缓存（`<deps>/sdk/<name>/<version>/<triple>/`）里 Windows triple 的
-/// 运行库目录：顶层 `bin/` 与嵌套布局（OCCT 8 为 `win64/vc14/bin/`）都收集；
-/// triple 目录不存在或无 bin 时跳过，保持幂等。
-fn windows_sdk_dll_dirs(deps: &Path) -> Vec<PathBuf> {
-    let sdk_root = deps.join("sdk");
+/// 读取当前 CMake 构建树导出的 SDK DLL 搜索目录。空文件是合法的（配置无需
+/// SDK DLL）；缺失文件、无效 UTF-8、空白条目或不存在的目录均须显式报错。
+fn windows_sdk_dll_dirs(native_binary_dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let file = native_binary_dir.join(WINDOWS_RUNTIME_DIRS_FILE);
+    let contents = fs::read_to_string(&file).map_err(|error| {
+        format!(
+            "读取 Windows SDK 运行库目录清单 {}：{error}",
+            file.display()
+        )
+    })?;
     let mut dirs = Vec::new();
-    let Ok(names) = fs::read_dir(&sdk_root) else {
-        return dirs;
-    };
-    for name in names.flatten() {
-        let Ok(versions) = fs::read_dir(name.path()) else {
-            continue;
-        };
-        for version in versions.flatten() {
-            let Ok(triples) = fs::read_dir(version.path()) else {
-                continue;
-            };
-            for triple in triples.flatten() {
-                if !triple.file_name().to_string_lossy().starts_with("windows") {
-                    continue;
-                }
-                collect_dll_dirs(&triple.path(), 0, &mut dirs);
-            }
+    for (index, line) in contents.lines().enumerate() {
+        let line = line.trim_end_matches('\r');
+        if line.is_empty() {
+            return Err(format!(
+                "Windows SDK 运行库目录清单 {} 第 {} 行为空",
+                file.display(),
+                index + 1
+            ));
         }
-    }
-    dirs.sort();
-    dirs
-}
-
-/// 递归收集 `bin` 命名的目录（其余子目录继续下探）；深度上限按现有制品
-/// 最深布局（2 层）取 4，防御异常树形导致无限递归。
-fn collect_dll_dirs(dir: &Path, depth: u8, dirs: &mut Vec<PathBuf>) {
-    if depth > 4 {
-        return;
-    }
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_dir() {
-            continue;
+        let dir = PathBuf::from(line);
+        if !dir.is_absolute() || !dir.is_dir() {
+            return Err(format!(
+                "Windows SDK 运行库目录清单 {} 第 {} 行不是现存绝对目录：{}",
+                file.display(),
+                index + 1,
+                line
+            ));
         }
-        if path.file_name().is_some_and(|name| name == "bin") {
-            dirs.push(path);
-        } else {
-            collect_dll_dirs(&path, depth + 1, dirs);
-        }
+        dirs.push(dir);
     }
+    Ok(dirs)
 }
 
 fn env_key_eq(key: &std::ffi::OsStr, expected: &str) -> bool {
@@ -186,28 +171,42 @@ mod tests {
     }
 
     #[test]
-    fn windows_sdk_dll_dirs_only_keeps_windows_triples_with_bin() -> Result<(), String> {
+    fn windows_sdk_dll_dirs_uses_only_configured_build_tree_entries() -> Result<(), String> {
         let root = std::env::temp_dir().join(format!("panta-sdk-dll-{}", std::process::id()));
         let sdk = root.join(".toolchain/deps/sdk");
-        // 正常布局：sdk/<name>/<version>/<triple>/[bin|lib]。
-        let vtk = sdk.join("vtk/9.7.0");
-        for triple in ["windows-x86_64", "linux-x86_64", "macos-arm64"] {
-            fs::create_dir_all(vtk.join(triple).join("lib")).map_err(|e| e.to_string())?;
+        // 同一 SDK 的旧缓存和当前配置版本并存，清单只应包含 CMake 已选版本。
+        let old = sdk.join("vtk/9.7.0/windows-x86_64/bin");
+        let selected = sdk.join("vtk/9.7.2/windows-x86_64/bin");
+        let occt = sdk.join("occt/8.0.1/windows-x86_64/win64/vc14/bin");
+        for dir in [&old, &selected, &occt] {
+            fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
-        fs::create_dir_all(vtk.join("windows-x86_64/bin")).map_err(|e| e.to_string())?;
-        // 另一 SDK 同布局；windows triple 缺 bin 时不收录。
-        fs::create_dir_all(sdk.join("dawn/1.0.0/windows-x86_64/bin")).map_err(|e| e.to_string())?;
-        fs::create_dir_all(sdk.join("dawn/1.0.0/macos-arm64/bin")).map_err(|e| e.to_string())?;
-        // 嵌套布局（OCCT 8：win64/vc14/bin）；非 bin 中间目录照常下探。
-        let occt = sdk.join("occt/8.0.1/windows-x86_64");
-        fs::create_dir_all(occt.join("win64/vc14/bin")).map_err(|e| e.to_string())?;
-        let dirs = windows_sdk_dll_dirs(&root.join(".toolchain/deps"));
-        let expected = vec![
-            sdk.join("dawn/1.0.0/windows-x86_64/bin"),
-            occt.join("win64/vc14/bin"),
-            vtk.join("windows-x86_64/bin"),
-        ];
-        assert_eq!(dirs, expected);
+        let build = root.join("native/debug");
+        fs::create_dir_all(&build).map_err(|e| e.to_string())?;
+        fs::write(
+            build.join(WINDOWS_RUNTIME_DIRS_FILE),
+            format!("{}\n{}", selected.display(), occt.display()),
+        )
+        .map_err(|e| e.to_string())?;
+        let dirs = windows_sdk_dll_dirs(&build)?;
+        assert_eq!(dirs, vec![selected, occt]);
+        assert!(!dirs.contains(&old));
+        fs::remove_dir_all(&root).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    #[test]
+    fn windows_sdk_dll_dirs_accepts_empty_manifest_and_reports_invalid_entries()
+    -> Result<(), String> {
+        let root =
+            std::env::temp_dir().join(format!("panta-sdk-dll-invalid-{}", std::process::id()));
+        fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+        let file = root.join(WINDOWS_RUNTIME_DIRS_FILE);
+        assert!(windows_sdk_dll_dirs(&root).is_err());
+        fs::write(&file, "").map_err(|e| e.to_string())?;
+        assert!(windows_sdk_dll_dirs(&root)?.is_empty());
+        fs::write(&file, "relative/bin").map_err(|e| e.to_string())?;
+        assert!(windows_sdk_dll_dirs(&root).is_err());
         fs::remove_dir_all(&root).map_err(|e| e.to_string())?;
         Ok(())
     }

@@ -32,7 +32,7 @@ Rust 拥有导入业务、几何身份与修订；C++ adapter 实际调用 OCCT 
 - IGES 使用 OCCT 8.0.1 的 `IGESControl_Reader`。适配器按全局段的长度标志保留来源单位，将转换目标设为毫米。IGES 读取和根转移使用现有进程级锁。源目录项编号用于转移失败诊断。 [OCCT IGES Translator](https://occt3d.com/dev/doc/overview/html/occt_user_guides__iges.html)
 - 包围盒：`BRepBndLib::Add` + `Bnd_Box::Get` 返回含形状公差 gap 的保守包络（典型 `Precision::Confusion` ≈ 1e-7 mm）；对外报告该包络并在契约注明，不通过调大公差掩盖坏模型。
 - 异常边界：OCCT 异常（`Standard_Failure` 等）在适配器边界捕获转结构化错误状态；实测缺失文件为 `RetError`，垃圾/空文件为 `RetFail` 并伴随 StepFile 解析错误直接输出 stderr（上游 printer 行为）。
-- 运行库定位：macOS/Linux 的 dylib/so 为 `@rpath` 安装名，CMake 构建 rpath 自动解析；Windows DLL 在嵌套 `win64/vc14/bin/`，测试进程经 `native_test_env` 递归收集 bin 目录注入 PATH。模块单测如需夹具路径宏，注入裸路径 + 代码内字符串化（编译数据库中的引号转义会被 cppcheck 误读）。
+- 运行库定位：macOS/Linux 的 dylib/so 为 `@rpath` 安装名，CMake 构建 rpath 自动解析；Windows DLL 在嵌套 `win64/vc14/bin/`，CMake 将所选 SDK 的 DLL 目录写入当前构建树，测试进程经 `native_test_env` 读取并前置到 PATH。模块单测如需夹具路径宏，注入裸路径 + 代码内字符串化（编译数据库中的引号转义会被 cppcheck 误读）。
 
 ## 验证
 

@@ -190,6 +190,14 @@ foreach(_panta_sdk IN ITEMS vtk occt netgen)
 endforeach()
 list(REMOVE_DUPLICATES PANTA_RUNTIME_DEPENDENCY_DIRS)
 
+# Windows 测试进程使用当前 CMake 构建树选中的 SDK 版本；共享稳定文件名，
+# 供 Cargo 测试与 launcher 按实际 binary dir 读取。空文件表示当前配置无 SDK DLL。
+if(WIN32)
+  string(REPLACE ";" "\n" _panta_runtime_dependency_dirs_text "${PANTA_RUNTIME_DEPENDENCY_DIRS}")
+  file(WRITE "${CMAKE_BINARY_DIR}/panta-runtime-dependency-dirs.txt"
+       "${_panta_runtime_dependency_dirs_text}")
+endif()
+
 # qml/ 位于仓库根（repository-layout）；二进制目录固定在 native 构建树内。
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../qml" qml)
 add_subdirectory(app)

@@ -88,6 +88,7 @@ fn native_command(target: &str) -> Result<Command, Box<dyn Error>> {
         .envs(panta_build::native_test_env(
             crate::paths::target_root(),
             env!("PANTA_TEST_HOST"),
+            crate::paths::native_build_dir(),
         )?);
     command.env("QT_QUICK_CONTROLS_STYLE", "Basic");
     Ok(command)

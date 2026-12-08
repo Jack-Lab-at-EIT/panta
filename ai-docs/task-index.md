@@ -148,7 +148,7 @@
 | 168 | [VTP 表面网格与结果导入](task/168-vtp-surface-import.md) | CAE 数据交换 | 164 | done |
 | 169 | [PVD 固定网格结果序列导入导出](task/169-pvd-result-series-import.md) | CAE 数据交换 | 162, 163, 164 | done |
 | 170 | [并行 VTK 分块导入](task/170-parallel-vtk-import.md) | CAE 数据交换 | 164, 168 | done |
-| 171 | [VTKHDF 大规模结果交换验证](task/171-vtkhdf-exchange-evaluation.md) | CAE 数据交换 | 164, 169, 186 | in-progress |
+| 171 | [VTKHDF 大规模结果交换验证](task/171-vtkhdf-exchange-evaluation.md) | CAE 数据交换 | 164, 169, 186 | done |
 | 172 | [在 Mesh 中选择分析网格类型](task/172-mesh-analysis-type.md) | 应用平台扩展 | 092, 146, 147, 160, 161 | done |
 | 173 | [Home 文件交换与导出弹窗](task/173-file-exchange-export-dialog.md) | 应用平台扩展 | 163, 172 | done |
 | 174 | [Fill 后台任务和销毁路径](task/174-fill-background-lifecycle.md) | 应用平台维护 | 109, 146 | done |

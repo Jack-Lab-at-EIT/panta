@@ -338,7 +338,7 @@ fn scan_clang_tidy(
         .root
         .join("bin")
         .join(yuki_platform::host::executable_name("clang-tidy"));
-    let env = panta_build::native_test_env(target_root(), env!("PANTA_TEST_HOST"))?;
+    let env = panta_build::native_test_env(target_root(), env!("PANTA_TEST_HOST"), native_dir)?;
     // 翻译单元的分析耗时不同，按完成顺序领取下一项。修复可能写入共用头文件。
     let workers = if check {
         std::thread::available_parallelism()

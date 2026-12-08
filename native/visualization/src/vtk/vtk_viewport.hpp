@@ -82,7 +82,6 @@ class VtkViewport final : public QQuickItem, public ViewportBackend {
     /// 当前没有 render window、hardware window、interactor 或已接入的原生 view。
     bool test_render_resources_absent() const;
     /// 下次初始化用 Dawn 不提供的 backend 预检 adapter，走 device 失败清理。
-    /// 生产路径不调用。VTK 9.7.0 在 adapter 为空时会于 Initialize 内崩溃。
     void test_fail_webgpu_device_initialization();
     /// 在真实 VTK 窗口中启动短时相机过渡，验证资源回收会停止 GUI 定时器。
     void test_start_camera_transition();

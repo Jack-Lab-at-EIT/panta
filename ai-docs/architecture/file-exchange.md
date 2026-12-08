@@ -55,8 +55,12 @@ PVD 写入一个新的帧目录，全部 VTU 写完后发布引用它的索引�
 
 新增外部格式时，在导入入口登记扩展名和分派，在格式解析器实现解码或数据校验，在相应写出器实现编码，沿用工程服务的资产、修订与发布接口。需要原生库时，通过现有 CXX 后端接入。回归测试覆盖来源变化、格式错配、字段关联、重开工程、取消及覆盖保护。见 [工程集成测试](../../tests/rust/project.rs)和 [桌面桥接测试](../../tests/cpp/bridge/project_view_model_test.cpp)。
 
-## 规划中的格式
+## VTU、PVD 与 VTKHDF
 
-VTP 限于三角多边形，含顶点单元、线、条带或非三角多边形的来源返回诊断。单一 VTU/VTP 内含多个 Piece 的来源暂不支持。
+`.vtu` 是 VTK XML 的非结构网格格式，保存点、单元和关联字段。Panta 写出的 `.pvd` 索引记载时间与各帧的相对 VTU 路径。[VTK XML 规范](https://docs.vtk.org/en/v9.7.2/vtk_file_formats/vtkxml_file_format.html#unstructuredgrid)
 
-固定网格瞬态 Fill 结果首选 VTU/PVD。VTKHDF 的固定网格单文件已用 ParaView 6.2.1 验证，锁定 SDK 缺少 IOHDF，且外部回读存在字段单位、时间轴精度和外置时间步限制。采用该格式前须重新验收这些交换契约。[任务 171](../task/171-vtkhdf-exchange-evaluation.md)
+`.vtkhdf` 是基于 HDF5 的独立 VTK 格式，可在单一文件中保存非结构网格和多个时间步。转换 VTU 时，读取器将 XML 解码为 VTK 数据对象，再由 VTKHDF 写入器按 HDF5 布局保存。[VTKHDF 规范](https://docs.vtk.org/en/v9.7.2/vtk_file_formats/vtkhdf_file_format/index.html)
+
+**Panta 当前通过 VTU/PVD 交付固定网格 Fill。** VTK 9.7.2 SDK 提供 IOHDF，Panta 的导入和导出均未登记 `.vtkhdf`。SDK 写出的 16 帧合成时序在 ParaView 6.2.1 中保留拓扑与场数值，三个字段的单位标签缺失，时间轴存为 Float32。单独的近邻时刻测试中，1.0 s 和 1.00000001 s 回读时都为 1.0 s。小网格测试中，外置分块随组搬移后可读，外置时间步的主索引回读失败。
+
+VTP 限于三角多边形。顶点单元、线、条带和非三角多边形返回诊断。单一 VTU 或 VTP 内含多个 Piece 时返回诊断。
