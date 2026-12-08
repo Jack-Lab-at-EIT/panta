@@ -37,7 +37,7 @@
 | 018 | [三平台 CI 基础](task/018-cross-platform-ci.md) | 验证基础 | 001, 002 | done |
 | 019 | [GTest 测试配置与规则](task/019-gtest-native-testing.md) | 验证基础 | 003 | done |
 | 020 | [托管引导：CMake/Ninja 二进制供给](task/020-toolchain-provisioning.md) | M0 | 004 | done |
-| 031 | [预编译 native 依赖供给与 CMake package](task/031-prebuilt-native-dependencies.md) | 交付基础 | 002, 004 | in-progress |
+| 031 | [预编译 native 依赖供给与 CMake package](task/031-prebuilt-native-dependencies.md) | 交付基础 | 002, 004 | done |
 | 036 | [三平台 CI native 构建修复](task/036-ci-native-build-fix.md) | 验证基础 | 004, 005, 018 | done |
 | 038 | [Native SDK 制品生产与发布（外部管线）](task/038-native-sdk-artifact-production.md) | 交付基础 | 031, 020 | done |
 | 039 | [CI FFI 构建链修复](task/039-ci-ffi-build-fix.md) | 验证基础 | 006, 018, 036 | done |
@@ -162,6 +162,10 @@
 | 190 | [统一文件导入生命周期与网格能力](task/190-unified-import-state.md) | CAE 数据交换 | 073, 074, 117, 172, 177, 178 | ready |
 | 191 | [导入网格重新划分与结果修订](task/191-remesh-imported-mesh.md) | CAE 网格扩展 | 147, 162, 164, 172, 189, 190 | planned |
 | 192 | [STEP 几何诊断与划分前修复](task/192-geometry-repair-before-meshing.md) | CAE 网格扩展 | 126, 135, 160, 172 | ready |
+| 193 | [分析准备检查与实际求解输入确认](task/193-analysis-readiness-and-input-review.md) | 应用平台扩展 | 093, 094, 095, 136, 145, 146 | ready |
+| 194 | [桌面网格质量摘要](task/194-desktop-mesh-quality-summary.md) | CAE 网格扩展 | 137, 147, 172 | ready |
+| 195 | [结果色标范围与网格修订对照](task/195-result-scales-and-mesh-comparison.md) | 应用平台扩展 | 152, 162, 169, 189 | planned |
+| 196 | [查询结果图上的位置数值](task/196-result-value-inspection.md) | 应用平台扩展 | 146, 169, 175, 189 | planned |
 
 ## 验证与质量扩展队列
 
@@ -188,7 +192,7 @@
 | 082 | [CI 修复：VTK benchmark moc 前置与标题条焦点滚动](task/082-ci-vtk-benchmark-moc-and-focus-scroll.md) | 验证基础 | 048, 076, 029 | done |
 | 083 | [Windows 开发裸启应用的 Qt 运行库部署](task/083-windows-app-runtime-deployment.md) | 应用平台扩展 | 005, 042 | done |
 | 089 | [CI 修复：STL benchmark RSS 头文件识别](task/089-ci-stl-benchmark-rusage-include.md) | 验证基础 | 048, 080 | done |
-| 144 | [CI 与 Nightly 耗时优化](task/144-ci-nightly-optimization.md) | 验证基础 | 012, 042, 120 | in-progress |
+| 144 | [CI 与 Nightly 耗时优化](task/144-ci-nightly-optimization.md) | 验证基础 | 012, 042, 120 | done |
 | 156 | [桌面与 CAE 主链性能测试及优化](task/156-application-performance.md) | 性能验证 | 040, 048, 100, 135, 146 | done |
 | 157 | [网格质量分位数与资产读取性能复测](task/157-mesh-quality-and-asset-performance.md) | 性能验证 | 088, 137, 156 | done |
 | 158 | [整体健康检查整改与回归](task/158-health-remediation.md) | 应用平台与验证维护 | 042, 119, 141, 151, 157 | done |
@@ -198,7 +202,7 @@
 | 183 | [Brooks-Health 剩余 Suggestion 收尾优化](task/183-brooks-health-polish.md) | 应用平台与验证维护 | 182 | done |
 | 184 | [架构、结构与性能全面优化](task/184-architecture-performance-remediation.md) | 应用平台与验证维护 | 183 | done |
 | 185 | [Brooks-Health 重复目录与测试断言收口](task/185-brooks-health-duplication-and-tests.md) | 应用平台与验证维护 | 184 | done |
-| 186 | [升级 VTK 9.7.2 SDK 并验证 Panta 接入](task/186-vtk-sdk-upgrade.md) | 交付基础 | 038 | implemented |
+| 186 | [升级 VTK 9.7.2 SDK 并验证 Panta 接入](task/186-vtk-sdk-upgrade.md) | 交付基础 | 038 | done |
 | 187 | [Rust crate 边界与工程会话职责](task/187-platform-crate-boundaries.md) | Rust 架构整理 | 023, 047, 111, 117, 119, 120, 121, 170 | done |
 
 ## 仓库与文档维护
@@ -228,4 +232,4 @@
 | 111 | [构建供给与质量命令模块整理](task/111-build-and-quality-module-boundaries.md) | Rust 架构整理 | 107 | done |
 | 112 | [FFI 私有单元测试归属修正](task/112-ffi-unit-test-placement.md) | Rust 架构整理 | 107 | done |
 | 129 | [仓库文档去重与实现对齐](task/129-repository-docs-alignment.md) | 仓库与文档维护 | 128 | done |
-| 132 | [Rust 模块与私有测试文件布局](task/132-rust-module-test-layout.md) | Rust 架构整理 | 107, 112 | in-progress |
+| 132 | [Rust 模块与私有测试文件布局](task/132-rust-module-test-layout.md) | Rust 架构整理 | 107, 112 | done |

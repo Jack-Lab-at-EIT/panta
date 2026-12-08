@@ -22,7 +22,7 @@ macOS 桥接按 Qt 窗口的设备像素比将内容区转换为 backing 像素�
 
 ## RenderScene 契约
 
-当前 `native/visualization/include/panta/visualization/render_scene.hpp` 的 `RenderScene` 接收修订化 mesh snapshot，另含背景与欢迎图形可见性。工程路径解析、STL 读取和提交归 Rust。字段、裁剪、时间步与实体拾取仍为规划；`addMesh`、`showScalar`、`setClipPlane`、`setTimeStep`、`pick` 是示意接口，尚未实现。
+[`RenderScene`](../../native/visualization/include/panta/visualization/render_scene.hpp) 接收修订化表面快照、色图 ID、背景、欢迎图形可见性及浇口标记。快照可携带用于点或单元着色的标量。Fill 历史和外部结果的字段、时间步和资产选择由各自的会话控制器负责。视口已支持浇口编辑处的模型表面和候选标记拾取。通用实体拾取与桌面交互剖切仍为规划。
 
 Rust 规划的 `panta-visualization` 拥有后端中立的显示配置、字段和选择语义；C++ RenderScene 消费 `MeshSource` 提供的拥有内存快照并重建显示状态。VTK 只将点坐标转换为 VTK 数据对象，不读文件、不解析 STL、不执行网格领域规则；具体函数审计与依赖方向见 [适配边界](native-domain-boundaries.md)。相机插值、方向控件命中、GUI 定时器与 GPU 生命周期留在 C++。
 

@@ -1,11 +1,11 @@
 # 144 — CI 与 Nightly 耗时优化
 
-- 状态：in-progress
+- 状态：done
 - 阶段：验证基础
 - 依赖：[012](012-ci-reproducibility.md), [042](042-unified-llvm-toolchain.md), [120](120-pr-affected-test-selection.md)
 - 优先级：P1
 - 负责人：待分配
-- 创建 / 更新：2026-11-30 / 2026-12-05
+- 创建 / 更新：2026-11-30 / 2026-12-08
 
 ## 目标与背景
 
@@ -88,11 +88,16 @@
 - [2026-12-05 定时 Nightly](https://github.com/Yuki-Nagori/panta/actions/runs/47458779193/job/145478822355) 在 Ninja 并行构建时启动 `panta_bridge_project_view_model_test.exe --gtest_list_tests`，返回 `0xc0000043`（`STATUS_SHARING_VIOLATION`）。同一构建向测试程序所在目录部署 Qt 和 SDK DLL。日志未记录冲突的具体文件。
 - 将 Windows 的 GoogleTest 枚举移到 CTest 阶段，消除同一次构建中枚举与应用 DLL 部署并发的机会。CTest 的未筛选清单、按标签清单和执行入口需使用同一托管运行库环境。保留逐用例注册、标签、发现超时及夜间三路执行，不涉及可见界面，无需原型。
 - 托管 CMake 4.4.3 的 `PRE_TEST` 在每次 CTest 调用时枚举。完整套件先构建 `all` 再调用一次 CTest。按标签运行时保留占位恢复，并从清单的直接路径或 `TEST_EXECUTABLE=<path>` 参数识别可执行目标。
-- 本地验证构建与测试发现的时序、标签选测和完整变更门禁。Windows 专用 Nightly 复验 workspace 和 ASan。
+- 本地验证构建与测试发现的时序、标签选测和完整变更门禁。远端复验 Windows workspace 和 ASan，定时 Nightly 与 Windows 专用模式共用这两个作业。
 
 ### 验证记录
 
 - macOS arm64、托管 CMake 4.4.3 和 GoogleTest 1.18.0 的隔离夹具以部署标记模拟运行库就绪。旧的 `POST_BUILD` 在部署前枚举使构建失败。`PRE_TEST` 在 Ninja 与 Ninja Multi-Config 均通过干净和增量构建，构建阶段不枚举。CTest 保留 `NOT_BUILT` 占位和标签，正常执行两项用例，重新链接后发现新增用例，缺少枚举环境时返回退出码 8。
 - 独立评审在 CTest 4.4.3 清单中确认 `TEST_EXECUTABLE=<path>` 包装参数。修复后复核通过，Rust 回归覆盖直接路径、包装参数、含空格的路径以及构建目录边界。
 - macOS arm64 在仓库根目录执行 `cargo test-plan`，公共构建变更触发完整回退。运行 `cargo verify-changed` 通过格式、lint、Rust 测试和 96 项 CTest，`QtAdapter.UserSettingsStore` 因偏好写入受沙盒限制失败。允许写入临时偏好后用托管 CTest 按名复跑，该项通过。对最终 Native runner 另运行 `cargo clippy --locked -p panta-tests --test native -- -D warnings` 通过。
-- `PANTA_TEST_CTEST_LABELS='^(foundation|app)$' CTEST_PARALLEL_LEVEL=3 cargo test --locked -p panta-tests --test native -- --nocapture` 通过 3 项 CTest 和 4 项 Rust 测试，覆盖直接注册与 GoogleTest 两类目标。Windows workspace 和 ASan 仍待修复分支远端验证。
+- `PANTA_TEST_CTEST_LABELS='^(foundation|app)$' CTEST_PARALLEL_LEVEL=3 cargo test --locked -p panta-tests --test native -- --nocapture` 通过 3 项 CTest 和 4 项 Rust 测试，覆盖直接注册与 GoogleTest 两类目标。远端复验见下一条。
+- 2026-12-08：复核含 #127 修复的 main 提交 `760131a2` 的 [定时 Nightly](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/47999719286)。Windows workspace 的 Rust 测试、工具链核验与 124 项 CTest 通过，ASan 的 113 项 CTest 通过。这两项与 Windows 专用模式使用相同的作业和命令。此前的 Windows 专用运行已单独验证筛选和计时。
+
+## 完成摘要
+
+PR 复用、Nightly 工作流和 Windows CTest 并行优化已验收。合并后的定时 Nightly 补齐 `PRE_TEST` 修复的 Windows workspace 与 ASan 证据。
