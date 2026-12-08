@@ -11,6 +11,7 @@
 | Rust 应用命令层 | [GUI / CLI 共享命令设计](command-layer.md) | 当前 GUI / CLI 边界与后续扩展 |
 | Cargo/CMake、运行与部署 | [构建与开发](build-and-development.md) | 本仓库 |
 | QML、ViewModel 与交互 | [界面与桥接](ui-and-bridge.md) | 本仓库 |
+| 导入模型、网格修订与结果 | [零件工作区 UI/UX 设计](imported-model-workspace.md) | 规划 |
 | STEP、拓扑与 OCCT | [几何模型](geometry.md) | 本仓库 |
 | 外部格式的解析、导入与导出 | [File Exchange 文件交换](file-exchange.md) | 当前支持范围与模块边界 |
 | Solid 3D 与 Dual Domain、Mesh IR、Netgen、资产修订与旁置存储 | [网格](mesh.md) | 本仓库；持久化与按需加载见 [088](../task/088-mesh-asset-sidecar-storage.md) |

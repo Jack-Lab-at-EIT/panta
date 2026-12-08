@@ -143,7 +143,7 @@
 | 163 | [几何、网格与结果导出](task/163-geometry-mesh-and-result-export.md) | CAE 数据交换 | 138, 139, 160, 161, 162 | done |
 | 164 | [索引式 `.pmesh` 与 VTU 往返](task/164-indexed-pmesh-vtu.md) | CAE 数据交换 | 088, 157, 161, 163 | done |
 | 165 | [旧版 VTK `.vtk` 网格与结果导入导出](task/165-legacy-vtk-exchange.md) | CAE 数据交换 | 164 | done |
-| 166 | [注塑工程与外部文件交换路线](task/166-cae-import-formats.md) | CAE 数据交换 | 160, 162, 163, 164, 169 | planned |
+| 166 | [注塑工程与外部文件交换路线](task/166-cae-import-formats.md) | CAE 数据交换 | 160, 162, 163, 164, 169 | done |
 | 167 | [IGES 精确几何导入](task/167-iges-geometry-import.md) | CAE 数据交换 | 160, 164 | done |
 | 168 | [VTP 表面网格与结果导入](task/168-vtp-surface-import.md) | CAE 数据交换 | 164 | done |
 | 169 | [PVD 固定网格结果序列导入导出](task/169-pvd-result-series-import.md) | CAE 数据交换 | 162, 163, 164 | done |
@@ -157,6 +157,11 @@
 | 177 | [网格显示数据与 CXX 头文件边界](task/177-mesh-display-bridge-boundaries.md) | 应用平台维护 | 080, 114, 164 | done |
 | 178 | [File Exchange 的统一格式分派](task/178-polymorphic-file-exchange.md) | CAE 数据交换 | 160, 163, 164, 166, 173 | done |
 | 179 | [File Exchange 和 Fill 评审整改](task/179-file-exchange-fill-review.md) | CAE 数据交换 | 174, 178 | done |
+| 188 | [固定网格 Fill 的 VTKHDF 导入导出](task/188-vtkhdf-fixed-mesh-exchange.md) | CAE 数据交换 | 169, 171, 178, 186；仅导入阶段 190 | ready |
+| 189 | [统一显示导入零件、网格与结果](task/189-imported-mesh-display-layers.md) | 应用平台扩展 | 068, 161, 172, 177, 190 | planned |
+| 190 | [统一文件导入生命周期与网格能力](task/190-unified-import-state.md) | CAE 数据交换 | 073, 074, 117, 172, 177, 178 | ready |
+| 191 | [导入网格重新划分与结果修订](task/191-remesh-imported-mesh.md) | CAE 网格扩展 | 147, 162, 164, 172, 189, 190 | planned |
+| 192 | [STEP 几何诊断与划分前修复](task/192-geometry-repair-before-meshing.md) | CAE 网格扩展 | 126, 135, 160, 172 | ready |
 
 ## 验证与质量扩展队列
 
