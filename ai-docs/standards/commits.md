@@ -1,13 +1,15 @@
 # Commit 规范与变更一致性
 
-更新日期：2026-12-05。CI 门禁与影响范围见[验证规范](validation-and-review.md)和[测试规范](testing.md)。
+更新日期：2026-12-08。CI 门禁与影响范围见[验证规范](validation-and-review.md)和[测试规范](testing.md)。
 
-## 本地 Git hooks
+## 分支与本地 Git hooks
+
+仓库改动均在专用工作分支完成，包括纯文档修复。验证通过后通过 PR 合并到 `main`。Task 实现与 issue 修复创建或继续对应的工作分支。
 
 在仓库根目录运行 `git config core.hooksPath .githooks` 启用 hooks。hooks 使用 Python 3，Windows、macOS 和 Linux 均通过 PATH 中的 `python3` 命令启动。
 
 - `pre-commit` 只拦截在本地 `main` 上提交。
-- `pre-push` 先拒绝以本地 `main` 为来源或以远端 `main` 为目标的推送，再用 `cargo format --check` 检查工作树。分支合并经 PR 完成。
+- `pre-push` 先拒绝以本地 `main` 为来源或以远端 `main` 为目标的推送，再用 `cargo format --check` 检查工作树。
 
 ## 一个 commit 是一个可验证的行为单元
 
@@ -64,6 +66,14 @@ Compat: none，或例外标记、原因与清理任务
 | revert | 回退既有变更，说明目标和原因 |
 
 scope 选择实际模块，如 `project`、`mesh`、`ffi`、`qml`、`docs`、`repo`。不使用“update”“misc”“WIP”作为行为描述。破坏既有接口/格式时标题冒号前加 `!`（如 `refactor(ffi)!:`），正文说明受影响调用方/数据和升级方法；不为避免标注破坏性变化而新增兼容层。
+
+## PR 合并后的本地收尾
+
+PR 合并后默认执行本节流程，无需另行提醒。
+
+1. 确认 PR 已合并到 `main`，在仓库中获取最新 `origin/main`。若 `main` 已检出，在对应的工作树执行更新。否则在干净的工作区用 `git switch main` 切换，再用 `git merge --ff-only origin/main` 快进并核对提交一致。存在未提交改动、本地 `main` 领先或分叉、所需工作树不可用时，保留现有状态并报告阻碍更新的原因。
+2. 更新完成后核对对应的本地工作分支。分支头已包含在 `main` 时，可以清理。对于 squash 等会改变提交 SHA 的合并，核对 PR 的合并提交已包含在 `main`，并确认本地分支头与实际纳入合并的 PR 头一致。出现额外提交、未提交改动、工作树占用或证据不足时，保留该分支并记录原因。
+3. 仅删除已核对的对应本地分支，并确认本地 `main` 和工作区状态。远端分支清理继续遵循 GitHub 操作的授权要求。
 
 ## 整理与回退
 

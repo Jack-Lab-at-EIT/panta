@@ -12,7 +12,7 @@
 |---|---|
 | Rust 与 CXX | Cargo 先构建 `panta-ffi`，launcher 从该构建依赖取得生成的桥接头，并把同一 Rust 编译单元的静态库路径交给 CMake。 |
 | Qt / QML / C++ | CMake 管理 native 编译、moc、rcc、qmlcachegen、静态 QML 插件和桌面可执行文件；Ninja 执行构建图。 |
-| 构建目录 | `target/native/<profile>`，Cargo 与 presets 共用有效配置，Debug / Release 分开。 |
+| 构建目录 | 默认 `target/native/<profile>`，Debug / Release 分开。 |
 | 固定工具与 SDK | 工具位于 `.toolchain/tools/`，Qt 与 native SDK 位于 `.toolchain/deps/`；版本与摘要见[依赖规范](../standards/dependency-acquisition.md)。 |
 | 增量重建 | 跟踪 native 源码/配置、QML、正式资源及测试使用的原型输入；`prototypes/shell/shell.js` 是图标 symbol 来源，不能因位于原型目录而跳过。 |
 
@@ -23,6 +23,16 @@ Release 的 `build-override` 使用 `opt-level = 3` 和 `codegen-units = 16`，�
 Qt 入口为 `native/app`；`Panta.App` 包装可复用的 `Panta.Shell`，使部署扫描能解析传递的 QML imports。应用和测试显式链接静态插件，保留类型注册。i18n 的 `.pa → TS → QM` 产物均在构建树生成，QM 随资源打包；运行期切换见任务 022。
 
 默认启用 `bridge-module`。诊断时可用 `cargo build --locked --no-default-features`，launcher 映射为 `PANTA_ENABLE_BRIDGE_MODULE=OFF` 并使用 `AppNoBridge` 入口。Rust 库由 CMake target 消费的规则见[职责边界](native-domain-boundaries.md)，不以示例构建 API 代替真实安装、链接和运行库部署。
+
+## CMake 诊断边界
+
+日常桌面构建、测试和安装从 [Cargo 入口](#cargo-入口)进入。`native/CMakePresets.json` 设置生成器、profile 和构建目录。独立 CMake 配置需要 Cargo 生成的 i18n TS，启用 Bridge 或 FFI 测试时还需要 CXX 生成头和 Rust staticlib。缺少生成输入时，先通过 Cargo 准备构建树。
+
+从已配置的构建树做 CMake 诊断。手动安装时，将实际构建目录传给 `cmake --install`。桌面运行包的命令和布局见[桌面打包与交付](../../package.md)。
+
+## IDE 编译数据库
+
+普通 `cargo build --locked` 生成供 IntelliSense 使用的编译数据库，其中合并了 CMake 与 `panta-ffi` 的 CXX 编译命令。路径见 [VS Code 配置](../../.vscode/settings.json)中的 `C_Cpp.default.compileCommands`。首次构建后重载 VS Code。静态检查使用[独立质量构建树](../standards/testing.md#命令与-ci)。
 
 ## Cargo 入口
 

@@ -1,8 +1,8 @@
 # Panta `.pa` DSL 规则
 
-更新日期：2026-09-26。状态：现有 parser / formatter 支持 language、variables、theme（任务 034/035）；FSM 扩展已由任务 073 落地独立 schema：`panta-dslc check / format` 按头部 kind 分发接受 `kind: fsm`，生成物由消费者 build.rs 写入 `OUT_DIR`。
+更新日期：2026-12-08。parser 和 formatter 支持 language、variables、theme 和 fsm（任务 034、035、073）。
 
-适用于所有 Panta DSL 文本：变量、Theme、国际化字典和后续 Artifact 域。`.pa` 是面向人读写的源码；国际化构建时由 Rust 生成临时 Qt TS，再由锁定的预编译 QtTools 生成 QM。运行时不解析 `.pa`。
+`.pa` 是面向人读写的源码。语言字典在构建期由 Rust 生成临时 Qt TS，再由锁定的预编译 QtTools 生成 QM。桌面主题的加载见[主题模块](../modules/qml-components-and-theme.md#theme-与-dsl-的单向数据流)，FSM 的生成见[本页 FSM 域](#fsm-域)。
 
 ## 设计原则
 
@@ -65,8 +65,8 @@ version: 1
 kind: theme
 
 values:
-  spacing-small: real = 8
-  control-height: real = 32
+  spacing-small: int = 8
+  control-height: int = 32
 ```
 
 `[Context]` 后的短 ID 是条目键，`src` 是 English 基线；双引号只在 ID 或值包含结构字符时使用。每个语言 `.pa` 文件只声明一个 `language`，其中 `tr:` 就是该文件 locale 的译文；Artifact 引擎负责聚合多个语言文件。`cn` 是 `.pa` 的简写，编译器归一化为 `zh-CN` 并在 TS 中输出 `zh_CN`。`st: unfinished`、`st: vanished`、`oldsrc`、`comment`、`extra`、`numerus` 和数组译文分别承接 Qt TS 的状态、旧 source、注释、复数元数据和 plural forms。每个 context 内 ID 必须唯一，每个 locale 最多一个 translation；变量/Theme 的 `type = expression` 是受限表达式，不把 `=` 后的数字或资源路径当成 YAML 的隐式 bool/number。多行文本、复杂集合、函数和脚本不在 V1；换行和保留行尾空白使用反斜杠转义。
@@ -75,13 +75,11 @@ Qt 运行时按 context + ID 或 source 精确查 QM，不做隐式全局字符�
 
 ## 规范化与校验
 
-`panta-dslc check file.pa` 只读执行 UTF-8、缩进、版本、kind、键名、重复键、类型/表达式、locale、占位符和域 schema 校验；失败返回稳定 code、源字节范围和行列，不写文件。`panta-dslc format file.pa` 输出规范形式，`panta-dslc format --check file.pa` 在需要修改时返回非零，不自动改变源码。
+`panta-dslc check file.pa` 只读校验公共文法及 DSL 域规则，失败时提供诊断和源码位置。通过 DSL 检查的主题仍须满足[桌面主题 schema](../modules/qml-components-and-theme.md#theme-与-dsl-的单向数据流)。`panta-dslc format file.pa` 写回规范形式，`panta-dslc format --check file.pa` 在文件需要格式化时返回非零并保留源码。
 
 根目录 `cargo format` 会用同一 CLI 格式化 `crates/`、`resources/` 与 `qml/Themes/` 中的 `.pa` 源文件；扫描会跳过名为 `fixtures` 的测试夹具目录，以保留刻意非规范的输入样本。`cargo format --changed` 也会检查这些目录内有改动的 `.pa` 文件。`cargo format --check` 检查生产源文件是否已规范化，并作为 CI 格式门禁的一部分。
 
 格式化会规范化空白与缩进，并保留值声明顺序；不会重排 Theme token。Theme 的 `values` 当前不支持条目间空行或行内注释，因此需要分组时按颜色、字号、尺寸等顺序排列声明；例如 `dark.pa` 将颜色放在字号和尺寸之前。写回使用临时文件、fsync/替换和失败保留策略；不能把格式化失败当成校验通过。formatter 不补引号、不把 Unicode 转义成 `\\u`，也不重排变量声明来改变诊断顺序。
-
-035 评估直接使用 `yaml-format`/同类工具与 Rust AST formatter：只有能证明不引入 YAML 隐式语义、保留无引号值、source 条目、指令和注释时才可复用；否则实现小型确定性 formatter。无论选型如何，`pa check` 是唯一权威校验入口。
 
 ## 安全与演进
 
@@ -94,4 +92,4 @@ Qt 运行时按 context + ID 或 source 精确查 QM，不做隐式全局字符�
 - 复用公共 `.pa` 冒号与两格缩进约定，独立 flow schema 入口；不引入内联对象数组方言。
 - 只声明状态、初态、终态、事件边与命名 guard，不声明表达式、动作、entry / exit、脚本或 I/O；未知字段必须拒绝。FSM 的 graph / terminal 标记不证明业务正确性。
 - `.pa` 是流程结构的唯一声明，Rust 是规则与副作用的唯一实现；测试验证两者一致。转移元数据必须保留 guard 对应边的关系。
-- FSM 只作构建输入，生成文件留在 `OUT_DIR`，不写源码树、不进入运行期加载或 Qt 解释路径。具体生成和失败策略遵守设计文档与仓库文件规范。
+- FSM 只作构建期输入，生成文件留在 `OUT_DIR`，不写源码树、不进入运行期加载或 Qt 解释路径。具体生成和失败策略遵守设计文档与仓库文件规范。

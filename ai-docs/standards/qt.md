@@ -8,7 +8,7 @@
 
 QObject 有线程归属，事件在对象所属线程处理；QObject 可重入不等于同一实例可被任意线程并发操作。[Threads and QObjects](https://doc.qt.io/qt-6/threads-qobject.html)
 
-屏幕、窗口和 DPI 变化通过 `QScreen`/`QWindow` 的公开信号观察；逻辑像素与物理像素转换使用运行期 `devicePixelRatioF()`，不能将 `QScreen*`、屏幕下标或整数缩放比写入持久化状态。[QScreen](https://doc.qt.io/qt-6/qscreen.html)、[High DPI](https://doc.qt.io/qt-6/highdpi.html)
+用 `QScreen` 和 `QWindow` 的公开信号观察屏幕、窗口和 DPI 变化。运行期 DPI API、坐标换算和显示状态的保存规则见[显示缩放与多屏模块](../modules/display-scaling-and-multi-monitor.md)。[QScreen](https://doc.qt.io/qt-6/qscreen.html) · [High DPI](https://doc.qt.io/qt-6/highdpi.html)
 
 C++ 类型可以通过 QML 注册宏与模块构建暴露到 QML；属性、方法与信号需符合类型系统要求。[C++ QML Types](https://doc.qt.io/qt-6/qtqml-cppintegration-definetypes.html)
 

@@ -7,7 +7,6 @@ function(panta_add_ffi_test name source)
   target_link_libraries(${name} PRIVATE ${PANTA_FFI_LINK_LIBRARIES} GTest::gtest_main)
 endfunction()
 
+include(GoogleTest)
 panta_add_ffi_test(panta_ffi_boundary_test ../../tests/cpp/ffi/boundary_test.cpp)
-
-add_test(NAME Ffi.RustCppBoundary COMMAND panta_ffi_boundary_test)
-set_tests_properties(Ffi.RustCppBoundary PROPERTIES LABELS "ffi")
+gtest_discover_tests(panta_ffi_boundary_test DISCOVERY_TIMEOUT 120 PROPERTIES LABELS ffi)

@@ -41,6 +41,7 @@ tests/
 - C++ 单元/行为测试遵循 [GTest](gtest.md)，Qt 对象和 QML 资源加载使用 QtTest；每个可执行测试 target 名为 `<被测目标>_test`。
 - 功能测试在 `BUILD_TESTING=ON` 时注册；GTest 使用 `gtest_discover_tests`，QtTest 使用 `add_test`，测试名按 `模块.行为` 命名。功能测试禁止只构建测试二进制而不注册 CTest。性能基准及性能辅助正确性测试从默认构建与常规 CTest 排除，由 `cargo performance` 显式运行；源码仍纳入质量检查。
 - 根集成测试（随 `cargo test --workspace` 执行）先构建 `all_qmllint`，再运行 `ctest --output-on-failure --no-tests=error -C <profile>`；空套件、构建失败和任一测试失败都返回非零。
+- 在 Cargo 准备的 native 运行库环境中，可通过 `-L` 按标签运行测试，通过 `-R` 按用例名筛选。单独运行 FFI panic 用例的示例为 `ctest --test-dir target/native/debug --no-tests=error -L ffi -R FfiBoundary.RustPanicAbortsInsteadOfThrowing`。平台发现时机由 [CMake 构建策略](../../native/cmake/build-policy.cmake)统一设置。
 - QML lint/format 使用同一托管 Qt 工具版本；真实窗口、GPU、DPR 和平台生命周期验证另行记录，不能把无头 CTest 结果写成完整图形验收。
 - CMake 测试源不得通过宽泛 `GLOB` 自动发现；新增测试必须在对应模块 `CMakeLists.txt` 显式注册并同步 task/验证记录。
 

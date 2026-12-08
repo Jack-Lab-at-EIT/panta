@@ -74,14 +74,7 @@ Cargo 按锁定清单将 LLVM、CMake、Ninja、Qt 和 native SDK 安装到 `.to
 
 ## 构建与测试
 
-Cargo 负责 Rust workspace 和 native 构建调度；CMake 管理 C++、Qt/QML 和桌面程序构建图。native 诊断命令也可直接在 `native/` 下运行：
-
-```sh
-cmake --preset debug
-cmake --build --preset debug
-ctest --preset debug
-cmake --install ../target/native/debug --prefix /path/to/output
-```
+Cargo 负责 Rust workspace 和 native 构建调度，CMake 管理 C++、Qt/QML 和桌面程序构建图。独立 CMake 操作需要先准备生成输入，见[构建说明](ai-docs/architecture/build-and-development.md#cmake-诊断边界)。
 
 日常构建可按 Cargo 常规行为解析依赖；CI 和可复现验证使用 `--locked`。跨语言测试、质量门禁和任务约束见 [AGENTS.md](AGENTS.md)、[测试规范](ai-docs/standards/testing.md)和[任务索引](ai-docs/task-index.md)。
 

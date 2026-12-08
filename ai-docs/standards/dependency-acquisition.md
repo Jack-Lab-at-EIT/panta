@@ -34,7 +34,7 @@
 | VTK / Dawn | [SDK manifest](../../native/cmake/sdk-provision.cmake)、[9.7.2 WebGPU Release](https://github.com/Jack-Lab-at-EIT/sdk-packaging/releases/tag/sdk-vtk-9.7.2-webgpu) | 固定归档提供 `VTK::RenderingWebGPU`、`VTK::RenderingUI`、`VTK::IOHDF` 及同包 `dawn::webgpu_dawn`。IOHDF 使用内置 HDF5 1.14.6。原生窗口支持 Cocoa、Wayland 和 Win32。Linux 制品由 Ubuntu 24.04 / GCC 13 生产，glibc 2.39 基线，仅支持 Wayland。消费与换版见任务 031、038、186，窗口见 007。 |
 | OCCT | [SDK manifest](../../native/cmake/sdk-provision.cmake)、[外部配对生产说明](https://github.com/Jack-Lab-at-EIT/sdk-packaging/blob/main/tools/sdk/releases/occt-netgen-8.0.1-6.2.2604.md) | `find_package(OpenCASCADE CONFIG)`；无命名空间的 `TKernel` / `TKDESTEP` 等 targets。共享库、关闭 Draw / Visualization / DETools / FreeType / Xlib，保留 STEP；进一步裁剪由 009 决定。Windows 运行库可能位于嵌套 `win64/vc14/bin/`。 |
 | Netgen | 同 OCCT 配对 manifest / 制品说明 | 必须以大写 N 调用 `find_package(Netgen CONFIG)`；targets 为 `ngcore` / `nglib`，`USE_OCC=ON`；GUI / Python / MPI / JPEG / MPEG 关闭。网格正确性见 010。 |
-| GoogleTest | [SDK manifest](../../native/cmake/sdk-provision.cmake)、[外部生产说明](https://github.com/Jack-Lab-at-EIT/sdk-packaging/blob/main/tools/sdk/releases/googletest-1.18.0.md) | 仅 `BUILD_TESTING=ON` 获取静态 SDK；`find_package(GTest CONFIG)`、`GTest::gtest` / `GTest::gtest_main`。上游 CMake 安装、C++17、关闭 GMock，Windows Release `/MD`。任务 019 / 070 / 071。 |
+| GoogleTest | [SDK manifest](../../native/cmake/sdk-provision.cmake)、[外部生产说明](https://github.com/Jack-Lab-at-EIT/sdk-packaging/blob/main/tools/sdk/releases/googletest-1.18.0.md) | 仅 `BUILD_TESTING=ON` 获取静态 SDK，消费 `GTest::gtest` 与 `GTest::gtest_main`。现有制品关闭 GMock；引入前需生产并校验含 GMock targets 的制品。任务 019 / 070 / 071。 |
 
 Qt 缓存为 `.toolchain/deps/qt/staging`，跨 profile 共享。所有归档成功解包后写入 `qt/kit.sha256`，归档清单变化时重建 staging。官方源失败或摘要不符时可尝试 TUNA 镜像；`PANTA_QT_MIRROR` 可插入同构镜像，所有来源均强校验。SDK 使用 `panta_require_sdk`，在 `.toolchain/deps/sdk/<name>/<version>/<triple>` 缓存，并用受限的 `find_package(... CONFIG ... NO_DEFAULT_PATH)` 消费。
 
@@ -54,7 +54,7 @@ Qt 缓存为 `.toolchain/deps/qt/staging`，跨 profile 共享。所有归档成
 
 ## 质量工具供给与缓存
 
-`panta-build` 的 [assets.rs](../../crates/panta-build/src/assets.rs) 与 [install.rs](../../crates/panta-build/src/install.rs) 统一固定资产、校验、加锁及安装。uv / hyperfine 与 LLVM 等工具按版本和摘要隔离在 `.toolchain/tools/`；Cargo 安装的质量工具也写入该目录，编译临时输出仍在 `target/cargo-build/`。`cargo hyperfine` 按需安装，命令见[性能模块](../modules/performance.md)。Python 解释器版本见 [python.rs](../../crates/panta-build/src/python.rs)，工具锁见 [pyproject.toml](../../pyproject.toml) / [uv.lock](../../uv.lock)，禁止源码安装回退。Cppcheck 是仅开发 / CI 使用的 GPL-3.0 工具，不链接进应用；工具及解释器许可证沿分发包保留。质量入口见[质量工具链](../modules/quality-tooling.md)。
+`panta-build` 的 [assets.rs](../../crates/panta-build/src/assets.rs) 与 [install.rs](../../crates/panta-build/src/install.rs) 统一固定资产、校验、加锁及安装。默认配置下托管根为仓库内 `.toolchain/`，隔离构建可用 `PANTA_TOOLCHAIN_ROOT` 指定共享根。Python 解释器、环境和缓存统一位于托管根下的 `tools/python/`，由 [python.rs](../../crates/panta-build/src/python.rs) 设置 uv 路径和解释器版本。清理 Cargo 构建树会保留该目录。工具依赖锁见 [pyproject.toml](../../pyproject.toml) 和 [uv.lock](../../uv.lock)。`cargo hyperfine` 按需安装，命令见[性能模块](../modules/performance.md)。Cppcheck 是仅开发 / CI 使用的 GPL-3.0 工具，不链接进应用；工具及解释器许可证沿分发包保留。质量入口见[质量工具链](../modules/quality-tooling.md)。
 
 CI 的依赖缓存保存 Cargo registry/git 和 `.toolchain/` 中可校验的工具与 SDK。键包含布局版本、平台、架构、工具版本与供给清单，回退命中仍需校验版本及摘要。Nightly 每个系统仅由一个 job 写入共享依赖缓存，精确命中的条目直接复用。
 
