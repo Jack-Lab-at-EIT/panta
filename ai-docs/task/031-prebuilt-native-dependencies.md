@@ -1,15 +1,15 @@
 # 031 — 预编译 native 依赖供给与 CMake package
 
-- 状态：in-progress
+- 状态：done
 - 阶段：交付基础
 - 依赖：[002](002-dependency-baseline.md)、[004](004-cargo-native-orchestration.md)
 - 优先级：P0
 - 负责人：Yuki
-- 创建 / 更新：2026-09-16 / 2026-10-25
+- 创建 / 更新：2026-09-16 / 2026-12-08
 
 ## 目标与背景
 
-建立 VTK、OpenCASCADE、Netgen 及工具链的预编译优先供给，使开发者和 CI 消费固定 SDK，而不是每次本地从源码编译第三方库。消费端 manifest、下载校验、缓存和 CMake package 注入由本仓库维护；SDK 生产、制品自检与发布现由 [038](038-native-sdk-artifact-production.md) 跟踪，并在 [sdk-packaging](https://github.com/Jack-Lab-at-EIT/sdk-packaging) 实施。Linux SDK 基线已确定为 Ubuntu 24.04 / glibc 2.39；剩余为三平台安装树的 CI 文件布局断言，以及 SDK provenance/SBOM 消费侧可追溯性检查。
+建立 VTK、OpenCASCADE、Netgen 及工具链的预编译优先供给，使开发者和 CI 消费固定 SDK。消费端 manifest、下载校验、缓存和 CMake package 注入由本仓库维护。SDK 生产、制品自检与发布由 [038](038-native-sdk-artifact-production.md) 跟踪，并在 [sdk-packaging](https://github.com/Jack-Lab-at-EIT/sdk-packaging) 实施。Linux SDK 基线为 Ubuntu 24.04 / glibc 2.39。三平台安装布局及 SDK 元数据可追溯性已按下方证据核对。
 
 ## 必读
 
@@ -57,7 +57,7 @@
 - [x] macOS arm64 安装包部署 Qt/QML、app 实际链接的 native 运行库、SDK licenses/provenance 与 Qt SBOM；搬迁启动证据见任务 013。
 - [x] Windows x86_64 便携包通过用户启动验收，最终 PE manifest 由 package CI 验证；证据见任务 013。
 - [x] Linux x86_64 打包产物已由维护者在设备上启动验收；运行期依赖由成功启动确认。
-- [ ] 三平台打包检查确认 SDK licenses、`panta-sdk.json` provenance 与 Qt SBOM 随安装树交付；缺失时 CI 明确失败。
+- [x] 三平台打包 CI 要求八份 SDK 许可证、三份 `panta-sdk.json` 和至少一份 Qt SBOM。包内逐份核对见验证记录。
 - [x] 三平台验证证据真实记录；未提供官方包的平台明确标记未覆盖，并有下一步制品任务或决策。
 - [x] Producer 迁移后，当前构建、消费 manifest、依赖说明和 task 边界自洽；已移除 Panta 的 producer workflow 和生产脚本。
 
@@ -80,6 +80,8 @@
 | 2026-10-25 | 本机 `cargo verify-changed`（macOS arm64） | 格式与适用 lint 通过；完整 Rust 测试通过，native/QML CTest 为 90/91。`QtAdapter.UserSettingsStore` 因当前执行环境无法写入 `~/Library/Preferences` 的隔离 `NativeFormat` 设置文件而失败；不作为通过证据。Ubuntu 24.04 PR CI 已通过，三平台 package workflow 仍待验证。 |
 | 2026-10-25 | macOS arm64 安装树复验 | `cmake --install target/native/debug --prefix /private/tmp/panta-031-recheck` 成功；`codesign --verify --deep --strict` 通过。app bundle 含 VTK、Dawn、OCCT、Netgen 的许可证文件，三个 SDK 的 `panta-sdk.json` provenance 与 Qt SBOM；`otool -L` 未发现仓库或临时安装目录依赖。临时目录已清理；搬迁启动已有任务 013 证据。 |
 | 2026-10-25 | 任务 013 安装包验收对齐 | 任务 013 已记录 macOS arm64 app bundle 部署与搬迁启动、SDK licenses/provenance 和 Qt SBOM，以及 Windows x86_64 便携包启动验收。维护者另确认 Linux x86_64 打包产物已启动；当前余项收窄到三平台 metadata/SBOM 布局断言与消费侧可追溯性核验。 |
+| 2026-12-08 | [三平台打包运行 48025134371](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/48025134371)，提交 `7b20324e` | macOS arm64、Linux x86_64、Windows x86_64 的 Release 构建、安装布局断言、归档上传均通过。Windows PE manifest 验证通过。 |
+| 2026-12-08 | 在仓库根目录以 Python 3.14 和 `bsdtar` 只读核对 CI 安装包的相关归档条目及发布信息 | 九份 VTK、OCCT、Netgen SDK 源归档的实算 SHA-256 均匹配消费锁定和 Release digest，源码提交匹配发布说明。每平台桌面包内三份 `panta-sdk.json` 与对应 SDK 归档逐字节一致，每包有八份非空 SDK 许可证和十份可解析的 Qt 6.12.1 SPDX/CycloneDX 文档。 [VTK SDK 发布](https://github.com/Jack-Lab-at-EIT/sdk-packaging/releases/tag/sdk-vtk-9.7.2-webgpu) · [OCCT/Netgen SDK 发布](https://github.com/Jack-Lab-at-EIT/sdk-packaging/releases/tag/sdk-occt-netgen-8.0.1-6.2.2604) |
 
 
 ## 风险与回退
@@ -98,7 +100,7 @@
 
 ## 完成摘要
 
-SDK producer 外部迁移与消费 manifest 更新已完成。任务恢复为 in-progress；macOS、Windows 与 Linux 的 app 启动验收均有证据。剩余项是 package workflow 的三平台 SDK license/provenance 与 Qt SBOM 布局断言，以及消费侧元数据可追溯性核验。009/010 adapter 冒烟已完成。
+三平台预编译 SDK 供给、消费锁定、安装包布局与来源核对均完成。macOS、Windows 和 Linux 的启动证据沿用既有验收记录，2026-12-08 补齐包内许可证、provenance 和 Qt SBOM 的核验。
 
 ## 历史记录：2026-10-02 安装失败复现与延期
 
@@ -108,7 +110,7 @@ SDK producer 外部迁移与消费 manifest 更新已完成。任务恢复为 in
 
 使用 `target/native/debug/CMakeCache.txt` 中固定 CMake 4.4.3 运行 `cmake --install target/native/debug --prefix /private/tmp/panta-install-031`，退出 0。安装树仅有 `bin/panta-native`、foundation 静态库/头和 CMake config；没有 Qt/VTK 动态库或许可证目录。`otool -L` 显示 executable 依赖 `@rpath/QtQuickControls2.framework/...` 等；`otool -l` 未发现 LC_RPATH。直接运行安装产物在进入应用前由 dyld 终止（退出 134）：`Library not loaded: @rpath/QtQuickControls2.framework/Versions/A/QtQuickControls2`，`Reason: no LC_RPATH's found`。日志 `/tmp/panta-031-install.log` 与 `/tmp/panta-031-installed-launch.log`。这是安装分发缺陷的复现，区别于构建目录原生窗口已通过；不以设置指向开发缓存的绝对 RPATH 作为可搬迁分发修复。
 
-当时计划同时处理平台运行库/Qt 插件部署、相对加载路径与 SDK 许可证安装，并验证安装树搬迁后启动；任务 013 后续完成 macOS 与 Windows 的相应实现。本任务现聚焦 Linux 安装树验证与三平台 SDK provenance/SBOM 检查，不改动开发裸启路径。
+当时计划同时处理平台运行库/Qt 插件部署、相对加载路径与 SDK 许可证安装，并验证安装树搬迁后启动。任务 013 后续完成 macOS 与 Windows 的相应实现，Linux 安装树与三平台 SDK provenance/SBOM 纳入本任务后续验收。
 
 ### 延后决定
 

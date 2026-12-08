@@ -1,6 +1,6 @@
 # 186 — 升级 VTK 9.7.2 SDK 并验证 Panta 接入
 
-- 状态：implemented
+- 状态：done
 - 阶段：交付基础
 - 依赖：[038](038-native-sdk-artifact-production.md)
 - 优先级：P1
@@ -18,7 +18,7 @@
 ## 验收
 
 - [x] SDK 发布 `sdk-vtk-9.7.2-webgpu`，包含 macOS arm64、Linux x86_64、Windows x86_64 的三份归档和各自 SHA-256。检查关键 CMake targets、许可证及压缩 VTKHDF 读写回环。
-- [ ] Panta 核对 sidecar 与 Release digest 后更新三个锁定资产。完成受影响的构建、native/交换回归与适用 CI；在可用平台核对 WebGPU 实窗。更新依赖说明、任务与索引。
+- [x] Panta 核对 sidecar 与 Release digest 后更新三个锁定资产。完成受影响的构建、native/交换回归与适用 CI；在可用平台核对 WebGPU 实窗。更新依赖说明、任务与索引。
 
 ## 工作记录
 
@@ -38,4 +38,8 @@
 - 分领域独立检查覆盖 SDK、构建与打包、Windows 运行库及调用端、验证和文档。修订 OCCT 与 Netgen 的 Windows DLL 定位说明，使其与 CMake 导出的运行库目录一致。
 - 最终独立评审复算三个归档摘要，核对 required targets、许可证、Windows 运行库路径调用端和 junction 回归的 CI 路由。修订文件交换架构中已完成的交叉回读条件。评审复核后无阻塞发现。
 - PR #151 的代码提交 `7b20324e` 通过 11 项 CI。Linux 的构建、Rust、原生和 QML 测试通过。Windows 的托管编译器探测与 `yuki-platform` 全功能测试通过。[PR CI](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/48025135060)
-- 同一提交的 Linux x86_64 桌面包已通过打包与许可证检查。记录时 Windows 与 macOS 的 CI 打包仍在执行，macOS 本地安装包已通过核查。[三平台打包运行](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/48025134371)
+- 2026-12-08 复核：同一提交的 macOS arm64、Linux x86_64 和 Windows x86_64 Release 构建、安装树及许可证检查、可搬迁归档上传均成功。Windows 同时通过 PE manifest 检查。`7b20324e` 与合并提交 `c89cf58c` 的差异仅为任务文档。[三平台打包运行](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/48025134371)
+
+## 完成摘要
+
+VTK 9.7.2 SDK 已锁定并随 [PR #151](https://github.com/Jack-Lab-at-EIT/panta/pull/151) 合并。三平台制品发布与 Panta 打包通过，macOS 已验证 WebGPU 实窗。Windows、Linux 的打包证据覆盖构建和安装布局，真实窗口按各自视口任务验收。

@@ -8,17 +8,17 @@ UI 源文案统一英文，翻译由语言字典提供，具体规划见[国际�
 
 ## 界面构成
 
-目标桌面界面包含顶部菜单/工具栏、左侧工程树、中央 3D 视口、右侧属性编辑器、底部任务状态与 Console。工程树按 Geometry、Mesh、Studies、Results 组织；树选择、视口选择与属性面板应使用统一实体 ID 同步。
+桌面包含顶部菜单与 Ribbon、左侧工程任务区和 Layers Dock、中央 3D 视口与文档页签，以及可展开的底部分析日志。任务区显示零件与分析设置、体网格修订和结果入口。现有工程、文档和资产身份用于关联面板与视口。后续模型、网格分支和按网格选择结果的交互见 [零件工作区 UI/UX 设计](imported-model-workspace.md)。
 
 QML 负责布局、主题、控件和状态绑定。`CaeViewport` 是嵌入 QML 的原生渲染组件，具体渲染集成见[可视化](visualization.md)。不能让各面板直接持有或操作 OCCT、Netgen、VTK 对象。
 
 ## ViewModel 契约
 
-`QObject` 派生 ViewModel 暴露可观察属性、命令和事件。任务 057 已注册 `ProjectViewModel`，提供工程默认目录、创建/打开/保存、重命名命令和 dirty 状态。任务 063 将工程 / STL 操作错误迁为 CXX 值 DTO：`ProjectDiagnostic` 独立携带 code / category / detail，code 为空才可消费结果 value；失败占位值不能覆盖旧状态。ViewModel 适配为 `errorCode` / `errorCategory` / `errorDetail` 与用户摘要，QML 按稳定码翻译，不解析异常文本。保存资产异步激活失败时，文档模型的 `diagnostic` 保存同一结构；成功或重试后清空。它只做 Qt 字符串/URL 与 Rust 应用服务的适配；实际网格生成仍按后续任务接入。
+`QObject` 派生 ViewModel 暴露可观察属性、命令和事件。`ProjectViewModel` 提供工程创建、打开、保存、导入与网格任务等入口。`ProjectDiagnostic` 的 CXX 值携带 code、category 和 detail，code 为空才可消费结果值。ViewModel 将诊断映射为 `errorCode`、`errorCategory`、`errorDetail` 与用户摘要，QML 按稳定码翻译。保存资产异步激活失败时，文档保留对应诊断，成功或重试后清空。已接入的网格生成与预览见 [网格架构](mesh.md#生成流程)。
 
 属性变化通过 NOTIFY 信号通知，错误以结构化错误加用户可读摘要呈现。长任务返回任务标识或提供可追踪的任务状态，不能仅用一个全局 busy 布尔值掩盖多个并发操作。按钮启用条件来自模型状态，例如没有有效几何时禁用网格生成。
 
-复杂 UI 交互由 C++ ViewModel 持有的 `QStateMachine` 集中编排，当前消费者为 STL 导入窗口，见[Qt 交互状态机准则](../modules/qt-interaction-state-machines.md)与[074](../task/074-qt-interaction-state-machine.md)。QML 发送意图并绑定交互状态；业务有效性、提交和取消终态仍由 Rust 决定。简单视觉状态继续使用 QML 绑定，Qt 状态机不取代 worker，也不加载 Flow `.pa`。
+共用的文件导入窗口由 C++ ViewModel 持有的 `QStateMachine` 编排，见 [Qt 交互状态机准则](../modules/qt-interaction-state-machines.md)。QML 发送意图并绑定交互状态，Rust 决定业务有效性、提交与取消终态。简单视觉状态通过 QML 绑定。
 
 ViewModel 将命令交给应用服务，不负责文件解析、持久化事务或数值计算。属性编辑先验证，再提交领域命令；失败时恢复显示并解释原因，避免界面显示已经修改而工程模型未接受的状态。
 
@@ -28,7 +28,7 @@ ViewModel 将命令交给应用服务，不负责文件解析、持久化事务�
 
 工程视口激活由 `ProjectViewModel` 在 GUI 线程拉取 Rust 的领域结果；10ms 轮询仅在存在 `Loading` 文档时运行。状态机与过期请求裁决由 Rust `ActivationCoordinator` 持有，Qt 负责把结果投影到视口和界面。
 
-STL 预检和确认导入均由 Rust 后台执行。ViewModel 通过带请求编号的 begin/finish API 接收结果，并可取消尚未跨过提交点的请求；Rust 负责校验来源、写入 Mesh sidecar 和清单，再发布导入记录。重新选择文件或切换工程会使旧预检失效；关闭导入窗口不伪造事务取消。QML 依据预览状态启用确认，Qt 不复制格式校验或提交规则。
+STL 预检由 Rust 后台执行，其他格式由 ViewModel 调度预检 worker，经 CXX 调用 Rust 格式分派及所需的原生适配器。确认阶段共用 Rust 提交路径，校验来源后写入 Mesh sidecar 与清单，再发布导入记录。ViewModel 以请求编号接收预览和提交回执。重新选文件或切换工程会使旧预检失效，提交能否取消由 Rust 根据事务阶段裁决。格式和资产边界见 [文件交换](file-exchange.md)。
 
 Qt Quick 渲染线程、GUI 线程和后台任务线程之间需要明确数据移交边界。场景更新使用快照或排队命令，并验证底层库对线程的要求。关闭工程、销毁视口或取消任务后，迟到的回调必须被任务 ID 和工程修订检查拒绝。
 
