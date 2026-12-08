@@ -31,9 +31,9 @@ CXX 提供共享结构体、opaque 类型，以及字符串、Vec、slice、Box�
 
 ## 错误与 panic
 
-CXX 的 `Result<T>` 在边界映射为 C++ 异常机制。未声明 Result 的 C++ 函数若抛出异常会 terminate；Rust 导出函数 panic 会 abort，即使桥接签名返回 Result 也一样。[Result binding](https://cxx.rs/binding/result.html)
+CXX `Result<T>` 表示可恢复的调用错误。C++ 调用 Rust 函数时，Rust 的 `Err` 表现为 C++ 的 `rust::Error` 异常。Rust 调用桥接声明为 `Result` 的 C++ 函数时，默认异常处理捕获 `std::exception`，转换为 Rust 的 `Err(cxx::Exception)`。未声明 `Result` 的 C++ 函数若抛出异常会 terminate。即使签名声明了 `Result`，Rust panic 到达导出的 CXX 边界也会 abort。[Result binding](https://cxx.rs/binding/result.html)
 
-项目规则：可恢复错误使用显式结果；要求保留机器可读错误码时定义错误 DTO，不能仅依赖异常消息。使用 CXX Result 时，C++ 服务适配器捕获并转成应用错误，不能让异常越过 Qt 事件回调。panic 是缺陷路径；不要声称 CXX 会把 panic 自动转换为 Err。
+项目规则：可恢复错误使用显式结果；要求保留机器可读错误码时定义错误 DTO，不能仅依赖异常消息。adapter 按实际桥接签名和实现归一化错误，显式覆盖适用的非标准库异常；不得假定任意异常都会成为 `Err`。CXX 异常不能越过 Qt 事件回调。panic 是缺陷路径，不承诺恢复。
 
 ## Cargo / CMake 集成
 
@@ -63,4 +63,3 @@ CXX 当前主分支 README 的编译器要求不应等同于未来锁定 release
 
 - 自有 C++ opaque wrapper 可通过 `UniquePtr` 管理，禁止直接绑定 OCCT / Netgen / VTK 原始类型。需要自定义库释放操作时，由 wrapper 析构执行；CXX 当前仅支持使用默认 deleter 的 `std::unique_ptr`。[UniquePtr](https://cxx.rs/binding/uniqueptr.html)
 - CXX 的签名静态校验不证明线程和借用安全；opaque C++ 类型不会自动具有 Send/Sync，业务层不得为转移线程盲目补 unsafe 实现。[extern C++](https://cxx.rs/extern-c%2B%2B.html)
-- CXX 默认异常转换捕获 `std::exception`；adapter 必须显式归一化 OCCT 等库的异常，不能假定任意异常都自动变成 Err。需要错误码时用结构化状态，不从日志文字反推业务类别。[Result](https://cxx.rs/binding/result.html)

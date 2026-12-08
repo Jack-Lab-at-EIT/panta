@@ -40,8 +40,8 @@ Windows Debug 消费预编译依赖的 Release/RelWithDebInfo 配置，使用 `C
 
 CTest `Build.MsvcAbiPolicy` 在独立配置工程中模拟 MSVC 策略，验证无需 helper 的 object target 自动继承、imported 配置映射，以及 CRT/iterator 覆盖的失败诊断。它在非 Windows 上只验证 CMake 元数据，不编译 Windows 程序。
 
-## 回归范围与证据
+## 构建与安装入口
 
-构建策略改动至少覆盖：干净 Debug 构建与增量重建、Release、多配置生成器、Bridge ON/OFF、`BUILD_TESTING=OFF`、无效 FFI 参数。必须先 build 再运行 CTest，单跑 `all_qmllint` 不会重建全部测试程序。Windows 检查 `plugin_init` 等生成目标及实际 Qt 链接库，不能用 macOS 测试通过宣称 MSVC 修复已验证。
+构建、安装和独立配置的前置条件见[构建说明](../architecture/build-and-development.md#cmake-诊断边界)。
 
-检查从干净目录 configure/build/install、构建配置切换和找不到依赖时的诊断；查看 usage requirements 是否将 adapter 的私有库泄露到领域 core。共享 presets 为 `debug` 与 `release`（单配置 Ninja，任务 003），在 `native/` 下可复制命令：`cmake --preset debug` → `cmake --build --preset debug` → `ctest --preset debug` → `cmake --install build/debug`；`cmake --install` 不支持 preset，显式给构建目录。
+构建策略改动至少覆盖：干净 Debug 构建与增量重建、Release、多配置生成器、Bridge ON/OFF、`BUILD_TESTING=OFF`、无效 FFI 参数。先构建再运行 CTest。Windows 检查 `plugin_init` 等生成目标及实际 Qt 链接库，并记录实测范围。查看 usage requirements 是否将 adapter 的私有库泄露到领域 core。

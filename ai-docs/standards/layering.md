@@ -63,7 +63,7 @@ Cargo 表覆盖 workspace manifest 中声明的正常、build 与 dev 依赖；C
 - 资产激活的过期裁决、缓存提交、attempt 收尾和工作区更新属于 core 的完整用例；FFI 不把这些步骤拼成另一套提交流程。GUI 工程 I/O 通过独占请求的 begin / 后台 wait / 服务线程 finish 适配，准入与最终成功分别通知；CLI 同步入口复用相同事务。收尾实施及验证见 [127](../task/127-rust-qt-boundary-followup.md)。
 - Rust 业务代码不直接链接调用重库 ABI，不手写 unsafe FFI；最终程序仍通过 native 构建链接重库。适配器对外不暴露 `TopoDS_Shape`、OCCT Handle、`netgen::Mesh`、`vtkActor` 等原始类型，包括把其 typedef 成自有名字。
 - 小数据使用值语义；大对象可使用自有 opaque 所有者。接口必须说明创建、释放、跨调用有效期、借用、可否共享 / 修改、线程以及失效后的行为。只保存整数句柄时必须拒绝释放后复用导致的陈旧引用；进程句柄不能持久化为工程身份。
-- 可恢复 C++ 错误在适配边界统一成结构化错误或受控 CXX Result；非标准库异常也须显式覆盖。panic 不作可恢复错误，CXX Result 不承诺捕获 Rust panic。具体约束见 [CXX](cxx.md) 与 [FFI](ffi.md)。
+- 跨 Rust/C++ 的错误与展开边界遵循 [CXX 错误与 panic 规则](cxx.md#错误与-panic)。
 - 领域 crate 不依赖 Qt、VTK、CXX 或 `panta-ffi`；业务通过注入的后端接口使用 native 能力。禁止 `panta-core → panta-ffi → panta-core`，也禁止新增领域 crate 与 core 双向依赖；规划依赖图见架构文档。
 - `panta-core` 内的 project/path/runtime/FSM 与存储实现保持安全 Rust。工程事务归 `panta-core`，求解协议专用的作业生命周期归 `panta-core::solver`，系统级接口经 `yuki-platform` 提供。操作调度与求解边界分别见[应用与存储架构](../architecture/application-and-storage.md)和[求解器架构](../architecture/solver-integration.md)。
 

@@ -18,7 +18,7 @@ Qt 建议分离界面与业务逻辑，并使用资源系统组织应用资源�
 - 长列表使用有明确角色的模型和 delegate；不将大型网格数组转换成 JavaScript 对象供 UI 管理。
 - 将 `qt_add_qml_module` 放在与模块 QML 布局一致的位置，由 native 顶层纳入构建；若必须跨目录，任务 005 要验证 import 和资源别名，不能仅靠开发机 import path 可用。
 - 图标和内置 QML 通过模块资源定位；用户输入文件通过应用服务处理 URL/path 转换。避免当前工作目录相关的相对资源路径。
-- 主题、间距和色彩集中管理；文字通过翻译接口包裹；焦点、键盘操作与禁用原因可理解。布局统一使用 Qt 逻辑像素，不在 QML 里乘 `devicePixelRatio` 或缓存屏幕比例；跨屏和 framebuffer 转换集中由 C++/渲染边界处理。第一版只搭壳，不提前堆砌业务面板。
+- 主题、间距和色彩集中管理；文字通过翻译接口包裹；焦点、键盘操作与禁用原因可理解。布局统一使用 Qt 逻辑像素，不在 QML 里乘 `devicePixelRatio` 或缓存屏幕比例；跨屏和 framebuffer 转换集中由 C++/渲染边界处理。
 - 主窗口采用桌面工作区下限：完整 Shell 与无 Bridge Shell 绑定 `Theme.windowMinimumWidth` / `Theme.windowMinimumHeight`，当前为 1280×720 逻辑像素。布局验收以此为最小窗口，不为低于下限的窗口增加适配分支（064，2026-10-02 用户确认）。
 - 自绘控件样式（自定义 background 等）不能运行于原生 Controls 样式；应用入口以 `QQuickStyle::setStyle("Basic")` 固定非原生样式，测试环境保持同源（029）。
 - 图标遵循 [图标设计规范](icons.md)，使用模块内 SVG 资源并经 `qt_add_resources` 登记；Mono 图标由 `panta-icons` provider 使用 QtSvg 渲染并着色，普通 SVG Image 解码使用 qsvg 插件。不在 QML 里用 Shapes/Canvas 逐个绘制静态图标。
@@ -31,10 +31,10 @@ Qt 建议分离界面与业务逻辑，并使用资源系统组织应用资源�
 - 每个组件以明确属性接收内容、状态和尺寸，以信号输出意图；组合组件向子组件传参，不读取任意父级对象。
 - 可配置视觉尺寸（间距、内边距、圆角、边框、字号、图标、控件高度及面板/窗口最小尺寸等）统一由 `qml/Themes/Theme.qml` 暴露，组件输入属性默认绑定 token。调用方覆盖也使用 token 或布局计算，不散布视觉数值。
 - 内容测量、父布局分配和纯算法常量无需伪装成主题尺寸；UI 尺寸使用逻辑像素语义，不能把工程几何单位混入 Theme。
-- Theme 是 QML 的唯一主题入口；后续默认值与主题覆盖由 DSL 提供，经服务校验及 C++ ViewModel 发布。QML 不直接解析 DSL，不维护另一套默认主题值。
+- QML 通过 `Theme.qml` 的只读属性使用主题；资源、校验与切换见[主题数据流](../modules/qml-components-and-theme.md#theme-与-dsl-的单向数据流)。
 - 主题切换靠属性绑定更新，与语言切换、QML 引擎重载分别处理。应用主题不属于工程变量，不影响工程 dirty 状态。
 
-详见[原子组件库与主题 DSL](../modules/qml-components-and-theme.md)。组件层已落地；运行期主题 DSL 与切换仍由 030 承接。
+详见[原子组件库与主题 DSL](../modules/qml-components-and-theme.md)，其中记录了当前组件库、桌面主题资源、Rust 校验及 QML 快照绑定的数据流。
 
 ## 验证
 

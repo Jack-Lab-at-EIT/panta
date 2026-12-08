@@ -144,7 +144,7 @@ if(BUILD_TESTING)
       "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tests/check-sdk-provision.cmake")
   set_tests_properties(Build.SdkProvision PROPERTIES LABELS "build")
   # GoogleTest v1.18.0 通过固定 manifest 下载并缓存到共享 SDK 根目录。
-  # 只消费 gtest targets；gmock 待模块边界场景出现时按对应 task 打开。
+  # GMock 所需制品见 ai-docs/standards/dependency-acquisition.md 的 GoogleTest 条目。
   panta_require_sdk(googletest PANTA_GOOGLETEST_STAGING)
 endif()
 

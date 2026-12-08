@@ -27,7 +27,7 @@ TEST(FfiBoundary, RustErrorBecomesCppException) {
 TEST(FfiBoundary, RustPanicAbortsInsteadOfThrowing) { EXPECT_DEATH(panta::ffi::panic_probe(), ""); }
 
 TEST(FfiBoundary, OpaqueSessionCreateUseAndRelease) {
-    // 前置为 0：若此前用例泄漏句柄，在此显式失败而非掩盖。
+    // 记录本用例的存活句柄基线，释放后应恢复为零。
     ASSERT_EQ(panta::ffi::session_live_count(), 0U);
 
     auto alpha = panta::ffi::session_create("会话-α");

@@ -126,7 +126,7 @@ const fn sanitizer_test_exclude(
 ) -> Option<&'static str> {
     match (profile, platform) {
         (SanitizerProfile::Thread, SanitizerPlatform::Linux) => {
-            Some(r"^(Ffi|Qml|ProjectViewModelExternalSyncTest)\.")
+            Some(r"^(FfiBoundary|Qml|ProjectViewModelExternalSyncTest)\.")
         }
         (SanitizerProfile::Address, SanitizerPlatform::Windows) => {
             Some(r"^Qml\.|^App\.MeshCommands$")
@@ -213,7 +213,7 @@ mod tests {
     fn applies_exclusions_only_to_affected_platforms() {
         assert_eq!(
             sanitizer_test_exclude(SanitizerProfile::Thread, SanitizerPlatform::Linux),
-            Some(r"^(Ffi|Qml|ProjectViewModelExternalSyncTest)\.")
+            Some(r"^(FfiBoundary|Qml|ProjectViewModelExternalSyncTest)\.")
         );
         assert_eq!(
             sanitizer_test_exclude(SanitizerProfile::Thread, SanitizerPlatform::MacOs),

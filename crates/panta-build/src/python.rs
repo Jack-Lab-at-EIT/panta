@@ -1,4 +1,4 @@
-//! Python 仅服务开发工具；解释器、环境和缓存都位于当前 Cargo target 内。
+//! Python 仅服务开发工具；解释器、环境和缓存位于托管工具链根下的独立目录。
 use std::path::Path;
 use std::process::Command;
 

@@ -35,8 +35,8 @@
 | OpenCASCADE | [OCCT](occt.md) | 几何适配器 |
 | Netgen | [Netgen](netgen.md) | 网格适配器 |
 | VTK | [VTK](vtk.md) | 渲染与原生视口 |
-| CXX 首选候选 | [CXX](cxx.md) | Rust ↔ C++ 服务桥接 |
-| FFI / pybind11 候选 | [跨语言边界](ffi.md) | Rust/C++ 和后续 Python |
+| CXX 桥接 | [CXX](cxx.md) | Rust ↔ C++ 服务桥接与唯一错误语义权威 |
+| 跨语言边界 | [跨语言边界](ffi.md) | 通用 ABI 契约与后续 Python binding |
 
 ## 文档职责
 
