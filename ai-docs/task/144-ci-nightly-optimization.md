@@ -116,4 +116,8 @@ macOS 27.2.1 arm64 上的 `bash -n`、ShellCheck 0.12.0、actionlint 1.7.12、�
 
 `cargo test-plan` 对工作流改动扩大至完整范围。macOS 上 `cargo verify-changed` 的格式、质量检查和 Rust 测试通过，CTest 通过 132/133 项。`QtAdapter.UserSettingsStore` 因沙盒拒绝写入隔离的 macOS 测试偏好而失败，允许写入后使用托管 CTest 按名复跑通过。
 
-GitHub runner 的首次冷缓存安装、main 写入及后续 PR 恢复效果待远端验证。
+[PR #155 首轮 CI](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/48104997866) 无 `.deb` 缓存。Clippy 下载约 2.1 MB 并完成离线安装，但构建作业两次经过 US East 区域镜像时均在 60 秒后退出 124，刷新索引本身成功。[Clippy 日志](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/48104997866/job/147614560860) [构建日志](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/48104997866/job/147614561108)
+
+托管 runner 以 `mirror+file` 引用镜像清单。首次下载失败时，APT 在私有挂载命名空间内使用原清单中的 Ubuntu 公共 HTTPS 条目，沿用同一软件源标识和签名配置。没有匹配条目时继续按原清单重试。Bash 语法、ShellCheck、actionlint 和 20 项隔离模拟通过。新增模拟检查回退选中、临时镜像清单及原文件保留，并核对其他 runner 或没有公共镜像条目时的原路径。[Runner 镜像配置](https://github.com/actions/runner-images/blob/main/images/ubuntu/scripts/build/configure-apt-sources.sh)
+
+本次后续冷安装及镜像回退的远端证据随 [PR #155 验收记录](https://github.com/Jack-Lab-at-EIT/panta/pull/155#remote-validation) 保存。main 写入及后续 PR 恢复属于独立的缓存验证。

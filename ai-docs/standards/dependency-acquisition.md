@@ -19,7 +19,7 @@
 | Linux | glibc/sysroot、Rust 链接用 C 编译器，以及运行仓库 composite action 所需的 Bash。Qt configure / VTK Wayland 探测需要系统 GL 与 Wayland 开发文件；QML 运行另需 EGL、xkbcommon 和软件渲染驱动。Ubuntu CI 通过[统一宿主依赖 action](../../.github/actions/linux-gl-prereqs/action.yml)安装[清单](../../.github/actions/linux-gl-prereqs/packages.txt)中的包。这些系统包是宿主能力，不属于 Cargo 固定工具或 native SDK。 |
 | Windows | MSVC Build Tools、Windows SDK 与 CRT；项目编译器为托管 clang-cl。 |
 
-Ubuntu 宿主依赖的缓存仅保存 `.deb` 归档，按 Ubuntu 版本、runner 架构与包清单隔离。main 的指定构建测试与 Nightly 作业写入，PR 作业可以恢复。每个缓存包都按当前 APT 软件源元数据校验 SHA-256。缺少匹配归档时由 APT 下载，索引与安装状态留在各 runner。前置包已全部安装时跳过缓存恢复和安装。
+Ubuntu 宿主依赖的缓存仅保存 `.deb` 归档，按 Ubuntu 版本、runner 架构与包清单隔离。main 的指定构建测试与 Nightly 作业写入，PR 作业可以恢复。每个缓存包都按当前 APT 软件源元数据校验 SHA-256。缺少匹配归档时由 APT 下载，索引与安装状态留在各 runner。下载失败时，托管 runner 可以使用镜像清单中已有的 Ubuntu 公共 HTTPS 镜像刷新索引并重试。前置包已全部安装时跳过缓存恢复和安装。
 
 托管解析器仅在显式设置 `PANTA_USE_SYSTEM_TOOLS=1` 时读取 `CMAKE`、`CC`、`CXX` 或 PATH 中的本机工具。Windows 的 [Cargo 启动入口](../architecture/build-and-development.md#cargo-入口) 每次调用同一个解析器，并把目标专用编译器路径传给子 Cargo 进程。Linux aarch64 缺少固定工具资产时需走显式旁路；它只解决工具选择，不保证 Qt / native SDK 对该平台的完整支持。
 

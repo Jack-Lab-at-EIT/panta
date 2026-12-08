@@ -53,13 +53,27 @@ cleanup() {
 }
 trap cleanup EXIT
 
+runner_mirror_list=/etc/apt/apt-mirrors.txt
+retry_mirror_list=
+
+prefer_public_mirrors() {
+  [[ ${RUNNER_ENVIRONMENT:-} == github-hosted && -r $runner_mirror_list ]] || return 0
+
+  # Hosted runner 用 mirror+file 引用这份列表。仅保留已有的 Ubuntu 公共 HTTPS 镜像，
+  # 以便在区域镜像超时后换用其他传输端点，同时保留相同的 APT 软件源和签名配置。
+  local filtered="$temp_dir/public-mirrors.txt"
+  if grep -E '^https://(archive|security)\.ubuntu\.com/ubuntu/?([[:space:]]|$)' "$runner_mirror_list" > "$filtered" &&
+     chmod 0644 "$filtered"; then
+    retry_mirror_list=$filtered
+    printf 'phase=mirror-fallback status=selected mirror=ubuntu-public-https\n' >&2
+  fi
+}
+
 apt_phase() {
   local phase=$1
   shift
   local status=0
-
-  printf 'phase=%s status=start\n' "$phase" >&2
-  sudo -n timeout --signal=TERM --kill-after=5s 60s env \
+  local -a command=(env \
     DEBIAN_FRONTEND=noninteractive \
     apt-get \
     -o "Dir::Cache::archives=$archives" \
@@ -67,8 +81,21 @@ apt_phase() {
     -o Acquire::https::Timeout=15 \
     -o Acquire::Retries=1 \
     -o DPkg::Lock::Timeout=15 \
-    "$@" || status=$?
+    "$@")
 
+  if [[ -n $retry_mirror_list ]]; then
+    # 私有挂载保留 mirror+file URI 对应的现有索引，且不会改写 runner 的镜像列表。
+    # 位置参数由私有命名空间内的 Bash 展开。
+    # shellcheck disable=SC2016
+    command=(unshare --mount --propagation private -- bash -e -c '
+      mount --bind -- "$1" "$2"
+      shift 2
+      exec "$@"
+    ' bash "$retry_mirror_list" "$runner_mirror_list" "${command[@]}")
+  fi
+
+  printf 'phase=%s status=start\n' "$phase" >&2
+  sudo -n timeout --signal=TERM --kill-after=5s 60s "${command[@]}" || status=$?
   printf 'phase=%s status=finish exit=%s\n' "$phase" "$status" >&2
   return "$status"
 }
@@ -143,6 +170,7 @@ restore_cache() {
 
 restore_cache
 if ! apt_phase download-first install --download-only -y --no-install-recommends "${missing[@]}"; then
+  prefer_public_mirrors
   apt_phase refresh --error-on=any update
   reset_archives
   restore_cache
