@@ -115,7 +115,7 @@ fn imported_volume_uses_committed_surface_and_preserves_older_revisions() -> Tes
     assert_eq!(&provenance.1, surface_digest);
     assert!(service.generated_step_meshes()?.is_empty());
     assert!(service.read_generated_step_mesh(&first_id).is_err());
-    FillMeshPlan::bind(&service, &part.id, &first_id)?;
+    let binding_path = FillMeshPlan::bind(&service, &part.id, &first_id)?;
 
     let next = service.begin_import_volume_mesh(&part.id, 1.0)?;
     service.finish_project_operation(next.finish(Ok(unit_mesh())))?;
@@ -134,7 +134,14 @@ fn imported_volume_uses_committed_surface_and_preserves_older_revisions() -> Tes
     );
     assert_eq!(
         FillMeshPlan::for_part(&service, &part.id)?
-            .ok_or("new generation has no binding")?
+            .ok_or("explicit binding is missing after generation")?
+            .asset,
+        first_id
+    );
+    fs::remove_file(binding_path)?;
+    assert_eq!(
+        FillMeshPlan::for_part(&service, &part.id)?
+            .ok_or("new generation has no default binding")?
             .asset,
         latest_id
     );

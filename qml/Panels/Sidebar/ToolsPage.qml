@@ -1,22 +1,29 @@
-// 工具页装配当前网格工具与使用说明。
+// 工具页在帮助信息和当前网格上下文工具间切换。
 import QtQuick
 
 Item {
     id: page
     property bool meshToolOpen: false
+    // 模式由 Sidebar 宿主持有，并作为绑定输入传入本页。
+    property alias toolMode: meshTool.toolMode
     property alias meshActionsAvailable: meshTool.meshActionsAvailable
     property alias meshBusy: meshTool.meshBusy
-    property alias previewAvailable: meshTool.previewAvailable
-    property alias canSelectSolid3d: meshTool.canSelectSolid3d
-    property alias canGenerateVolumeMesh: meshTool.canGenerateVolumeMesh
-    property alias selectionPending: meshTool.selectionPending
-    property alias analysisMeshType: meshTool.analysisMeshType
+    property alias meshPlan: meshTool.meshPlan
     property alias meshTypes: meshTool.meshTypes
+    property alias meshTypeSelectionAvailable: meshTool.meshTypeSelectionAvailable
+    property alias canGenerateVolumeMesh: meshTool.canGenerateVolumeMesh
     property alias sourceDescription: meshTool.sourceDescription
-    signal analysisMeshTypeRequested(string meshType)
+    property alias geometryRepair: meshTool.geometryRepair
+    property alias volumeMeshes: meshTool.volumeMeshes
+    property alias previewedMeshAsset: meshTool.previewedMeshAsset
     signal generateRequested(real sizeMm)
-    signal previewRequested
+    signal analysisMeshTypeRequested(string projectPath, real revision, string importId, string meshType)
     signal cancelRequested
+    signal repairRequested(real toleranceMm)
+    signal repairSavedRequested
+    signal repairDiscardedRequested
+    signal matchingMeshRequested
+    signal matchingMeshCancelled
 
     objectName: "toolsPage"
 
@@ -32,9 +39,27 @@ Item {
         id: meshTool
         anchors.fill: parent
         visible: page.meshToolOpen
-        onAnalysisMeshTypeRequested: meshType => page.analysisMeshTypeRequested(meshType)
+        onAnalysisMeshTypeRequested: (projectPath, revision, importId, meshType) => page.analysisMeshTypeRequested(projectPath, revision, importId, meshType)
         onGenerateRequested: sizeMm => page.generateRequested(sizeMm)
-        onPreviewRequested: page.previewRequested()
         onCancelRequested: page.cancelRequested()
+        onRepairRequested: toleranceMm => page.repairRequested(toleranceMm)
+        onRepairSavedRequested: page.repairSavedRequested()
+        onRepairDiscardedRequested: page.repairDiscardedRequested()
+        onMatchingMeshRequested: page.matchingMeshRequested()
+        onMatchingMeshCancelled: page.matchingMeshCancelled()
+    }
+    function focusMeshTool(modeOrTarget) {
+        const targets = {
+            generate: "settings",
+            diagnosis: "diagnosis",
+            repair: "repair",
+            statistics: "statistics",
+            settings: "settings"
+        };
+        const target = targets[modeOrTarget];
+        Qt.callLater(() => {
+            if (page.visible && page.meshToolOpen && target)
+                meshTool.focusTarget(target);
+        });
     }
 }

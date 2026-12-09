@@ -53,7 +53,8 @@ impl ProjectService {
                 .analysis_mesh_type(&record.id)
                 .unwrap_or_default()
                 .to_owned(),
-            can_select_solid_3d: source != MeshSource::DisplayOnly,
+            can_select_solid_3d: source != MeshSource::DisplayOnly
+                || analysis_mesh_type::has_repair_geometry(&record.id, &state.geometry_repairs),
             can_generate_volume_mesh: source == MeshSource::Generatable,
             sequence_id: sequence.id.to_owned(),
             sequence_source_text: sequence.source_text.to_owned(),

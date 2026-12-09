@@ -62,6 +62,96 @@ QString vtk_fixture(const QString& name) {
 
 } // namespace
 
+TEST(ProjectViewModelGeometryRepairTest, ClosedStepShellIsPromotedAndMeshed) {
+    QTemporaryDir fixture;
+    ASSERT_TRUE(fixture.isValid());
+    const auto path = geometry_fixture(QStringLiteral("sewable_cube_mm.step"));
+    ProjectViewModel model;
+    ASSERT_TRUE(finish_project_operation(
+        model, model.createProject(QStringLiteral("Sewing"), fixture.path())));
+    ASSERT_TRUE(panta::test::prepare_stl_import(model, path));
+    ASSERT_TRUE(panta::test::commit_stl_import(model, path, QString{}, false));
+    const auto part = model.activeDocumentId();
+    ASSERT_TRUE(wait_for_active_mesh(model, part));
+    const auto busy = QStringLiteral("busy");
+    const auto canRepair = QStringLiteral("canRepair");
+    const auto candidate = QStringLiteral("candidate");
+    const auto report = QStringLiteral("report");
+    QTRY_VERIFY(model.geometryRepair().value(canRepair).toBool());
+    EXPECT_FALSE(model.planSettings().value(QStringLiteral("canGenerateVolumeMesh")).toBool());
+    model.previewGeometryRepair(0.0001);
+    EXPECT_FALSE(model.geometryRepair().value(candidate).toBool());
+    EXPECT_FALSE(model.geometryRepair().value(report).toString().isEmpty());
+    model.previewGeometryRepair(0.01);
+    QTRY_VERIFY_WITH_TIMEOUT(!model.geometryRepair().value(busy).toBool(), 20000);
+    ASSERT_TRUE(model.geometryRepair().value(candidate).toBool())
+        << model.geometryRepair().value(report).toString().toStdString();
+    model.discardGeometryRepair();
+    EXPECT_EQ(model.geometryRepair().value(QStringLiteral("sources")).toList().size(), 1);
+    model.previewGeometryRepair(0.01);
+    QTRY_VERIFY_WITH_TIMEOUT(model.geometryRepair().value(candidate).toBool(), 20000);
+    model.saveGeometryRepair();
+    QTRY_VERIFY_WITH_TIMEOUT(!model.geometryRepair().value(busy).toBool(), 20000);
+    ASSERT_EQ(model.geometryRepair().value(QStringLiteral("selectedOrdinal")).toInt(), 1)
+        << model.geometryRepair().value(report).toString().toStdString();
+    model.selectGeometrySource(0);
+    QTRY_COMPARE(model.geometryRepair().value(QStringLiteral("selectedOrdinal")).toInt(), 0);
+    ASSERT_TRUE(select_solid_mesh(model));
+    EXPECT_FALSE(model.planSettings().value(QStringLiteral("canGenerateVolumeMesh")).toBool());
+    model.selectGeometrySource(1);
+    QTRY_COMPARE(model.geometryRepair().value(QStringLiteral("selectedOrdinal")).toInt(), 1);
+    model.generateVolumeMesh(0.30);
+    QTRY_VERIFY_WITH_TIMEOUT(!model.volumeMeshBusy(), 20000);
+    ASSERT_FALSE(model.previewedVolumeMesh().isEmpty()) << model.volumeMeshStatus().toStdString();
+    ASSERT_TRUE(model.mesh_snapshot());
+    EXPECT_TRUE(model.mesh_snapshot()->draw_edges);
+    model.selectGeometrySource(0);
+    QTRY_COMPARE(model.geometryRepair().value(QStringLiteral("selectedOrdinal")).toInt(), 0);
+    const QDir projectRoot(QFileInfo(model.currentPath()).absolutePath());
+    const QDir geometry(projectRoot.filePath(QStringLiteral("assets/geometry")));
+    const auto repairFiles = geometry.entryList({QStringLiteral("geometry-repair-*.pbrep")});
+    ASSERT_EQ(repairFiles.size(), 1);
+    ASSERT_TRUE(QFile::remove(geometry.filePath(repairFiles.constFirst())));
+    model.selectGeometrySource(1);
+    QTRY_VERIFY(!model.geometryRepair().value(busy).toBool());
+    EXPECT_EQ(model.geometryRepair().value(QStringLiteral("selectedOrdinal")).toInt(), 0);
+    EXPECT_FALSE(model.geometryRepair().value(report).toString().isEmpty());
+}
+
+TEST(ProjectViewModelGeometryRepairTest, SaveNotificationCanSwitchToWelcome) {
+    QTemporaryDir fixture;
+    ASSERT_TRUE(fixture.isValid());
+    const auto path = geometry_fixture(QStringLiteral("sewable_cube_mm.step"));
+    ProjectViewModel model;
+    ASSERT_TRUE(finish_project_operation(
+        model, model.createProject(QStringLiteral("Sewing"), fixture.path())));
+    ASSERT_TRUE(panta::test::prepare_stl_import(model, path));
+    ASSERT_TRUE(panta::test::commit_stl_import(model, path, QString{}, false));
+    const auto part = model.activeDocumentId();
+    ASSERT_TRUE(wait_for_active_mesh(model, part));
+    const auto canRepair = QStringLiteral("canRepair");
+    const auto sources = QStringLiteral("sources");
+    const auto welcome = QStringLiteral("welcome");
+    QTRY_VERIFY(model.geometryRepair().value(canRepair).toBool());
+    model.previewGeometryRepair(0.01);
+    QTRY_VERIFY(model.geometryRepair().value(QStringLiteral("candidate")).toBool());
+
+    const auto switchDocument =
+        QObject::connect(&model, &ProjectViewModel::planSettingsChanged, &model, [&] {
+            if (model.activeDocumentId() == part)
+                model.activateDocument(welcome);
+        });
+    model.saveGeometryRepair();
+    QTRY_COMPARE(model.activeDocumentId(), welcome);
+    QObject::disconnect(switchDocument);
+    EXPECT_TRUE(model.geometryRepair().value(sources).toList().isEmpty());
+    EXPECT_FALSE(model.mesh_snapshot());
+
+    model.activateDocument(part);
+    QTRY_COMPARE(model.geometryRepair().value(sources).toList().size(), 2);
+    EXPECT_EQ(model.geometryRepair().value(QStringLiteral("selectedOrdinal")).toInt(), 0);
+}
+
 TEST(ProjectViewModelExternalSyncTest, StepImportReopensAndUsesSavedGeometryForMeshTool) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
@@ -246,6 +336,9 @@ TEST(ProjectViewModelExternalSyncTest, IgesGeometryReopensAndExportsWithOriginal
         EXPECT_EQ(settings.value(QStringLiteral("canSelectSolid3d")).toBool(), sample.canMeshSolid);
         EXPECT_EQ(settings.value(QStringLiteral("canGenerateVolumeMesh")).toBool(),
                   sample.canMeshSolid);
+        QTRY_COMPARE(reopened.geometryRepair().value(QStringLiteral("diagnosis")).toString(),
+                     QStringLiteral("Repair is unavailable for this source format."));
+        EXPECT_FALSE(reopened.geometryRepair().value(QStringLiteral("canRepair")).toBool());
 
         const auto exported = fixture.filePath(sample.part + QStringLiteral(".step"));
         const auto cancellation = panta::ffi::export_cancellation_new();

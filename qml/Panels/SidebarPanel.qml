@@ -5,15 +5,19 @@ import QtQuick.Layouts
 PanelSurface {
     id: panel
     property bool meshToolOpen: false
+    property string meshToolMode: "generate"
     property alias meshActionsAvailable: toolsPage.meshActionsAvailable
     property alias meshBusy: toolsPage.meshBusy
-    property alias meshPreviewAvailable: toolsPage.previewAvailable
-    property alias canSelectSolid3d: toolsPage.canSelectSolid3d
+    property alias meshPlan: toolsPage.meshPlan
+    property alias meshTypeSelectionAvailable: toolsPage.meshTypeSelectionAvailable
     property alias canGenerateVolumeMesh: toolsPage.canGenerateVolumeMesh
-    property alias meshSelectionPending: toolsPage.selectionPending
-    property alias analysisMeshType: toolsPage.analysisMeshType
     property alias meshSourceDescription: toolsPage.sourceDescription
-    signal analysisMeshTypeRequested(string meshType)
+    property alias geometryRepair: toolsPage.geometryRepair
+    property alias meshStatisticsCatalog: toolsPage.volumeMeshes
+    property alias meshStatisticsPreviewedAsset: toolsPage.previewedMeshAsset
+    property alias geometryRepairCatalog: tasksPage.geometryRepairCatalog
+    property alias selectedGeometryOrdinal: tasksPage.selectedGeometryOrdinal
+    property alias geometrySelectionBusy: tasksPage.geometrySelectionBusy
     property alias projectOpen: tasksPage.projectOpen
     property alias projectName: tasksPage.projectName
     property alias importedPartNames: tasksPage.importedPartNames
@@ -60,20 +64,41 @@ PanelSurface {
     signal newProjectRequested
     signal openImportRequested(string recordId)
     signal meshGenerateRequested(real sizeMm)
-    signal meshPreviewRequested
+    signal analysisMeshTypeRequested(string projectPath, real revision, string importId, string meshType)
     signal meshCancelRequested
+    signal geometrySourceRequested(string part, int ordinal)
+    signal repairRequested(real toleranceMm)
+    signal repairSavedRequested
+    signal repairDiscardedRequested
+    signal matchingMeshRequested
+    signal matchingMeshCancelled
     signal volumeMeshPreviewRequested(string part, string asset)
     signal volumeMeshBindingRequested
     implicitWidth: Theme.leftPanelMinimumWidth
-    function openMeshTool() {
+    function openMeshTool(requestedMode: string) {
+        panel.visible = true;
         if (panel.importedPartIds.length > 0 && panel.importedPartIds.indexOf(panel.activeDocumentId) < 0)
             panel.openImportRequested(panel.importedPartIds[panel.importedPartIds.length - 1]);
+        if (panel.meshToolOpen && panel.meshToolMode !== requestedMode)
+            panel.leaveMeshTool();
         panelTabs.currentIndex = 1;
+        panel.meshToolMode = requestedMode;
         panel.meshToolOpen = true;
+        toolsPage.focusMeshTool(requestedMode);
+    }
+    function revealCurrentAsset(geometryOnly: bool) {
+        panel.visible = true;
+        panelTabs.currentIndex = 0;
+        tasksPage.focusCurrentAsset(geometryOnly);
     }
     function closeMeshTool() {
-        panelTabs.currentIndex = 0;
         panel.meshToolOpen = false;
+    }
+    function leaveMeshTool() {
+        if (!panel.meshToolOpen)
+            return;
+        panel.closeMeshTool();
+        panel.repairDiscardedRequested();
     }
     PaneCloseButton {
         onCloseRequested: panel.closeRequested()
@@ -86,8 +111,8 @@ PanelSurface {
             Layout.fillWidth: true
             rightPadding: Theme.paneCloseSize + 2 * Theme.spacingXSmall
             tabs: [qsTranslate("TaskPanelTitle", "Tasks"), qsTranslate("UiCommonNavigation", "Tools"), qsTranslate("UiCommonNavigation", "Shared Views")]
-            onCurrentIndexChanged: panel.meshToolOpen = false
-            onTabActivated: panel.meshToolOpen = false
+            onCurrentIndexChanged: panel.leaveMeshTool()
+            onTabActivated: panel.leaveMeshTool()
         }
         StackLayout {
             objectName: "sidebarPages"
@@ -96,7 +121,7 @@ PanelSurface {
             currentIndex: panelTabs.currentIndex
             ProjectTasksPage {
                 id: tasksPage
-                onMeshToolRequested: panel.openMeshTool()
+                onMeshToolRequested: panel.openMeshTool("generate")
                 onAnalyzeRequested: panel.analyzeRequested()
                 onInjectionLocationsRequested: panel.injectionLocationsRequested()
                 onOpenProjectRequested: panel.openProjectRequested()
@@ -111,17 +136,23 @@ PanelSurface {
                 onMaterialRequested: panel.materialRequested()
                 onNewProjectRequested: panel.newProjectRequested()
                 onOpenImportRequested: recordId => panel.openImportRequested(recordId)
+                onGeometrySourceRequested: (part, ordinal) => panel.geometrySourceRequested(part, ordinal)
                 onVolumeMeshPreviewRequested: (part, asset) => panel.volumeMeshPreviewRequested(part, asset)
                 onVolumeMeshBindingRequested: panel.volumeMeshBindingRequested()
             }
             ToolsPage {
                 id: toolsPage
                 meshToolOpen: panel.meshToolOpen
+                toolMode: panel.meshToolMode
                 meshTypes: panel.meshTypes
-                onAnalysisMeshTypeRequested: meshType => panel.analysisMeshTypeRequested(meshType)
+                onAnalysisMeshTypeRequested: (projectPath, revision, importId, meshType) => panel.analysisMeshTypeRequested(projectPath, revision, importId, meshType)
                 onGenerateRequested: sizeMm => panel.meshGenerateRequested(sizeMm)
-                onPreviewRequested: panel.meshPreviewRequested()
                 onCancelRequested: panel.meshCancelRequested()
+                onRepairRequested: toleranceMm => panel.repairRequested(toleranceMm)
+                onRepairSavedRequested: panel.repairSavedRequested()
+                onRepairDiscardedRequested: panel.repairDiscardedRequested()
+                onMatchingMeshRequested: panel.matchingMeshRequested()
+                onMatchingMeshCancelled: panel.matchingMeshCancelled()
             }
             SharedViewsPage {}
         }

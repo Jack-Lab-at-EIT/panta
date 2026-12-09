@@ -285,7 +285,7 @@ shell.querySelectorAll("[data-slot]").forEach((slot) => {
 document.body.append(shell);
 
 // 页签只切换工具栏，各份 DOM 保持存活，工程与视口交互状态不随之重建。
-const ribbonTemplates = ["results", "tools", "view"];
+const ribbonTemplates = ["mesh", "results", "tools", "view"];
 if (ribbonTemplates.some(name => document.getElementById(`page-ribbon-${name}`))) {
   const homeRibbon = document.querySelector(".ribbon");
   homeRibbon.dataset.ribbonPage = "home";
@@ -314,10 +314,11 @@ if (ribbonTemplates.some(name => document.getElementById(`page-ribbon-${name}`))
 
 const sidebarTabs = [...document.querySelectorAll(".tasks-panel [data-panel-tab]")];
 const selectPanelTab = (tabName, showMeshTool = false) => {
-  sidebarTabs.forEach((tab) => {
+  sidebarTabs.forEach((tab, index) => {
     const selected = tab.dataset.panelTab === tabName;
     tab.setAttribute("aria-selected", String(selected));
     tab.tabIndex = selected ? 0 : -1;
+    if (selected) tab.parentElement.style.setProperty("--tab-index", String(index));
   });
   document.querySelectorAll(".tasks-panel [data-panel-page]").forEach((page) => {
     page.hidden = page.dataset.panelPage !== tabName;
@@ -327,6 +328,7 @@ const selectPanelTab = (tabName, showMeshTool = false) => {
     meshToolPage.hidden = !showMeshTool;
     document.querySelector('[data-panel-page="tools"] .task-panel-information').hidden = showMeshTool;
   }
+  document.dispatchEvent(new Event("panta-panel-tab-changed"));
 };
 selectPanelTab("tasks");
 sidebarTabs.forEach((tab, index) => {

@@ -386,7 +386,7 @@ QString FillController::reason() const {
         return fill_text("Open a part to start an analysis.");
     }
     if (m_meshType.isEmpty()) {
-        return fill_text("Choose an analysis mesh type in Mesh.");
+        return fill_text("Choose an analysis mesh type.");
     }
     if (m_meshType != QStringLiteral("solid-3d")) {
         return fill_text("This mesh type is not supported for Fill. Select Solid 3D.");

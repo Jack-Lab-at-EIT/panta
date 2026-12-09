@@ -1,5 +1,5 @@
 //! 最小 CXX 双向边界：验证 DTO、opaque 句柄所有权、错误转换、C++ 实现
-//! 调用，以及路径服务（任务 023）与工程 application service（任务 057）。
+//! 调用，以及路径服务与工程应用服务。
 
 /// 当前 Cargo 编译单元的 CXX 生成目录，供 launcher 取得桥接头和编译数据库。
 pub const CXX_OUT_DIR: &str = env!("OUT_DIR");
@@ -66,11 +66,11 @@ use project::{
     project_service_imports, project_service_mesh_snapshot_for_import, project_service_new,
     project_service_plan_settings, project_service_release_mesh_document,
     project_service_resident_mesh_ids, project_service_variable_document_generation,
-    project_service_workspace_activate, project_service_workspace_close,
-    project_service_workspace_move, project_service_workspace_open_import,
-    project_service_workspace_snapshot, stl_import_preview, validate_fill_settings_draft,
-    validate_gate_location_settings_draft, validate_holding_profile_draft,
-    variable_document_request_accepted, variable_document_wait,
+    project_service_workspace_activate, project_service_workspace_cancel_activation,
+    project_service_workspace_close, project_service_workspace_move,
+    project_service_workspace_open_import, project_service_workspace_snapshot, stl_import_preview,
+    validate_fill_settings_draft, validate_gate_location_settings_draft,
+    validate_holding_profile_draft, variable_document_request_accepted, variable_document_wait,
 };
 mod project_operation;
 pub use project_operation::{ProjectOperationCompletion, ProjectOperationRequest};
@@ -88,6 +88,14 @@ mod mesh;
 use mesh::mesh_coordinates;
 mod file_export;
 mod fill;
+mod geometry_repair;
+use geometry_repair::{
+    GeometryRepairCandidate, GeometryRepairCommit, GeometryRepairSource, geometry_repair_begin,
+    geometry_repair_brep, geometry_repair_candidate, geometry_repair_catalog,
+    geometry_repair_commit_begin, geometry_repair_commit_finish, geometry_repair_format,
+    geometry_repair_name, geometry_repair_ordinals, geometry_repair_triangle_count,
+    geometry_repair_triangles, volume_mesh_begin_from_geometry, volume_mesh_matching,
+};
 mod indexed_import;
 mod native_import;
 mod step_mesh;
@@ -100,10 +108,11 @@ use indexed_import::{
 use native_import::file_import_format;
 use volume_mesh::{
     VolumeMeshCancellation, VolumeMeshPreview, VolumeMeshRequest, project_part_asset_capabilities,
-    project_service_persisted_revision, project_volume_mesh_catalog, volume_mesh_begin,
-    volume_mesh_bind, volume_mesh_brep, volume_mesh_cancel, volume_mesh_cancellation,
-    volume_mesh_finish, volume_mesh_preview, volume_mesh_source, volume_preview_asset,
-    volume_preview_coordinates, volume_preview_revision, volume_preview_triangles,
+    project_service_persisted_revision, project_volume_mesh_catalog, volume_mesh_bind,
+    volume_mesh_brep, volume_mesh_cancel, volume_mesh_cancellation, volume_mesh_finish,
+    volume_mesh_geometry_ordinal, volume_mesh_preview, volume_mesh_source, volume_preview_asset,
+    volume_preview_coordinates, volume_preview_geometry_ordinal, volume_preview_project_revision,
+    volume_preview_revision, volume_preview_triangles,
 };
 
 const MAX_REPEAT: u32 = 8;
@@ -157,6 +166,12 @@ mod project_bridge {
         pub size_x: f64,
         pub size_y: f64,
         pub size_z: f64,
+    }
+
+    /// 工程中单个零件的来源序号，0 表示原始几何。
+    pub struct GeometryRepairCatalogEntry {
+        pub part: String,
+        pub ordinals: Vec<u32>,
     }
 
     /// Rust 工程文档工作区的批量显示快照；文档顺序与活动 ID 由 Rust 决定。
@@ -393,6 +408,8 @@ mod project_bridge {
         pub available: bool,
         pub has_tetrahedra: bool,
         pub tetrahedra: u64,
+        pub geometry_ordinal: u32,
+        pub size_mm: f64,
     }
 
     #[derive(Default)]
@@ -451,7 +468,7 @@ mod project_bridge {
         pub value: String,
     }
 
-    /// 只读资产激活终态种类（073/080）。`Expired` 仅用于可观测性，
+    /// 只读资产激活的终态。`Expired` 仅用于可观测性，
     /// UI 不得依据它更新任何文档状态。
     pub enum ActivationOutcomeKind {
         Succeeded = 0,
@@ -683,6 +700,10 @@ mod project_bridge {
             title: &str,
         );
         fn project_service_workspace_activate(service: &mut ProjectService, document_id: &str);
+        fn project_service_workspace_cancel_activation(
+            service: &mut ProjectService,
+            document_id: &str,
+        );
         fn project_service_workspace_close(service: &mut ProjectService, document_id: &str);
         fn project_service_workspace_move(service: &mut ProjectService, from: u64, to: u64);
         fn project_error_message_key(code: &str) -> String;
@@ -828,13 +849,48 @@ mod project_bridge {
             service: &mut ProjectService,
         ) -> Vec<ActivationOutcome>;
         fn project_service_drain_workspace_activations(service: &mut ProjectService) -> bool;
+        type GeometryRepairSource;
+        type GeometryRepairCandidate;
+        type GeometryRepairCommit;
+        fn geometry_repair_catalog(service: &ProjectService) -> Vec<GeometryRepairCatalogEntry>;
+        fn geometry_repair_ordinals(service: &ProjectService, part: &str) -> Result<Vec<u32>>;
+        fn geometry_repair_begin(
+            service: &ProjectService,
+            part: &str,
+            ordinal: u32,
+        ) -> Result<Box<GeometryRepairSource>>;
+        fn geometry_repair_name(source: &GeometryRepairSource) -> &str;
+        fn geometry_repair_format(source: &GeometryRepairSource) -> &str;
+        fn geometry_repair_triangle_count(source: &GeometryRepairSource) -> u64;
+        fn geometry_repair_brep(source: &GeometryRepairSource) -> Result<Vec<u8>>;
+        fn geometry_repair_triangles(source: &GeometryRepairSource) -> Result<Vec<f64>>;
+        fn geometry_repair_candidate(
+            source: Box<GeometryRepairSource>,
+            brep: Vec<u8>,
+            triangles: &[f64],
+            tolerance_mm: f64,
+        ) -> Result<Box<GeometryRepairCandidate>>;
+        fn geometry_repair_commit_begin(
+            service: &mut ProjectService,
+            candidate: Box<GeometryRepairCandidate>,
+        ) -> Result<Box<GeometryRepairCommit>>;
+        fn geometry_repair_commit_finish(
+            write: Box<GeometryRepairCommit>,
+        ) -> Box<ProjectOperationCompletion>;
         type VolumeMeshRequest;
         type VolumeMeshCancellation;
-        fn volume_mesh_begin(
+        fn volume_mesh_begin_from_geometry(
             service: &mut ProjectService,
             part: &str,
+            ordinal: u32,
             size_mm: f64,
         ) -> Result<Box<VolumeMeshRequest>>;
+        fn volume_mesh_matching(
+            service: &ProjectService,
+            part: &str,
+            ordinal: u32,
+            size_mm: f64,
+        ) -> String;
         fn volume_mesh_cancellation(request: &VolumeMeshRequest) -> Box<VolumeMeshCancellation>;
         fn volume_mesh_cancel(handle: &VolumeMeshCancellation);
         fn volume_mesh_source(request: &VolumeMeshRequest) -> Result<Vec<f64>>;
@@ -853,6 +909,9 @@ mod project_bridge {
         ) -> Result<Box<VolumeMeshPreview>>;
         fn volume_preview_asset(preview: &VolumeMeshPreview) -> &str;
         fn volume_preview_revision(preview: &VolumeMeshPreview) -> u64;
+        fn volume_preview_project_revision(preview: &VolumeMeshPreview) -> u64;
+        fn volume_preview_geometry_ordinal(preview: &VolumeMeshPreview) -> u32;
+        fn volume_mesh_geometry_ordinal(service: &ProjectService, asset: &str) -> u32;
         /// 毫米坐标，每个点三个分量。
         fn volume_preview_coordinates(preview: &VolumeMeshPreview) -> &[f64];
         /// 每三个零起索引构成一个边界面，顺序沿用体网格边界。
@@ -872,7 +931,7 @@ mod project_bridge {
         /// QML 服务销毁、事件循环退出后等待已接受写入；禁止在写入 worker 调用。
         fn finish_background_work();
 
-        /// 崩溃信号处理器安装（任务 047，yuki_platform::crash 的 FFI 面）：
+        /// 安装 yuki_platform::crash 的信号处理器。
         /// 返回日志路径；log_dir 为空时用系统临时目录。
         fn install_crash_handler(log_dir: &str) -> Result<String>;
     }

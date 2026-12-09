@@ -740,18 +740,202 @@ multi-select:
   src: Hold Ctrl while clicking to select multiple entities.
   tr: 按住 Ctrl 并单击可选择多个实体。
 
-[MeshTool]
-mesh-now:
-  src: Mesh Now
-  tr: 立即划分网格
+[MeshGeometryRepair]
+repair-ordinal:
+  src: Repair %1
+  tr: 修复 %1
 
+original-geometry:
+  src: Original geometry
+  tr: 原始几何
+
+closed-solid:
+  src: Closed solid · Ready to mesh
+  tr: 闭合实体 · 可划分网格
+
+closed-shell:
+  src: Closed shell · Create a solid to enable meshing
+  tr: 闭合壳 · 转为实体后可划分网格
+
+open-shell:
+  src: Open shell · %1 free edges across the source. Preview sewing to check closure.
+  tr: 开壳 · 来源共有 %1 条自由边。预览缝合可检查闭合性。
+
+multiple-bodies:
+  src: Multiple bodies · Choose a single solid
+  tr: 包含多个实体 · 请选择单个实体
+
+invalid-solid:
+  src: Invalid solid
+  tr: 无效实体
+
+unsupported-sewing:
+  src: Geometry cannot be sewn into one solid
+  tr: 无法将该几何缝合为单个实体
+
+diagnosis-failed:
+  src: Geometry check failed
+  tr: 几何检查失败
+
+diagnosis-unavailable:
+  src: No geometry diagnosis is available for this source.
+  tr: 当前来源没有可用的几何诊断信息。
+
+tolerance-range:
+  src: Enter a sewing tolerance between 0.001 and 0.10 mm.
+  tr: 请输入 0.001 至 0.10 mm 的缝合容差。
+
+free-edge-comparison:
+  src: Tolerance %1 mm · Free edges %2 → %3 · Valid closed solid
+  tr: 容差 %1 mm · 自由边 %2 → %3 · 有效闭合实体
+
+faceted-candidate:
+  src: Valid faceted solid · Original triangle positions retained
+  tr: 有效分面实体 · 保留原始三角面位置
+
+saved-repair:
+  src: Saved repair · Ready to mesh
+  tr: 修复已保存 · 可划分网格
+
+saved-repair-missing-solid:
+  src: Saved repair has no solid geometry
+  tr: 已保存的修复缺少实体几何
+
+triangle-surface:
+  src: Triangle surface · Check closure by previewing a faceted solid
+  tr: 三角面 · 预览分面实体以检查闭合性
+
+discrete-step:
+  src: Tessellated STEP · No solid geometry
+  tr: 离散 STEP · 无实体几何
+
+mesh-size-name:
+  src: Mesh · %1 mm
+  tr: 网格划分 · %1 mm
+
+candidate:
+  src: Candidate
+  tr: 候选
+
+confirm:
+  src: Confirm
+  tr: 确认
+
+discard:
+  src: Discard
+  tr: 丢弃
+
+generate-mesh:
+  src: Generate Mesh
+  tr: 生成网格
+
+geometry-check:
+  src: Geometry Check
+  tr: 几何检查
+
+geometry-source:
+  src: Geometry Source
+  tr: 几何来源
+
+mesh-settings:
+  src: Mesh Settings
+  tr: 网格设置
+
+mesh-statistics:
+  src: Mesh Statistics
+  tr: 网格统计
+
+original:
+  src: Original
+  tr: 原始
+
+preview-mesh:
+  src: Preview Mesh
+  tr: 预览网格
+
+preview-repair:
+  src: Preview Repair
+  tr: 预览修复
+
+repair-geometry:
+  src: Repair Geometry
+  tr: 修复几何
+
+repair-tolerance:
+  src: Repair tolerance in millimeters
+  tr: 修复容差，单位为毫米
+
+sewing-tolerance:
+  src: Sewing tolerance
+  tr: 缝合容差
+
+checking-geometry:
+  src: Checking geometry…
+  tr: 正在检查几何…
+
+faceted-repair-limit:
+  src: Faceted repair supports up to %1 triangles. This source has %2.
+  tr: 分面修复最多支持 %1 个三角面。当前来源有 %2 个。
+
+unsupported-source-format:
+  src: Repair is unavailable for this source format.
+  tr: 该来源格式不支持几何修复。
+
+go-to-mesh:
+  src: Go to Mesh
+  tr: 跳转到网格
+
+repair-preview:
+  src: Repair preview
+  tr: 修复预览
+
+tetrahedra-count:
+  src: %1 tetrahedra
+  tr: %1 个四面体
+
+build-faceted:
+  src: Build Faceted Candidate
+  tr: 构建分面候选
+
+[RibbonGroupMesh]
+title:
+  src: Mesh
+  tr: 网格
+
+[RibbonGroupMeshDiagnostics]
+title:
+  src: Mesh Diagnostics
+  tr: 网格诊断
+
+[RibbonGroupMeshEdit]
+title:
+  src: Mesh Edit
+  tr: 网格编辑
+
+[RibbonGroupProperties]
+title:
+  src: Properties
+  tr: 属性
+
+[RibbonGroupSelection]
+title:
+  src: Selection
+  tr: 选择
+
+[RibbonGroupUtilities]
+title:
+  src: Utilities
+  tr: 工具
+
+[RibbonActionFitModel]
+fit-model:
+  src: Fit Model
+  tr: 适配模型
+
+[MeshTool]
 mesh-tool:
   src: Mesh Tool
   tr: 网格工具
-
-operation-help:
-  src: Select an analysis mesh type. Mesh Now generates a volume mesh from supported geometry using the global edge length. Preview shows an existing volume mesh. Cancel stops generation or closes this tool.
-  tr: 选择分析网格类型。“立即划分网格”按全局边长从支持的几何生成体网格。“预览”显示已有体网格。“取消”停止网格生成或关闭此工具。
 
 ribbon-mesh-type:
   src: Mesh Type
@@ -760,10 +944,6 @@ ribbon-mesh-type:
 unavailable-type:
   src: %1 (Unavailable)
   tr: %1（不可用）
-
-analysis-mesh-type:
-  src: Analysis mesh type
-  tr: 分析网格类型
 
 choose-mesh-type:
   src: Choose a mesh type
@@ -776,6 +956,14 @@ imported-volume-mesh:
 source-3d-unavailable:
   src: 3D analysis unavailable for this source
   tr: 该来源不支持 3D 分析
+
+mesh-preview-project-changed:
+  src: Project changed while loading the mesh preview.
+  tr: 加载网格预览时工程已更改。
+
+mesh-preview-part-unavailable:
+  src: Could not load the selected part.
+  tr: 无法加载所选零件。
 
 not-set:
   src: Not set
@@ -810,8 +998,12 @@ generation-edge-length:
   tr: 全局边长：%1 mm
 
 generation-completed:
-  src: Volume mesh generated and assigned for analysis.
-  tr: 体网格已生成并绑定到分析。
+  src: Volume mesh generated.
+  tr: 体网格已生成。
+
+generation-completed-repair:
+  src: Volume mesh generated from the repaired geometry.
+  tr: 已从修复几何生成体网格。
 
 generation-cancelled:
   src: Volume mesh generation cancelled.
@@ -820,6 +1012,14 @@ generation-cancelled:
 generation-failed:
   src: Volume mesh generation failed.
   tr: 体网格生成失败。
+
+generation-failed-with-log:
+  src: Volume mesh generation failed. See the mesh log.
+  tr: 体网格生成失败。请查看网格日志。
+
+surface-generation-failed:
+  src: Surface meshing failed. Try a smaller global edge length.
+  tr: 表面网格划分失败。可尝试减小全局边长。
 
 loading-preview:
   src: Loading mesh preview…
@@ -846,25 +1046,21 @@ catalog-error:
   src: Mesh catalog: %1
   tr: 网格目录：%1
 
+solid-mesh:
+  src: Solid 3D mesh
+  tr: Solid 3D 网格
+
 mesh-with-count:
   src: Mesh (%1) · %2 tetrahedra
   tr: 网格（%1）· %2 个四面体
-
-revision:
-  src: Solid 3D mesh · r%1
-  tr: Solid 3D 网格 · r%1
 
 analysis:
   src: · Analysis
   tr: · 用于分析
 
-history:
-  src: Mesh history (%1)
-  tr: 网格历史（%1）
-
-bind:
-  src: Use r%1 for analysis
-  tr: 将 r%1 用于分析
+bind-mesh:
+  src: Use %1 for analysis
+  tr: 将 %1 用于分析
 
 [LayerPanelTitle]
 label:
@@ -2363,8 +2559,8 @@ no-result:
 
 [FillWorkflow]
 choose-analysis-mesh:
-  src: Choose an analysis mesh type in Mesh.
-  tr: 请在 Mesh 中选择分析网格类型。
+  src: Choose an analysis mesh type.
+  tr: 请选择分析网格类型。
 
 entry-5:
   src: Stop analysis

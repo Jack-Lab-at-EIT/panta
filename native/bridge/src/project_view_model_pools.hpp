@@ -22,6 +22,11 @@ inline BackgroundWorkerPool& project_worker_pool() {
     return pool;
 }
 
+inline BackgroundWorkerPool& geometry_repair_worker_pool() {
+    static BackgroundWorkerPool pool(1);
+    return pool;
+}
+
 // 目录扫描与完整能力读取使用独立单线程池，避免任一类文件查询阻塞另一类。
 inline BackgroundWorkerPool& volume_mesh_catalog_worker_pool() {
     static BackgroundWorkerPool pool(1);

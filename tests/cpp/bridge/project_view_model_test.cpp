@@ -1,4 +1,4 @@
-/// ProjectViewModel 回归：工程命令、错误映射及任务 080 的视口文档生命周期。
+/// ProjectViewModel 回归：工程命令、错误映射及视口文档生命周期。
 
 #include "fill_controller.hpp"
 #include "import_interaction_controller.hpp"
@@ -18,6 +18,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <QLocale>
+#include <QMap>
 #include <QPair>
 #include <QScopeGuard>
 #include <QSignalSpy>
@@ -63,6 +65,11 @@ using panta::test::bridge::select_solid_mesh;
 using panta::test::bridge::write_fixture_file;
 
 namespace {
+
+constexpr auto kClosedTetrahedron = "vertex 10 0 0\nvertex 0 10 0\nvertex 0 0 10\n"
+                                    "vertex 0 0 0\nvertex 0 0 10\nvertex 0 10 0\n"
+                                    "vertex 0 0 0\nvertex 10 0 0\nvertex 0 0 10\n"
+                                    "vertex 0 0 0\nvertex 0 10 0\nvertex 10 0 0\n";
 
 int simulate_fill_process(const QStringList& arguments) {
     // 求解适配器捕获子进程的 stderr，Qt 日志在无控制台的 Windows 上可能写入调试器。
@@ -445,11 +452,7 @@ TEST(ProjectViewModelExternalSyncTest, VolumeMeshPublishesAndRefreshesTheActiveP
     const auto sourcePath = fixture.filePath(QStringLiteral("tetrahedron.stl"));
     QFile source(sourcePath);
     ASSERT_TRUE(source.open(QIODevice::WriteOnly));
-    ASSERT_GT(source.write("vertex 10 0 0\nvertex 0 10 0\nvertex 0 0 10\n"
-                           "vertex 0 0 0\nvertex 0 0 10\nvertex 0 10 0\n"
-                           "vertex 0 0 0\nvertex 10 0 0\nvertex 0 0 10\n"
-                           "vertex 0 0 0\nvertex 0 10 0\nvertex 10 0 0\n"),
-              0);
+    ASSERT_GT(source.write(kClosedTetrahedron), 0);
     source.close();
     HeldBackgroundViewModel model;
     panta::bridge::FillController fill;
@@ -487,7 +490,7 @@ TEST(ProjectViewModelExternalSyncTest, VolumeMeshPublishesAndRefreshesTheActiveP
     EXPECT_TRUE(meshLog()
                     .value(QStringLiteral("text"))
                     .toString()
-                    .startsWith(QStringLiteral("Volume mesh generated and assigned")));
+                    .startsWith(QStringLiteral("Volume mesh generated.")));
     const auto after = model.planSettings().value(revisionKey).toULongLong();
     EXPECT_EQ(after, before + 1);
     ASSERT_TRUE(model.mesh_snapshot());
@@ -499,6 +502,8 @@ TEST(ProjectViewModelExternalSyncTest, VolumeMeshPublishesAndRefreshesTheActiveP
     model.toggleVolumeMeshPreview();
     ASSERT_TRUE(model.mesh_snapshot());
     EXPECT_FALSE(model.mesh_snapshot()->draw_edges);
+    model.toggleVolumeMeshPreview();
+    QTRY_COMPARE(model.previewedVolumeMesh(), older);
     ASSERT_TRUE(finish_project_operation(
         model, model.setAnalysisSequence(model.currentPath(), after, part,
                                          QStringLiteral("gate-location"))));
@@ -577,7 +582,10 @@ TEST(ProjectViewModelExternalSyncTest, VolumeMeshPublishesAndRefreshesTheActiveP
     QSignalSpy elapsedChanged(&fill, &panta::bridge::FillController::logsChanged);
     QTRY_VERIFY(!elapsedChanged.isEmpty());
     EXPECT_NE(meshLog().value(QStringLiteral("text")).toString(), activeLog);
+    ASSERT_EQ(model.previewedVolumeMesh(), older);
+    const auto priorMesh = model.mesh_snapshot();
     model.cancelVolumeMeshTool();
+    EXPECT_EQ(model.previewedVolumeMesh(), older);
     EXPECT_TRUE(meshLog()
                     .value(QStringLiteral("text"))
                     .toString()
@@ -585,6 +593,8 @@ TEST(ProjectViewModelExternalSyncTest, VolumeMeshPublishesAndRefreshesTheActiveP
     model.releaseFirst();
     model.holdWork = false;
     QTRY_VERIFY(!model.volumeMeshBusy());
+    EXPECT_EQ(model.mesh_snapshot(), priorMesh);
+    EXPECT_EQ(model.previewedVolumeMesh(), older);
     ASSERT_EQ(fill.logRuns().size(), 2);
     EXPECT_TRUE(
         meshLog().value(QStringLiteral("text")).toString().contains(QStringLiteral("Finished ")));
@@ -608,12 +618,294 @@ TEST(ProjectViewModelExternalSyncTest, VolumeMeshPublishesAndRefreshesTheActiveP
     reopened.generateVolumeMesh(2.0);
     QTRY_VERIFY(!reopened.volumeMeshBusy());
     ASSERT_EQ(fill.logRuns().size(), 3);
+    EXPECT_EQ(reopened.volumeMeshStatus(),
+              QStringLiteral("Volume mesh generation failed. See the mesh log."));
     EXPECT_EQ(fill.logRuns().back().toMap().value(QStringLiteral("contextId")).toString(),
               reopened.currentPath() + ':' + openPart);
     EXPECT_TRUE(meshLog()
                     .value(QStringLiteral("text"))
                     .toString()
                     .startsWith(QStringLiteral("Volume mesh generation failed.")));
+}
+
+TEST(ProjectViewModelExternalSyncTest,
+     VolumeMeshGenerationCompletesForOriginatingPartAfterDocumentSwitch) {
+    QTemporaryDir fixture;
+    ASSERT_TRUE(fixture.isValid());
+    const auto sourcePath = fixture.filePath(QStringLiteral("tetrahedron.stl"));
+    ASSERT_TRUE(write_fixture_file(sourcePath, kClosedTetrahedron));
+    HeldBackgroundViewModel model;
+    ASSERT_TRUE(finish_project_operation(
+        model, model.createProject(QStringLiteral("VolumeSwitch"), fixture.path())));
+    ASSERT_TRUE(import_stl(model, sourcePath, QStringLiteral("millimeters"), false));
+    const auto origin = model.activeDocumentId();
+    ASSERT_TRUE(wait_for_active_mesh(model, origin));
+    ASSERT_TRUE(select_solid_mesh(model));
+    ASSERT_TRUE(import_stl(model, sourcePath, QStringLiteral("millimeters"), false));
+    const auto other = model.activeDocumentId();
+    ASSERT_NE(origin, other);
+    ASSERT_TRUE(wait_for_active_mesh(model, other));
+    ASSERT_TRUE(select_solid_mesh(model));
+
+    model.activateDocument(origin);
+    ASSERT_TRUE(wait_for_active_mesh(model, origin));
+    QSignalSpy started(&model, &ProjectViewModel::volumeMeshGenerationStarted);
+    QObject::connect(&model, &ProjectViewModel::volumeMeshGenerationStarted, &model,
+                     [&model] { model.generateVolumeMesh(3.0); });
+    QObject::connect(&model, &ProjectViewModel::volumeMeshCommitted, &model,
+                     [&model] { model.generateVolumeMesh(3.0); });
+    model.holdWork = true;
+    model.generateVolumeMesh(2.0);
+    ASSERT_TRUE(model.volumeGenerating()) << model.volumeMeshStatus().toStdString();
+    ASSERT_EQ(model.held.size(), 1U);
+
+    model.holdWork = false;
+    model.activateDocument(other);
+    ASSERT_TRUE(wait_for_active_mesh(model, other));
+    const auto displayed = model.mesh_snapshot();
+    ASSERT_NE(displayed, nullptr);
+    EXPECT_TRUE(model.previewedVolumeMesh().isEmpty());
+    EXPECT_TRUE(model.volumeGenerating());
+    EXPECT_FALSE(model.cancelVolumeMeshTool());
+    model.releaseFirst();
+    QTRY_VERIFY_WITH_TIMEOUT(!model.volumeMeshBusy(), 20000);
+
+    EXPECT_EQ(started.count(), 1);
+    EXPECT_EQ(model.activeDocumentId(), other);
+    EXPECT_EQ(model.mesh_snapshot(), displayed);
+    EXPECT_TRUE(model.previewedVolumeMesh().isEmpty());
+
+    model.activateDocument(origin);
+    ASSERT_TRUE(wait_for_active_mesh(model, origin));
+    model.refreshVolumeMeshCatalog();
+    QTRY_COMPARE_WITH_TIMEOUT(model.volumeMeshCatalog().value(origin).toList().size(), 1, 20000);
+    const auto versions = model.volumeMeshCatalog().value(origin).toList();
+    ASSERT_EQ(versions.size(), 1);
+    EXPECT_FALSE(versions.front().toMap().value(QStringLiteral("asset")).toString().isEmpty());
+}
+
+TEST(ProjectViewModelGeometryRepairTest, RepairedSourcesPublishAndMeshIndependently) {
+    QTemporaryDir fixture;
+    ASSERT_TRUE(fixture.isValid());
+    const auto path = fixture.filePath(QStringLiteral("tetrahedron.stl"));
+    ASSERT_TRUE(write_fixture_file(path, kClosedTetrahedron));
+    ProjectViewModel model;
+    ASSERT_TRUE(finish_project_operation(
+        model, model.createProject(QStringLiteral("Repair"), fixture.path())));
+    ASSERT_TRUE(import_stl(model, path, QStringLiteral("millimeters"), false));
+    const auto part = model.activeDocumentId();
+    ASSERT_TRUE(wait_for_active_mesh(model, part));
+    ASSERT_TRUE(select_solid_mesh(model));
+    model.generateVolumeMesh(2.0);
+    QTRY_VERIFY_WITH_TIMEOUT(!model.volumeMeshBusy(), 20000);
+    const auto originalMesh = model.previewedVolumeMesh();
+    ASSERT_FALSE(originalMesh.isEmpty()) << model.volumeMeshStatus().toStdString();
+
+    const auto canRepair = QStringLiteral("canRepair");
+    const auto candidate = QStringLiteral("candidate");
+    const auto candidateShown = QStringLiteral("candidateShown");
+    const auto selected = QStringLiteral("selectedOrdinal");
+    const auto busy = QStringLiteral("busy");
+    const auto report = QStringLiteral("report");
+    const auto matching = QStringLiteral("matchingMesh");
+    const auto flag = [&model](const QString& key) {
+        return model.geometryRepair().value(key).toBool();
+    };
+    for (int ordinal : {1, 2}) {
+        if (ordinal > 1) {
+            model.selectGeometrySource(0);
+            QTRY_COMPARE(model.geometryRepair().value(selected).toInt(), 0);
+        }
+        QTRY_VERIFY(flag(canRepair));
+        model.previewGeometryRepair(0.0);
+        QTRY_VERIFY_WITH_TIMEOUT(!flag(busy), 20000);
+        ASSERT_TRUE(flag(candidate))
+            << model.geometryRepair().value(report).toString().toStdString();
+        ASSERT_TRUE(flag(candidateShown));
+        model.showGeometryRepairCandidate(false);
+        EXPECT_FALSE(flag(candidateShown));
+        model.showGeometryRepairCandidate(true);
+        model.saveGeometryRepair();
+        QTRY_VERIFY_WITH_TIMEOUT(!flag(busy), 20000);
+        ASSERT_EQ(model.geometryRepair().value(selected).toInt(), ordinal)
+            << model.geometryRepair().value(report).toString().toStdString();
+        model.generateVolumeMesh(1.50);
+        QTRY_VERIFY_WITH_TIMEOUT(!model.volumeMeshBusy(), 20000);
+        const auto generated = model.previewedVolumeMesh();
+        ASSERT_FALSE(generated.isEmpty()) << model.volumeMeshStatus().toStdString();
+        EXPECT_NE(generated, originalMesh);
+        model.generateVolumeMesh(1.50);
+        QTRY_VERIFY(!model.geometryRepair().value(matching).toString().isEmpty());
+        EXPECT_FALSE(model.volumeGenerating());
+        model.cancelMatchingVolumeMesh();
+        EXPECT_TRUE(model.geometryRepair().value(matching).toString().isEmpty());
+        EXPECT_EQ(model.previewedVolumeMesh(), generated);
+    }
+
+    ProjectViewModel reopened;
+    ASSERT_TRUE(finish_project_operation(reopened, reopened.openProject(model.currentPath())));
+    QTRY_VERIFY(reopened.geometryRepairCatalog().contains(part));
+    const auto catalogSources = reopened.geometryRepairCatalog().value(part).toList();
+    ASSERT_EQ(catalogSources.size(), 3);
+    EXPECT_EQ(catalogSources[1].toMap().value(QStringLiteral("name")).toString(),
+              QStringLiteral("Repair I"));
+    EXPECT_EQ(catalogSources[2].toMap().value(QStringLiteral("name")).toString(),
+              QStringLiteral("Repair II"));
+    reopened.openImportRecord(part);
+    ASSERT_TRUE(wait_for_active_mesh(reopened, part));
+    QTRY_COMPARE(reopened.geometryRepair().value(QStringLiteral("sources")).toList().size(), 3);
+    reopened.selectGeometrySource(1);
+    QTRY_COMPARE(reopened.geometryRepair().value(selected).toInt(), 1);
+    reopened.generateVolumeMesh(1.50);
+    QTRY_VERIFY(!reopened.geometryRepair().value(matching).toString().isEmpty());
+    reopened.showMatchingVolumeMesh();
+    QTRY_VERIFY_WITH_TIMEOUT(!reopened.volumeMeshBusy(), 20000);
+    EXPECT_NE(reopened.previewedVolumeMesh(), originalMesh);
+    EXPECT_NE(reopened.previewedVolumeMesh(), model.previewedVolumeMesh());
+    QTRY_VERIFY(reopened.volumeMeshCatalog().contains(part));
+    const auto versions = reopened.volumeMeshCatalog().value(part).toList();
+    ASSERT_EQ(versions.size(), 3);
+    QString repairedAsset;
+    for (const auto& entry : versions) {
+        const auto row = entry.toMap();
+        if (row.value(QStringLiteral("geometryOrdinal")).toInt() == 1)
+            repairedAsset = row.value(QStringLiteral("asset")).toString();
+    }
+    ASSERT_FALSE(repairedAsset.isEmpty());
+    reopened.previewVolumeMesh(part, repairedAsset);
+    QTRY_VERIFY_WITH_TIMEOUT(!reopened.volumeMeshBusy(), 20000);
+    EXPECT_EQ(reopened.geometryRepair().value(selected).toInt(), 1);
+    reopened.previewVolumeMesh(part, originalMesh);
+    QTRY_VERIFY_WITH_TIMEOUT(!reopened.volumeMeshBusy(), 20000);
+    EXPECT_EQ(reopened.geometryRepair().value(selected).toInt(), 0);
+    QSignalSpy selectedSource(&reopened, &ProjectViewModel::geometrySourceSelected);
+    reopened.selectPartGeometry(part, 0);
+    QTRY_VERIFY_WITH_TIMEOUT(!reopened.geometryRepair().value(QStringLiteral("busy")).toBool(),
+                             20000);
+    EXPECT_TRUE(reopened.previewedVolumeMesh().isEmpty());
+    EXPECT_EQ(selectedSource.count(), 1);
+    reopened.previewVolumeMesh(part, repairedAsset);
+    QTRY_VERIFY_WITH_TIMEOUT(!reopened.volumeMeshBusy(), 20000);
+    EXPECT_EQ(reopened.geometryRepair().value(selected).toInt(), 1);
+    EXPECT_EQ(reopened.previewedVolumeMesh(), repairedAsset);
+    const auto repairedName =
+        QStringLiteral("Mesh · %1 mm · Repair %2").arg(QLocale().toString(1.50, 'f', 2));
+    QMap<int, QString> repairNames;
+    for (const auto& entry : versions) {
+        const auto row = entry.toMap();
+        EXPECT_EQ(row.value(QStringLiteral("analysis")).toBool(),
+                  row.value(QStringLiteral("asset")).toString() == originalMesh);
+        const auto ordinal = row.value(QStringLiteral("geometryOrdinal")).toInt();
+        if (ordinal > 0)
+            repairNames.insert(ordinal, row.value(QStringLiteral("name")).toString());
+    }
+    EXPECT_EQ(repairNames.value(1), repairedName.arg(QStringLiteral("I")));
+    EXPECT_EQ(repairNames.value(2), repairedName.arg(QStringLiteral("II")));
+    const auto damagedAsset = reopened.previewedVolumeMesh();
+    ASSERT_FALSE(damagedAsset.isEmpty());
+    const QDir projectRoot(QFileInfo(reopened.currentPath()).absolutePath());
+    QFile damaged(projectRoot.filePath(QStringLiteral("assets/meshes/") + damagedAsset +
+                                       QStringLiteral(".pmesh")));
+    ASSERT_TRUE(damaged.open(QIODevice::ReadWrite));
+    ASSERT_EQ(damaged.write("broken!!"), 8);
+    damaged.close();
+    const auto projectRevision = reopened.planSettings().value(QStringLiteral("revision"));
+    reopened.generateVolumeMesh(1.50);
+    reopened.cancelMatchingVolumeMesh();
+    QTRY_VERIFY_WITH_TIMEOUT(!reopened.volumeMeshBusy(), 20000);
+    EXPECT_EQ(reopened.planSettings().value(QStringLiteral("revision")), projectRevision);
+    EXPECT_EQ(reopened.previewedVolumeMesh(), damagedAsset);
+    reopened.generateVolumeMesh(1.50);
+    QTRY_VERIFY_WITH_TIMEOUT(!reopened.volumeMeshBusy(), 20000);
+    EXPECT_TRUE(reopened.geometryRepair().value(matching).toString().isEmpty());
+    EXPECT_FALSE(reopened.previewedVolumeMesh().isEmpty());
+    EXPECT_NE(reopened.previewedVolumeMesh(), damagedAsset);
+}
+
+TEST(ProjectViewModelGeometryRepairTest, CrossPartGeometrySelectionWaitsForActivationInspection) {
+    QTemporaryDir fixture;
+    ASSERT_TRUE(fixture.isValid());
+    const auto path = fixture.filePath(QStringLiteral("tetrahedron.stl"));
+    ASSERT_TRUE(write_fixture_file(path, kClosedTetrahedron));
+    ProjectViewModel model;
+    ASSERT_TRUE(finish_project_operation(
+        model, model.createProject(QStringLiteral("CrossPartRepair"), fixture.path())));
+    ASSERT_TRUE(import_stl(model, path, QStringLiteral("millimeters"), false));
+    const auto first = model.activeDocumentId();
+    ASSERT_TRUE(wait_for_active_mesh(model, first));
+    ASSERT_TRUE(import_stl(model, path, QStringLiteral("millimeters"), false));
+    const auto second = model.activeDocumentId();
+    ASSERT_TRUE(wait_for_active_mesh(model, second));
+
+    QSignalSpy selectedSource(&model, &ProjectViewModel::geometrySourceSelected);
+    model.selectPartGeometry(first, 0);
+    QTRY_COMPARE_WITH_TIMEOUT(model.activeDocumentId(), first, 10000);
+    QTRY_COMPARE_WITH_TIMEOUT(selectedSource.count(), 1, 10000);
+    EXPECT_EQ(selectedSource.takeFirst().at(0).toString(), first);
+}
+
+TEST(ProjectViewModelGeometryRepairTest, FailedCrossPartAssetLoadsKeepTheDisplayedPart) {
+    QTemporaryDir fixture;
+    ASSERT_TRUE(fixture.isValid());
+    const auto path = fixture.filePath(QStringLiteral("tetrahedron.stl"));
+    ASSERT_TRUE(write_fixture_file(path, kClosedTetrahedron));
+    ProjectViewModel model;
+    ASSERT_TRUE(finish_project_operation(
+        model, model.createProject(QStringLiteral("Asset selection"), fixture.path())));
+    ASSERT_TRUE(import_stl(model, path, QStringLiteral("millimeters"), false));
+    const auto first = model.activeDocumentId();
+    ASSERT_TRUE(wait_for_active_mesh(model, first));
+    const auto ordinal = QStringLiteral("selectedOrdinal");
+    QTRY_VERIFY(model.geometryRepair().value(QStringLiteral("canRepair")).toBool());
+    model.previewGeometryRepair(0.0);
+    QTRY_VERIFY(model.geometryRepair().value(QStringLiteral("candidate")).toBool());
+    model.saveGeometryRepair();
+    QTRY_COMPARE(model.geometryRepair().value(ordinal).toInt(), 1);
+    model.generateVolumeMesh(1.50);
+    QTRY_VERIFY_WITH_TIMEOUT(!model.previewedVolumeMesh().isEmpty(), 20000);
+    const auto asset = model.previewedVolumeMesh();
+
+    ASSERT_TRUE(import_stl(model, path, QStringLiteral("millimeters"), false));
+    const auto second = model.activeDocumentId();
+    ASSERT_NE(first, second);
+    ASSERT_TRUE(wait_for_active_mesh(model, second));
+    model.previewVolumeMesh(first, asset);
+    QTRY_COMPARE(model.previewedVolumeMesh(), asset);
+    EXPECT_EQ(model.activeDocumentId(), first);
+    EXPECT_EQ(model.geometryRepair().value(ordinal).toInt(), 1);
+    ASSERT_TRUE(model.mesh_snapshot()->draw_edges);
+
+    model.selectPartGeometry(second, 0);
+    ASSERT_TRUE(wait_for_active_mesh(model, second));
+    QTRY_VERIFY(!model.geometryRepair().value(QStringLiteral("busy")).toBool());
+    model.selectPartGeometry(first, 1);
+    QTRY_COMPARE(model.activeDocumentId(), first);
+    EXPECT_EQ(model.geometryRepair().value(ordinal).toInt(), 1);
+    EXPECT_TRUE(model.previewedVolumeMesh().isEmpty());
+    model.selectPartGeometry(second, 0);
+    ASSERT_TRUE(wait_for_active_mesh(model, second));
+    QTRY_VERIFY(!model.geometryRepair().value(QStringLiteral("busy")).toBool());
+    const auto displayed = model.mesh_snapshot();
+    const QDir root(QFileInfo(model.currentPath()).absolutePath());
+    ASSERT_TRUE(write_fixture_file(
+        root.filePath(QStringLiteral("assets/meshes/") + asset + QStringLiteral(".pmesh")),
+        "invalid mesh"));
+    model.previewVolumeMesh(first, asset);
+    QTRY_VERIFY(!model.volumeMeshBusy());
+    EXPECT_EQ(model.activeDocumentId(), second);
+    EXPECT_EQ(model.mesh_snapshot(), displayed);
+    EXPECT_FALSE(model.volumeMeshStatus().isEmpty());
+
+    const QDir geometry(root.filePath(QStringLiteral("assets/geometry")));
+    const auto repairs = geometry.entryList({QStringLiteral("geometry-repair-*.pbrep")});
+    ASSERT_EQ(repairs.size(), 1);
+    ASSERT_TRUE(QFile::remove(geometry.filePath(repairs.constFirst())));
+    model.selectPartGeometry(first, 1);
+    QTRY_VERIFY(!model.volumeMeshBusy());
+    EXPECT_EQ(model.activeDocumentId(), second);
+    EXPECT_EQ(model.mesh_snapshot(), displayed);
+    EXPECT_EQ(model.geometryRepair().value(ordinal).toInt(), 0);
+    EXPECT_FALSE(model.volumeMeshStatus().isEmpty());
 }
 
 TEST(ProjectViewModelExternalSyncTest, GpuSamplingRejectsEmptyFramesAndWaitsForTheTargetScene) {
@@ -1246,8 +1538,7 @@ TEST(ProjectViewModelExternalSyncTest, PreviewsImportsAndPersistsLatestRecord) {
     ASSERT_TRUE(finish_project_operation(reopened, reopened.openProject(view_model.currentPath())));
     EXPECT_EQ(reopened.importedPartNames(),
               QStringList({QStringLiteral("sample"), QStringLiteral("sample-second")}));
-    // 打开工程只读清单（073/080）：已保存网格须经只读 FSM 激活异步恢复，
-    // 重开后视口快照为空；记录投影与修订不变。
+    // 重开工程只读清单。已保存网格在激活记录后异步恢复，期间视口快照为空。
     const auto reopened_mesh = reopened.mesh_snapshot();
     EXPECT_EQ(reopened_mesh, nullptr);
 

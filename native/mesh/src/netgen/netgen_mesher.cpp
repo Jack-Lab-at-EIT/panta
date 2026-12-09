@@ -1,4 +1,4 @@
-/// Netgen OCC / STL 体网格适配器（任务 010、141）。src/netgen/ 是仓库中唯一
+/// Netgen OCC / STL 体网格适配器。src/netgen/ 是仓库中唯一
 /// 允许包含 Netgen 头的位置；nglib v1 的查询接口不暴露面/区域索引，边界
 /// 与区域映射经 libnglib 同源发布的 netgen C++ 头读取（Ng_Mesh* 即
 /// netgen::Mesh*）。netgen 内部索引 1 起，转换为 IR 时统一压成 0 起。
@@ -213,7 +213,7 @@ bool map_netgen_faces(const netgen::OCCGeometry& geometry,
 
 namespace {
 
-/// COMPAT(task 010; remove-task 079): Netgen v6.2.2604 的 OCC
+/// COMPAT: Netgen v6.2.2604 的 OCC
 /// 名称表会与 FaceDescriptor 共享字符串指针。按地址识别并摘除借用项，
 /// 不解引用名称字符串，避免将描述符内部存储误当作独立堆对象释放。
 void delete_native_mesh(nglib::Ng_Mesh* native_mesh) {
@@ -323,7 +323,7 @@ generate_for_shape(const TopoDS_Shape& shape,
             } else if (const nglib::Ng_Result surfaces = nglib::Ng_OCC_GenerateSurfaceMesh(
                            geometry, native_mesh.get(), &native_parameters);
                        surfaces != nglib::NG_OK) {
-                result.status = TetMeshGenerationStatus::kMeshingFailed;
+                result.status = TetMeshGenerationStatus::kSurfaceMeshingFailed;
                 result.detail = meshing_failure_detail("Ng_OCC_GenerateSurfaceMesh", surfaces);
             } else if (const nglib::Ng_Result volume =
                            nglib::Ng_GenerateVolumeMesh(native_mesh.get(), &native_parameters);

@@ -10,13 +10,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub struct VolumeMeshPreview {
     asset: String,
     revision: u64,
+    project_revision: u64,
+    geometry_ordinal: u32,
     surface: panta_mesh::IndexedSurface,
 }
 
-pub struct VolumeMeshRequest(project::PreparedImportVolumeMesh);
+pub struct VolumeMeshRequest(pub(super) project::PreparedImportVolumeMesh);
 pub struct VolumeMeshCancellation(Arc<AtomicBool>);
 
-pub(super) fn volume_mesh_begin(
+#[cfg(test)]
+fn volume_mesh_begin(
     service: &mut ProjectService,
     part: &str,
     size_mm: f64,
@@ -66,6 +69,8 @@ pub(super) fn volume_mesh_preview(
 ) -> io::Result<Box<VolumeMeshPreview>> {
     let project = crate::project::open_published_project(project_path).map_err(io::Error::other)?;
     let (asset, revision) = resolve_volume_mesh(&project, part, selected_asset)?;
+    let project_revision = project.persisted_revision().unwrap_or_default();
+    let (geometry_ordinal, _) = project.volume_mesh_generation(&asset).unwrap_or_default();
     let mesh = project
         .read_generated_volume_mesh(&asset)
         .map_err(io::Error::other)?;
@@ -73,6 +78,8 @@ pub(super) fn volume_mesh_preview(
     Ok(Box::new(VolumeMeshPreview {
         asset,
         revision,
+        project_revision,
+        geometry_ordinal,
         surface,
     }))
 }
@@ -83,6 +90,22 @@ pub(super) fn volume_preview_asset(preview: &VolumeMeshPreview) -> &str {
 
 pub(super) fn volume_preview_revision(preview: &VolumeMeshPreview) -> u64 {
     preview.revision
+}
+
+pub(super) fn volume_preview_project_revision(preview: &VolumeMeshPreview) -> u64 {
+    preview.project_revision
+}
+
+pub(super) fn volume_preview_geometry_ordinal(preview: &VolumeMeshPreview) -> u32 {
+    preview.geometry_ordinal
+}
+
+pub(super) fn volume_mesh_geometry_ordinal(service: &ProjectService, asset: &str) -> u32 {
+    service
+        .service
+        .volume_mesh_generation(asset)
+        .unwrap_or_default()
+        .0
 }
 
 pub(super) fn volume_preview_coordinates(preview: &VolumeMeshPreview) -> &[f64] {
@@ -127,13 +150,20 @@ pub(super) fn project_volume_mesh_catalog(
             versions: part
                 .versions
                 .into_iter()
-                .map(|mesh| bridge::VolumeMeshVersion {
-                    asset: mesh.asset,
-                    revision: mesh.revision,
-                    analysis: mesh.analysis,
-                    available: mesh.available,
-                    has_tetrahedra: mesh.tetrahedra.is_some(),
-                    tetrahedra: mesh.tetrahedra.unwrap_or_default(),
+                .map(|mesh| {
+                    let (geometry_ordinal, size_mm) = project
+                        .volume_mesh_generation(&mesh.asset)
+                        .unwrap_or_default();
+                    bridge::VolumeMeshVersion {
+                        asset: mesh.asset,
+                        revision: mesh.revision,
+                        analysis: mesh.analysis,
+                        available: mesh.available,
+                        has_tetrahedra: mesh.tetrahedra.is_some(),
+                        tetrahedra: mesh.tetrahedra.unwrap_or_default(),
+                        geometry_ordinal,
+                        size_mm,
+                    }
                 })
                 .collect(),
         })

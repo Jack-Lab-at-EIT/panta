@@ -47,6 +47,7 @@ set(PANTA_SHELL_QML_FILES
     Panels/SettingsPageRouter.qml
     Panels/RibbonPanel.qml
     Panels/Ribbon/HomeRibbon.qml
+    Panels/Ribbon/MeshRibbon.qml
     Panels/Ribbon/ResultsRibbon.qml
     Panels/Ribbon/ToolsRibbon.qml
     Panels/Ribbon/ViewRibbon.qml
@@ -199,8 +200,7 @@ if(BUILD_TESTING)
               Qt6::Quick)
     panta_add_qml_test(Qml.ImportDialogSession panta_qml_import_dialog_test bridge)
   endif()
-  # QML 格式门禁（任务 032）：qmlformat 来自 Qt 预编译供给（与 qmllint
-  # 同源、同版本锁定），三平台同路径。
+  # qmlformat 与 qmllint 来自同一份锁定版本的 Qt 预编译制品。
   find_program(
     PANTA_QMLFORMAT_EXECUTABLE
     NAMES qmlformat

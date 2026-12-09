@@ -25,6 +25,8 @@
 #include <stop_token>
 
 namespace panta::ffi {
+struct GeometryRepairSource;
+struct GeometryRepairCandidate;
 struct ImportRequestResult;
 struct ProjectDiagnostic;
 struct ProjectImport;
@@ -113,6 +115,9 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
     Q_PROPERTY(bool volumeWriting READ volumeWriting NOTIFY volumeMeshChanged)
     Q_PROPERTY(QString volumeMeshStatus READ volumeMeshStatus NOTIFY volumeMeshChanged)
     Q_PROPERTY(QString previewedVolumeMesh READ previewedVolumeMesh NOTIFY volumeMeshChanged)
+    Q_PROPERTY(QVariantMap geometryRepair READ geometryRepair NOTIFY geometryRepairChanged)
+    Q_PROPERTY(QVariantMap geometryRepairCatalog READ geometryRepairCatalog NOTIFY
+                   geometryRepairCatalogChanged)
     Q_PROPERTY(QVariantMap volumeMeshCatalog READ volumeMeshCatalog NOTIFY volumeMeshCatalogChanged)
     Q_PROPERTY(QVariantMap assetCapabilities READ assetCapabilities NOTIFY assetCapabilitiesChanged)
     Q_PROPERTY(
@@ -308,20 +313,35 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
     Q_INVOKABLE void moveDocument(int fromIndex, int toIndex);
     Q_INVOKABLE void generateVolumeMesh(double sizeMm);
     Q_INVOKABLE void toggleVolumeMeshPreview();
-    Q_INVOKABLE void cancelVolumeMeshTool();
+    /// 当前活动零件拥有生成任务时请求取消并返回 true；否则仅返回 false。
+    /// 仅请求取消当前零件发起的划分。返回是否发出了取消请求。
+    Q_INVOKABLE bool cancelVolumeMeshTool();
     Q_INVOKABLE void previewVolumeMesh(const QString& part, const QString& asset);
     Q_INVOKABLE void showSourceGeometry();
     Q_INVOKABLE void bindPreviewedVolumeMesh();
+    Q_INVOKABLE void selectGeometrySource(int ordinal);
+    Q_INVOKABLE void selectPartGeometry(const QString& part, int ordinal);
+    Q_INVOKABLE void previewGeometryRepair(double toleranceMm);
+    Q_INVOKABLE void showGeometryRepairCandidate(bool shown);
+    Q_INVOKABLE void saveGeometryRepair();
+    Q_INVOKABLE void discardGeometryRepair();
+    Q_INVOKABLE void showMatchingVolumeMesh();
+    Q_INVOKABLE void cancelMatchingVolumeMesh();
+    Q_INVOKABLE void retranslateGeometryLabels();
     Q_INVOKABLE void refreshVolumeMeshCatalog();
     /// 按需读取活动零件能力，切换零件后由面板重新请求。
     Q_INVOKABLE void requestAssetCapabilities();
     /// 归档变化时刷新已有订阅，未请求能力的零件保持空快照。
     Q_INVOKABLE void refreshRequestedAssetCapabilities();
-    [[nodiscard]] bool volumeMeshBusy() const { return m_volumeWork.valid(); }
+    [[nodiscard]] bool volumeMeshBusy() const {
+        return m_volumeWork.valid() || m_preparedPartAsset.has_value();
+    }
     [[nodiscard]] bool volumeGenerating() const { return m_volumeCancellation.has_value(); }
     [[nodiscard]] bool volumeWriting() const { return volumeGenerating() || m_volumeBinding; }
     [[nodiscard]] QString volumeMeshStatus() const { return m_volumeMeshStatus; }
     [[nodiscard]] QString previewedVolumeMesh() const { return m_previewedVolumeMesh; }
+    [[nodiscard]] QVariantMap geometryRepair() const;
+    [[nodiscard]] QVariantMap geometryRepairCatalog() const { return m_geometryRepairCatalog; }
     [[nodiscard]] const QVariantMap& volumeMeshCatalog() const { return m_volumeCatalog.versions; }
     /// 活动零件的已提交资产快照，后台查询期间或活动文档没有零件时为空。
     [[nodiscard]] const QVariantMap& assetCapabilities() const { return m_assetCapabilities.data; }
@@ -332,7 +352,12 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
 
   signals:
     void volumeMeshChanged();
-    void volumeMeshCommitted();
+    void geometryRepairChanged();
+    void geometryRepairCatalogChanged();
+    void geometrySourceSelected(const QString& part, int ordinal);
+    void geometryRepairSaved(const QString& part, int ordinal);
+    void volumeMeshPreviewReady(const QString& part, const QString& asset);
+    void volumeMeshCommitted(const QString& part);
     void volumeMeshCatalogChanged();
     void assetCapabilitiesChanged();
     void volumeMeshCatalogErrorChanged();
@@ -402,12 +427,29 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
     struct VolumeMeshWork {
         std::optional<rust::Box<panta::ffi::ProjectOperationCompletion>> completion;
         std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> preview;
+        std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> geometry;
+        std::optional<std::uint32_t> geometryOrdinal;
+        std::optional<quint64> workspaceSelectionRequest;
+        quint64 projectRevision = 0;
+        QString part;
+        QString geometrySourceName;
+        QString geometryFormat;
+        QString geometryDiagnosis;
+        QString geometryReport;
+        bool geometryCanRepair = false;
+        bool surfaceMeshingFailed = false;
         QString error;
         QString asset;
     };
     struct PendingVolumePreview {
         QString part;
         QString asset;
+    };
+    struct PendingGeometrySelection {
+        QString part;
+        int ordinal = 0;
+        quint64 request = 0;
+        std::uint64_t epoch = 0;
     };
     struct VolumeMeshCatalog {
         QVariantMap versions;
@@ -419,10 +461,41 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
         QString error;
     };
     [[nodiscard]] bool hasActiveSolidPart() const;
-    void loadVolumeMeshPreview(const QString& asset = {});
+    void loadVolumeMeshPreview(const QString& asset, std::optional<double> reuseSize = {});
+    void loadPartAsset(const QString& part, std::uint32_t geometryOrdinal,
+                       const QString& meshAsset = {}, std::optional<double> reuseSize = {});
+    void applyPartAsset(VolumeMeshWork& work);
+    void cancelPartAssetActivation();
+    void startVolumeMeshGeneration(double sizeMm);
     void resumeVolumeMeshPreview();
     void pollVolumeMesh();
-    void resetVolumeMeshTool();
+    void resetVolumeMeshTool(bool notify = true);
+    enum class GeometryRepairAction : std::uint8_t { Inspect, Preview, Save };
+    struct GeometryRepairWork {
+        GeometryRepairAction action = GeometryRepairAction::Inspect;
+        std::uint64_t epoch = 0;
+        int ordinal = 0;
+        bool explicitSelection = false;
+        QString diagnosis;
+        QString report;
+        bool canRepair = false;
+        std::optional<rust::Box<panta::ffi::GeometryRepairCandidate>> candidate;
+        std::optional<rust::Box<panta::ffi::ProjectOperationCompletion>> completion;
+        std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> mesh;
+    };
+    void startGeometryRepairRead(int ordinal, std::optional<double> tolerance,
+                                 bool explicitSelection = false);
+    static GeometryRepairWork inspectGeometrySource(const panta::ffi::GeometryRepairSource& source,
+                                                    int ordinal);
+    void refreshGeometryRepairCatalog();
+    void resetGeometryRepair(bool inspect = true);
+    void pollGeometryRepair();
+    [[nodiscard]] QString selectedGeometryVolumeMesh() const;
+    struct GeneratedMeshLabel {
+        std::uint32_t geometryOrdinal;
+        double sizeMm;
+    };
+    static QString generatedMeshName(GeneratedMeshLabel mesh);
     void startVolumeMeshCatalogRead();
     void pollVolumeMeshCatalog();
     void clearAssetCapabilities();
@@ -499,16 +572,47 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
     /// 当前活动文档的 C++ 显示 DTO；Rust ProjectService 拥有所有驻留 Mesh 与缓存策略。
     std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> m_activeMesh;
     std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> m_volumePreview;
+    std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> m_repairSourceMesh;
+    std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> m_repairCandidateMesh;
+    std::optional<rust::Box<panta::ffi::GeometryRepairCandidate>> m_repairCandidate;
+    QVariantList m_geometrySources;
+    QVariantMap m_geometryRepairCatalog;
+    QString m_geometrySourceName;
+    QString m_geometryFormat;
+    QString m_geometryDiagnosis;
+    QString m_geometryInspectionReport;
+    QString m_geometryRepairReport;
+    QString m_matchingVolumeMesh;
+    double m_matchingVolumeSize = 0.0;
+    std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> m_matchingVolumePreview;
+    std::future<GeometryRepairWork> m_geometryRepairWork;
+    QTimer m_geometryRepairPoll;
+    std::uint64_t m_geometryRepairEpoch = 0;
+    int m_geometryOrdinal = 0;
+    bool m_geometryCanRepair = false;
+    bool m_geometryCandidateShown = false;
+    bool m_geometryRefreshQueued = false;
+    bool m_geometryPreviewPending = false;
+    bool m_geometrySelectionPending = false;
+    bool m_geometryRepairSaving = false;
     VtuResultController* m_vtuResult = nullptr;
     std::optional<rust::Box<panta::ffi::VolumeMeshCancellation>> m_volumeCancellation;
+    QString m_volumeGenerationPart;
     std::future<VolumeMeshWork> m_volumeWork;
     QTimer m_volumePoll;
     quint64 m_volumeSelection = 0;
+    std::uint32_t m_volumeGeometryOrdinal = 0;
+    double m_volumeRequestedSize = 0.0;
+    std::optional<double> m_volumeReuseSize;
+    bool m_volumeGenerationTransition = false;
     bool m_volumeDiscard = false;
     bool m_volumeBinding = false;
     QString m_volumeMeshStatus;
     QString m_previewedVolumeMesh;
     std::optional<PendingVolumePreview> m_pendingVolumePreview;
+    std::optional<VolumeMeshWork> m_preparedPartAsset;
+    std::optional<PendingGeometrySelection> m_pendingGeometrySelection;
+    quint64 m_geometrySelectionRequest = 0;
     QString m_volumeCatalogPath;
     VolumeMeshCatalog m_volumeCatalog;
     std::future<VolumeMeshCatalog> m_volumeCatalogRead;

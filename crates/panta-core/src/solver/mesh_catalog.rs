@@ -31,7 +31,7 @@ pub fn volume_mesh_catalog(
         let (bound, mut diagnostic) = match FillMeshPlan::available_with_generated(
             project,
             part,
-            versions.first().cloned(),
+            project.generated_volume_for_import(part),
         ) {
             Ok(plan) => (plan.map(|plan| plan.asset), None),
             Err(error) => (None, Some(error)),

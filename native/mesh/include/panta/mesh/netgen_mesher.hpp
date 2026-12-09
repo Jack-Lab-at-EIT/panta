@@ -1,4 +1,4 @@
-/// Netgen 体网格生成适配器（任务 010、141）的公共契约。
+/// Netgen 体网格生成适配器的公共契约。
 ///
 /// 输入几何坐标与生成参数一律毫米；输出为自有 native DTO
 /// （panta/mesh/mesh_ir.hpp），再由桥接交给 Rust Mesh IR 校验。Netgen/OCCT
@@ -22,6 +22,8 @@ enum class TetMeshGenerationStatus : std::uint8_t {
     kNone,
     /// Netgen 边/面/体生成阶段失败；detail 携带阶段与返回码。
     kMeshingFailed,
+    /// 精确几何已通过准入校验，Netgen 未能生成表面网格。
+    kSurfaceMeshingFailed,
     /// 生成完成但没有得到可用单元。
     kEmptyMesh,
     /// 结果包含冒烟契约外的单元类型（非四面体/三角形）。

@@ -17,7 +17,7 @@ const GATE_FILE: &str = "gate.json";
 pub struct GateDefinition {
     pub center_mm: [f64; 3],
     pub normal: [f64; 3],
-    /// COMPAT(task 146; remove-task 149): 既有工程使用直径重放圆形入口。
+    /// COMPAT: 既有工程使用直径重放圆形入口。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diameter_mm: Option<f64>,
     pub area_mm2: f64,

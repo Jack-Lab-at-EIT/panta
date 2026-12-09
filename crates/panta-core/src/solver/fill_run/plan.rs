@@ -50,7 +50,7 @@ impl FillMeshPlan {
     }
 
     /// 查询既有体网格，供预览、导出和历史浏览使用。
-    /// 手动绑定可覆盖已生成资产。桌面再次生成时，以新的工程修订为准。
+    /// 显式绑定保持有效，直到用户再次选择；没有显式绑定时使用最新生成资产。
     pub fn available_for_part(project: &ProjectService, part: &str) -> io::Result<Option<Self>> {
         let generated = project.generated_volume_for_import(part);
         Self::available_with_generated(project, part, generated)
@@ -70,16 +70,12 @@ impl FillMeshPlan {
         }) {
             return Err(invalid("The volume mesh belongs to a different part."));
         }
-        let Some((asset, revision)) = generated else {
-            return Ok(manual);
-        };
-        let manual_revision = manual.as_ref().and_then(|plan| {
-            plan.project_revision
-                .or_else(|| project.volume_asset_revision(&plan.asset))
-        });
-        if manual_revision.is_some_and(|manual| manual >= revision) {
+        if manual.is_some() {
             return Ok(manual);
         }
+        let Some((asset, revision)) = generated else {
+            return Ok(None);
+        };
         Ok(Some(Self {
             version: 2,
             asset,

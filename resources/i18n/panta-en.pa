@@ -740,18 +740,202 @@ multi-select:
   src: Hold Ctrl while clicking to select multiple entities.
   tr: Hold Ctrl while clicking to select multiple entities.
 
-[MeshTool]
-mesh-now:
-  src: Mesh Now
-  tr: Mesh Now
+[MeshGeometryRepair]
+repair-ordinal:
+  src: Repair %1
+  tr: Repair %1
 
+original-geometry:
+  src: Original geometry
+  tr: Original geometry
+
+closed-solid:
+  src: Closed solid · Ready to mesh
+  tr: Closed solid · Ready to mesh
+
+closed-shell:
+  src: Closed shell · Create a solid to enable meshing
+  tr: Closed shell · Create a solid to enable meshing
+
+open-shell:
+  src: Open shell · %1 free edges across the source. Preview sewing to check closure.
+  tr: Open shell · %1 free edges across the source. Preview sewing to check closure.
+
+multiple-bodies:
+  src: Multiple bodies · Choose a single solid
+  tr: Multiple bodies · Choose a single solid
+
+invalid-solid:
+  src: Invalid solid
+  tr: Invalid solid
+
+unsupported-sewing:
+  src: Geometry cannot be sewn into one solid
+  tr: Geometry cannot be sewn into one solid
+
+diagnosis-failed:
+  src: Geometry check failed
+  tr: Geometry check failed
+
+diagnosis-unavailable:
+  src: No geometry diagnosis is available for this source.
+  tr: No geometry diagnosis is available for this source.
+
+tolerance-range:
+  src: Enter a sewing tolerance between 0.001 and 0.10 mm.
+  tr: Enter a sewing tolerance between 0.001 and 0.10 mm.
+
+free-edge-comparison:
+  src: Tolerance %1 mm · Free edges %2 → %3 · Valid closed solid
+  tr: Tolerance %1 mm · Free edges %2 → %3 · Valid closed solid
+
+faceted-candidate:
+  src: Valid faceted solid · Original triangle positions retained
+  tr: Valid faceted solid · Original triangle positions retained
+
+saved-repair:
+  src: Saved repair · Ready to mesh
+  tr: Saved repair · Ready to mesh
+
+saved-repair-missing-solid:
+  src: Saved repair has no solid geometry
+  tr: Saved repair has no solid geometry
+
+triangle-surface:
+  src: Triangle surface · Check closure by previewing a faceted solid
+  tr: Triangle surface · Check closure by previewing a faceted solid
+
+discrete-step:
+  src: Tessellated STEP · No solid geometry
+  tr: Tessellated STEP · No solid geometry
+
+mesh-size-name:
+  src: Mesh · %1 mm
+  tr: Mesh · %1 mm
+
+candidate:
+  src: Candidate
+  tr: Candidate
+
+confirm:
+  src: Confirm
+  tr: Confirm
+
+discard:
+  src: Discard
+  tr: Discard
+
+generate-mesh:
+  src: Generate Mesh
+  tr: Generate Mesh
+
+geometry-check:
+  src: Geometry Check
+  tr: Geometry Check
+
+geometry-source:
+  src: Geometry Source
+  tr: Geometry Source
+
+mesh-settings:
+  src: Mesh Settings
+  tr: Mesh Settings
+
+mesh-statistics:
+  src: Mesh Statistics
+  tr: Mesh Statistics
+
+original:
+  src: Original
+  tr: Original
+
+preview-mesh:
+  src: Preview Mesh
+  tr: Preview Mesh
+
+preview-repair:
+  src: Preview Repair
+  tr: Preview Repair
+
+repair-geometry:
+  src: Repair Geometry
+  tr: Repair Geometry
+
+repair-tolerance:
+  src: Repair tolerance in millimeters
+  tr: Repair tolerance in millimeters
+
+sewing-tolerance:
+  src: Sewing tolerance
+  tr: Sewing tolerance
+
+checking-geometry:
+  src: Checking geometry…
+  tr: Checking geometry…
+
+faceted-repair-limit:
+  src: Faceted repair supports up to %1 triangles. This source has %2.
+  tr: Faceted repair supports up to %1 triangles. This source has %2.
+
+unsupported-source-format:
+  src: Repair is unavailable for this source format.
+  tr: Repair is unavailable for this source format.
+
+go-to-mesh:
+  src: Go to Mesh
+  tr: Go to Mesh
+
+repair-preview:
+  src: Repair preview
+  tr: Repair preview
+
+tetrahedra-count:
+  src: %1 tetrahedra
+  tr: %1 tetrahedra
+
+build-faceted:
+  src: Build Faceted Candidate
+  tr: Build Faceted Candidate
+
+[RibbonGroupMesh]
+title:
+  src: Mesh
+  tr: Mesh
+
+[RibbonGroupMeshDiagnostics]
+title:
+  src: Mesh Diagnostics
+  tr: Mesh Diagnostics
+
+[RibbonGroupMeshEdit]
+title:
+  src: Mesh Edit
+  tr: Mesh Edit
+
+[RibbonGroupProperties]
+title:
+  src: Properties
+  tr: Properties
+
+[RibbonGroupSelection]
+title:
+  src: Selection
+  tr: Selection
+
+[RibbonGroupUtilities]
+title:
+  src: Utilities
+  tr: Utilities
+
+[RibbonActionFitModel]
+fit-model:
+  src: Fit Model
+  tr: Fit Model
+
+[MeshTool]
 mesh-tool:
   src: Mesh Tool
   tr: Mesh Tool
-
-operation-help:
-  src: Select an analysis mesh type. Mesh Now generates a volume mesh from supported geometry using the global edge length. Preview shows an existing volume mesh. Cancel stops generation or closes this tool.
-  tr: Select an analysis mesh type. Mesh Now generates a volume mesh from supported geometry using the global edge length. Preview shows an existing volume mesh. Cancel stops generation or closes this tool.
 
 ribbon-mesh-type:
   src: Mesh Type
@@ -760,10 +944,6 @@ ribbon-mesh-type:
 unavailable-type:
   src: %1 (Unavailable)
   tr: %1 (Unavailable)
-
-analysis-mesh-type:
-  src: Analysis mesh type
-  tr: Analysis mesh type
 
 choose-mesh-type:
   src: Choose a mesh type
@@ -776,6 +956,14 @@ imported-volume-mesh:
 source-3d-unavailable:
   src: 3D analysis unavailable for this source
   tr: 3D analysis unavailable for this source
+
+mesh-preview-project-changed:
+  src: Project changed while loading the mesh preview.
+  tr: Project changed while loading the mesh preview.
+
+mesh-preview-part-unavailable:
+  src: Could not load the selected part.
+  tr: Could not load the selected part.
 
 not-set:
   src: Not set
@@ -810,8 +998,12 @@ generation-edge-length:
   tr: Global edge length: %1 mm
 
 generation-completed:
-  src: Volume mesh generated and assigned for analysis.
-  tr: Volume mesh generated and assigned for analysis.
+  src: Volume mesh generated.
+  tr: Volume mesh generated.
+
+generation-completed-repair:
+  src: Volume mesh generated from the repaired geometry.
+  tr: Volume mesh generated from the repaired geometry.
 
 generation-cancelled:
   src: Volume mesh generation cancelled.
@@ -820,6 +1012,14 @@ generation-cancelled:
 generation-failed:
   src: Volume mesh generation failed.
   tr: Volume mesh generation failed.
+
+generation-failed-with-log:
+  src: Volume mesh generation failed. See the mesh log.
+  tr: Volume mesh generation failed. See the mesh log.
+
+surface-generation-failed:
+  src: Surface meshing failed. Try a smaller global edge length.
+  tr: Surface meshing failed. Try a smaller global edge length.
 
 loading-preview:
   src: Loading mesh preview…
@@ -846,25 +1046,21 @@ catalog-error:
   src: Mesh catalog: %1
   tr: Mesh catalog: %1
 
+solid-mesh:
+  src: Solid 3D mesh
+  tr: Solid 3D mesh
+
 mesh-with-count:
   src: Mesh (%1) · %2 tetrahedra
   tr: Mesh (%1) · %2 tetrahedra
-
-revision:
-  src: Solid 3D mesh · r%1
-  tr: Solid 3D mesh · r%1
 
 analysis:
   src: · Analysis
   tr: · Analysis
 
-history:
-  src: Mesh history (%1)
-  tr: Mesh history (%1)
-
-bind:
-  src: Use r%1 for analysis
-  tr: Use r%1 for analysis
+bind-mesh:
+  src: Use %1 for analysis
+  tr: Use %1 for analysis
 
 [LayerPanelTitle]
 label:
@@ -2281,8 +2477,8 @@ no-result:
 
 [FillWorkflow]
 choose-analysis-mesh:
-  src: Choose an analysis mesh type in Mesh.
-  tr: Choose an analysis mesh type in Mesh.
+  src: Choose an analysis mesh type.
+  tr: Choose an analysis mesh type.
 
 entry-5:
   src: Stop analysis

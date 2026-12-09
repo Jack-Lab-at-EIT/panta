@@ -364,13 +364,20 @@ fn opening_saved_import_starts_a_loading_attempt() -> Result<(), Box<dyn std::er
     service.open_import_document("saved-import", "part");
 
     assert!(service.activation_attempts.contains_key("saved-import"));
-    let document = service
-        .document_workspace()
+    let loading = service.document_workspace();
+    let document = loading
         .documents
         .into_iter()
         .find(|document| document.id == "saved-import")
         .ok_or("opened import missing from workspace")?;
     assert_eq!(document.state, DocumentState::Loading);
+    service.cancel_workspace_activation("saved-import");
+    let cancelled = service.document_workspace();
+    assert!(!service.activation_attempts.contains_key("saved-import"));
+    assert_eq!(cancelled.active_document_id, loading.active_document_id);
+    assert!(cancelled.documents.iter().any(|document| {
+        document.id == "saved-import" && document.state == DocumentState::Unloaded
+    }));
     Ok(())
 }
 

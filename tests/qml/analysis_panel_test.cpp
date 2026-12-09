@@ -474,83 +474,6 @@ class AnalysisPanelTest final : public QObject {
         QVERIFY(planTask->property("visible").toBool());
         QVERIFY(logsTask->property("visible").toBool());
     }
-    void mesh_type_selection_waits_for_committed_plan_and_rejects_unavailable_types() {
-        QQmlEngine engine;
-        panta::install_icon_provider(engine);
-        QObject owner;
-        auto* panel = create_component(
-            engine, QStringLiteral("qrc:/qt/qml/Panta/Shell/Panels/MeshToolPanel.qml"), owner);
-        QVERIFY(panel);
-        panel->setProperty("canSelectSolid3d", true);
-        panel->setProperty(
-            "meshTypes",
-            QVariantList{QVariantMap{{QStringLiteral("id"), QStringLiteral("solid-3d")},
-                                     {QStringLiteral("sourceText"), QStringLiteral("Solid 3D")}},
-                         QVariantMap{{QStringLiteral("id"), QStringLiteral("dual-domain")},
-                                     {QStringLiteral("sourceText"), QStringLiteral("Dual Domain")}},
-                         QVariantMap{{QStringLiteral("id"), QStringLiteral("midplane")},
-                                     {QStringLiteral("sourceText"), QStringLiteral("Midplane")}}});
-        auto* choice = panel->findChild<QObject*>(QStringLiteral("analysisMeshTypeSelect"));
-        auto* generate = panel->findChild<QObject*>(QStringLiteral("meshAction"));
-        auto* preview = panel->findChild<QObject*>(QStringLiteral("meshPreviewAction"));
-        QVERIFY(choice && generate && preview);
-        QCOMPARE(choice->property("currentIndex").toInt(), -1);
-        QVERIFY(!generate->property("enabled").toBool());
-        QSignalSpy requested(panel, SIGNAL(analysisMeshTypeRequested(QString)));
-        QVERIFY(requested.isValid());
-        QVERIFY(QMetaObject::invokeMethod(choice, "activated", Q_ARG(int, 1)));
-        QCOMPARE(requested.count(), 0);
-        QVERIFY(QMetaObject::invokeMethod(choice, "activated", Q_ARG(int, 0)));
-        QCOMPARE(requested.count(), 1);
-        QCOMPARE(requested.at(0).at(0).toString(), QStringLiteral("solid-3d"));
-        QCOMPARE(choice->property("currentIndex").toInt(), -1);
-        panel->setProperty("analysisMeshType", QStringLiteral("solid-3d"));
-        QCOMPARE(choice->property("currentIndex").toInt(), 0);
-        panel->setProperty("selectionPending", true);
-        QVERIFY(!choice->property("enabled").toBool());
-        panel->setProperty("previewAvailable", true);
-        QVERIFY(preview->property("enabled").toBool());
-    }
-
-    void mesh_tool_actions_follow_source_capabilities_and_help_opens() {
-        QQmlEngine engine;
-        panta::install_icon_provider(engine);
-        QObject owner;
-        auto* panel = create_component(
-            engine, QStringLiteral("qrc:/qt/qml/Panta/Shell/Panels/MeshToolPanel.qml"), owner);
-        QVERIFY(panel);
-        auto* title = panel->findChild<QObject*>(QStringLiteral("meshToolTitle"));
-        auto* generate = panel->findChild<QObject*>(QStringLiteral("meshAction"));
-        auto* preview = panel->findChild<QObject*>(QStringLiteral("meshPreviewAction"));
-        auto* help = panel->findChild<QObject*>(QStringLiteral("meshHelpAction"));
-        auto* helpText = panel->findChild<QObject*>(QStringLiteral("meshToolHelpText"));
-        auto* cancel = panel->findChild<QObject*>(QStringLiteral("meshCancelAction"));
-        QVERIFY(title && generate && preview && help && helpText && cancel);
-        QCOMPARE(title->property("text").toString(), QStringLiteral("Mesh Tool"));
-        QCOMPARE(generate->property("text").toString(), QStringLiteral("Mesh Now"));
-        QVERIFY(!generate->property("enabled").toBool());
-        panel->setProperty("previewAvailable", true);
-        QVERIFY(preview->property("enabled").toBool());
-        QVERIFY(!helpText->property("visible").toBool());
-        QVERIFY(QMetaObject::invokeMethod(help, "toggle"));
-        QVERIFY(QMetaObject::invokeMethod(help, "clicked"));
-        QVERIFY(helpText->property("visible").toBool());
-        QVERIFY(!helpText->property("text").toString().isEmpty());
-        QSignalSpy previewRequested(panel, SIGNAL(previewRequested()));
-        QSignalSpy cancelRequested(panel, SIGNAL(cancelRequested()));
-        QVERIFY(QMetaObject::invokeMethod(preview, "clicked"));
-        QVERIFY(QMetaObject::invokeMethod(cancel, "clicked"));
-        QCOMPARE(previewRequested.count(), 1);
-        QCOMPARE(cancelRequested.count(), 1);
-        panel->setProperty("canGenerateVolumeMesh", true);
-        panel->setProperty("meshActionsAvailable", true);
-        QCOMPARE(title->property("text").toString(), QStringLiteral("Generate Mesh"));
-        QVERIFY(generate->property("enabled").toBool());
-        panel->setProperty("meshBusy", true);
-        QVERIFY(!generate->property("enabled").toBool());
-        QVERIFY(!preview->property("enabled").toBool());
-    }
-
     void mesh_tool_scrolls_in_narrow_dock() {
         QQmlEngine engine;
         panta::install_icon_provider(engine);
@@ -561,10 +484,259 @@ class AnalysisPanelTest final : public QObject {
             engine, QStringLiteral("qrc:/qt/qml/Panta/Shell/Panels/MeshToolPanel.qml"), owner));
         QVERIFY(mesh_tool);
         mesh_tool->setParentItem(window.contentItem());
-        mesh_tool->setProperty("canGenerateVolumeMesh", true);
+        mesh_tool->setProperty("toolMode", QStringLiteral("repair"));
+        mesh_tool->setProperty(
+            "geometryRepair",
+            QVariantMap{{QStringLiteral("canRepair"), true},
+                        {QStringLiteral("diagnosis"),
+                         QStringLiteral("Open shell · Free edges across the source")},
+                        {QStringLiteral("report"),
+                         QStringLiteral("The repair preview preserves the source. Check the "
+                                        "candidate before saving it.")}});
         mesh_tool->setSize(window.size());
         window.show();
         QTRY_VERIFY(mesh_tool->property("contentHeight").toReal() > mesh_tool->height());
+    }
+
+    void mesh_ribbon_keeps_diagnosis_navigation_available_while_mesh_actions_are_busy() {
+        QQmlEngine engine;
+        panta::install_icon_provider(engine);
+        QObject owner;
+        auto* ribbon = qobject_cast<QQuickItem*>(create_component(
+            engine, QStringLiteral("qrc:/qt/qml/Panta/Shell/Panels/RibbonPanel.qml"), owner));
+        QVERIFY(ribbon);
+        ribbon->setProperty("activeRibbonTab", QStringLiteral("mesh"));
+        ribbon->setProperty("meshCanGenerate", true);
+        ribbon->setProperty("meshPreviewAvailable", true);
+        ribbon->setProperty("cameraNavigationAvailable", true);
+        auto button = [ribbon](const QString& action) {
+            return visual_item(ribbon, QStringLiteral("ribbon-") + action);
+        };
+        const auto repair = QStringLiteral("repair");
+        const auto check = QStringLiteral("geometry-check");
+        QVERIFY(button(repair) && button(check));
+        QVERIFY(!button(repair)->isEnabled());
+        QVERIFY(!button(check)->isEnabled());
+        ribbon->setProperty("meshHasImportedParts", true);
+        ribbon->setProperty("meshHasGeometrySources", true);
+        QSignalSpy requested(ribbon, SIGNAL(meshCommandRequested(QString)));
+        QVERIFY(requested.isValid());
+        const QStringList actions{QStringLiteral("generate"),   QStringLiteral("preview"),
+                                  QStringLiteral("statistics"), QStringLiteral("geometry-check"),
+                                  QStringLiteral("repair"),     QStringLiteral("source"),
+                                  QStringLiteral("settings"),   QStringLiteral("fit-model")};
+        for (const auto& action : actions) {
+            auto* actionButton = button(action);
+            QVERIFY2(actionButton && actionButton->isEnabled(), qPrintable(action));
+            QVERIFY(QMetaObject::invokeMethod(actionButton, "clicked"));
+            QCOMPARE(requested.takeFirst().constFirst().toString(), action);
+        }
+        ribbon->setProperty("meshBusy", true);
+        ribbon->setProperty("meshHasGeometrySources", false);
+        QVERIFY(button(repair) && button(check));
+        QVERIFY(button(repair)->isEnabled());
+        QVERIFY(button(check)->isEnabled());
+        QVERIFY(!button(QStringLiteral("generate"))->isEnabled());
+        QVERIFY(!button(QStringLiteral("source"))->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(button(repair), "clicked"));
+        QCOMPARE(requested.count(), 1);
+        QCOMPARE(requested.takeFirst().constFirst().toString(), repair);
+    }
+
+    void tools_page_routes_contextual_modes_and_rejects_ineligible_mesh_sources() {
+        QQmlEngine engine;
+        panta::install_icon_provider(engine);
+        QObject owner;
+        auto* tools = qobject_cast<QQuickItem*>(create_component(
+            engine, QStringLiteral("qrc:/qt/qml/Panta/Shell/Panels/Sidebar/ToolsPage.qml"), owner));
+        QVERIFY(tools);
+        auto* information = visual_item(tools, QStringLiteral("toolsInformation"));
+        auto* diagnosis = visual_item(tools, QStringLiteral("geometryDiagnosis"));
+        auto* repair = visual_item(tools, QStringLiteral("geometryRepairAction"));
+        auto* generation = visual_item(tools, QStringLiteral("meshGenerationSection"));
+        auto* statistics = visual_item(tools, QStringLiteral("meshStatisticsSection"));
+        auto* edgeLength = visual_item(tools, QStringLiteral("globalEdgeLengthField"));
+        auto* generate = visual_item(tools, QStringLiteral("meshAction"));
+        auto* cancelGeneration = visual_item(tools, QStringLiteral("meshCancelAction"));
+        auto* meshType = visual_item(tools, QStringLiteral("analysisMeshTypeSelect"));
+        QVERIFY(information && diagnosis && repair && generation && statistics && edgeLength &&
+                generate && cancelGeneration && meshType);
+        QVERIFY(information->isVisible());
+        QVERIFY(!meshType->isVisible());
+        QVERIFY(!visual_item(tools, QStringLiteral("geometryRepairSourceSelect")));
+        QVERIFY(!visual_item(tools, QStringLiteral("meshPreviewAction")));
+
+        tools->setProperty("meshToolOpen", true);
+        tools->setProperty("toolMode", QStringLiteral("generate"));
+        tools->setProperty("canGenerateVolumeMesh", true);
+        tools->setProperty("meshActionsAvailable", true);
+        tools->setProperty("sourceDescription", QStringLiteral("Part.step"));
+        tools->setProperty("geometryRepair",
+                           QVariantMap{{QStringLiteral("sourceName"), QStringLiteral("Part.step")},
+                                       {QStringLiteral("displayName"), QStringLiteral("Body 1")}});
+        tools->setProperty("meshPlan",
+                           QVariantMap{{QStringLiteral("projectPath"), QStringLiteral("/project")},
+                                       {QStringLiteral("revision"), 7},
+                                       {QStringLiteral("importId"), QStringLiteral("part-1")},
+                                       {QStringLiteral("meshType"), QStringLiteral("shell-2d")}});
+        tools->setProperty(
+            "meshTypes",
+            QVariantList{QVariantMap{{QStringLiteral("id"), QStringLiteral("shell-2d")},
+                                     {QStringLiteral("sourceText"), QStringLiteral("Shell 2D")}},
+                         QVariantMap{{QStringLiteral("id"), QStringLiteral("solid-3d")},
+                                     {QStringLiteral("sourceText"), QStringLiteral("Solid 3D")}}});
+        tools->setProperty("meshTypeSelectionAvailable", true);
+        QVERIFY(generation->isVisible());
+        QVERIFY(edgeLength->isVisible());
+        QVERIFY(generate->isEnabled());
+        QVERIFY(meshType && meshType->isVisible() && meshType->isEnabled());
+        QCOMPARE(meshType->property("count").toInt(), 2);
+        QCOMPARE(meshType->property("currentIndex").toInt(), 0);
+        QVERIFY(cancelGeneration->isVisible());
+        QSignalSpy meshTypeRequested(
+            tools, SIGNAL(analysisMeshTypeRequested(QString, double, QString, QString)));
+        QVERIFY(meshTypeRequested.isValid());
+        QVERIFY(QMetaObject::invokeMethod(meshType, "activated", Q_ARG(int, 0)));
+        QCOMPARE(meshTypeRequested.count(), 0);
+        QVERIFY(QMetaObject::invokeMethod(meshType, "activated", Q_ARG(int, 1)));
+        QCOMPARE(meshTypeRequested.count(), 1);
+        QCOMPARE(meshTypeRequested.takeFirst(),
+                 QVariantList({QStringLiteral("/project"), 7.0, QStringLiteral("part-1"),
+                               QStringLiteral("solid-3d")}));
+        QCOMPARE(meshType->property("currentIndex").toInt(), 0);
+        QCOMPARE(visual_item(tools, QStringLiteral("meshToolTitle"))->property("text").toString(),
+                 QStringLiteral("Generate Mesh"));
+        QCOMPARE(visual_item(tools, QStringLiteral("meshSourceName"))->property("text").toString(),
+                 QStringLiteral("Part.step · Body 1"));
+        QVERIFY(!information->isVisible());
+        QVERIFY(!diagnosis->isVisible());
+        QVERIFY(!statistics->isVisible());
+        edgeLength->setProperty("text", QStringLiteral("2.75"));
+        QSignalSpy generated(tools, SIGNAL(generateRequested(double)));
+        QVERIFY(generated.isValid());
+        QVERIFY(QMetaObject::invokeMethod(generate, "clicked"));
+        QCOMPARE(generated.takeFirst().constFirst().toDouble(), 2.75);
+
+        tools->setProperty("meshBusy", true);
+        QVERIFY(cancelGeneration && cancelGeneration->isVisible());
+        QVERIFY(generate->isVisible());
+        QVERIFY(!generate->isEnabled());
+        QSignalSpy cancelled(tools, SIGNAL(cancelRequested()));
+        QVERIFY(QMetaObject::invokeMethod(cancelGeneration, "clicked"));
+        QCOMPARE(cancelled.count(), 1);
+        tools->setProperty("meshBusy", false);
+
+        const auto unsupported = QStringLiteral("Tessellated STEP · No solid geometry");
+        tools->setProperty("canGenerateVolumeMesh", false);
+        tools->setProperty("meshActionsAvailable", false);
+        tools->setProperty("sourceDescription", unsupported);
+        QVERIFY(generation->isVisible());
+        QVERIFY(edgeLength->isVisible());
+        QVERIFY(!edgeLength->isEnabled());
+        QVERIFY(!generate->isEnabled());
+        QCOMPARE(visual_item(tools, QStringLiteral("meshSourceDescription"))
+                     ->property("text")
+                     .toString(),
+                 unsupported);
+
+        tools->setProperty("geometryRepair",
+                           QVariantMap{{QStringLiteral("busy"), true},
+                                       {QStringLiteral("sourceName"), QStringLiteral("part.step")},
+                                       {QStringLiteral("displayName"), QStringLiteral("Body 1")}});
+        tools->setProperty("toolMode", QStringLiteral("diagnosis"));
+        QVERIFY(!generation->isVisible());
+        QVERIFY(!statistics->isVisible());
+        QVERIFY(diagnosis->isVisible());
+        QVERIFY(!repair->isVisible());
+        QCOMPARE(visual_item(tools, QStringLiteral("meshToolTitle"))->property("text").toString(),
+                 QStringLiteral("Geometry Check"));
+        QCOMPARE(diagnosis->property("text").toString(), QStringLiteral("Checking geometry…"));
+        QCOMPARE(
+            visual_item(tools, QStringLiteral("geometrySourceName"))->property("text").toString(),
+            QStringLiteral("part.step · Body 1"));
+
+        tools->setProperty(
+            "geometryRepair",
+            QVariantMap{{QStringLiteral("diagnosis"), unsupported},
+                        {QStringLiteral("report"), QStringLiteral("No closed solid was found.")}});
+        QCOMPARE(diagnosis->property("text").toString(), unsupported);
+        auto* report = visual_item(tools, QStringLiteral("geometryDiagnosisReport"));
+        QVERIFY(report && report->isVisible());
+        QCOMPARE(report->property("text").toString(), QStringLiteral("No closed solid was found."));
+        tools->setProperty("toolMode", QStringLiteral("repair"));
+        QVERIFY(diagnosis->isVisible());
+        QVERIFY(!generation->isVisible());
+        QCOMPARE(visual_item(tools, QStringLiteral("meshToolTitle"))->property("text").toString(),
+                 QStringLiteral("Repair Geometry"));
+        tools->setProperty("geometryRepair", QVariantMap{{QStringLiteral("canRepair"), true}});
+        QVERIFY(repair->isVisible());
+        QVERIFY(repair->isEnabled());
+        auto* tolerance = visual_item(tools, QStringLiteral("geometryRepairToleranceField"));
+        QVERIFY(tolerance && tolerance->isVisible());
+        tolerance->setProperty("text", QStringLiteral("0.2"));
+        QVERIFY(!repair->isEnabled());
+        QVERIFY(visual_item(tools, QStringLiteral("geometryRepairToleranceError"))->isVisible());
+        tolerance->setProperty("text", QStringLiteral("0.02"));
+        QVERIFY(repair->isEnabled());
+        QSignalSpy requested(tools, SIGNAL(repairRequested(double)));
+        QVERIFY(requested.isValid());
+        QVERIFY(QMetaObject::invokeMethod(repair, "clicked"));
+        QCOMPARE(requested.takeFirst().constFirst().toDouble(), 0.02);
+
+        tools->setProperty(
+            "geometryRepair",
+            QVariantMap{{QStringLiteral("candidate"), true},
+                        {QStringLiteral("report"), QStringLiteral("Repair candidate is valid.")}});
+        auto* confirm = visual_item(tools, QStringLiteral("geometryRepairSaveAction"));
+        auto* discard = visual_item(tools, QStringLiteral("geometryRepairDiscardAction"));
+        QVERIFY(confirm && discard && confirm->isVisible() && discard->isVisible());
+        QSignalSpy saved(tools, SIGNAL(repairSavedRequested()));
+        QSignalSpy discarded(tools, SIGNAL(repairDiscardedRequested()));
+        QVERIFY(QMetaObject::invokeMethod(confirm, "clicked"));
+        QVERIFY(QMetaObject::invokeMethod(discard, "clicked"));
+        QCOMPARE(saved.count(), 1);
+        QCOMPARE(discarded.count(), 1);
+
+        tools->setProperty("toolMode", QStringLiteral("diagnosis"));
+        QVERIFY(!report->isVisible());
+        tools->setProperty("toolMode", QStringLiteral("generate"));
+        tools->setProperty("geometryRepair", QVariantMap{{QStringLiteral("matchingMesh"),
+                                                          QStringLiteral("Mesh · 1.50 mm")}});
+        auto* matching = visual_item(tools, QStringLiteral("matchingMeshActions"));
+        auto* jump = visual_item(tools, QStringLiteral("matchingMeshJumpAction"));
+        auto* cancel = visual_item(tools, QStringLiteral("matchingMeshCancelAction"));
+        QVERIFY(matching && matching->isVisible() && jump && cancel);
+        QVERIFY(!generate->isVisible());
+        QVERIFY(!cancelGeneration->isVisible());
+        QSignalSpy matched(tools, SIGNAL(matchingMeshRequested()));
+        QSignalSpy matchCancelled(tools, SIGNAL(matchingMeshCancelled()));
+        QVERIFY(QMetaObject::invokeMethod(jump, "clicked"));
+        QVERIFY(QMetaObject::invokeMethod(cancel, "clicked"));
+        QCOMPARE(matched.count(), 1);
+        QCOMPARE(matchCancelled.count(), 1);
+
+        tools->setProperty("toolMode", QStringLiteral("statistics"));
+        tools->setProperty(
+            "volumeMeshes",
+            QVariantList{QVariantMap{{QStringLiteral("asset"), QStringLiteral("mesh-1")},
+                                     {QStringLiteral("name"), QStringLiteral("Mesh · 1.50 mm")},
+                                     {QStringLiteral("tetrahedra"), 4800},
+                                     {QStringLiteral("available"), true}}});
+        tools->setProperty("previewedMeshAsset", QStringLiteral("mesh-1"));
+        QVERIFY(!generation->isVisible());
+        QVERIFY(!diagnosis->isVisible());
+        QVERIFY(statistics->isVisible());
+        QCOMPARE(visual_item(tools, QStringLiteral("meshToolTitle"))->property("text").toString(),
+                 QStringLiteral("Mesh Statistics"));
+        const auto statisticsText =
+            visual_item(tools, QStringLiteral("meshStatistics"))->property("text").toString();
+        QVERIFY(statisticsText.contains(QStringLiteral("Mesh · 1.50 mm")));
+        QString statisticsDigits;
+        for (const auto character : statisticsText) {
+            if (character.isDigit())
+                statisticsDigits.append(character);
+        }
+        QVERIFY(statisticsDigits.endsWith(QStringLiteral("4800")));
     }
 };
 

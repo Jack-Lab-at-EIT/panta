@@ -1707,6 +1707,197 @@ class ShellModuleLoadTest final : public QObject {
         QVERIFY(dialog->property("visible").toBool());
     }
 
+    void mesh_tools_select_saved_geometry_and_show_generated_mesh_in_the_project_tree() {
+        QTemporaryDir fixture;
+        QVERIFY(fixture.isValid());
+        const auto sourcePath = fixture.filePath(QStringLiteral("tetrahedron.stl"));
+        QFile source(sourcePath);
+        QVERIFY(source.open(QIODevice::WriteOnly));
+        QVERIFY(source.write("vertex 10 0 0\nvertex 0 10 0\nvertex 0 0 10\n"
+                             "vertex 0 0 0\nvertex 0 0 10\nvertex 0 10 0\n"
+                             "vertex 0 0 0\nvertex 10 0 0\nvertex 0 0 10\n"
+                             "vertex 0 0 0\nvertex 0 10 0\nvertex 10 0 0\n") > 0);
+        source.close();
+
+        QQmlApplicationEngine engine;
+        panta::install_icon_provider(engine);
+        engine.loadFromModule(QStringLiteral("Panta.Shell"), QStringLiteral("App"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
+        QVERIFY(window);
+        auto* project =
+            window->findChild<panta::bridge::ProjectViewModel*>(QStringLiteral("projectModel"));
+        QVERIFY(project);
+        const auto control = [window](const QString& name) {
+            return visual_item(window->contentItem(), name);
+        };
+        const auto click = [&control](const QString& name) {
+            auto* item = control(name);
+            return item && item->isVisible() && item->isEnabled() &&
+                   QMetaObject::invokeMethod(item, "clicked");
+        };
+        const auto isSelected = [&control](const QString& name) {
+            auto* item = control(name);
+            return item && item->isVisible() && item->property("primaryAction").toBool();
+        };
+        const auto canClick = [&control](const QString& name) {
+            auto* item = control(name);
+            return item && item->isVisible() && item->isEnabled();
+        };
+        QVERIFY(project->createProject(QStringLiteral("Mesh tools"), fixture.path()));
+        QTRY_VERIFY(!project->projectOperationPending());
+        QVERIFY(panta::test::prepare_stl_import(*project, sourcePath));
+        QVERIFY(panta::test::commit_stl_import(*project, sourcePath, QStringLiteral("millimeters"),
+                                               true));
+        const auto part = project->activeDocumentId();
+        QVERIFY(panta::test::wait_for_active_mesh(*project, part));
+
+        QVERIFY(click(QStringLiteral("menu-mesh")));
+        QVERIFY(click(QStringLiteral("ribbon-repair")));
+        QTRY_VERIFY(canClick(QStringLiteral("geometryRepairAction")));
+        QVERIFY(click(QStringLiteral("geometryRepairAction")));
+        QTRY_VERIFY(project->geometryRepair().value(QStringLiteral("candidate")).toBool());
+        QVERIFY(click(QStringLiteral("geometryRepairSaveAction")));
+        const auto repairedRow = QStringLiteral("geometryRepair_") + part + QStringLiteral("_1");
+        QTRY_VERIFY(isSelected(repairedRow));
+
+        QVERIFY(click(QStringLiteral("ribbon-generate")));
+        QTRY_VERIFY(canClick(QStringLiteral("meshAction")));
+        QVERIFY(click(QStringLiteral("meshAction")));
+        QTRY_VERIFY_WITH_TIMEOUT(!project->previewedVolumeMesh().isEmpty(), 20000);
+        const auto generatedRow =
+            QStringLiteral("volumeMeshRevision_") + project->previewedVolumeMesh();
+        QTRY_VERIFY(isSelected(generatedRow));
+        QVERIFY(!isSelected(repairedRow));
+        const auto versions = project->volumeMeshCatalog().value(part).toList();
+        QCOMPARE(versions.size(), 1);
+        QVERIFY(!versions.constFirst().toMap().value(QStringLiteral("analysis")).toBool());
+
+        auto* sidebar = control(QStringLiteral("sidebarPanel"));
+        QVERIFY(sidebar);
+        QVERIFY(QMetaObject::invokeMethod(sidebar, "revealCurrentAsset", Q_ARG(bool, false)));
+        auto* bind = control(QStringLiteral("planTaskAction_bind-volume-mesh"));
+        QVERIFY(bind && bind->isVisible());
+        QVERIFY(!bind->isEnabled());
+
+        auto* createMesh = control(QStringLiteral("planTaskAction_create-mesh"));
+        QVERIFY(createMesh && createMesh->isVisible() && createMesh->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(createMesh, "clicked"));
+        QTRY_VERIFY(sidebar->property("meshToolOpen").toBool());
+        QCOMPARE(sidebar->property("meshToolMode").toString(), QStringLiteral("generate"));
+        auto* meshType = control(QStringLiteral("analysisMeshTypeSelect"));
+        QVERIFY(meshType && meshType->isVisible() && meshType->isEnabled());
+        QCOMPARE(meshType->property("currentIndex").toInt(), -1);
+        QVERIFY(QMetaObject::invokeMethod(meshType, "activated", Q_ARG(int, 0)));
+        QTRY_COMPARE(project->planSettings().value(QStringLiteral("meshType")).toString(),
+                     QStringLiteral("solid-3d"));
+        QTRY_COMPARE(meshType->property("currentIndex").toInt(), 0);
+
+        QVERIFY(click(QStringLiteral("menu-home")));
+        auto* meshTypeButton = control(QStringLiteral("ribbon-mesh-type"));
+        auto* meshTypeMenu = window->findChild<QObject*>(QStringLiteral("analysisMeshTypeMenu"));
+        auto* solidMeshType =
+            window->findChild<QObject*>(QStringLiteral("analysisMeshTypeMenu_solid-3d"));
+        QVERIFY(meshTypeButton && meshTypeMenu && solidMeshType);
+        QVERIFY(QMetaObject::invokeMethod(meshTypeButton, "clicked"));
+        QTRY_VERIFY(meshTypeMenu->property("visible").toBool());
+        QVERIFY(solidMeshType->property("checked").toBool());
+        QCOMPARE(meshTypeButton->property("text").toString(), QStringLiteral("Solid 3D"));
+        QVERIFY(QMetaObject::invokeMethod(meshTypeMenu, "close"));
+        QVERIFY(click(QStringLiteral("menu-mesh")));
+
+        const auto previewedBeforeIdleCancel = project->previewedVolumeMesh();
+        QVERIFY(!previewedBeforeIdleCancel.isEmpty());
+        QVERIFY(QMetaObject::invokeMethod(sidebar, "revealCurrentAsset", Q_ARG(bool, false)));
+        QTRY_VERIFY(!sidebar->property("meshToolOpen").toBool());
+        createMesh = control(QStringLiteral("planTaskAction_create-mesh"));
+        QVERIFY(createMesh && createMesh->isVisible() && createMesh->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(createMesh, "clicked"));
+        QTRY_VERIFY(sidebar->property("meshToolOpen").toBool());
+        auto* idleCancel = control(QStringLiteral("meshCancelAction"));
+        QVERIFY(idleCancel && idleCancel->isVisible() && idleCancel->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(idleCancel, "clicked"));
+        QTRY_VERIFY(!sidebar->property("meshToolOpen").toBool());
+        auto* sidebarTabs = control(QStringLiteral("panelTabs"));
+        QVERIFY(sidebarTabs);
+        QCOMPARE(sidebarTabs->property("currentIndex").toInt(), 0);
+        QCOMPARE(project->previewedVolumeMesh(), previewedBeforeIdleCancel);
+        QTRY_VERIFY(isSelected(generatedRow));
+
+        createMesh = control(QStringLiteral("planTaskAction_create-mesh"));
+        QVERIFY(createMesh && QMetaObject::invokeMethod(createMesh, "clicked"));
+        QTRY_VERIFY(sidebar->property("meshToolOpen").toBool());
+        auto* generate = control(QStringLiteral("meshAction"));
+        QVERIFY(generate && generate->isVisible() && generate->isEnabled());
+        auto* edgeLength = control(QStringLiteral("globalEdgeLengthField"));
+        QVERIFY(edgeLength && edgeLength->setProperty("text", QStringLiteral("3")));
+        const auto previewedBeforeGenerationCancel = project->previewedVolumeMesh();
+        QVERIFY(QMetaObject::invokeMethod(generate, "clicked"));
+        QVERIFY(project->volumeGenerating());
+        auto* generationCancel = control(QStringLiteral("meshCancelAction"));
+        QVERIFY(generationCancel && generationCancel->isVisible() && generationCancel->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(generationCancel, "clicked"));
+        QVERIFY(sidebar->property("meshToolOpen").toBool());
+        QCOMPARE(sidebarTabs->property("currentIndex").toInt(), 1);
+        QCOMPARE(project->previewedVolumeMesh(), previewedBeforeGenerationCancel);
+        QTRY_VERIFY_WITH_TIMEOUT(!project->volumeMeshBusy(), 20000);
+        QVERIFY(sidebar->property("meshToolOpen").toBool());
+        QCOMPARE(project->previewedVolumeMesh(), previewedBeforeGenerationCancel);
+
+        const auto previewedBeforeReadOnlyClose = project->previewedVolumeMesh();
+        QVERIFY(click(QStringLiteral("ribbon-statistics")));
+        auto* statistics = control(QStringLiteral("meshStatistics"));
+        QTRY_VERIFY(statistics && statistics->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(sidebar, "closeRequested"));
+        QTRY_VERIFY(!sidebar->isVisible());
+        QCOMPARE(project->previewedVolumeMesh(), previewedBeforeReadOnlyClose);
+        QVERIFY(QMetaObject::invokeMethod(sidebar, "revealCurrentAsset", Q_ARG(bool, false)));
+        QTRY_VERIFY(isSelected(generatedRow));
+
+        project->generateVolumeMesh(2.0);
+        QVERIFY(project->volumeGenerating());
+        QVERIFY(click(QStringLiteral("ribbon-geometry-check")));
+        QVERIFY(sidebar->property("meshToolOpen").toBool());
+        QCOMPARE(sidebar->property("meshToolMode").toString(), QStringLiteral("diagnosis"));
+        sidebarTabs = control(QStringLiteral("panelTabs"));
+        QVERIFY(sidebarTabs);
+        QVERIFY(sidebarTabs->setProperty("currentIndex", 0));
+        QCOMPARE(sidebarTabs->property("currentIndex").toInt(), 0);
+        QVERIFY(!sidebar->property("meshToolOpen").toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(!project->volumeMeshBusy(), 20000);
+        QVERIFY(!project->previewedVolumeMesh().isEmpty());
+        QVERIFY(project->previewedVolumeMesh() != previewedBeforeReadOnlyClose);
+        QVERIFY(QMetaObject::invokeMethod(sidebar, "revealCurrentAsset", Q_ARG(bool, false)));
+
+        createMesh = control(QStringLiteral("planTaskAction_create-mesh"));
+        QVERIFY(createMesh && createMesh->isVisible() && createMesh->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(createMesh, "clicked"));
+        QTRY_VERIFY(sidebar->property("meshToolOpen").toBool());
+        edgeLength = control(QStringLiteral("globalEdgeLengthField"));
+        generate = control(QStringLiteral("meshAction"));
+        QVERIFY(edgeLength && generate && edgeLength->isVisible() && generate->isVisible());
+        QVERIFY(edgeLength->setProperty("text", QStringLiteral("2")));
+        const auto previewedBeforeMatchingRead = project->previewedVolumeMesh();
+        QVERIFY(QMetaObject::invokeMethod(generate, "clicked"));
+        QVERIFY(project->volumeMeshBusy());
+        QVERIFY(!project->volumeGenerating());
+        sidebarTabs = control(QStringLiteral("panelTabs"));
+        QVERIFY(sidebarTabs && sidebarTabs->setProperty("currentIndex", 0));
+        QCOMPARE(sidebarTabs->property("currentIndex").toInt(), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(!project->volumeMeshBusy(), 20000);
+        QVERIFY(
+            !project->geometryRepair().value(QStringLiteral("matchingMesh")).toString().isEmpty());
+        QCOMPARE(project->previewedVolumeMesh(), previewedBeforeMatchingRead);
+
+        auto* original = control(QStringLiteral("importedPartEntry"));
+        QVERIFY(original && original->isVisible());
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          original->mapToScene(original->boundingRect().center()).toPoint());
+        QTRY_VERIFY(project->previewedVolumeMesh().isEmpty());
+        QTRY_COMPARE(project->geometryRepair().value(QStringLiteral("selectedOrdinal")).toInt(), 0);
+        QVERIFY(original->property("showingOriginal").toBool());
+    }
+
     void layers_tab_row_tracks_imports_and_reopened_projects() {
         QTemporaryDir fixture;
         QVERIFY(fixture.isValid());
