@@ -1,5 +1,7 @@
 # DLL 列表写入脚本，避免 Windows 命令行随 SDK 库数量增长。
-set(_panta_sdk_dlls "@PANTA_RUNTIME_SDK_DLLS@")
+# Windows 路径由 Rust 传入，须按字面量读取反斜杠，再转为 CMake 路径。
+set(_panta_sdk_dlls [==[@PANTA_RUNTIME_SDK_DLLS@]==])
+string(REPLACE "\\" "/" _panta_sdk_dlls "${_panta_sdk_dlls}")
 foreach(_panta_dll IN LISTS _panta_sdk_dlls)
   get_filename_component(_panta_dll_name "${_panta_dll}" NAME)
   file(COPY_FILE "${_panta_dll}" "${PANTA_SDK_DLL_DESTINATION}/${_panta_dll_name}"

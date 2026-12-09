@@ -140,6 +140,12 @@ if(BUILD_TESTING)
       "-DCONSUMER_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/cmake/tests/sdk/consumer" -P
       "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tests/check-sdk-provision.cmake")
   set_tests_properties(Build.SdkProvision PROPERTIES LABELS "build")
+  add_test(
+    NAME Build.SdkDllDeployment
+    COMMAND
+      "${CMAKE_COMMAND}" "-DTEST_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}/sdk-dll-deployment-test" -P
+      "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tests/check-sdk-dll-deployment.cmake")
+  set_tests_properties(Build.SdkDllDeployment PROPERTIES LABELS "build")
   # GoogleTest v1.18.0 通过固定 manifest 下载并缓存到共享 SDK 根目录。
   # GMock 所需制品见 ai-docs/standards/dependency-acquisition.md 的 GoogleTest 条目。
   panta_require_sdk(googletest PANTA_GOOGLETEST_STAGING)
