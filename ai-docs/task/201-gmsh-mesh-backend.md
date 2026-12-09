@@ -26,6 +26,7 @@ worker 复用现有仓库、CMake 构建和文件协议。它与桌面一起部�
 - [x] 修复独立评审发现的四项问题。Windows 清单检查只选择桌面链接命令；worker 回执绑定实际计算配方，历史网格仍可读取；CAD 面分组使用来源几何作独立断言；保留原离散表面时记录策略并在生成结果中显示提示。保持独立进程、批量网格交接和既有界面布局。
 - [x] 将共享配方 JSON 登记为构建输入。仅变更该文件时，验证选择器仍覆盖 Rust、原生 SDK 供给与集成测试。
 - [x] 修复 Windows runner 发现的 DLL 部署路径转义，验证带反斜杠和空格的 SDK 路径。实际 Windows 安装包重试归入跨平台验收。
+- [x] 修复 Linux 开发构建中 Gmsh 无法定位配对 OCCT 传递依赖的问题。现有 Linux 网格和桌面测试的实机复验归入跨平台验收。
 
 ### SDK 裁剪边界
 
@@ -88,6 +89,8 @@ macOS arm64 在仓库根目录运行 `cargo verify-changed`，格式、lint 和 
 - 在 macOS arm64 仓库根目录运行 `cargo test-scope all` 成功，149 项 native/QML CTest 通过，Rust `panta-core` 216 项通过，需安装包的单项测试通过独立冒烟执行。变更格式、Clippy、CMake 分层检查、clang-tidy 和 `cargo lint cppcheck --changed` 通过。安装包 CLI 生成盒体时清单写入 `gmsh-4.15.2-delaunay-r1`，替换成未知历史配方后 `mesh list` 仍能读取该网格修订。
 - 最终合并前复核新增共享配方输入路径。`cargo test --locked -p panta-tests --bin panta-tests test_scope::tests` 通过 35 项。以 `native/mesh/gmsh-recipe.json` 为唯一输入运行 `cargo run --quiet --locked -p panta-tests -- test-plan --ci`，确认选择 Rust、CMake、全量原生分析及 SDK 供给与网格集成测试。
 - Windows 首轮安装包在 `panta.exe` 的构建后动作失败。生成的 DLL 脚本将 SDK 根目录中的 `\a` 当成转义字符。当前脚本逐字读取路径列表并转为 CMake 分隔符。新增 `Build.SdkDllDeployment`，在 macOS 上也用带反斜杠、空格的路径复现旧脚本失败，并确认新脚本复制的两份 DLL 内容一致。首轮 Linux 安装包通过包布局和包内 worker 验收。[首次三平台打包](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/48344993160)
+- Windows 实际安装包重试通过构建期链接检查、安装后的 PE manifest 检查及包内 worker 冒烟。[Windows 打包作业](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/48347770521/job/148459541454)
+- Linux 首轮 native 测试中，构建树的 worker 以 127 退出，动态加载器无法找到 Gmsh 依赖的 `libTKOffset.so.8.0`。安装包把两套运行库放在同一个目录，已通过冒烟。当前 Linux 构建树也在专用目录放置 Gmsh 库及 OCCT 符号链接。原生 CMake 夹具确认构建 RPATH 首选该目录，Gmsh 具有真实文件和 SONAME 链，OCCT 链接解析到 SDK 原库，安装 RPATH 仍为 `$ORIGIN/../lib`。macOS 重配后两个 SDK 构建测试通过。[Linux 失败作业](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/48347234219/job/148457987134)
 
 2026-12-09 在历史 Gmsh CLI 原型的 macOS arm64 Debug 构建中设置 `PANTA_GMSH_EXECUTABLE`，运行以下定向 CTest。薄环从 STEP 导入后以 0.5 mm 边长生成网格，清单写入固定版本及 Delaunay 标识，再以同参数复用原修订。该测试一次用时 4.58 s，包含建工程、导入、生成和复用。原始 STEP 重开后从冻结资产划分、缝合壳修复后划分也分别通过。分阶段计时与峰值 RSS 待代表性样例复核。
 

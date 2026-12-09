@@ -21,5 +21,22 @@ if(NOT WIN32)
   elseif(UNIX)
     set_target_properties(panta_mesh PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
   endif()
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # libgmsh 从自身的 $ORIGIN 解析 OCCT 传递依赖。仅在构建树中将两套库放在一起，
+    # 复用托管 OCCT 文件，避免改变 SDK 缓存或依赖调用者的 LD_LIBRARY_PATH。
+    set(_panta_mesh_sdk_runtime "${CMAKE_CURRENT_BINARY_DIR}/sdk-runtime")
+    file(REMOVE_RECURSE "${_panta_mesh_sdk_runtime}")
+    file(MAKE_DIRECTORY "${_panta_mesh_sdk_runtime}")
+    file(
+      COPY ${PANTA_GMSH_RUNTIME_FILES}
+      DESTINATION "${_panta_mesh_sdk_runtime}"
+      FOLLOW_SYMLINK_CHAIN)
+    foreach(_panta_library IN LISTS PANTA_OCCT_RUNTIME_FILES)
+      get_filename_component(_panta_library_name "${_panta_library}" NAME)
+      file(CREATE_LINK "${_panta_library}" "${_panta_mesh_sdk_runtime}/${_panta_library_name}"
+           SYMBOLIC)
+    endforeach()
+    set_target_properties(panta_mesh PROPERTIES BUILD_RPATH "${_panta_mesh_sdk_runtime}")
+  endif()
   set_target_properties(panta_mesh PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${_panta_worker_output}")
 endif()

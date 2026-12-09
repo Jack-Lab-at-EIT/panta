@@ -160,9 +160,6 @@ panta_require_sdk(occt PANTA_OCCT_STAGING)
 add_subdirectory(geometry)
 # 只有计算子进程链接 Gmsh。它与几何适配共用配对的 OCCT SDK。
 panta_require_sdk(gmsh PANTA_GMSH_STAGING)
-add_subdirectory(mesh)
-# Qt 平台服务由 Shell 使用，Bridge 关闭时也须构建；先于 Bridge 声明目标以便解析链接边。
-add_subdirectory(qt-adapter)
 set(_panta_runtime_sdks occt gmsh)
 # VTK 原生视口核心（任务 007）：bridge 经 Panta.Bridge 注册 CaeViewport；
 # 诊断构建（AppNoBridge）不带 VTK。
@@ -170,12 +167,9 @@ if(PANTA_ENABLE_BRIDGE_MODULE)
   # Qt 的应用依赖扫描从 app 目录遍历视口的链接接口，需要能解析 VTK targets。
   panta_require_sdk(vtk PANTA_VTK_STAGING)
   list(APPEND _panta_runtime_sdks vtk)
-  add_subdirectory(vtk-io)
-  add_subdirectory(visualization)
-  add_subdirectory(bridge)
 endif()
 
-# 安装依赖扫描与 Windows 开发部署共享同一组已加载 SDK 的运行库。
+# 安装扫描与开发部署共享同一组已加载 SDK 的运行库。
 set(PANTA_RUNTIME_DEPENDENCY_DIRS)
 set(PANTA_RUNTIME_SDK_DLLS)
 foreach(_panta_sdk IN LISTS _panta_runtime_sdks)
@@ -193,6 +187,7 @@ foreach(_panta_sdk IN LISTS _panta_runtime_sdks)
       LIST_DIRECTORIES false
       "${_panta_sdk_root}/*.dylib" "${_panta_sdk_root}/*.so" "${_panta_sdk_root}/*.so.*")
   endif()
+  set(PANTA_${_panta_sdk_key}_RUNTIME_FILES "${_panta_sdk_runtime_files}")
   foreach(_panta_sdk_runtime_file IN LISTS _panta_sdk_runtime_files)
     get_filename_component(_panta_sdk_runtime_dir "${_panta_sdk_runtime_file}" DIRECTORY)
     list(APPEND PANTA_RUNTIME_DEPENDENCY_DIRS "${_panta_sdk_runtime_dir}")
@@ -206,6 +201,15 @@ if(WIN32)
   string(REPLACE ";" "\n" _panta_runtime_dependency_dirs_text "${PANTA_RUNTIME_DEPENDENCY_DIRS}")
   file(WRITE "${CMAKE_BINARY_DIR}/panta-runtime-dependency-dirs.txt"
        "${_panta_runtime_dependency_dirs_text}")
+endif()
+
+add_subdirectory(mesh)
+# Qt 平台服务由 Shell 使用，Bridge 关闭时也须构建；先于 Bridge 声明目标以便解析链接边。
+add_subdirectory(qt-adapter)
+if(PANTA_ENABLE_BRIDGE_MODULE)
+  add_subdirectory(vtk-io)
+  add_subdirectory(visualization)
+  add_subdirectory(bridge)
 endif()
 
 # qml/ 位于仓库根（repository-layout）；二进制目录固定在 native 构建树内。
