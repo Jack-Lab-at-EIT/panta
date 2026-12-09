@@ -5,6 +5,7 @@
 | 文件 | 来源 | 单位 | 预期摘要（毫米） |
 |---|---|---|---|
 | `box_mm.step` | `BRepPrimAPI_MakeBox(0,0,0 → 10,20,30)` 经 OCCT 8.0.1 `STEPControl_Writer`（`STEPControl_AsIs`，`write.step.unit=MM`）写出 | `SI_UNIT(.MILLI.,.METRE.)` | source_unit=Millimetre、系数 1、bbox `(0,0,0)-(10,20,30)`、solids=1、faces=6、edges=12、候选根全部转移 |
+| `box_mm_worker.brep` | 使用 OCCT 8.0.1，以 `panta::geometry::prepare_step_asset` 读取同目录的合成 `box_mm.step`，原样保存其 BinTools v4 B-rep。随仓库许可证分发 | mm | 同一闭合 10 × 20 × 30 mm 实体，用于直接启动三平台安装包中的网格子进程 |
 | `sewable_cube_mm.step` | OCCT 8.0.1 将边长 1 mm 的立方体壳作为 `SHELL_BASED_SURFACE_MODEL` 写出 | `SI_UNIT(.MILLI.,.METRE.)` | bbox `(0,0,0)-(1,1,1)` mm，有 6 个精确面和 1 个闭合壳，来源无实体。修复后产生一个可划分体网格的实体 |
 | `box_metre.step` | 同上，尺寸 `1000×1000×1000`，`write.step.unit=M` | `SI_UNIT($,.METRE.)` | source_unit=Metre、系数 1000、bbox `(0,0,0)-(1000,1000,1000)`、solids=1、faces=6、edges=12、候选根全部转移 |
 | `thin_gate_mm.step` | 合成件，OCCT 8.0.1 融合 `20×12×1.5` 的板与从 `(9,5,1.5)` 起的 `2×2×1` 浇口，简化共面边后以 `STEPControl_AsIs` 写出 | `SI_UNIT(.MILLI.,.METRE.)` | 单实体、11 个面、体积 364 mm³，浇口顶面 `z=2.5`、面积 4 mm²。由工程网格与 VTU 测试共用 |

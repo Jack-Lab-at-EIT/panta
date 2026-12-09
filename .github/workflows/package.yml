@@ -228,18 +228,8 @@ jobs:
       - name: Run mesh worker from the installed package
         shell: pwsh
         run: |
-          $testName = 'panta_mesh_commands_test'
-          if ($env:RUNNER_OS -eq 'macOS') {
-            $entry = 'panta.app/Contents/MacOS/panta'
-          } elseif ($env:RUNNER_OS -eq 'Windows') {
-            $entry = 'bin/panta.exe'
-            $testName += '.exe'
-          } else {
-            $entry = 'bin/panta'
-          }
-          $env:PANTA_MESH_TEST_APP = (Resolve-Path (Join-Path $env:PACKAGE_DIR $entry)).Path
-          $env:PANTA_MESH_TEST_FIXTURES = (Resolve-Path 'tests/fixtures/geometry').Path
-          & (Resolve-Path "target/native/release/app/$testName").Path worker_calculates_frozen_geometry
+          $python = if ($env:RUNNER_OS -eq 'Windows') { 'python' } else { 'python3' }
+          & $python tests/verify_packaged_mesh_worker.py $env:PACKAGE_DIR
           exit $LASTEXITCODE
 
       - name: Prepare archive directory
