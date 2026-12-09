@@ -2,6 +2,8 @@ use super::*;
 use crate::project::{ProjectService, temp_directory::Fixture};
 use crate::solver::{FillMeshPlan, resolve_volume_mesh};
 
+mod packaged;
+
 const TEST_CASE: &str = "PANTA_MESH_WORKER_TEST_CASE";
 const CHILD_TEST: &str = "project::mesh_worker::tests::fake_mesh_worker";
 

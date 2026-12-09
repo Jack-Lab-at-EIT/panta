@@ -48,7 +48,7 @@
 | Windows MSVC / Linux GNU `cargo check --offline --locked -p yuki-platform --target …` | 两个目标的平台进程接口类型检查通过。 |
 | CLI 文档示例 | 用 `cargo panta-run` 创建临时工程、生成 STEP 网格、读取列表及质量。8 mm 盒体为 125 个四面体，体积 6,000 mm³。 |
 
-PR 三平台打包首次在 Windows 构建时发现，既有几何修复测试写死了 `include/opencascade`。改为链接测试直接使用的 OCCT targets，由制品提供平台实际头文件路径和库。此修复随本任务重跑打包工作流。 重跑构建通过后发现 Windows 运行测试时缺少构建树内的 QtTest 入口。安装包冒烟已改为以公开盒体 B-rep 直接启动已安装程序，验证运行库、协议与诊断。
+PR 三平台打包首次在 Windows 构建时发现，既有几何修复测试写死了 `include/opencascade`。改为链接测试直接使用的 OCCT targets，由制品提供平台实际头文件路径和库。重跑构建通过后发现 Windows 运行测试时缺少构建树内的 QtTest 入口。安装包冒烟由 `panta-tests package-mesh-worker` 调度 Rust 测试，以公开盒体 B-rep 直接启动已安装程序，复用网格候选校验并覆盖失败诊断。
 
 ### 进程内基线与子进程对照
 

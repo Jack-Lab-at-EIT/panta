@@ -227,10 +227,7 @@ jobs:
 
       - name: Run mesh worker from the installed package
         shell: pwsh
-        run: |
-          $python = if ($env:RUNNER_OS -eq 'Windows') { 'python' } else { 'python3' }
-          & $python tests/verify_packaged_mesh_worker.py $env:PACKAGE_DIR
-          exit $LASTEXITCODE
+        run: cargo panta-run --locked --release -p panta-tests -- package-mesh-worker $env:PACKAGE_DIR
 
       - name: Prepare archive directory
         shell: bash

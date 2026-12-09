@@ -26,6 +26,43 @@ pub(super) fn build_launcher() -> Result<(), Box<dyn Error>> {
     cargo("build", ["--locked", "-p", "panta-launcher"])
 }
 
+pub(super) fn verify_packaged_mesh_worker(
+    mut arguments: impl Iterator<Item = std::ffi::OsString>,
+) -> Result<(), Box<dyn Error>> {
+    let Some(package_directory) = arguments.next().filter(|_| arguments.next().is_none()) else {
+        return Err("用法：panta-tests package-mesh-worker <安装目录>".into());
+    };
+    let package_directory = std::path::absolute(package_directory)?;
+    let (_, mut command) = cargo_command(
+        "test",
+        [
+            "--locked",
+            "-p",
+            "panta-core",
+            "--lib",
+            "project::mesh_worker::tests::packaged::installed_worker_handles_frozen_geometry",
+            "--",
+            "--exact",
+            "--ignored",
+            "--color",
+            "never",
+        ],
+    )?;
+    command.env("PANTA_PACKAGE_MESH_TEST_DIR", package_directory);
+    let output = command.output()?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if !output.status.success() || !stdout.contains("test result: ok. 1 passed;") {
+        return Err(format!(
+            "安装包网格子进程检查失败（{}）\n{stdout}{}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        )
+        .into());
+    }
+    print!("{stdout}");
+    Ok(())
+}
+
 fn run_qmllint_and_ctest() -> Result<(), Box<dyn Error>> {
     run_qmllint()?;
     run_ctest(None)
