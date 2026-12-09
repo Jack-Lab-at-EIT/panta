@@ -1,6 +1,6 @@
 # 199 — 桌面网格生成子进程
 
-- 状态：in-progress
+- 状态：done
 - 阶段：CAE 网格扩展
 - 依赖：[141](141-background-step-mesh-operations.md)、[192](192-geometry-repair-before-meshing.md)
 - 优先级：P2
@@ -27,7 +27,7 @@
 - [x] 从原始可划分几何和已保存修复几何成功生成体网格。用相同输入和 SDK 对照当前路径，核对单位、有效拓扑、来源身份、单元质量和资产重开行为。已有匹配项仍可直接跳转。
 - [x] 注入子进程崩溃、卡住后取消、异常退出、损坏产物与迟到回执。主应用保持可用，已有网格、分析绑定和结果可继续读取。失败或未发布的取消可重试，且工程不会登记候选网格。
 - [x] 核对页签切换、应用正常退出和提交与取消交错。进程回收，临时文件按约定清理，已提交资产可从工程恢复。
-- [ ] 验证 Linux、macOS、Windows 打包后的子进程定位、依赖加载与失败诊断。使用相同 SDK 和输入对照进程内基线，分别记录端到端耗时、数据交接耗时及主进程和子进程的峰值内存。
+- [x] 验证 Linux、macOS、Windows 打包后的子进程定位、依赖加载与失败诊断。使用相同 SDK 和输入对照进程内基线，分别记录端到端耗时、数据交接耗时及主进程和子进程的峰值内存。
 
 ## 验证计划与结果
 
@@ -44,11 +44,14 @@
 | `cargo test --locked -p panta-core --lib project::mesh_worker` | 4 项通过。覆盖正常候选、表面失败、异常退出、进程崩溃、缺失或损坏产物、版本及请求身份不匹配、取消和超时。工程层复验失败后保留旧网格和显式绑定，重开可读取，随后可继续生成。事务提交后收到取消仍按已发布处理。 |
 | `cargo build --locked` 及定向 CTest | Debug 构建通过。19 项 Netgen、工程视图模型、保存修复几何、原始 STEP 重开及 QML Shell 测试通过。实际原生可执行文件另验证了私有入口、候选回执、无效 B-rep 及损坏请求诊断。 |
 | macOS 桌面真实窗口 | 打开 Debug `panta.app`，在新工程导入盒体 STEP。1.5 mm 划分发布 7,846 个四面体并显示预览。0.24 mm 划分中点击 Cancel，日志约 0.5 s 后报告已取消。重试、切换到 Welcome 时作业仍在运行，然后正常退出。工程只登记此前的有效网格，检查时无待回收网格进程或暂存目录。重开工程读到 1.5 mm 网格，再以 1.25 mm 发布 11,837 个四面体。 |
-| `cargo panta-package target/package/task-199` | macOS 包生成通过。对包内可执行文件运行 `worker_calculates_frozen_geometry`，实际加载 OCCT 和 Netgen，验证成功、失败诊断及无残留崩溃日志。打开安装包内桌面，重开验收工程并以 1.75 mm 划分，成功发布 6,586 个四面体。Linux 和 Windows 包仍待运行，已将计算入口冒烟检查接入三平台打包工作流。 |
+| `cargo panta-package target/package/task-199` | macOS 包生成通过。对包内可执行文件运行网格冒烟，实际加载 OCCT 和 Netgen，验证成功、失败诊断及无残留崩溃日志。打开安装包内桌面，重开验收工程并以 1.75 mm 划分，成功发布 6,586 个四面体。 |
+| 三平台打包 | Windows 与 Linux 的安装版可执行文件直接生成盒体网格，验证了回执、网格摘要、无效 B-rep 和损坏请求的诊断。macOS 同一冒烟在本地安装包通过。Rust 版已在本地 Debug 和 Release 入口验证，清除了构建树动态库搜索路径，并用 Rust Mesh IR 核对 6 个边界组与 6,000 mm³ 体积。[Windows 与 Linux 打包验证](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/48309191536) |
 | Windows MSVC / Linux GNU `cargo check --offline --locked -p yuki-platform --target …` | 两个目标的平台进程接口类型检查通过。 |
 | CLI 文档示例 | 用 `cargo panta-run` 创建临时工程、生成 STEP 网格、读取列表及质量。8 mm 盒体为 125 个四面体，体积 6,000 mm³。 |
 
 PR 三平台打包首次在 Windows 构建时发现，既有几何修复测试写死了 `include/opencascade`。改为链接测试直接使用的 OCCT targets，由制品提供平台实际头文件路径和库。重跑构建通过后发现 Windows 运行测试时缺少构建树内的 QtTest 入口。安装包冒烟由 `panta-tests package-mesh-worker` 调度 Rust 测试，以公开盒体 B-rep 直接启动已安装程序，复用网格候选校验并覆盖失败诊断。
+
+桌面 Netgen 划分已由独立进程执行，工程发布、取消和重开通过验证。跨平台安装包位于 [PR #160](https://github.com/Jack-Lab-at-EIT/panta/pull/160) 的打包运行，200 和 201 可使用该路径作为后端对照基线。
 
 ### 进程内基线与子进程对照
 
