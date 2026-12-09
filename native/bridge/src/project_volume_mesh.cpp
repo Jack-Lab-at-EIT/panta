@@ -17,18 +17,12 @@
 #include <cstdint>
 #include <exception>
 #include <future>
-#include <ios>
 #include <memory>
 #include <optional>
-#include <panta/geometry/geometry_import.hpp>
-#include <panta/mesh/mesh_ir.hpp>
-#include <panta/mesh/netgen_mesher.hpp>
 #include <panta/visualization/mesh_source.hpp>
 #include <rust/cxx.h>
-#include <sstream>
 #include <stdexcept>
 #include <stop_token>
-#include <string>
 #include <utility>
 
 namespace panta::bridge {
@@ -90,23 +84,6 @@ QVariantMap asset_capabilities_map(const ffi::PartAssetCapabilities& part) {
         view.insert(QStringLiteral("sourceRegionCount"), part.source_region_count);
     }
     return view;
-}
-
-mesh::TetMeshGenerationResult generate_volume(const ffi::VolumeMeshRequest& request, double size) {
-    const auto brep = ffi::volume_mesh_brep(request);
-    if (brep.empty())
-        return mesh::generate_tet_mesh(mesh_points(ffi::volume_mesh_source(request)), {size});
-
-    std::istringstream source(std::string(reinterpret_cast<const char*>(brep.data()), brep.size()),
-                              std::ios::binary);
-    const auto restored = geometry::restore_brep(source);
-    if (restored.status != geometry::GeometryImportStatus::kNone)
-        throw std::runtime_error(restored.detail);
-    const struct ShapeGuard {
-        geometry::ShapeRef shape;
-        ~ShapeGuard() { geometry::release_shape(shape); }
-    } guard{restored.shape};
-    return mesh::generate_tet_mesh(guard.shape, {size});
 }
 
 } // namespace
@@ -178,26 +155,12 @@ void ProjectViewModel::startVolumeMeshGeneration(double sizeMm) {
             ffi::volume_mesh_begin_from_geometry(*m_service, owner.toStdString(), ordinal, sizeMm));
         m_volumeCancellation.emplace(ffi::volume_mesh_cancellation(*started));
         m_volumeGenerationPart = owner;
-        startBackgroundWork([input, result, sizeMm, owner] {
+        startBackgroundWork([input, result, owner] {
             auto request = std::move(**input);
-            ffi::TetMeshData data{};
             VolumeMeshWork work;
             work.part = owner;
-            std::string error;
-            try {
-                const auto built = generate_volume(*request, sizeMm);
-                if (built.status == mesh::TetMeshGenerationStatus::kNone) {
-                    data = mesh::to_rust_tet_mesh_data(built.mesh);
-                } else {
-                    work.surfaceMeshingFailed =
-                        built.status == mesh::TetMeshGenerationStatus::kSurfaceMeshingFailed;
-                    error = built.detail;
-                }
-            } catch (const std::exception& exception) {
-                error = exception.what();
-            }
             work.completion.emplace(
-                ffi::volume_mesh_finish(std::move(request), std::move(data), error));
+                ffi::volume_mesh_run(std::move(request), work.surfaceMeshingFailed));
             result->set_value(std::move(work));
         });
         m_volumeWork = result->get_future();
@@ -211,7 +174,7 @@ void ProjectViewModel::startVolumeMeshGeneration(double sizeMm) {
         emit volumeMeshGenerationStarted(project, owner, sizeMm);
     } catch (const std::exception& error) {
         if (*input) {
-            auto completion = ffi::volume_mesh_finish(std::move(**input), {}, error.what());
+            auto completion = ffi::volume_mesh_abort(std::move(**input), error.what());
             static_cast<void>(
                 ffi::project_service_finish_operation(*m_service, std::move(completion)));
         }

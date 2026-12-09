@@ -1,7 +1,18 @@
 //! 宿主平台的进程执行与退出状态转换。
 
 use std::io;
-use std::process::{Command, ExitCode, ExitStatus};
+use std::process::{Child, Command, ExitCode, ExitStatus};
+
+/// 启动由调用方负责停止和回收的后台子进程。Windows 下不创建控制台窗口。
+pub fn spawn_background(command: &mut Command) -> io::Result<Child> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command.spawn()
+}
 
 /// 将子进程状态转换为当前进程的退出码。
 ///

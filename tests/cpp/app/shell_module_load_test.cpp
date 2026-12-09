@@ -52,6 +52,7 @@
 #include <QtCore/qmath.h>
 #include <QtCore/qnamespace.h>
 #include <QtTest/qtestkeyboard.h>
+#include <panta/mesh/worker_entry.hpp>
 #include <project_view_model.hpp>
 #include <settings.hpp>
 // App.qml 引入 Panta.Visualization（CaeViewport）：静态模块的消费方二进制
@@ -1982,5 +1983,14 @@ class ShellModuleLoadTest final : public QObject {
 #endif
 };
 
-QTEST_MAIN(ShellModuleLoadTest)
+int main(int argc, char** argv) {
+#ifdef PANTA_ENABLE_BRIDGE_MODULE
+    if (const auto worker_result = panta::mesh::run_worker_if_requested(argc, argv)) {
+        return *worker_result;
+    }
+#endif
+    QGuiApplication app(argc, argv);
+    ShellModuleLoadTest test;
+    return QTest::qExec(&test, argc, argv);
+}
 #include "shell_module_load_test.moc"

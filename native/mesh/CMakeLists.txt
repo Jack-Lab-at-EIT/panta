@@ -50,8 +50,10 @@ target_include_directories(
                      "${CMAKE_CURRENT_SOURCE_DIR}/../geometry/src/occt")
 
 target_sources(
-  panta_mesh PRIVATE include/panta/mesh/mesh_ir.hpp include/panta/mesh/netgen_mesher.hpp
-                     src/mesh_ir.cpp src/netgen/netgen_mesher.cpp)
+  panta_mesh
+  PRIVATE include/panta/mesh/mesh_ir.hpp include/panta/mesh/netgen_mesher.hpp
+          include/panta/mesh/worker_entry.hpp src/mesh_ir.cpp src/netgen/netgen_mesher.cpp
+          src/worker_entry.cpp)
 
 panta_native_defaults(panta_mesh)
 # nglib 经其 INTERFACE_LINK_LIBRARIES 传递 ngcore；OCCT 工具链全集见上

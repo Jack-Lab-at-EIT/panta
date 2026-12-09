@@ -10,6 +10,7 @@
 | 目录与模块归属 | [目录规划](repository-layout.md) | 本仓库 |
 | Rust 应用命令层 | [GUI / CLI 共享命令设计](command-layer.md) | 当前 GUI / CLI 边界与后续扩展 |
 | Cargo/CMake、运行与部署 | [构建与开发](build-and-development.md) | 本仓库 |
+| 桌面主进程、网格子进程、外部求解器与命令行 | [Panta 进程与生命周期](processes.md) | 当前运行入口、数据交接与退出 |
 | QML、ViewModel 与交互 | [界面与桥接](ui-and-bridge.md) | 本仓库 |
 | 导入模型、网格修订与结果 | [零件工作区 UI/UX 设计](imported-model-workspace.md) | 规划 |
 | STEP、拓扑与 OCCT | [几何模型](geometry.md) | 本仓库 |
@@ -26,7 +27,7 @@
 
 ## 当前实现与目标边界
 
-在 STEP 四面体网格路径中，OCCT 适配器读取几何，Netgen 适配器生成网格，Rust 工程服务提交网格资产及其修订。可用命令见[当前能力与使用入口](../../README.md#常用命令)，平台验收和实施进度见[任务索引](../task-index.md)，后续目标见[里程碑](milestones-and-validation.md)。
+在 STEP 四面体网格路径中，OCCT 适配器读取几何，Netgen 适配器生成网格，Rust 工程服务提交网格资产及其修订。可用命令见[CLI 使用指南](../../cli.md)，平台验收和实施进度见[任务索引](../task-index.md)，后续目标见[里程碑](milestones-and-validation.md)。
 
 ## 分层和依赖方向
 

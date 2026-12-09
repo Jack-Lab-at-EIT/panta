@@ -225,6 +225,23 @@ jobs:
             \( -name '*.spdx.json' -o -name '*.cdx.json' \) -print -quit)
           test -n "$sbom_file"
 
+      - name: Run mesh worker from the installed package
+        shell: pwsh
+        run: |
+          $testName = 'panta_mesh_commands_test'
+          if ($env:RUNNER_OS -eq 'macOS') {
+            $entry = 'panta.app/Contents/MacOS/panta'
+          } elseif ($env:RUNNER_OS -eq 'Windows') {
+            $entry = 'bin/panta.exe'
+            $testName += '.exe'
+          } else {
+            $entry = 'bin/panta'
+          }
+          $env:PANTA_MESH_TEST_APP = (Resolve-Path (Join-Path $env:PACKAGE_DIR $entry)).Path
+          $env:PANTA_MESH_TEST_FIXTURES = (Resolve-Path 'tests/fixtures/geometry').Path
+          & (Resolve-Path "target/native/release/app/$testName").Path worker_calculates_frozen_geometry
+          exit $LASTEXITCODE
+
       - name: Prepare archive directory
         shell: bash
         run: mkdir -p "$ARCHIVE_DIR"

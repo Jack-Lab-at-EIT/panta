@@ -253,6 +253,13 @@ impl PreparedImportVolumeMesh {
             candidate,
             generation,
         } = self;
+        // 停止失败时子进程可能仍在运行。保留该诊断，而普通计算结果仍以取消为先。
+        let outcome = match outcome {
+            Err(error @ ProjectError::VolumeMeshWorkerReapFailed(_)) => {
+                return ProjectOperationCompletion::update(identity, Err(error));
+            }
+            outcome => outcome,
+        };
         let result = (|| {
             check_cancelled(&cancelled)?;
             let mesh = outcome?;
