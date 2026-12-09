@@ -48,6 +48,8 @@
 | Windows MSVC / Linux GNU `cargo check --offline --locked -p yuki-platform --target …` | 两个目标的平台进程接口类型检查通过。 |
 | CLI 文档示例 | 用 `cargo panta-run` 创建临时工程、生成 STEP 网格、读取列表及质量。8 mm 盒体为 125 个四面体，体积 6,000 mm³。 |
 
+PR 三平台打包首次在 Windows 构建时发现，既有几何修复测试写死了 `include/opencascade`。改为链接测试直接使用的 OCCT targets，由制品提供平台实际头文件路径和库。此修复随本任务重跑打包工作流。
+
 ### 进程内基线与子进程对照
 
 同一台 macOS arm64 机器、同一 Debug SDK 和 B-rep。每个样例交替执行进程内基线和真实原生 worker，舍弃各自首轮，表中为剩余 5 轮中位数。进程内计时从恢复 B-rep 到生成 CXX DTO，worker 计时从启动到退出，含运行库加载和候选写出。数据交接单列测得的控制和输入读取、候选编码及写盘；主控侧另外测量了输入暂存、候选回读及 SHA-256 校验。两种路径的候选摘要一致。
