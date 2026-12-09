@@ -2,6 +2,7 @@
 use super::import_flow::ImportFlow;
 use super::import_states::{EventKind as Event, State};
 use super::model::{MeshAssetRef, next_revision};
+use super::repository::ImportPublicationAck;
 use super::{
     ImportRecord, PreparedImport, ProjectError, ProjectService, StlImportPreview, geometry_import,
     indexed_import, mesh_assets,
@@ -24,13 +25,18 @@ type PreparedSurface = (
     Option<ImportAttachment>,
 );
 
+type CommittedImport = (
+    super::ProjectState,
+    ImportRecord,
+    panta_mesh::SurfaceMesh,
+    ImportPublicationAck,
+);
+
 #[derive(Debug)]
 pub(super) struct PendingImport {
     request: u64,
     phase: Arc<ImportFlow>,
-    receiver: Receiver<
-        Result<(super::ProjectState, ImportRecord, panta_mesh::SurfaceMesh), ProjectError>,
-    >,
+    receiver: Receiver<Result<CommittedImport, ProjectError>>,
 }
 
 impl PendingImport {
@@ -128,8 +134,16 @@ impl ProjectService {
                 },
             );
             if outcome.is_err() {
-                worker_phase.apply(State::Writing, Event::Fail);
-                worker_phase.apply(State::Committing, Event::Fail);
+                if matches!(outcome, Err(ProjectError::ImportRecoveryRequired(_))) {
+                    if worker_phase.is(State::Committing) {
+                        worker_phase.apply(State::Committing, Event::RecoveryRequired);
+                    } else {
+                        worker_phase.apply(State::Writing, Event::RecoveryRequired);
+                    }
+                } else {
+                    worker_phase.apply(State::Writing, Event::Fail);
+                    worker_phase.apply(State::Committing, Event::Fail);
+                }
             }
             if let Err(mpsc::SendError(Ok(_))) = sender.send(outcome) {
                 eprintln!("panta: import committed after service teardown");
@@ -238,14 +252,27 @@ impl ProjectService {
             }
         };
         self.pending_import = None;
-        let (state, record, mesh) = result?;
+        if let Err(error @ ProjectError::ImportRecoveryRequired(_)) = &result {
+            self.import_recovery_required = true;
+            return Err(ProjectError::ImportRecoveryRequired(error.detail()));
+        }
+        let (state, record, mesh, acknowledgement) = result?;
         self.mesh_cache.insert_active(record.id.clone(), mesh);
         self.current = Some(state);
         self.publish_import_document(&record.id, &record.display_name);
+        self.acknowledge_import_publication(acknowledgement);
         Ok(Some(record))
     }
 
-    /// 取消只在 manifest 替换前接受；到达提交阶段后调用方必须消费结果。
+    /// 工作区接收提交后才确认凭据；确认失败保留已发布状态并冻结后续写入。
+    pub(super) fn acknowledge_import_publication(&mut self, acknowledgement: ImportPublicationAck) {
+        if let Err(error) = acknowledgement.acknowledge() {
+            self.import_recovery_required = true;
+            eprintln!("panta: {error}");
+        }
+    }
+
+    /// 取消只在持久恢复凭据发布前的写入阶段受理；进入提交阶段后调用方必须消费结果。
     pub fn cancel_import(&mut self, request: u64) -> bool {
         let Some(pending) = self
             .pending_import
@@ -288,8 +315,8 @@ fn commit_surface_import(
     mesh: panta_mesh::SurfaceMesh,
     attachment: Option<ImportAttachment>,
     phase: &ImportFlow,
-    before_replace: impl FnOnce() -> Result<(), ProjectError>,
-) -> Result<(super::ProjectState, ImportRecord, panta_mesh::SurfaceMesh), ProjectError> {
+    before_publish: impl FnOnce() -> Result<(), ProjectError>,
+) -> Result<CommittedImport, ProjectError> {
     let lease = super::repository::WriteLease::acquire(candidate)?;
     let project_root = candidate
         .path
@@ -299,13 +326,8 @@ fn commit_surface_import(
         Some(ImportAttachment::Indexed(indexed)) => Payload::Indexed(indexed.topology()),
         _ => Payload::Surface(&mesh),
     };
-    let (mut asset_reference, asset_path, created) =
+    let (mut asset_reference, mut asset) =
         write_import_mesh_asset(project_root, &mut record, payload, Some(phase))?;
-    let mut asset = mesh_assets::MeshAssetPublication {
-        path: asset_path,
-        created,
-        committed: false,
-    };
     ensure_import_running(phase)?;
     let mut related_publications = match attachment {
         Some(ImportAttachment::Geometry(geometry)) => {
@@ -332,20 +354,47 @@ fn commit_surface_import(
         .mesh_assets
         .insert(asset_reference.id.clone(), asset_reference);
     candidate.imports.push(record.clone());
-    let commit_result = lease.commit_with_before_replace(candidate, || {
-        if phase.apply(State::Writing, Event::BeginCommit) {
-            before_replace()
-        } else {
-            Err(import_cancelled())
+    let candidate_files: Vec<_> = std::iter::once(&asset)
+        .chain(&related_publications)
+        .filter_map(|publication| {
+            publication
+                .receipt_digest
+                .as_ref()
+                .map(|digest| (publication.path.clone(), digest.clone()))
+        })
+        .collect();
+    let receipt_path =
+        lease.commit_import_with_before_publish(candidate, &record.id, &candidate_files, || {
+            if phase.apply(State::Writing, Event::BeginCommit) {
+                before_publish()
+            } else {
+                Err(import_cancelled())
+            }
+        });
+    let receipt_path = match receipt_path {
+        Ok(path) => path,
+        Err(error) => {
+            if matches!(error, ProjectError::ImportRecoveryRequired(_)) {
+                asset.committed = true;
+                for publication in &mut related_publications {
+                    publication.committed = true;
+                }
+                phase.apply(State::Committing, Event::RecoveryRequired);
+            }
+            return Err(error);
         }
-    });
-    commit_result?;
+    };
     asset.committed = true;
     for publication in &mut related_publications {
         publication.committed = true;
     }
     phase.apply(State::Committing, Event::Committed);
-    Ok((candidate.clone(), record, mesh))
+    Ok((
+        candidate.clone(),
+        record,
+        mesh,
+        ImportPublicationAck::new(receipt_path, lease),
+    ))
 }
 
 fn write_import_mesh_asset(
@@ -353,7 +402,7 @@ fn write_import_mesh_asset(
     record: &mut ImportRecord,
     mesh: Payload<'_>,
     phase: Option<&ImportFlow>,
-) -> Result<(MeshAssetRef, std::path::PathBuf, bool), ProjectError> {
+) -> Result<(MeshAssetRef, mesh_assets::MeshAssetPublication), ProjectError> {
     let base_id = record.mesh_asset_id.clone();
     for attempt in 0..32 {
         if let Some(phase) = phase {
@@ -370,9 +419,9 @@ fn write_import_mesh_asset(
             .map_err(|error| ProjectError::ImportAssetWriteFailed(error.to_string()))?;
         let write_result = mesh_assets::write_mesh_asset_or_reuse(&asset_path, mesh)
             .map_err(|error| ProjectError::ImportAssetWriteFailed(error.to_string()))?;
-        if let Some((digest, created)) = write_result {
+        if let Some((digest, publication)) = write_result {
             asset_reference.digest = digest;
-            return Ok((asset_reference, asset_path, created));
+            return Ok((asset_reference, publication));
         }
     }
     record.mesh_asset_id = base_id;
@@ -440,10 +489,19 @@ impl ProjectService {
             import_number,
             &phase,
         )?;
-        let (candidate, record, mesh) =
-            commit_surface_import(&mut candidate, record, mesh, None, &phase, || Ok(()))?;
+        let committed =
+            commit_surface_import(&mut candidate, record, mesh, None, &phase, || Ok(()));
+        let (candidate, record, mesh, acknowledgement) = match committed {
+            Ok(value) => value,
+            Err(error @ ProjectError::ImportRecoveryRequired(_)) => {
+                self.import_recovery_required = true;
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        };
         self.current = Some(candidate);
         self.mesh_cache.insert_active(record.id.clone(), mesh);
+        self.acknowledge_import_publication(acknowledgement);
         Ok(record)
     }
 

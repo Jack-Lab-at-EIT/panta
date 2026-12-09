@@ -121,6 +121,8 @@ class FillController : public visualization::MeshSource {
   signals:
     void changed();
     void logsChanged();
+    /// 当前工程和零件的作业终态已归档，可重新读取其资产关联。
+    void archiveChanged();
     void resultColormapsChanged();
 
   protected:

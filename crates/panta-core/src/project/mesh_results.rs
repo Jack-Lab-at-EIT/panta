@@ -111,7 +111,7 @@ pub(super) struct IndexedResultFrame<'a> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ResultRef {
-    relative_path: String,
+    pub(super) relative_path: String,
     digest: String,
 }
 
@@ -195,7 +195,7 @@ pub(super) fn publish(
         digest,
     };
     let path = reference.resolve(root)?;
-    let created = if path.try_exists().map_err(write_error)? {
+    let receipt_digest = if path.try_exists().map_err(write_error)? {
         // 崩溃残留只有在所有字段都和本次写入一致时才可复用。
         let expected: Vec<_> = fields.iter().map(MeshResultField::from).collect();
         let mut existing = reference.open(root, mesh, &expected).map_err(write_error)?;
@@ -203,32 +203,40 @@ pub(super) fn publish(
             visit_field_bytes(&mut existing.file, field, &existing.path, |_| Ok(()))
                 .map_err(write_error)?;
         }
-        false
+        None
     } else {
         let parent = path
             .parent()
             .ok_or_else(|| write_error("mesh result has no asset directory"))?;
         fs::create_dir_all(parent).map_err(write_error)?;
+        let mut receipt_hash = Sha256::new();
+        receipt_hash.update(header);
+        receipt_hash.update(&directory);
         mesh_assets::publish_new_file(
             &path,
             |writer| {
                 writer.write_all(&header)?;
                 writer.write_all(&directory)?;
                 for field in fields {
-                    visit_encoded_values(&field.values, |bytes| writer.write_all(bytes))?;
+                    visit_encoded_values(&field.values, |bytes| {
+                        writer.write_all(bytes)?;
+                        receipt_hash.update(bytes);
+                        Ok(())
+                    })?;
                 }
                 Ok(())
             },
             || Ok(()),
         )
         .map_err(write_error)?;
-        true
+        Some(format!("sha256:{:x}", receipt_hash.finalize()))
     };
     Ok((
         reference,
         MeshAssetPublication {
             path,
-            created,
+            created: receipt_digest.is_some(),
+            receipt_digest,
             committed: false,
         },
     ))

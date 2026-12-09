@@ -105,6 +105,12 @@ struct FinalState {
 }
 
 impl Summary {
+    fn valid_final_state(&self) -> Option<&FinalState> {
+        self.final_state.as_ref().filter(|state| {
+            state.time_s >= 0.0 && (0.0..=1.0).contains(&state.geometric_fill_fraction)
+        })
+    }
+
     fn run_status(&self) -> Option<SolverStatus> {
         match (
             self.completed,
@@ -334,11 +340,7 @@ fn finalized_result(
         (None, None, None)
     } else {
         let state = summary
-            .final_state
-            .as_ref()
-            .filter(|state| {
-                state.time_s >= 0.0 && (0.0..=1.0).contains(&state.geometric_fill_fraction)
-            })
+            .valid_final_state()
             .ok_or_else(|| invalid("求解摘要缺少有效的终场时间或填充率"))?;
         let final_frame = output.join("final.vtu");
         match require_file(&final_frame) {

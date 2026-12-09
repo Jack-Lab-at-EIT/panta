@@ -408,6 +408,9 @@ pub fn project_error_message_key(code: &str) -> Cow<'static, str> {
         "project.import_source_changed" => "The file changed after preview. Select it again.",
         "project.import_parse_failed" => "The selected file could not be read.",
         "project.import_asset_write_failed" => "The asset could not be saved into the project.",
+        "project.import_recovery_required" => {
+            "The import outcome could not be confirmed. Reopen the project to recover it before making changes."
+        }
         _ => "The project operation could not be completed.",
     })
 }

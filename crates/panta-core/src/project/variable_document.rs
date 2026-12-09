@@ -61,14 +61,11 @@ pub(super) fn read(path: &Path) -> Result<String, ProjectError> {
         .map_err(|error| ProjectError::ManifestInvalid(format!("{}: {error}", path.display())))
 }
 
-pub(super) fn write_atomically(path: &Path, contents: &[u8]) -> Result<(), ProjectError> {
-    write_atomically_with(path, contents, || Ok(()))
-}
-
-fn write_atomically_with(
+/// 在替换变量文档期间持有调用方交回的写租约。
+pub(super) fn write_atomically_with_guard<G>(
     path: &Path,
     contents: &[u8],
-    before_replace: impl FnOnce() -> Result<(), ProjectError>,
+    before_replace: impl FnOnce() -> Result<G, ProjectError>,
 ) -> Result<(), ProjectError> {
     let (temporary_path, file) = create_temporary(path)?;
     let mut guard = TemporaryFile {
@@ -85,7 +82,7 @@ fn write_atomically_with(
         .and_then(|()| staged_file.sync_all())
         .map_err(|error| ProjectError::Io(format!("{}: {error}", temporary_path.display())))?;
     drop(guard.file.take());
-    before_replace()?;
+    let _guard = before_replace()?;
     fs::rename(&temporary_path, path)
         .map_err(|error| ProjectError::Io(format!("{}: {error}", path.display())))?;
     guard.committed = true;
@@ -223,19 +220,23 @@ impl ProjectService {
         source: Option<String>,
         before_replace: impl FnOnce() -> Result<(), ProjectError> + Send + 'static,
     ) -> Result<VariableDocumentRequest, VariableDocumentError> {
+        if source.is_some() {
+            self.ensure_project_writable()
+                .map_err(VariableDocumentError::Project)?;
+        }
         let scope = self.variable_scope(expected_generation, expected_revision)?;
         if self.pending_variable.is_some() {
             return Err(VariableDocumentError::Project(
                 ProjectError::CommandInvalid("variable document request pending".to_owned()),
             ));
         }
-        let project_path = self
+        let state = self
             .current
             .as_ref()
-            .ok_or(VariableDocumentError::Commit(RuntimeCommitError::NoContext))?
-            .path
-            .clone();
+            .ok_or(VariableDocumentError::Commit(RuntimeCommitError::NoContext))?;
+        let project_path = state.path.clone();
         let write = source.is_some();
+        let project_state = write.then(|| state.clone());
         let executor = if write {
             &self.execution.writes
         } else {
@@ -255,15 +256,22 @@ impl ProjectService {
                     if let Some(source) = source {
                         let prepared = prepare_save(&worker_scope, &project_path, &source)?;
                         // 原子替换前再次检查会话撤销；已进入的文件系统调用不能强行中断。
-                        write_atomically_with(&prepared.path, prepared.source.as_bytes(), || {
-                            if worker_scope.is_cancelled() {
-                                Err(ProjectError::CommandInvalid(
-                                    "variable document scope cancelled".to_owned(),
-                                ))
-                            } else {
-                                before_replace()
-                            }
-                        })
+                        write_atomically_with_guard(
+                            &prepared.path,
+                            prepared.source.as_bytes(),
+                            || {
+                                if worker_scope.is_cancelled() {
+                                    return Err(ProjectError::CommandInvalid(
+                                        "variable document scope cancelled".to_owned(),
+                                    ));
+                                }
+                                let state =
+                                    project_state.as_ref().ok_or(ProjectError::NoProject)?;
+                                let lease = super::repository::WriteLease::acquire(state)?;
+                                before_replace()?;
+                                Ok(lease)
+                            },
+                        )
                         .map_err(VariableDocumentError::Project)?;
                         Ok(prepared)
                     } else {

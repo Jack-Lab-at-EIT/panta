@@ -27,7 +27,7 @@ pub use panta_file_exchange::parser::geometry::GeometryImportInput;
 pub use panta_file_exchange::parser::grid::{DecodedXmlGrid, GridDataset};
 pub use panta_file_exchange::parser::stl::STL_IMPORT_PARSER_VERSION;
 pub use panta_file_exchange::parser::vtu::{VtuAssociation, VtuCell, VtuField, VtuTopology};
-pub(crate) use repository::resolve_asset_path;
+pub(crate) use repository::{WriteLeaseError, resolve_asset_path};
 pub use service::{ProjectService, VariableDocumentError};
 pub use variable_document::{VariableDocumentCompletion, VariableDocumentRequest};
 pub use workspace::{
@@ -44,6 +44,11 @@ mod analysis_sequence;
 pub use analysis_sequence::{ANALYSIS_SEQUENCES, AnalysisSequenceDefinition};
 mod analysis_mesh_type;
 pub use analysis_mesh_type::{MESH_TYPES, SOLID_3D_MESH_TYPE};
+mod asset_capabilities;
+pub use asset_capabilities::{
+    AnalysisMeshRevisionCapability, AssetCapabilities, DisplayCapability, FillJobCapability,
+    ResultFieldCapability, SourceGeometryCapability, SourceMeshCapability,
+};
 mod plan_settings;
 pub use plan_settings::PlanSettings;
 mod process_settings;

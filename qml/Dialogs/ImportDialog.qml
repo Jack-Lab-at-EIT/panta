@@ -69,6 +69,8 @@ DialogWindow {
             return qsTranslate("ImportDialogErrors", "The file changed after preview. Select it again.");
         if (projectModel.errorCode === "project.import_asset_write_failed")
             return qsTranslate("ImportDialogErrors", "The asset could not be saved into the project.");
+        if (projectModel.errorCode === "project.import_recovery_required")
+            return projectModel.error;
         return qsTranslate("ImportDialogErrors", "The import operation could not be completed.");
     }
 

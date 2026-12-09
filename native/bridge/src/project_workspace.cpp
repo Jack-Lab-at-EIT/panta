@@ -120,12 +120,6 @@ QString ProjectViewModel::activeDocumentTitle() const {
     return QString{};
 }
 
-void ProjectViewModel::reset_documents() {
-    m_pendingVolumePreview.reset();
-    panta::ffi::project_service_workspace_reset(*m_service, tr("Welcome").toStdString());
-    refresh_workspace(true);
-}
-
 void ProjectViewModel::refresh_workspace(bool forceActiveNotification) {
     const auto snapshot = panta::ffi::project_service_workspace_snapshot(*m_service);
     QVariantList nextDocuments;
@@ -138,17 +132,19 @@ void ProjectViewModel::refresh_workspace(bool forceActiveNotification) {
                 {QStringLiteral("category"), QString::fromUtf8(document.diagnostic_category)},
                 {QStringLiteral("detail"), QString::fromUtf8(document.diagnostic_detail)}};
         }
-        nextDocuments.append(
-            QVariantMap{{QStringLiteral("id"), QString::fromUtf8(document.id)},
-                        {QStringLiteral("kind"), QString::fromUtf8(document.kind)},
-                        {QStringLiteral("state"), QString::fromUtf8(document.state)},
-                        {QStringLiteral("title"), QString::fromUtf8(document.title)},
-                        {QStringLiteral("message"), QString::fromUtf8(document.message_key)},
-                        {QStringLiteral("diagnostic"), diagnostic},
-                        {QStringLiteral("displayOrdinal"),
-                         QVariant::fromValue<qulonglong>(document.display_ordinal)},
-                        {QStringLiteral("displayCount"),
-                         QVariant::fromValue<qulonglong>(document.display_count)}});
+        const auto kind = QString::fromUtf8(document.kind);
+        nextDocuments.append(QVariantMap{
+            {QStringLiteral("id"), QString::fromUtf8(document.id)},
+            {QStringLiteral("kind"), kind},
+            {QStringLiteral("state"), QString::fromUtf8(document.state)},
+            {QStringLiteral("title"),
+             kind == QStringLiteral("welcome") ? tr("Welcome") : QString::fromUtf8(document.title)},
+            {QStringLiteral("message"), QString::fromUtf8(document.message_key)},
+            {QStringLiteral("diagnostic"), diagnostic},
+            {QStringLiteral("displayOrdinal"),
+             QVariant::fromValue<qulonglong>(document.display_ordinal)},
+            {QStringLiteral("displayCount"),
+             QVariant::fromValue<qulonglong>(document.display_count)}});
     }
 
     const bool documentsChangedValue = m_openDocuments != nextDocuments;
@@ -159,6 +155,7 @@ void ProjectViewModel::refresh_workspace(bool forceActiveNotification) {
         m_vtuResult->clear();
         resetVolumeMeshTool();
         m_activeDocumentId = nextActiveId;
+        resetAssetCapabilities();
         ++m_meshSelection;
         m_activeMesh.reset();
         prepareActiveMesh();

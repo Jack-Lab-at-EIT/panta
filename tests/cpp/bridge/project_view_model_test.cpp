@@ -1,6 +1,7 @@
 /// ProjectViewModel 回归：工程命令、错误映射及任务 080 的视口文档生命周期。
 
 #include "fill_controller.hpp"
+#include "import_interaction_controller.hpp"
 #include "mesh_frame_tracker.hpp"
 #include "panta/visualization/mesh_source.hpp"
 #include "panta/visualization/render_scene.hpp"
@@ -8,10 +9,12 @@
 #include "project_view_model.hpp"
 #include <QColor>
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QIODevice>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
@@ -1340,6 +1343,7 @@ TEST(ProjectViewModelExternalSyncTest, ConfirmedImportCompletesThroughBackground
     EXPECT_TRUE(finished.at(0).at(2).toBool());
     EXPECT_FALSE(model.importPending());
     EXPECT_EQ(model.importedPartNames(), QStringList{QStringLiteral("part")});
+    EXPECT_FALSE(QFile::exists(model.currentPath() + QStringLiteral(".import-recovery.json")));
     EXPECT_EQ(model.openDocuments().size(), 2);
     EXPECT_EQ(model.activeDocumentId(), QStringLiteral("import-1"));
     ASSERT_TRUE(wait_for_active_mesh(model, QStringLiteral("import-1")));
@@ -1353,6 +1357,277 @@ TEST(ProjectViewModelExternalSyncTest, ConfirmedImportCompletesThroughBackground
     EXPECT_TRUE(
         QFile::exists(QDir(fixture.filePath(QStringLiteral("Demo")))
                           .filePath(QStringLiteral("assets/meshes/mesh-import-1-r1.pmesh"))));
+}
+
+TEST(ProjectViewModelExternalSyncTest, UnresolvedImportRequestsReopenWithoutReportingFailure) {
+    QTemporaryDir fixture;
+    ASSERT_TRUE(fixture.isValid());
+    const auto source = fixture.filePath(QStringLiteral("part.stl"));
+    ASSERT_TRUE(write_fixture_file(source, "vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n"));
+    ProjectViewModel model;
+    ASSERT_TRUE(finish_project_operation(
+        model, model.createProject(QStringLiteral("Recovery"), fixture.path())));
+    auto* interaction = model.importInteraction();
+    using State = panta::bridge::ImportInteractionController::State;
+    ASSERT_TRUE(interaction->open());
+    QTRY_COMPARE(interaction->state(), State::Editing);
+    ASSERT_TRUE(interaction->previewFile(source));
+    QTRY_COMPARE(interaction->state(), State::Ready);
+
+    const auto project = model.currentPath();
+    const auto receipt = project + QStringLiteral(".import-recovery.json");
+    ASSERT_TRUE(write_fixture_file(receipt, "unreadable receipt"));
+    QSignalSpy recovery(&model, &ProjectViewModel::importPublicationNeedsRecovery);
+    QSignalSpy finished(&model, &ProjectViewModel::projectImportFinished);
+    ASSERT_TRUE(interaction->submit());
+    QTRY_COMPARE(interaction->state(), State::RecoveryRequired);
+    EXPECT_EQ(recovery.count(), 1);
+    EXPECT_EQ(finished.count(), 0);
+    EXPECT_EQ(model.errorCode(), QStringLiteral("project.import_recovery_required"));
+    EXPECT_FALSE(interaction->canSubmit());
+    EXPECT_TRUE(model.importedPartIds().isEmpty());
+    EXPECT_FALSE(model.saveProject());
+    EXPECT_EQ(model.errorCode(), QStringLiteral("project.import_recovery_required"));
+    ASSERT_TRUE(interaction->close());
+    QTRY_COMPARE(interaction->state(), State::Closed);
+    ASSERT_TRUE(model.openProject(project));
+    QTRY_VERIFY(!model.projectOperationPending());
+    EXPECT_EQ(model.errorCode(), QStringLiteral("project.import_recovery_required"));
+    EXPECT_TRUE(QFile::exists(receipt));
+}
+
+TEST(ProjectViewModelExternalSyncTest, ReopeningRecoveredImportRestoresDocumentOnce) {
+    QTemporaryDir fixture;
+    ASSERT_TRUE(fixture.isValid());
+    const auto source = fixture.filePath(QStringLiteral("part.stl"));
+    ASSERT_TRUE(write_fixture_file(source, "vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n"));
+    ProjectViewModel model;
+    ASSERT_TRUE(finish_project_operation(
+        model, model.createProject(QStringLiteral("RecoverPublished"), fixture.path())));
+    const auto project = model.currentPath();
+    const auto identity = [&project] {
+        QFile manifest(project);
+        if (!manifest.open(QIODevice::ReadOnly)) {
+            return QJsonObject{};
+        }
+        const auto bytes = manifest.readAll();
+        const auto hash = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex();
+        return QJsonObject{
+            {QStringLiteral("sha256"), QStringLiteral("sha256:") + QString::fromLatin1(hash)},
+            {QStringLiteral("revision"),
+             QJsonDocument::fromJson(bytes).object().value(QStringLiteral("revision"))}};
+    };
+    const auto old = identity();
+    ASSERT_FALSE(old.isEmpty());
+    ASSERT_TRUE(import_stl(model, source, QStringLiteral("millimeters"), false));
+    const auto candidate = identity();
+    ASSERT_NE(candidate, old);
+    const auto receipt = project + QStringLiteral(".import-recovery.json");
+    const auto pending = QJsonDocument(QJsonObject{
+        {QStringLiteral("version"), 1},
+        {QStringLiteral("old"), old},
+        {QStringLiteral("candidate"), candidate},
+        {QStringLiteral("import_id"), QStringLiteral("import-1")},
+        {QStringLiteral("old_import_ids"), QJsonArray{}},
+        {QStringLiteral("candidate_created"), QJsonArray{}},
+    });
+    ASSERT_TRUE(write_fixture_file(receipt, pending.toJson()));
+    model.requestAssetCapabilities();
+    QTRY_VERIFY(!model.assetCapabilitiesError().isEmpty());
+    EXPECT_TRUE(QFile::exists(receipt));
+
+    ProjectViewModel recovered;
+    ASSERT_TRUE(finish_project_operation(recovered, recovered.openProject(project)));
+    QTRY_COMPARE(recovered.activeDocumentId(), QStringLiteral("import-1"));
+    ASSERT_TRUE(wait_for_active_mesh(recovered, QStringLiteral("import-1")));
+    EXPECT_EQ(recovered.openDocuments().size(), 2);
+    EXPECT_FALSE(QFile::exists(receipt));
+    ASSERT_TRUE(finish_project_operation(recovered, recovered.openProject(project)));
+    EXPECT_EQ(recovered.openDocuments().size(), 1);
+    EXPECT_EQ(recovered.importedPartIds(), QStringList{QStringLiteral("import-1")});
+}
+
+TEST(ProjectViewModelExternalSyncTest, AssetCapabilitiesDiscardReadAcrossSave) {
+    class DeferredCapabilitiesViewModel final : public ProjectViewModel {
+      public:
+        bool deferNext = false;
+        std::function<void()> deferred;
+
+        void release() { ProjectViewModel::startAssetCapabilitiesWork(std::move(deferred)); }
+
+      protected:
+        void startAssetCapabilitiesWork(std::function<void()> work) override {
+            if (std::exchange(deferNext, false)) {
+                deferred = std::move(work);
+                return;
+            }
+            ProjectViewModel::startAssetCapabilitiesWork(std::move(work));
+        }
+    };
+
+    QTemporaryDir fixture;
+    ASSERT_TRUE(fixture.isValid());
+    const auto source = fixture.filePath(QStringLiteral("part.stl"));
+    ASSERT_TRUE(write_fixture_file(source, "vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n"));
+    DeferredCapabilitiesViewModel model;
+    ASSERT_TRUE(finish_project_operation(
+        model, model.createProject(QStringLiteral("CatalogRevision"), fixture.path())));
+    ASSERT_TRUE(import_stl(model, source, QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(wait_for_active_mesh(model, QStringLiteral("import-1")));
+    const auto partKey = QStringLiteral("part");
+    QTRY_VERIFY(!model.volumeMeshCatalog().isEmpty());
+    model.requestAssetCapabilities();
+    QTRY_COMPARE(model.assetCapabilities().value(partKey).toString(), QStringLiteral("import-1"));
+
+    model.deferNext = true;
+    model.refreshRequestedAssetCapabilities();
+    ASSERT_TRUE(model.deferred);
+    EXPECT_TRUE(model.assetCapabilities().isEmpty());
+    bool displayedStaleError = false;
+    QObject::connect(&model, &ProjectViewModel::assetCapabilitiesChanged, &model,
+                     [&] { displayedStaleError |= !model.assetCapabilitiesError().isEmpty(); });
+    ASSERT_TRUE(model.renameProject(QStringLiteral("Saved revision")));
+    ASSERT_TRUE(finish_project_operation(model, model.saveProject()));
+    model.release();
+    QTRY_COMPARE(model.assetCapabilities().value(partKey).toString(), QStringLiteral("import-1"));
+    EXPECT_FALSE(displayedStaleError);
+
+    model.deferNext = true;
+    model.refreshRequestedAssetCapabilities();
+    ASSERT_TRUE(model.deferred);
+    ASSERT_TRUE(finish_project_operation(
+        model, model.createProject(QStringLiteral("Another project"), fixture.path())));
+    model.release();
+    ASSERT_TRUE(import_stl(model, source, QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(wait_for_active_mesh(model, QStringLiteral("import-1")));
+    EXPECT_TRUE(model.assetCapabilities().isEmpty());
+    model.requestAssetCapabilities();
+    QTRY_COMPARE(model.assetCapabilities().value(partKey).toString(), QStringLiteral("import-1"));
+    EXPECT_FALSE(displayedStaleError);
+}
+
+TEST(ProjectViewModelExternalSyncTest, DocumentSwitchReusesVolumeCatalogAndDefersCapabilities) {
+    class CountingCatalogViewModel final : public ProjectViewModel {
+      public:
+        int reads = 0;
+        int capabilityReads = 0;
+
+      protected:
+        void startVolumeMeshCatalogWork(std::function<void()> work) override {
+            ++reads;
+            ProjectViewModel::startVolumeMeshCatalogWork(std::move(work));
+        }
+        void startAssetCapabilitiesWork(std::function<void()> work) override {
+            ++capabilityReads;
+            ProjectViewModel::startAssetCapabilitiesWork(std::move(work));
+        }
+    };
+
+    QTemporaryDir fixture;
+    ASSERT_TRUE(fixture.isValid());
+    const auto source = fixture.filePath(QStringLiteral("part.stl"));
+    ASSERT_TRUE(write_fixture_file(source, "vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n"));
+    CountingCatalogViewModel model;
+    ASSERT_TRUE(finish_project_operation(
+        model, model.createProject(QStringLiteral("CatalogDemand"), fixture.path())));
+    ASSERT_TRUE(import_stl(model, source, QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(import_stl(model, source, QStringLiteral("millimeters"), false));
+    const auto first = QStringLiteral("import-1");
+    const auto second = QStringLiteral("import-2");
+    QTRY_VERIFY(model.volumeMeshCatalog().contains(second));
+    const auto catalog = model.volumeMeshCatalog();
+    const auto initialReads = model.reads;
+
+    model.activateDocument(first);
+    QTRY_COMPARE(model.activeDocumentId(), first);
+    model.activateDocument(second);
+    QTRY_COMPARE(model.activeDocumentId(), second);
+    model.refreshRequestedAssetCapabilities();
+    EXPECT_EQ(model.reads, initialReads);
+    EXPECT_EQ(model.volumeMeshCatalog(), catalog);
+    EXPECT_TRUE(model.assetCapabilities().isEmpty());
+
+    model.requestAssetCapabilities();
+    QTRY_COMPARE(model.assetCapabilities().value(QStringLiteral("part")).toString(), second);
+    EXPECT_EQ(model.capabilityReads, 1);
+    model.requestAssetCapabilities();
+    EXPECT_EQ(model.reads, initialReads);
+    EXPECT_EQ(model.capabilityReads, 1);
+    model.activateDocument(first);
+    QTRY_COMPARE(model.activeDocumentId(), first);
+    EXPECT_TRUE(model.assetCapabilities().isEmpty());
+    EXPECT_EQ(model.reads, initialReads);
+    EXPECT_EQ(model.capabilityReads, 1);
+    EXPECT_EQ(model.volumeMeshCatalog(), catalog);
+}
+
+TEST(ProjectViewModelExternalSyncTest, CatalogPublishesWhileCapabilitiesWorkerIsOccupied) {
+    struct Gate {
+        std::promise<void> entered;
+        std::promise<void> release;
+        std::shared_future<void> released = release.get_future().share();
+        std::atomic_bool opened = false;
+
+        void open() {
+            if (!opened.exchange(true)) {
+                release.set_value();
+            }
+        }
+    };
+    class GatedCapabilitiesViewModel final : public ProjectViewModel {
+      public:
+        bool gateNextCapabilitiesRead = false;
+        std::shared_ptr<Gate> gate;
+
+      protected:
+        void startAssetCapabilitiesWork(std::function<void()> work) override {
+            if (std::exchange(gateNextCapabilitiesRead, false)) {
+                gate = std::make_shared<Gate>();
+                const auto activeGate = gate;
+                ProjectViewModel::startAssetCapabilitiesWork([work = std::move(work), activeGate] {
+                    activeGate->entered.set_value();
+                    activeGate->released.wait();
+                    work();
+                });
+                return;
+            }
+            ProjectViewModel::startAssetCapabilitiesWork(std::move(work));
+        }
+    };
+
+    QTemporaryDir fixture;
+    ASSERT_TRUE(fixture.isValid());
+    const auto source = fixture.filePath(QStringLiteral("part.stl"));
+    ASSERT_TRUE(write_fixture_file(source, "vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n"));
+    GatedCapabilitiesViewModel model;
+    ASSERT_TRUE(finish_project_operation(
+        model, model.createProject(QStringLiteral("OccupiedCapabilities"), fixture.path())));
+    ASSERT_TRUE(import_stl(model, source, QStringLiteral("millimeters"), false));
+    ASSERT_TRUE(wait_for_active_mesh(model, QStringLiteral("import-1")));
+    QTRY_VERIFY(!model.volumeMeshCatalog().isEmpty());
+    model.requestAssetCapabilities();
+    QTRY_VERIFY(!model.assetCapabilities().isEmpty());
+
+    model.gateNextCapabilitiesRead = true;
+    model.refreshRequestedAssetCapabilities();
+    const auto gate = model.gate;
+    ASSERT_NE(gate, nullptr);
+    const auto releaseGate = qScopeGuard([gate] { gate->open(); });
+    ASSERT_EQ(gate->entered.get_future().wait_for(std::chrono::seconds(10)),
+              std::future_status::ready);
+    ASSERT_TRUE(model.assetCapabilities().isEmpty());
+
+    QSignalSpy catalogChanged(&model, &ProjectViewModel::volumeMeshCatalogChanged);
+    ASSERT_TRUE(finish_project_operation(
+        model, model.createProject(QStringLiteral("CatalogWhileBusy"), fixture.path())));
+    // 工程切换会先清空目录，再由独立 worker 发布成功读取结果。
+    QTRY_VERIFY(catalogChanged.count() >= 2);
+    EXPECT_TRUE(model.volumeMeshCatalog().isEmpty());
+    EXPECT_TRUE(model.volumeMeshCatalogError().isEmpty());
+
+    gate->open();
+    ProjectViewModel::finishBackgroundWork();
+    EXPECT_TRUE(model.assetCapabilities().isEmpty());
 }
 
 TEST(ProjectViewModelExternalSyncTest, SameFormatMismatchedConfirmationKeepsThePreviewReady) {

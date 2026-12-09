@@ -145,7 +145,7 @@ impl GeometryPayload {
             id,
             format_version: FORMAT_VERSION,
             relative_path,
-            digest,
+            digest: digest.clone(),
             embedded_triangle_count: self.embedded_triangle_count,
         };
         Ok((
@@ -153,6 +153,7 @@ impl GeometryPayload {
             MeshAssetPublication {
                 path,
                 created,
+                receipt_digest: created.then_some(digest),
                 committed: false,
             },
         ))

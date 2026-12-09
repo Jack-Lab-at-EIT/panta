@@ -30,6 +30,7 @@ pub mod bridge {
     struct FillPoll {
         stage: FillStage,
         terminal: bool,
+        cancellable: bool,
         archived: bool,
         detail: String,
         progress_text: String,

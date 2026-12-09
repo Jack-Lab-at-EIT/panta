@@ -2,7 +2,7 @@
 
 use super::import_volume_mesh::VolumeImport;
 use super::model::{self, next_revision};
-use super::repository::WriteLease;
+use super::repository::{WriteLease, bytes_digest};
 use super::step_mesh::StepGeneration;
 use super::{ProjectError, ProjectState, resolve_asset_path};
 use panta_mesh::{
@@ -72,6 +72,7 @@ pub(super) fn publish_generated_volume(
         let mut published = MeshAssetPublication {
             path,
             created,
+            receipt_digest: None,
             committed: false,
         };
         candidate.mesh_assets.insert(
@@ -177,11 +178,21 @@ fn volume_file_length(path: &Path) -> Result<u64, ProjectError> {
 pub(super) fn write_mesh_asset_or_reuse(
     path: &Path,
     mesh: MeshAssetRef<'_>,
-) -> Result<Option<(String, bool)>, ProjectError> {
+) -> Result<Option<(String, MeshAssetPublication)>, ProjectError> {
     let (bytes, digest) = encode_mesh_asset_ref(mesh).map_err(|error| {
         ProjectError::ImportAssetWriteFailed(format!("encode mesh asset: {error}"))
     })?;
-    write_mesh_bytes_or_reuse(path, &bytes).map(|written| written.map(|created| (digest, created)))
+    Ok(write_mesh_bytes_or_reuse(path, &bytes)?.map(|created| {
+        (
+            digest,
+            MeshAssetPublication {
+                path: path.to_path_buf(),
+                created,
+                receipt_digest: created.then(|| bytes_digest(&bytes)),
+                committed: false,
+            },
+        )
+    }))
 }
 
 pub(super) fn write_mesh_bytes_or_reuse(
@@ -311,6 +322,7 @@ struct TemporaryAsset {
 pub(super) struct MeshAssetPublication {
     pub(super) path: PathBuf,
     pub(super) created: bool,
+    pub(super) receipt_digest: Option<String>,
     pub(super) committed: bool,
 }
 

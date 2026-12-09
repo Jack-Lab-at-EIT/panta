@@ -1,7 +1,8 @@
 use super::{Event, ImportFlow, PendingImport, State, map_import_error};
 use crate::execution::Executor;
-use crate::project::ProjectService;
+use crate::project::repository::has_import_recovery_receipt;
 use crate::project::temp_directory;
+use crate::project::{ProjectError, ProjectService};
 use panta_file_exchange::import::ImportError;
 use panta_file_exchange::parser::stl::StlError;
 use std::fs;
@@ -109,6 +110,9 @@ fn reopen_validates_indexed_assets_independently_of_source_format()
         })?;
     let request = service.begin_indexed_import(prepared, false, None)?;
     let record = finish_import(&mut service, request)?;
+    assert!(!crate::project::repository::has_import_recovery_receipt(
+        &project.path
+    )?);
     drop(service);
     fs::remove_file(source)?;
 
@@ -425,6 +429,9 @@ fn imported_mesh_does_not_depend_on_source_file_after_commit()
     let mut service = ProjectService::new();
     let project = service.create(&fixture.root, "Portable mesh")?;
     let record = service.import_stl(&source, "millimeters", false)?;
+    assert!(!crate::project::repository::has_import_recovery_receipt(
+        &project.path
+    )?);
     let sidecar_path = service
         .current
         .as_ref()
@@ -626,6 +633,7 @@ fn late_cancel_rejects_and_delivers_manifest_outcome() -> Result<(), Box<dyn std
         gated.recv_timeout(Duration::from_secs(2))?;
         assert!(!service.cancel_import(1));
         assert!(service.finish_import(1)?.is_none());
+        assert!(!has_import_recovery_receipt(&project.path)?);
         assert_eq!(fs::read(&project.path)?, before);
         release.send(())?;
         worker.join().map_err(|_| "commit fixture panicked")?;
@@ -642,12 +650,173 @@ fn late_cancel_rejects_and_delivers_manifest_outcome() -> Result<(), Box<dyn std
             assert!(service.imports()?.is_empty());
             assert_eq!(fs::read(&project.path)?, before);
         } else {
+            assert!(has_import_recovery_receipt(&project.path)?);
             let record = service.finish_import(1)?.ok_or("commit receipt absent")?;
             assert_eq!(service.imports()?, std::slice::from_ref(&record));
             assert_eq!(service.document_workspace().active_document_id, record.id);
         }
+        assert!(!has_import_recovery_receipt(&project.path)?);
         assert!(service.finish_import(1).is_err());
     }
+    Ok(())
+}
+
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "commits a compressed mesh sidecar through zstd native FFI"
+)]
+fn recovered_import_receipt_survives_dropped_preparation_then_opens_once()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::project::repository::WriteLease;
+
+    let fixture = temp_directory::Fixture::new()?;
+    let source = fixture.root.join("recover.stl");
+    write_triangle(&source)?;
+    let mut service = ProjectService::new();
+    let project = service.create(&fixture.root, "Recover import")?;
+    let old_manifest = fs::read(&project.path)?;
+    let old_state = service
+        .current
+        .as_ref()
+        .ok_or("old project state missing")?
+        .clone();
+    let record = service.import_stl(&source, "millimeters", false)?;
+    let mut candidate = service
+        .current
+        .as_ref()
+        .ok_or("candidate project state missing")?
+        .clone();
+    candidate.persisted_revision = old_state.persisted_revision;
+    fs::write(&project.path, old_manifest)?;
+
+    let lease = WriteLease::acquire(&old_state)?;
+    let error = lease
+        .commit_import_with_hooks(
+            &mut candidate,
+            &record.id,
+            &[],
+            || Ok(()),
+            |from, to| {
+                fs::rename(from, to)?;
+                Err(std::io::Error::other("rename reported after publication"))
+            },
+            |_path| Err(std::io::Error::other("manifest observation unavailable")),
+        )
+        .err()
+        .ok_or("unknown publication outcome unexpectedly succeeded")?;
+    assert_eq!(error.code(), "project.import_recovery_required");
+    drop(lease);
+
+    let prepared = crate::project::command_job::prepare_open(&project.path)?;
+    drop(prepared);
+    assert!(crate::project::repository::has_import_recovery_receipt(
+        &project.path
+    )?);
+
+    let mut reopened = ProjectService::new();
+    let prepared = crate::project::command_job::prepare_open(&project.path)?;
+    let receipt = project.path.with_extension("panta.import-recovery.json");
+    let held_receipt = receipt.with_extension("held");
+    fs::rename(&receipt, &held_receipt)?;
+    fs::create_dir(&receipt)?;
+    reopened.publish_project_replacement(prepared)?;
+    assert!(
+        reopened
+            .document_workspace()
+            .documents
+            .iter()
+            .any(|document| document.id == record.id)
+    );
+    assert!(reopened.import_recovery_required);
+    assert!(matches!(
+        reopened.save(),
+        Err(ProjectError::ImportRecoveryRequired(_))
+    ));
+    fs::remove_dir(&receipt)?;
+    fs::rename(held_receipt, &receipt)?;
+
+    reopened.open(&project.path)?;
+    assert!(!reopened.import_recovery_required);
+    let documents = reopened.workspace.snapshot().documents;
+    assert_eq!(
+        documents
+            .iter()
+            .filter(|document| document.id == record.id)
+            .count(),
+        1
+    );
+    assert!(!crate::project::repository::has_import_recovery_receipt(
+        &project.path
+    )?);
+    Ok(())
+}
+
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "commits a compressed mesh sidecar through zstd native FFI"
+)]
+fn unconsumed_success_keeps_receipt_until_explicit_reopen() -> Result<(), Box<dyn std::error::Error>>
+{
+    let fixture = temp_directory::Fixture::new()?;
+    let source = fixture.root.join("unconsumed.stl");
+    write_triangle(&source)?;
+    let mut service = ProjectService::new();
+    let project = service.create(&fixture.root, "Unconsumed import")?;
+    let mut observer = ProjectService::new();
+    observer.open(&project.path)?;
+
+    let executor = Executor::new("unconsumed-import-test", 1, 1);
+    service.execution.writes = Arc::clone(&executor);
+    let preview = begin_stl_preview(&mut service, &source)?;
+    finish_preview(&mut service, preview)?;
+    let request = service.confirm_import_preview(preview, &source, "millimeters", false, None)?;
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        let manifest: serde_json::Value = serde_json::from_slice(&fs::read(&project.path)?)?;
+        if manifest["imports"]
+            .as_array()
+            .is_some_and(|imports| !imports.is_empty())
+            && crate::project::repository::has_import_recovery_receipt(&project.path)?
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "import was not published"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    drop(service);
+    executor.close_and_wait();
+    assert!(crate::project::repository::has_import_recovery_receipt(
+        &project.path
+    )?);
+    assert_eq!(
+        observer
+            .save()
+            .err()
+            .ok_or("second service wrote during recovery")?
+            .code(),
+        "project.import_recovery_required"
+    );
+
+    observer.open(&project.path)?;
+    let documents = observer.workspace.snapshot().documents;
+    assert_eq!(
+        documents
+            .iter()
+            .filter(|document| document.id == "import-1")
+            .count(),
+        1
+    );
+    assert!(!crate::project::repository::has_import_recovery_receipt(
+        &project.path
+    )?);
+    assert!(request > 0);
     Ok(())
 }
 

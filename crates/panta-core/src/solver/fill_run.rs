@@ -11,7 +11,7 @@ use super::{
     FillInputProfile, FillProcessOverrides, FillRunParameters, SolverAdapter, SolverJob,
     SolverResult, SolverStatus, at_path, invalid, publish_metadata,
 };
-use crate::project::{ProjectCommand, ProjectService};
+use crate::project::{ProjectError, ProjectService, WriteLeaseError};
 use history::result_progress;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
@@ -70,6 +70,8 @@ impl FillStage {
 #[derive(Debug, Clone)]
 pub struct FillUpdate {
     pub stage: FillStage,
+    /// 当前可以接受停止请求，包括归档等待写租约期间。
+    pub cancellable: bool,
     /// 终态已从磁盘读取或成功写入，重开工程时应按磁盘重新验证。
     pub archived: bool,
     pub detail: String,
@@ -143,6 +145,7 @@ impl FillRun {
         let cancel = Arc::new(AtomicBool::new(false));
         let update = Arc::new(Mutex::new(FillUpdate {
             stage: FillStage::Preparing,
+            cancellable: true,
             archived: false,
             detail: String::new(),
             progress: None,
@@ -161,12 +164,13 @@ impl FillRun {
             part,
             process,
         };
+        let request_path = request.mesh_project.clone();
         let worker = thread::Builder::new()
             .name("panta-fill".to_owned())
             .spawn(move || {
                 let outcome =
                     run_fill(request, &worker_cancel, &worker_update, validation_receiver);
-                finish_run(&worker_update, &worker_cancel, outcome);
+                finish_run(&worker_update, &worker_cancel, &request_path, outcome);
             })?;
         Ok(Self {
             cancel,
@@ -184,13 +188,13 @@ impl FillRun {
             .clone()
     }
 
-    /// 请求停止并返回是否已受理。终态开始持久化后返回 `false`，受理后的实际状态由快照给出。
+    /// 请求停止并返回是否已受理。终态写入期间拒绝停止，等待写租约时可停止等待。
     pub fn cancel(&self) -> bool {
         let state = self
             .update
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if state.stage == FillStage::Finalizing || state.stage.is_terminal() {
+        if !state.cancellable {
             return false;
         }
         self.cancel.store(true, Ordering::Relaxed);
@@ -213,9 +217,10 @@ impl FillRun {
 
 impl Drop for FillRun {
     fn drop(&mut self) {
-        self.cancel();
         // 应用退出前，后台必须完成终止和回收子进程。
+        self.cancel.store(true, Ordering::Relaxed);
         if let Some(worker) = self.worker.take() {
+            worker.thread().unpark();
             let _ = worker.join();
         }
     }
@@ -224,9 +229,7 @@ impl Drop for FillRun {
 fn open_project(path: &Path) -> io::Result<ProjectService> {
     let mut project = ProjectService::new();
     project
-        .execute(ProjectCommand::Open {
-            path: std::path::absolute(path)?,
-        })
+        .open_published(&std::path::absolute(path)?)
         .map_err(io::Error::other)?;
     Ok(project)
 }
@@ -291,7 +294,9 @@ fn run_fill(
     if cancel.load(Ordering::Relaxed) {
         return Ok(FillStage::Cancelled);
     }
-    let directory = create_run_directory(&root)?;
+    let directory = project
+        .with_project_write_lease(|| create_run_directory(&root))
+        .map_err(|error| io::Error::other(ProjectError::from(error)))??;
     publish_metadata(
         &directory.join("mesh-provenance.json"),
         &serde_json::json!({
@@ -359,10 +364,16 @@ fn run_fill(
     Ok(state)
 }
 
-fn finish_run(update: &Mutex<FillUpdate>, cancel: &AtomicBool, outcome: io::Result<FillStage>) {
+fn finish_run(
+    update: &Mutex<FillUpdate>,
+    cancel: &AtomicBool,
+    project_path: &Path,
+    outcome: io::Result<FillStage>,
+) {
     let mut current = update
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    current.cancellable = false;
     let (mut stage, mut detail) = if cancel.load(Ordering::Relaxed) {
         (FillStage::Cancelled, String::new())
     } else {
@@ -374,31 +385,116 @@ fn finish_run(update: &Mutex<FillUpdate>, cancel: &AtomicBool, outcome: io::Resu
     if let Some(directory) = current.directory.clone() {
         current.stage = FillStage::Finalizing;
         drop(current);
-        let path = directory.join(JOB_STATE);
-        let recorded = publish_metadata(
-            &path,
-            &JobState {
-                stage,
-                detail: detail.clone(),
-                finished_ms: unix_millis(SystemTime::now()).unwrap_or_default(),
-            },
+        let archived = archive_terminal(
+            project_path,
+            &directory,
+            stage,
+            detail.clone(),
+            update,
+            cancel,
         );
         current = update
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        current.archived = recorded.is_ok();
-        if let Err(error) = recorded {
-            stage = FillStage::Failed;
-            if !detail.is_empty() {
-                detail.push('\n');
+        match archived {
+            Ok((archived_stage, archived_detail, recorded)) => {
+                stage = archived_stage;
+                detail = archived_detail;
+                current.archived = recorded;
             }
-            detail.push_str(&at_path("无法保存充填作业终态", &path, error).to_string());
+            Err(error) => {
+                let path = directory.join(JOB_STATE);
+                stage = FillStage::Failed;
+                if !detail.is_empty() {
+                    detail.push('\n');
+                }
+                detail.push_str(&at_path("无法保存充填作业终态", &path, error).to_string());
+            }
         }
     }
     current.stage = stage;
     current.detail = detail;
     if matches!(stage, FillStage::Failed | FillStage::Cancelled) {
         current.frames.clear();
+    }
+}
+
+fn archive_terminal(
+    project_path: &Path,
+    directory: &Path,
+    mut stage: FillStage,
+    mut detail: String,
+    update: &Mutex<FillUpdate>,
+    cancel: &AtomicBool,
+) -> io::Result<(FillStage, String, bool)> {
+    let path = directory.join(JOB_STATE);
+    loop {
+        // 与 cancel 在同一锁内关闭停止窗口，保证已受理的停止不会晚于这轮终态选择。
+        let cancelled = {
+            let mut state = update
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.cancellable = false;
+            cancel.load(Ordering::Relaxed)
+        };
+        if cancelled {
+            stage = FillStage::Cancelled;
+            detail.clear();
+        }
+        match try_archive_terminal(project_path, &path, stage, &detail) {
+            Ok(true) => return Ok((stage, detail, true)),
+            Ok(false) => {
+                if cancel.load(Ordering::Relaxed) {
+                    return Ok((FillStage::Cancelled, String::new(), false));
+                }
+                update
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .cancellable = true;
+                thread::park_timeout(Duration::from_millis(100));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn try_archive_terminal(
+    project_path: &Path,
+    state_path: &Path,
+    stage: FillStage,
+    detail: &str,
+) -> io::Result<bool> {
+    let project = match open_project(project_path) {
+        Ok(project) => project,
+        Err(error)
+            if matches!(
+                error
+                    .get_ref()
+                    .and_then(|error| error.downcast_ref::<ProjectError>()),
+                Some(ProjectError::ImportRecoveryRequired(_))
+            ) =>
+        {
+            return Ok(false);
+        }
+        Err(error) => return Err(error),
+    };
+    match project.with_project_write_lease(|| {
+        publish_metadata(
+            state_path,
+            &JobState {
+                stage,
+                detail: detail.to_owned(),
+                finished_ms: unix_millis(SystemTime::now()).unwrap_or_default(),
+            },
+        )
+    }) {
+        Ok(outcome) => outcome.map(|()| true),
+        Err(
+            WriteLeaseError::Busy
+            | WriteLeaseError::RevisionChanged
+            | WriteLeaseError::Project(ProjectError::ImportRecoveryRequired(_)),
+        ) => Ok(false),
+        Err(error) => Err(io::Error::other(ProjectError::from(error))),
     }
 }
 
@@ -570,6 +666,161 @@ mod tests {
     use super::*;
     use crate::project::{GridDataset, NativeImportSource, VtuCell, VtuTopology, temp_directory};
 
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    fn create_project(
+        location: &Path,
+        name: &str,
+    ) -> Result<(ProjectService, crate::project::ProjectSnapshot), Box<dyn std::error::Error>> {
+        let mut project = ProjectService::new();
+        let snapshot = project.create(location, name)?;
+        Ok((project, snapshot))
+    }
+
+    fn receipt_path(project: &Path) -> PathBuf {
+        project.with_extension("panta.import-recovery.json")
+    }
+
+    #[test]
+    fn opened_project_rejects_fill_reservation_when_receipt_appears() -> TestResult {
+        let fixture = temp_directory::Fixture::new()?;
+        let (project, snapshot) = create_project(&fixture.root, "Fill reservation")?;
+        let receipt = receipt_path(&snapshot.path);
+        fs::write(&receipt, b"pending")?;
+        let reserved = project.with_project_write_lease(|| -> io::Result<_> {
+            let directory = fixture.root.join("run-must-not-exist");
+            fs::create_dir(&directory)?;
+            Ok(directory)
+        });
+        assert!(matches!(
+            reserved,
+            Err(WriteLeaseError::Project(
+                ProjectError::ImportRecoveryRequired(_)
+            ))
+        ));
+        assert!(!fixture.root.join("run-must-not-exist").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn terminal_archive_waits_for_receipt_and_is_scoped_to_its_project() -> TestResult {
+        let fixture = temp_directory::Fixture::new()?;
+        let (_project, snapshot) = create_project(&fixture.root, "Fill archive")?;
+        let (_other_project, other_snapshot) = create_project(&fixture.root, "Other project")?;
+        let receipt = receipt_path(&snapshot.path);
+        fs::write(&receipt, b"pending")?;
+        let directory = fixture.root.join("reserved-run");
+        fs::create_dir(&directory)?;
+        let state_path = directory.join(JOB_STATE);
+
+        assert!(!try_archive_terminal(
+            &snapshot.path,
+            &state_path,
+            FillStage::Completed,
+            ""
+        )?);
+        assert!(!state_path.exists());
+
+        let hidden_manifest = snapshot.path.with_extension("unobserved-manifest");
+        fs::rename(&snapshot.path, &hidden_manifest)?;
+        assert!(!try_archive_terminal(
+            &snapshot.path,
+            &state_path,
+            FillStage::Completed,
+            ""
+        )?);
+        assert!(!state_path.exists());
+        fs::rename(hidden_manifest, &snapshot.path)?;
+
+        let other_directory = fixture.root.join("other-run");
+        fs::create_dir(&other_directory)?;
+        let other_state = other_directory.join(JOB_STATE);
+        assert!(try_archive_terminal(
+            &other_snapshot.path,
+            &other_state,
+            FillStage::Completed,
+            ""
+        )?);
+        assert!(other_state.is_file());
+
+        fs::remove_file(receipt)?;
+        assert!(try_archive_terminal(
+            &snapshot.path,
+            &state_path,
+            FillStage::Completed,
+            ""
+        )?);
+        let archived: JobState = serde_json::from_slice(&fs::read(state_path)?)?;
+        assert_eq!(archived.stage, FillStage::Completed);
+        Ok(())
+    }
+
+    #[test]
+    fn stopping_while_archive_is_blocked_keeps_the_unpublished_output() -> TestResult {
+        let fixture = temp_directory::Fixture::new()?;
+        let (_project, snapshot) = create_project(&fixture.root, "Fill stop during recovery")?;
+        let directory = snapshot
+            .path
+            .with_file_name("runs/fill/import-1/run-reserved");
+        fs::create_dir_all(&directory)?;
+        let output = directory.join("solver.log");
+        fs::write(&output, b"completed solver output")?;
+        fs::write(receipt_path(&snapshot.path), b"pending")?;
+        let update = Arc::new(Mutex::new(FillUpdate {
+            stage: FillStage::Running,
+            cancellable: true,
+            archived: false,
+            detail: String::new(),
+            progress: None,
+            parameters: FillRunParameters::default(),
+            recent_progress: String::new(),
+            diagnostics: String::new(),
+            directory: Some(directory.clone()),
+            frames: Vec::new(),
+        }));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (worker_cancel, worker_update) = (Arc::clone(&cancel), Arc::clone(&update));
+        let worker = thread::spawn(move || {
+            finish_run(
+                &worker_update,
+                &worker_cancel,
+                &snapshot.path,
+                Ok(FillStage::Completed),
+            );
+        });
+        let run = FillRun {
+            cancel,
+            update,
+            validation: mpsc::channel().0,
+            worker: Some(worker),
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            let update = run.snapshot();
+            if update.stage == FillStage::Finalizing && update.cancellable && run.cancel() {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "archive did not wait for recovery"
+            );
+            thread::sleep(Duration::from_millis(1));
+        }
+        while !run.snapshot().stage.is_terminal() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "cancelled archive did not finish"
+            );
+            thread::sleep(Duration::from_millis(1));
+        }
+        let stopped = run.snapshot();
+        assert_eq!(stopped.stage, FillStage::Cancelled);
+        assert!(!stopped.cancellable && !stopped.archived);
+        assert!(!directory.join(JOB_STATE).exists());
+        assert_eq!(fs::read(output)?, b"completed solver output");
+        Ok(())
+    }
+
     #[test]
     fn log_tail_replaces_utf8_fragments_at_the_read_boundary()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -703,6 +954,7 @@ mod tests {
         let cancel = Arc::new(AtomicBool::new(false));
         let update = Arc::new(Mutex::new(FillUpdate {
             stage: FillStage::Running,
+            cancellable: true,
             archived: false,
             detail: String::new(),
             progress: None,

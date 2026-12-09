@@ -231,6 +231,20 @@ impl IndexedSurfaceProjection {
 }
 
 impl IndexedMesh {
+    /// 返回四面体单元中不同 `region_id` 的数量；缺失或无效标签按区域零处理。
+    pub fn tetrahedral_region_count(&self) -> u32 {
+        let regions = self.cell_label("region_id");
+        let count = group_ids(
+            self.cells
+                .iter()
+                .enumerate()
+                .filter(|(_, cell)| matches!(cell, IndexedCell::Tetrahedron(_)))
+                .map(|(index, _)| label_at(regions, index)),
+        )
+        .len();
+        u32::try_from(count).unwrap_or(u32::MAX)
+    }
+
     /// 校验节点、单元连接和可选单元标签，供文件边界与持久化入口调用。
     pub fn validate(&self) -> Result<(), String> {
         if self.points.is_empty()
@@ -564,6 +578,31 @@ fn group_ids(labels: impl Iterator<Item = u32>) -> BTreeMap<u32, u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tetrahedral_region_count_uses_solver_region_label_rules() {
+        let mesh = IndexedMesh {
+            points: vec![[0.; 3]; 8],
+            cells: vec![
+                IndexedCell::Tetrahedron([0, 1, 2, 3]),
+                IndexedCell::Triangle([0, 1, 2]),
+                IndexedCell::Tetrahedron([4, 5, 6, 7]),
+            ],
+            labels: vec![ScalarField {
+                association: FieldAssociation::Cell,
+                name: "region_id".to_owned(),
+                units: String::new(),
+                values: vec![Some(1.), Some(4.), Some(2.)],
+            }],
+        };
+
+        assert_eq!(mesh.tetrahedral_region_count(), 2);
+        let unlabeled = IndexedMesh {
+            labels: Vec::new(),
+            ..mesh
+        };
+        assert_eq!(unlabeled.tetrahedral_region_count(), 1);
+    }
 
     #[test]
     fn display_compaction_preserves_coincident_node_ids_and_drops_unreferenced_points()

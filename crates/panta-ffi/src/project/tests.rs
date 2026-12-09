@@ -19,7 +19,7 @@ fn workspace_bridge_reloads_a_closed_mesh_and_preserves_tab_identity()
     use crate::{
         project_service_workspace_activate, project_service_workspace_close,
         project_service_workspace_move, project_service_workspace_open_import,
-        project_service_workspace_reset, project_service_workspace_snapshot,
+        project_service_workspace_snapshot,
     };
     use std::time::{Duration, Instant};
 
@@ -30,7 +30,7 @@ fn workspace_bridge_reloads_a_closed_mesh_and_preserves_tab_identity()
     service.service.create(&fixture.root, "Workspace")?;
     let first = service.service.import_stl(&source, "millimeters", false)?;
     let second = service.service.import_stl(&source, "millimeters", false)?;
-    project_service_workspace_reset(&mut service, "Welcome back".into());
+    service.service.reset_document_workspace("Welcome back");
     service
         .service
         .publish_import_document(&first.id, "Surface");

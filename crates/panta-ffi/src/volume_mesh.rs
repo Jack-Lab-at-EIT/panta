@@ -64,10 +64,8 @@ pub(super) fn volume_mesh_preview(
     part: &str,
     selected_asset: &str,
 ) -> io::Result<Box<VolumeMeshPreview>> {
-    let service =
-        crate::step_mesh::mesh_cli_open_project(project_path).map_err(io::Error::other)?;
-    let project = &service.service;
-    let (asset, revision) = resolve_volume_mesh(project, part, selected_asset)?;
+    let project = crate::project::open_published_project(project_path).map_err(io::Error::other)?;
+    let (asset, revision) = resolve_volume_mesh(&project, part, selected_asset)?;
     let mesh = project
         .read_generated_volume_mesh(&asset)
         .map_err(io::Error::other)?;
@@ -95,10 +93,30 @@ pub(super) fn volume_preview_triangles(preview: &VolumeMeshPreview) -> &[u32] {
     preview.surface.triangles.as_flattened()
 }
 
-pub(super) fn volume_mesh_catalog(project_path: &str) -> io::Result<Vec<bridge::PartVolumeMeshes>> {
-    let service =
-        crate::step_mesh::mesh_cli_open_project(project_path).map_err(io::Error::other)?;
-    Ok(solver::volume_mesh_catalog(&service.service)
+pub(super) fn project_service_persisted_revision(service: &ProjectService) -> u64 {
+    service.service.persisted_revision().unwrap_or_default()
+}
+
+/// 在后台打开已发布的工程修订，工作线程不触发待定事务恢复。
+fn open_catalog_project(
+    project_path: &str,
+    persisted_revision: u64,
+) -> io::Result<project::ProjectService> {
+    let project = crate::project::open_published_project(project_path).map_err(io::Error::other)?;
+    if project.persisted_revision() != Some(persisted_revision) {
+        return Err(io::Error::other(
+            "The project changed on disk. Reopen the project.",
+        ));
+    }
+    Ok(project)
+}
+
+pub(super) fn project_volume_mesh_catalog(
+    project_path: &str,
+    persisted_revision: u64,
+) -> io::Result<Vec<bridge::PartVolumeMeshes>> {
+    let project = open_catalog_project(project_path, persisted_revision)?;
+    Ok(solver::volume_mesh_catalog(&project)
         .map_err(io::Error::other)?
         .into_iter()
         .map(|part| bridge::PartVolumeMeshes {
@@ -122,12 +140,93 @@ pub(super) fn volume_mesh_catalog(project_path: &str) -> io::Result<Vec<bridge::
         .collect())
 }
 
+pub(super) fn project_part_asset_capabilities(
+    project_path: &str,
+    persisted_revision: u64,
+    active_part: &str,
+) -> io::Result<bridge::PartAssetCapabilities> {
+    let project = open_catalog_project(project_path, persisted_revision)?;
+    Ok(project
+        .asset_capabilities(active_part)
+        .map_err(io::Error::other)?
+        .map(part_capabilities)
+        .unwrap_or_default())
+}
+
+fn part_capabilities(part: project::AssetCapabilities) -> bridge::PartAssetCapabilities {
+    use project::{SourceGeometryCapability, SourceMeshCapability};
+
+    let source_geometry = match part.source_geometry {
+        SourceGeometryCapability::None => "none",
+        SourceGeometryCapability::PreciseCad => "precise-cad",
+        SourceGeometryCapability::PreciseCadWithEmbeddedTriangles => {
+            "precise-cad-with-embedded-triangles"
+        }
+        SourceGeometryCapability::TessellatedCad => "tessellated-cad",
+        SourceGeometryCapability::TriangleSurface => "triangle-surface",
+    };
+    let source_topology = match part.source_mesh {
+        SourceMeshCapability::None => "none",
+        SourceMeshCapability::Tri3 => "tri3",
+        SourceMeshCapability::Tet4SingleRegion => "tet4-single-region",
+        SourceMeshCapability::Tet4MultiRegion => "tet4-multi-region",
+        SourceMeshCapability::Mixed => "mixed",
+        SourceMeshCapability::Other => "other",
+    };
+    bridge::PartAssetCapabilities {
+        part: part.import_id,
+        source_asset: part.source_asset_id,
+        source_revision: part.source_asset_revision,
+        source_geometry: source_geometry.to_owned(),
+        source_topology: source_topology.to_owned(),
+        has_source_region_count: part.source_region_count.is_some(),
+        source_region_count: part.source_region_count.unwrap_or_default(),
+        display_available: part.display.available,
+        analysis_mesh_type: part.analysis_mesh_type,
+        can_select_solid_3d: part.can_select_solid_3d,
+        can_generate_volume_mesh: part.can_generate_volume_mesh,
+        can_reuse_original_tet: part.can_reuse_original_tet,
+        meshes: part
+            .analysis_meshes
+            .into_iter()
+            .map(|mesh| bridge::AnalysisAssetRevision {
+                asset: mesh.asset_id,
+                revision: mesh.revision,
+                original_import: mesh.original_import,
+                generated: mesh.generated,
+                bound: mesh.bound,
+                available: mesh.available,
+            })
+            .collect(),
+        result_fields: part
+            .result_fields
+            .into_iter()
+            .map(|field| bridge::AssetResultField {
+                asset: field.source_asset_id,
+                revision: field.source_asset_revision,
+                frame: field.frame,
+                has_time: field.time_s.is_some(),
+                time_s: field.time_s.unwrap_or_default(),
+                field: crate::indexed_import::field_item(field.field),
+            })
+            .collect(),
+        fill_jobs: part
+            .fill_jobs
+            .into_iter()
+            .map(|job| bridge::AssetFillJob {
+                asset: job.asset_id,
+                revision: job.mesh_revision,
+                directory: job.directory,
+                mesh_available: job.mesh_available,
+            })
+            .collect(),
+    }
+}
+
 pub(super) fn volume_mesh_bind(project_path: &str, part: &str, asset: &str) -> io::Result<()> {
-    let service =
-        crate::step_mesh::mesh_cli_open_project(project_path).map_err(io::Error::other)?;
-    let project = &service.service;
-    let (asset, _) = resolve_volume_mesh(project, part, asset)?;
-    FillMeshPlan::bind(project, part, &asset).map(|_| ())
+    let project = crate::project::open_published_project(project_path).map_err(io::Error::other)?;
+    let (asset, _) = resolve_volume_mesh(&project, part, asset)?;
+    FillMeshPlan::bind(&project, part, &asset).map(|_| ())
 }
 
 #[cfg(test)]
@@ -198,7 +297,15 @@ mod tests {
         let success =
             project_service_finish_operation(&mut service, volume_mesh_finish(request, mesh(), ""));
         assert!(success.error.code.is_empty(), "{}", success.error.detail);
-        let catalog = volume_mesh_catalog(&project.path)?;
+        let revision = project_service_persisted_revision(&service);
+        let active = project_part_asset_capabilities(&project.path, revision, &part.id)?;
+        assert_eq!(active.part, part.id);
+        assert_eq!(active.source_topology, "tri3");
+        assert!(active.can_generate_volume_mesh);
+        assert!(active.result_fields.is_empty());
+        assert_eq!(active.meshes.len(), 1);
+        assert!(active.meshes[0].generated);
+        let catalog = project_volume_mesh_catalog(&project.path, revision)?;
         assert_eq!(catalog.len(), 1);
         assert_eq!(catalog[0].part, part.id);
         assert!(catalog[0].diagnostic.is_empty());
@@ -264,7 +371,10 @@ mod tests {
             mesh_directory.join(format!("{}.pmesh", version.asset)),
             b"corrupt mesh sidecar",
         )?;
-        let catalog = volume_mesh_catalog(&project.path)?;
+        let catalog = project_volume_mesh_catalog(
+            &project.path,
+            project_service_persisted_revision(&service),
+        )?;
         assert!(catalog[0].diagnostic.contains(&version.asset));
         assert_eq!(catalog[0].versions.len(), 2);
         let bound = catalog[0]

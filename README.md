@@ -37,7 +37,7 @@ Cargo 按锁定清单将 LLVM、CMake、Ninja、Qt 和 native SDK 安装到 `.to
 | `cargo build --locked --workspace` | 构建 workspace 全部成员。 |
 | `cargo panta-run [Cargo 参数] [-- 程序参数]` | 构建并启动桌面程序。推荐在 Windows 使用，支持 Linux 和 macOS。 |
 | `cargo run --locked` | 启动桌面窗口并转发程序参数与退出码。 |
-| `cargo run --locked -p panta-cli -- project inspect <工程文件.panta>` | 读取工程清单并输出名称、路径、修订号及已导入资产 ID、显示名和来源摘要；与 GUI 共用 Rust 打开工程命令。 |
+| `cargo run --locked -p panta-cli -- project inspect <工程文件.panta>` | 读取已发布工程清单并输出名称、路径、修订号及已导入资产信息。若命令报告有未决导入凭据，请在桌面应用中重新打开工程。[工程存储契约](ai-docs/architecture/application-and-storage.md#存储契约) |
 | `cargo run --locked -p panta-cli -- project create <父目录> <工程名>` | 创建 `<父目录>/<工程名>/<工程名>.panta`；复用 GUI 工程服务的名称校验和冲突保护。 |
 | `cargo run --locked -p panta-cli -- stl inspect <文件.stl>` | 只读预检 STL 并输出来源名、面片数和尺寸；解析规则与 GUI 导入预检共用，尺寸沿用来源坐标（STL 不记录单位），不评估网格质量。 |
 | `cargo run --locked -p panta-cli -- stl import <工程文件.panta> <文件.stl> [--units <unit>]` | 将 STL 导入现有工程，默认单位为毫米。展开网格估算超过 2 GiB 时提醒。分析类型在桌面的 Mesh Tool 里设置。 |

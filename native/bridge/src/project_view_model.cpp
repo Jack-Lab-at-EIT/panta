@@ -156,7 +156,9 @@ ProjectViewModel::ProjectViewModel(QObject* parent)
             &ProjectViewModel::volumeMeshCatalogErrorChanged);
     connect(this, &ProjectViewModel::activeDocumentChanged, this,
             &ProjectViewModel::volumeMeshCatalogErrorChanged);
-    reset_documents();
+    connect(this, &ProjectViewModel::volumeMeshCommitted, this,
+            &ProjectViewModel::refreshVolumeMeshCatalog);
+    refresh_workspace(true);
 }
 
 std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot>
@@ -177,9 +179,19 @@ void ProjectViewModel::startVtuResultWork(std::function<void()> work) {
     native_preview_pool().start(std::move(work));
 }
 
+void ProjectViewModel::startVolumeMeshCatalogWork(std::function<void()> work) {
+    detail::volume_mesh_catalog_worker_pool().start(std::move(work));
+}
+
+void ProjectViewModel::startAssetCapabilitiesWork(std::function<void()> work) {
+    detail::asset_capabilities_worker_pool().start(std::move(work));
+}
+
 void ProjectViewModel::finishBackgroundWork() {
     native_preview_pool().waitForDone();
     project_worker_pool().waitForDone();
+    detail::volume_mesh_catalog_worker_pool().waitForDone();
+    detail::asset_capabilities_worker_pool().waitForDone();
 }
 
 bool ProjectViewModel::placeholder_visible() const {
@@ -448,10 +460,13 @@ bool ProjectViewModel::beginProjectOperation(panta::ffi::ProjectOperationInput i
                 cancelImportPreview();
                 succeeded = refreshImports();
                 resetVariableDocument();
-                reset_documents();
+                m_pendingVolumePreview.reset();
+                refresh_workspace(true);
+                refreshVolumeMeshCatalog();
             } else if (succeeded) {
                 refreshPlanSettings();
-                if (kind == SetAnalysisMeshType && snapshot.value.revision != requestedRevision) {
+                if (kind == Save ||
+                    (kind == SetAnalysisMeshType && snapshot.value.revision != requestedRevision)) {
                     refreshVolumeMeshCatalog();
                 }
             }

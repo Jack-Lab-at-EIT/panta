@@ -3,7 +3,7 @@
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
-use panta_core::project::{ImportRecord, ProjectCommand, ProjectService, StlImportPreview};
+use panta_core::project::{ImportRecord, ProjectService, StlImportPreview};
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct ImportOptions {
@@ -23,7 +23,7 @@ pub fn import(
     options: ImportOptions,
 ) -> Result<ImportRecord, String> {
     service
-        .execute(ProjectCommand::Open { path: project_path })
+        .open_published(&project_path)
         .map_err(|error| error.to_string())?;
     let preview = service
         .inspect_stl(&source_path)

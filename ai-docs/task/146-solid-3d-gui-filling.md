@@ -5,7 +5,7 @@
 - 依赖：[097](097-analysis-logs-dock.md)、[136](136-molding-solver-mesh-handoff.md)、[145](145-local-solver-adapter.md)
 - 优先级：P1
 - 负责人：Yuki
-- 创建 / 更新：2026-11-30 / 2026-12-01
+- 创建 / 更新：2026-11-30 / 2026-12-09
 
 ## 范围
 
@@ -63,7 +63,7 @@ Brooks Review 跟进。Rust 在作业出结果前标明本次运行需要 Panta 
 
 ## 清理与兼容例外
 
-- `COMPAT(task 146; remove-task 148)` 仅为已有终场、且缺少终态记录机制的旧 Fill 作业保留按求解摘要恢复的入口。旧目录没有可用于重建停止或失败状态的 Panta 记录。由 Fill 历史读取模块负责，使用成功作业的旧格式夹具验证。清理按 [148](148-retire-fill-summary-only-history.md) 的迁移条件执行。
+- Fill 历史读取模块为缺少终态记录机制的旧作业保留按求解摘要恢复的入口。旧目录没有可用于重建停止或失败状态的 Panta 记录。使用成功作业的旧格式夹具验证，清理按 [148](148-retire-fill-summary-only-history.md) 的迁移条件执行。
 - `COMPAT(task 146; remove-task 149)` 保留旧作业 `gate.json` 的圆形入口直径。由 Rust 入口映射负责，旧圆形夹具和新点选夹具分开验证。后续尺寸需求与清理条件见 [149](149-review-round-gate-compatibility.md)。
 
 ## 实施

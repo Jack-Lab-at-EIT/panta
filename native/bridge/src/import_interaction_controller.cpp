@@ -20,6 +20,7 @@ ImportInteractionController::ImportInteractionController(ProjectViewModel* proje
     auto* previewingState = new QState(&m_machine);
     auto* readyState = new QState(&m_machine);
     auto* submittingState = new QState(&m_machine);
+    auto* recoveryRequiredState = new QState(&m_machine);
     auto* projectionRefreshFailedState = new QState(&m_machine);
 
     m_machine.setInitialState(closedState);
@@ -42,6 +43,8 @@ ImportInteractionController::ImportInteractionController(ProjectViewModel* proje
     previewingState->addTransition(this, &ImportInteractionController::previewSucceeded,
                                    readyState);
     previewingState->addTransition(this, &ImportInteractionController::previewFailed, editingState);
+    previewingState->addTransition(this, &ImportInteractionController::recoveryRequired,
+                                   recoveryRequiredState);
     submittingState->addTransition(this, &ImportInteractionController::submitRejected,
                                    editingState);
     submittingState->addTransition(this, &ImportInteractionController::submitRejectedToReady,
@@ -49,11 +52,14 @@ ImportInteractionController::ImportInteractionController(ProjectViewModel* proje
     submittingState->addTransition(this, &ImportInteractionController::importCommitted,
                                    closedState);
     submittingState->addTransition(this, &ImportInteractionController::importFailed, editingState);
+    submittingState->addTransition(this, &ImportInteractionController::recoveryRequired,
+                                   recoveryRequiredState);
     submittingState->addTransition(this, &ImportInteractionController::projectionRefreshFailed,
                                    projectionRefreshFailedState);
 
-    for (auto* state : std::array{editingState, choosingFileState, previewingState, readyState,
-                                  submittingState, projectionRefreshFailedState}) {
+    for (auto* state :
+         std::array{editingState, choosingFileState, previewingState, readyState, submittingState,
+                    recoveryRequiredState, projectionRefreshFailedState}) {
         state->addTransition(this, &ImportInteractionController::closeRequested, closedState);
     }
 
@@ -92,7 +98,11 @@ ImportInteractionController::ImportInteractionController(ProjectViewModel* proje
             return;
         }
         if (!m_project->inspectPart(m_sourcePath)) {
-            emit previewFailed();
+            if (m_project->errorCode() == QStringLiteral("project.import_recovery_required")) {
+                emit recoveryRequired();
+            } else {
+                emit previewFailed();
+            }
             return;
         }
         m_previewRequestId = m_project->importPreviewRequestId();
@@ -108,12 +118,18 @@ ImportInteractionController::ImportInteractionController(ProjectViewModel* proje
         }
         if (!m_project->beginImportPart(m_sourcePath, m_units, m_showImportLog,
                                         m_coordinateScale)) {
-            emit m_project->importPreviewReady() ? submitRejectedToReady() : submitRejected();
+            if (m_project->errorCode() == QStringLiteral("project.import_recovery_required")) {
+                emit recoveryRequired();
+            } else {
+                emit m_project->importPreviewReady() ? submitRejectedToReady() : submitRejected();
+            }
             return;
         }
         m_importRequestId = m_project->importRequestId();
         m_importSessionGeneration = generation;
     });
+    connect(recoveryRequiredState, &QState::entered, this,
+            [this] { finishStateEntry(State::RecoveryRequired); });
     connect(projectionRefreshFailedState, &QState::entered, this,
             [this] { finishStateEntry(State::ProjectionRefreshFailed); });
 
@@ -125,6 +141,8 @@ ImportInteractionController::ImportInteractionController(ProjectViewModel* proje
             &ImportInteractionController::onPreviewFinished);
     connect(m_project, &ProjectViewModel::projectImportFinished, this,
             &ImportInteractionController::onImportFinished);
+    connect(m_project, &ProjectViewModel::importPublicationNeedsRecovery, this,
+            &ImportInteractionController::onImportRecoveryRequired);
     connect(m_project, &ProjectViewModel::importPendingChanged, this,
             &ImportInteractionController::stateChanged);
     m_machine.start();
@@ -144,6 +162,8 @@ QString ImportInteractionController::stateName() const {
         return QStringLiteral("ready");
     case State::Submitting:
         return QStringLiteral("submitting");
+    case State::RecoveryRequired:
+        return QStringLiteral("recovery-required");
     case State::ProjectionRefreshFailed:
         return QStringLiteral("projection-refresh-failed");
     }
@@ -365,6 +385,16 @@ void ImportInteractionController::onImportFinished(quint64 requestId, bool opera
         emit importCommitted();
     } else {
         emit projectionRefreshFailed();
+    }
+}
+
+void ImportInteractionController::onImportRecoveryRequired(quint64 requestId) {
+    if (requestId != m_importRequestId) {
+        return;
+    }
+    m_importRequestId = 0;
+    if (m_state == State::Submitting && m_importSessionGeneration == m_sessionGeneration) {
+        emit recoveryRequired();
     }
 }
 

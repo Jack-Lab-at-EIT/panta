@@ -1,6 +1,6 @@
 //! 工程导出选择、转换输入和取消信号的 CXX 投影。
 
-use crate::{bridge, step_mesh::mesh_cli_open_project};
+use crate::{bridge, project::open_published_project};
 use panta_core::project::{self, ExportKind, MAX_VTU_SOURCE_BYTES, NativeEncoder, ProjectError};
 use std::io;
 use std::path::Path;
@@ -29,9 +29,8 @@ pub(super) fn export_catalog(
     path: &str,
     results: bool,
 ) -> Result<Vec<bridge::ExportChoice>, ProjectError> {
-    let service = mesh_cli_open_project(path)?;
+    let service = open_published_project(path)?;
     Ok(service
-        .service
         .export_choices(results)?
         .into_iter()
         .map(|row| {
@@ -102,8 +101,8 @@ pub(super) fn export_prepare(
     overwrite: bool,
     token: &ExportCancellation,
 ) -> Result<project::ExportJob, ProjectError> {
-    let service = mesh_cli_open_project(project_path)?;
-    service.service.prepare_export(
+    let service = open_published_project(project_path)?;
+    service.prepare_export(
         project::ExportSelection {
             kind: export_kind(selection.kind)?,
             part: &selection.part,

@@ -1,8 +1,8 @@
 //! 命令行宿主的工程网格适配，事务、质量和导出处置均由 core 执行。
 use crate::{bridge, mesh::tet_mesh_from_data};
-use panta_core::project::{self, ProjectCommand, ProjectError};
+use panta_core::project::{self, ProjectError};
 use panta_mesh::QualityDistribution;
-use std::path::{self, Path};
+use std::path::Path;
 
 pub(super) struct StepMeshProject {
     pub(crate) service: project::ProjectService,
@@ -10,11 +10,8 @@ pub(super) struct StepMeshProject {
 pub(super) struct PreparedStepMesh(project::PreparedStepMesh);
 
 pub(super) fn mesh_cli_open_project(path: &str) -> Result<Box<StepMeshProject>, ProjectError> {
-    let path = path::absolute(path).map_err(|error| ProjectError::Io(error.to_string()))?;
-    let mut service = crate::project::project_service_new();
-    service.service.execute(ProjectCommand::Open { path })?;
     Ok(Box::new(StepMeshProject {
-        service: service.service,
+        service: crate::project::open_published_project(path)?,
     }))
 }
 

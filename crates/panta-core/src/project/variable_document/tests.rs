@@ -1,4 +1,4 @@
-use super::{ProjectError, read, write_atomically, write_atomically_with};
+use super::{ProjectError, read, write_atomically_with_guard};
 use crate::project::temp_directory::Fixture;
 use std::fs;
 
@@ -9,8 +9,8 @@ fn failed_pre_replace_keeps_previous_file_and_removes_staging_file()
     let target = fixture.root.join("variables.pa");
     fs::write(&target, b"previous")?;
 
-    let result = write_atomically_with(&target, b"candidate", || {
-        Err(ProjectError::Io("injected replace failure".to_owned()))
+    let result = write_atomically_with_guard(&target, b"candidate", || {
+        Err::<(), _>(ProjectError::Io("injected replace failure".to_owned()))
     });
 
     assert!(result.is_err());
@@ -24,7 +24,7 @@ fn atomically_replaces_existing_document() -> Result<(), Box<dyn std::error::Err
     let fixture = Fixture::new()?;
     let target = fixture.root.join("variables.pa");
     fs::write(&target, b"previous")?;
-    write_atomically(&target, b"updated")?;
+    write_atomically_with_guard(&target, b"updated", || Ok(()))?;
     assert_eq!(fs::read(target)?, b"updated");
     Ok(())
 }
@@ -238,6 +238,86 @@ fn block_executor(
     })?;
     ready.recv_timeout(std::time::Duration::from_secs(2))?;
     Ok(release)
+}
+
+fn add_invalid_recovery_receipt(
+    project_path: &std::path::Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let receipt = project_path.with_extension("panta.import-recovery.json");
+    fs::write(receipt, b"invalid receipt")?;
+    Ok(())
+}
+
+fn assert_recovery_required(result: Result<impl Sized, crate::project::VariableDocumentError>) {
+    assert!(matches!(
+        result,
+        Err(crate::project::VariableDocumentError::Project(
+            crate::project::ProjectError::ImportRecoveryRequired(_)
+        ))
+    ));
+}
+
+#[test]
+fn sync_variable_save_freezes_for_local_and_stale_open_recovery_markers()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::project::ProjectService;
+
+    let fixture = Fixture::new()?;
+    let mut owner = ProjectService::new();
+    let created = owner.create(&fixture.root, "SyncFreeze")?;
+    let generation = owner.variable_document_generation();
+    owner.save_variable_document(generation, 0, VALID_SOURCE)?;
+    let variable_path = fixture.root.join("SyncFreeze/variables.pa");
+    let previous = fs::read(&variable_path)?;
+    let mut stale_open = ProjectService::new();
+    stale_open.open(std::path::Path::new(&created.path))?;
+
+    owner.import_recovery_required = true;
+    assert_recovery_required(owner.save_variable_document(generation, 1, UPDATED_SOURCE));
+    assert_eq!(fs::read(&variable_path)?, previous);
+
+    add_invalid_recovery_receipt(std::path::Path::new(&created.path))?;
+    let stale_generation = stale_open.variable_document_generation();
+    assert_recovery_required(stale_open.save_variable_document(
+        stale_generation,
+        0,
+        UPDATED_SOURCE,
+    ));
+    assert_eq!(fs::read(&variable_path)?, previous);
+    Ok(())
+}
+
+#[test]
+fn background_variable_save_freezes_for_local_and_stale_open_recovery_markers()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::project::{ProjectService, VariableDocumentError};
+
+    let fixture = Fixture::new()?;
+    let mut owner = ProjectService::new();
+    let created = owner.create(&fixture.root, "AsyncFreeze")?;
+    let generation = owner.variable_document_generation();
+    owner.save_variable_document(generation, 0, VALID_SOURCE)?;
+    let variable_path = fixture.root.join("AsyncFreeze/variables.pa");
+    let previous = fs::read(&variable_path)?;
+    let mut stale_open = ProjectService::new();
+    stale_open.open(std::path::Path::new(&created.path))?;
+
+    owner.import_recovery_required = true;
+    assert!(matches!(
+        owner.begin_variable_document(generation, 1, Some(UPDATED_SOURCE.to_owned())),
+        Err(VariableDocumentError::Project(
+            crate::project::ProjectError::ImportRecoveryRequired(_)
+        ))
+    ));
+    assert_eq!(fs::read(&variable_path)?, previous);
+
+    add_invalid_recovery_receipt(std::path::Path::new(&created.path))?;
+    let stale_generation = stale_open.variable_document_generation();
+    let request =
+        stale_open.begin_variable_document(stale_generation, 0, Some(UPDATED_SOURCE.to_owned()))?;
+    assert_recovery_required(stale_open.finish_variable_document(request.wait()));
+    assert_eq!(fs::read(&variable_path)?, previous);
+    Ok(())
 }
 
 #[test]

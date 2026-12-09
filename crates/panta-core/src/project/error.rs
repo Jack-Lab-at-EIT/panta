@@ -24,6 +24,7 @@ pub enum ProjectError {
     ImportSourceChanged(String),
     ImportAssetWriteFailed(String),
     ImportRecordMissing(String),
+    ImportRecoveryRequired(String),
     Io(String),
 }
 
@@ -51,6 +52,7 @@ impl ProjectError {
             Self::ImportSourceChanged(_) => "project.import_source_changed",
             Self::ImportAssetWriteFailed(_) => "project.import_asset_write_failed",
             Self::ImportRecordMissing(_) => "project.import_record_missing",
+            Self::ImportRecoveryRequired(_) => "project.import_recovery_required",
             Self::Io(_) => "project.io",
         }
     }
@@ -67,6 +69,7 @@ impl ProjectError {
                 "missing"
             }
             Self::AlreadyExists(_) | Self::ImportSourceChanged(_) => "conflict",
+            Self::ImportRecoveryRequired(_) => "state",
             Self::NoProject | Self::VolumeMeshCancelled => "state",
             Self::InvalidFile(_)
             | Self::ManifestInvalid(_)
@@ -99,6 +102,7 @@ impl ProjectError {
             | Self::ImportSourceChanged(name)
             | Self::ImportAssetWriteFailed(name)
             | Self::ImportRecordMissing(name)
+            | Self::ImportRecoveryRequired(name)
             | Self::Io(name) => name.clone(),
             Self::UnsupportedSchema(schema) => schema.to_string(),
         }

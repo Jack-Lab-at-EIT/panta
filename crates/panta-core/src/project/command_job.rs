@@ -83,6 +83,7 @@ pub(super) struct PendingProjectOperation {
 pub(super) struct PreparedReplacement {
     pub(super) state: ProjectState,
     pub(super) paths: PathService,
+    pub(super) recovered_import: Option<Box<super::repository::RecoveredImport>>,
 }
 
 #[derive(Debug)]
@@ -97,7 +98,14 @@ impl ProjectService {
         &mut self,
         operation: ProjectOperation,
     ) -> Result<ProjectOperationRequest, ProjectError> {
-        self.ensure_project_writable()?;
+        if matches!(
+            &operation,
+            ProjectOperation::Open { .. } | ProjectOperation::Create { .. }
+        ) {
+            self.ensure_project_openable()?;
+        } else {
+            self.ensure_project_writable()?;
+        }
         let state = match operation {
             ProjectOperation::Save
             | ProjectOperation::SetAnalysisSequence { .. }
@@ -277,11 +285,31 @@ pub(super) fn prepare_create(
             return Err(error);
         }
     };
-    Ok(PreparedReplacement { state, paths })
+    Ok(PreparedReplacement {
+        state,
+        paths,
+        recovered_import: None,
+    })
 }
 
 pub(super) fn prepare_open(path: &Path) -> Result<PreparedReplacement, ProjectError> {
-    if !path.is_absolute() || !path.is_file() {
+    prepare_open_inner(path, true)
+}
+
+pub(super) fn prepare_open_published(path: &Path) -> Result<PreparedReplacement, ProjectError> {
+    prepare_open_inner(path, false)
+}
+
+fn prepare_open_inner(path: &Path, reconcile: bool) -> Result<PreparedReplacement, ProjectError> {
+    if !path.is_absolute() {
+        return Err(ProjectError::FileMissing(path.display().to_string()));
+    }
+    if !path.is_file() {
+        if super::repository::has_import_recovery_receipt(path)? {
+            return Err(ProjectError::ImportRecoveryRequired(
+                path.display().to_string(),
+            ));
+        }
         return Err(ProjectError::FileMissing(path.display().to_string()));
     }
     let is_panta_file = path
@@ -291,12 +319,33 @@ pub(super) fn prepare_open(path: &Path) -> Result<PreparedReplacement, ProjectEr
     if !is_panta_file {
         return Err(ProjectError::InvalidFile(path.display().to_string()));
     }
-    let state = super::repository::read_project(path)?;
+    let (state, recovered_import) = if reconcile {
+        let (state, recovered) = super::repository::recover_import_for_open(path)?;
+        (state, recovered.map(Box::new))
+    } else {
+        if super::repository::has_import_recovery_receipt(path)? {
+            return Err(ProjectError::ImportRecoveryRequired(
+                path.display().to_string(),
+            ));
+        }
+        let state = super::repository::read_project(path);
+        // 清单读取失败时也检查凭据，替换结果未决时由调用方等待显式恢复。
+        if super::repository::has_import_recovery_receipt(path)? {
+            return Err(ProjectError::ImportRecoveryRequired(
+                path.display().to_string(),
+            ));
+        }
+        (state?, None)
+    };
     let project_root = path
         .parent()
         .ok_or_else(|| ProjectError::Io("project has no package directory".to_owned()))?;
     let paths = prepare_paths(project_root)?;
-    Ok(PreparedReplacement { state, paths })
+    Ok(PreparedReplacement {
+        state,
+        paths,
+        recovered_import,
+    })
 }
 
 #[cfg(test)]

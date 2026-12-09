@@ -2,14 +2,14 @@
 
 use std::path::PathBuf;
 
-use panta_core::project::{ImportRecord, ProjectCommand, ProjectService, ProjectSnapshot};
+use panta_core::project::{ImportRecord, ProjectService, ProjectSnapshot};
 
 pub fn inspect(
     service: &mut ProjectService,
     path: PathBuf,
 ) -> Result<(ProjectSnapshot, Vec<ImportRecord>), String> {
     let snapshot = service
-        .execute(ProjectCommand::Open { path })
+        .open_published(&path)
         .map_err(|error| error.to_string())?;
     let imports = service.imports().map_err(|error| error.to_string())?;
     Ok((snapshot, imports))

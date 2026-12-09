@@ -464,7 +464,7 @@ void FillController::pollRun() {
     }
     auto& run = *m_analysisRun;
     const auto update = ffi::fill_poll(**m_ffi->run);
-    m_canStop = !update.terminal && update.stage != ffi::FillStage::Finalizing;
+    m_canStop = update.cancellable;
     run.status = statusText(update.stage);
     run.log = fill_log(update);
     run.directory = from_rust(update.directory);
@@ -503,6 +503,9 @@ void FillController::pollRun() {
         finishRun(run);
         if (refreshBinding && run.context == m_context) {
             requestMeshPlan();
+        }
+        if (run.archived && run.context == m_context) {
+            emit archiveChanged();
         }
     }
     emit changed();

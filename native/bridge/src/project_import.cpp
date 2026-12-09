@@ -92,6 +92,8 @@ void ProjectViewModel::finish_import() {
     m_importPoll.stop();
     m_importRequest = 0;
     m_importPending = false;
+    const bool recoveryRequired =
+        QString::fromUtf8(result.error.code) == QStringLiteral("project.import_recovery_required");
     bool operationSucceeded = false;
     bool projectionUpdated = false;
     if (!result.error.code.empty()) {
@@ -111,8 +113,14 @@ void ProjectViewModel::finish_import() {
         if (projectionUpdated) {
             emit projectImported();
         }
+        // 目录跟随已提交修订，工作区投影暂时失败也不影响其读取。
+        refreshVolumeMeshCatalog();
     }
-    emit projectImportFinished(request, operationSucceeded, projectionUpdated);
+    if (recoveryRequired) {
+        emit importPublicationNeedsRecovery(request);
+    } else {
+        emit projectImportFinished(request, operationSucceeded, projectionUpdated);
+    }
     emit importPendingChanged();
 }
 
