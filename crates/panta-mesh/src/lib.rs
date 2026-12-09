@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 mod asset;
 mod cavity_boundary;
 mod gate;
+mod gmsh;
 mod indexed;
 mod section;
 mod tet_quality;
@@ -22,6 +23,7 @@ pub use gate::{
     GatePatch, gate_candidates, local_gate_candidates, map_circular_gate, map_local_gate,
     validate_cavity_connectivity,
 };
+pub use gmsh::{decode_gmsh_api_tet4, prepare_gmsh_closed_surface};
 pub use indexed::{
     FieldAssociation, IndexedCell, IndexedMesh, IndexedSurface, IndexedSurfaceProjection,
     ScalarField,
@@ -96,7 +98,7 @@ pub struct SurfaceTriangle {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TetMesh {
-    /// Netgen 输出和工程契约中的毫米坐标。
+    /// 网格和工程契约中的毫米坐标。
     pub nodes: Vec<[f64; 3]>,
     pub tets: Vec<Tetrahedron>,
     pub boundary: Vec<SurfaceTriangle>,

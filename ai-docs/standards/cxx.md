@@ -11,7 +11,7 @@ CXX 用一个 `#[cxx::bridge]` 模块声明双向边界，并生成两侧桥接�
 ```text
 QML → QObject ViewModel → CXX → Rust 应用服务 / 领域模型
                                   ↓ 自有后端接口
-                              CXX → C++ adapter → OCCT / Netgen
+                              CXX → C++ adapter → OCCT
 Rust 资产 / 显示快照 → CXX → C++ RenderScene / VTK 后端
 ```
 
@@ -61,5 +61,5 @@ CXX 当前主分支 README 的编译器要求不应等同于未来锁定 release
 
 2026-09-23 复核在线官方文档；仓库依赖仍为锁定的 CXX 1.0.202，新接口落地须以该版本编译验证。
 
-- 自有 C++ opaque wrapper 可通过 `UniquePtr` 管理，禁止直接绑定 OCCT / Netgen / VTK 原始类型。需要自定义库释放操作时，由 wrapper 析构执行；CXX 当前仅支持使用默认 deleter 的 `std::unique_ptr`。[UniquePtr](https://cxx.rs/binding/uniqueptr.html)
+- 自有 C++ opaque wrapper 可通过 `UniquePtr` 管理，禁止直接绑定 OCCT / VTK 原始类型。需要自定义库释放操作时，由 wrapper 析构执行；CXX 当前仅支持使用默认 deleter 的 `std::unique_ptr`。[UniquePtr](https://cxx.rs/binding/uniqueptr.html)
 - CXX 的签名静态校验不证明线程和借用安全；opaque C++ 类型不会自动具有 Send/Sync，业务层不得为转移线程盲目补 unsafe 实现。[extern C++](https://cxx.rs/extern-c%2B%2B.html)

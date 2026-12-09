@@ -24,13 +24,13 @@ target_link_libraries(
           panta::shell
           panta_shellplugin
           panta::i18n
-          panta::mesh
           ${PANTA_FFI_LINK_LIBRARIES}
           Qt6::Gui
           Qt6::Qml
           Qt6::Quick
           Qt6::QuickControls2
           Qt6::QuickDialogs2)
+add_dependencies(panta_native_app panta_mesh)
 target_include_directories(
   panta_native_app PRIVATE "${PANTA_FFI_INCLUDE_DIR}"
                            "${CMAKE_SOURCE_DIR}/../crates/panta-ffi/include")
@@ -157,18 +157,25 @@ if(BUILD_TESTING)
       App.MeshCommands
       PROPERTIES
         LABELS
-        "mesh-cli"
+        "mesh;mesh-cli"
         ENVIRONMENT
         "PANTA_MESH_TEST_APP=$<TARGET_FILE:panta_native_app>;PANTA_MESH_TEST_FIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/../../tests/fixtures/geometry;QT_FORCE_STDERR_LOGGING=1"
         TIMEOUT
         120)
 
     target_link_libraries(
-      panta_qml_shell_module_test PRIVATE panta::mesh panta::bridge panta::visualization
-                                          panta_bridgeplugin panta_visualizationplugin)
+      panta_qml_shell_module_test PRIVATE panta::bridge panta::visualization panta_bridgeplugin
+                                          panta_visualizationplugin)
+    add_dependencies(panta_qml_shell_module_test panta_native_app)
     target_compile_definitions(panta_qml_shell_module_test PRIVATE PANTA_ENABLE_BRIDGE_MODULE=1)
   endif()
   panta_add_qml_test(Qml.ShellModuleLoads panta_qml_shell_module_test app)
+  if(PANTA_ENABLE_BRIDGE_MODULE)
+    set_property(
+      TEST Qml.ShellModuleLoads
+      APPEND
+      PROPERTY ENVIRONMENT "PANTA_MESH_WORKER_EXECUTABLE=$<TARGET_FILE:panta_mesh>")
+  endif()
 
   if(PANTA_ENABLE_BRIDGE_MODULE)
     # 默认验证模块加载与条目析构；真实 GPU 生命周期用例需显式启用，
@@ -191,6 +198,13 @@ install(
   RUNTIME_DEPENDENCY_SET panta_native_runtime_dependencies
   BUNDLE DESTINATION . COMPONENT Runtime
   RUNTIME DESTINATION bin COMPONENT Runtime)
+if(APPLE)
+  set(_panta_mesh_install_dir "panta.app/Contents/MacOS")
+else()
+  set(_panta_mesh_install_dir bin)
+endif()
+install(TARGETS panta_mesh RUNTIME_DEPENDENCY_SET panta_native_runtime_dependencies
+        RUNTIME DESTINATION "${_panta_mesh_install_dir}" COMPONENT Runtime)
 
 # QML 模块已静态编入程序；安装时只需复制扫描所得的运行期 QML imports 与插件。
 # 动态库由 CMake dependency set 按 SDK 搜索路径解析并复制，确保 app 实际链接的

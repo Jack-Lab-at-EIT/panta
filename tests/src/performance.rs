@@ -149,7 +149,6 @@ pub(super) fn run(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
     let mut targets = vec!["panta_performance_fixture"];
     if cpu {
         targets.extend([
-            "panta_mesh_ir_benchmark",
             "panta_qml_cpu_benchmark",
             "panta_viewport_navigation_cpu_benchmark",
             "panta_bridge_project_stl_activation_cpu_benchmark",
@@ -220,7 +219,6 @@ pub(super) fn run(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
         command.env("PANTA_BENCH_STL", stl);
         crate::command::run("Rust mesh CPU benchmarks", command)?;
         for target in [
-            "panta_mesh_ir_benchmark",
             "panta_qml_cpu_benchmark",
             "panta_viewport_navigation_cpu_benchmark",
         ] {

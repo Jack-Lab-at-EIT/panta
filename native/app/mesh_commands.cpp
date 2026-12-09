@@ -3,50 +3,13 @@
 #include "panta_step_mesh_ffi.h"
 #include <QString>
 #include <QtCore/qcontainerfwd.h>
-#include <cstdint>
 #include <cstdio>
 #include <exception>
-#include <panta/geometry/geometry_import.hpp>
-#include <panta/mesh/mesh_ir.hpp>
-#include <panta/mesh/netgen_mesher.hpp>
-#include <rust/cxx.h>
-#include <sstream>
 #include <stdexcept>
 #include <string>
-#include <utility>
 
 namespace panta {
 namespace {
-
-struct ScopedShape {
-    const geometry::ShapeRef shape;
-    ~ScopedShape() { geometry::release_shape(shape); }
-};
-
-rust::String generate(ffi::StepMeshProject& service, const QString& filename, const QString& size) {
-    auto request = ffi::step_mesh_prepare(service, filename.toStdString(), size.toStdString());
-    const auto source = ffi::prepared_step_mesh_source(*request);
-    std::istringstream snapshot(
-        std::string(reinterpret_cast<const char*>(source.data()), source.size()));
-    const auto imported = geometry::import_step_solid(snapshot);
-    if (imported.status != geometry::GeometryImportStatus::kNone) {
-        throw std::runtime_error("STEP import: " + imported.detail);
-    }
-    const ScopedShape shape{imported.shape};
-    const mesh::TetMeshGenerationParameters parameters{ffi::prepared_step_mesh_size(*request)};
-    const auto result = mesh::generate_tet_mesh(shape.shape, parameters);
-    if (result.status != mesh::TetMeshGenerationStatus::kNone) {
-        throw std::runtime_error("Netgen: " + result.detail);
-    }
-    rust::Vec<std::uint32_t> face_ids;
-    face_ids.reserve(result.mesh.boundary_group_face_ids.size());
-    for (const auto face : result.mesh.boundary_group_face_ids) {
-        face_ids.push_back(face);
-    }
-    return ffi::step_mesh_commit(service, std::move(request),
-                                 mesh::to_rust_tet_mesh_data(result.mesh), imported.summary.faces,
-                                 std::move(face_ids));
-}
 
 int usage() {
     std::fputs("Usage: panta mesh generate <project.panta> <source.step> <max-size-mm>\n"
@@ -83,7 +46,8 @@ int run_mesh_commands(const QStringList& arguments) {
     try {
         auto service = ffi::mesh_cli_open_project(arguments[3].toStdString());
         if (action == QStringLiteral("generate")) {
-            const auto id = generate(*service, arguments[4], arguments[5]);
+            const auto id = ffi::step_mesh_generate(*service, arguments[4].toStdString(),
+                                                    arguments[5].toStdString());
             std::printf("mesh_asset=%s\n", std::string(id).c_str());
         } else if (action == QStringLiteral("list")) {
             std::puts(std::string(ffi::step_mesh_list(*service)).c_str());

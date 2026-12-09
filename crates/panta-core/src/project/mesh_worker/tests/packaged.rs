@@ -1,7 +1,9 @@
-//! 以已安装程序验证网格子进程协议和 OCCT/Netgen 的运行时装载。
+//! 以已安装的独立 worker 验证无参数进程协议和运行时装载。
 
 use super::*;
+use panta_mesh::SurfaceMesh;
 use std::error::Error;
+use std::path::Path;
 use yuki_platform::host::{HOST_OS, HostOs, executable_name};
 
 const WORKER_FIXTURE: &[u8] =
@@ -14,99 +16,229 @@ fn installed_worker_handles_frozen_geometry() -> Result<(), Box<dyn Error>> {
     let package = PathBuf::from(
         std::env::var_os("PANTA_PACKAGE_MESH_TEST_DIR").ok_or("missing Panta installation path")?,
     );
-    let executable = if HOST_OS == HostOs::Macos {
-        package.join("panta.app/Contents/MacOS/panta")
+    let worker = if HOST_OS == HostOs::Macos {
+        package
+            .join("panta.app/Contents/MacOS")
+            .join(executable_name("panta-mesh-worker"))
     } else {
-        package.join("bin").join(executable_name("panta"))
+        package
+            .join("bin")
+            .join(executable_name("panta-mesh-worker"))
     };
+    let mut stage = Stage::create()?;
+    write_new(&stage.path.join(CAD_FILE), WORKER_FIXTURE)?;
+    let request = Request {
+        version: PROTOCOL_VERSION,
+        request_id: stage.id.clone(),
+        source: SourceKind::Brep,
+        max_size_mm: 8.0,
+        recipe: current_recipe_id()?.to_owned(),
+        surface_digest: None,
+    };
+    let mut command = Command::new(worker.clone());
     let cancelled = AtomicBool::new(false);
-    let mut success = Stage::create()?;
-    write_new(&success.path.join(BREP_FILE), WORKER_FIXTURE)?;
-    let mut command = installed_command(&executable, &success.path);
-    let mesh = compute(
-        &mut success,
-        SourceKind::Brep,
-        8.0,
+    let result = run_worker(
+        &mut stage,
+        &request,
         &mut command,
         &cancelled,
         PACKAGE_TEST_TIMEOUT,
     )
-    .map_err(|failure| failure.error)?;
-    let validation = panta_mesh::validate_tet_mesh(&mesh);
-    assert!(validation.issues.is_empty(), "{:?}", validation.issues);
-    assert_eq!(mesh.region_count, 1);
+    .and_then(|outcome| read_completed_mesh(&stage, outcome, &cancelled))?;
+    assert_eq!(result.metadata.surface, MeshSurfaceStrategy::Cad);
+    let mesh = result.mesh;
+    assert!(!mesh.tets.is_empty());
     assert_eq!(mesh.boundary_group_count, 6);
-    assert!((validation.volume_mm3 - 6_000.0).abs() < 1e-6);
-
-    let mut invalid = Stage::create()?;
-    write_new(&invalid.path.join(BREP_FILE), b"invalid BREP")?;
-    let mut command = installed_command(&executable, &invalid.path);
-    let Err(failure) = compute(
-        &mut invalid,
-        SourceKind::Brep,
-        8.0,
-        &mut command,
-        &cancelled,
-        PACKAGE_TEST_TIMEOUT,
-    ) else {
-        return Err("installed mesh worker accepted invalid B-rep geometry".into());
-    };
-    assert!(
-        failure.error.detail().contains("BREP restore:")
-            && invalid.path.join(RECEIPT_FILE).is_file(),
-        "{:?}",
-        failure.error
-    );
-    assert!(!invalid.path.join(MESH_FILE).exists());
-
-    let mut malformed = Stage::create()?;
-    write_new(&malformed.path.join(REQUEST_FILE), b"{}")?;
-    let stderr_path = malformed.path.join(STDERR_FILE);
-    let mut command = installed_command(&executable, &malformed.path);
-    command
-        .current_dir(&malformed.path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(File::create(&stderr_path)?);
-    let child = spawn_background(&mut command)?;
-    let status = wait_for_worker(child, &mut malformed, &cancelled, PACKAGE_TEST_TIMEOUT)
-        .map_err(|failure| failure.error)?;
-    assert_eq!(status.code(), Some(2));
-    assert!(last_diagnostic(&stderr_path).contains("mesh worker"));
-
-    for stage in [&success, &invalid, &malformed] {
-        for entry in stage.path.read_dir()? {
+    // BinTools 夹具来自 box_mm.step，来源面顺序与二维平面记录在夹具 README 中。
+    let planes = [(0, 0.), (0, 10.), (1, 0.), (1, 20.), (2, 0.), (2, 30.)];
+    let mut groups = [false; 6];
+    for triangle in &mesh.boundary {
+        let group = triangle.group as usize;
+        let (axis, coordinate) = planes[group];
+        groups[group] = true;
+        for node in triangle.nodes {
             assert!(
-                !entry?
-                    .file_name()
-                    .to_string_lossy()
-                    .starts_with("panta-native-crash-"),
-                "worker retained a desktop crash log in {}",
-                stage.path.display()
+                (mesh.nodes[node as usize][axis] - coordinate).abs() < 1e-6,
+                "CAD face {group} has a vertex off its source plane"
             );
         }
     }
+    assert!(groups.into_iter().all(|present| present));
+
+    let closed = SurfaceMesh {
+        triangles: [[1, 2, 3], [0, 3, 2], [0, 1, 3], [0, 2, 1]]
+            .map(|triangle| triangle.map(|index| tetrahedron_points()[index]))
+            .to_vec(),
+    };
+    let surface_mesh = run_surface_worker(&worker, &closed, 1.0)?;
+    assert!(!surface_mesh.mesh.tets.is_empty());
+    assert_eq!(surface_mesh.mesh.boundary_group_count, 4);
+    assert_eq!(surface_mesh.metadata.surface, MeshSurfaceStrategy::Remeshed);
+
+    let smooth = subdivided_sphere();
+    let smooth_mesh = run_surface_worker(&worker, &smooth, 1.0)?;
+    assert_eq!(smooth_mesh.mesh.boundary_group_count, 1);
+    assert_eq!(smooth_mesh.metadata.surface, MeshSurfaceStrategy::Preserved);
+    assert_preserved_boundary(&smooth, &smooth_mesh.mesh);
+
+    let cylinder = capped_cylinder();
+    let cylinder_mesh = run_surface_worker(&worker, &cylinder, 0.35)?;
+    assert_eq!(cylinder_mesh.mesh.boundary_group_count, 3);
+    assert_eq!(
+        cylinder_mesh.metadata.surface,
+        MeshSurfaceStrategy::Preserved
+    );
+    assert_preserved_boundary(&cylinder, &cylinder_mesh.mesh);
+
+    let open = SurfaceMesh {
+        triangles: vec![[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]],
+    };
+    let mut invalid = Stage::create()?;
+    let (asset, digest) = panta_mesh::encode_mesh_asset_ref(MeshAssetRef::Surface(&open))?;
+    write_new(&invalid.path.join(SURFACE_FILE), &asset)?;
+    let request = surface_request(&invalid, digest, 1.0)?;
+    let mut command = Command::new(worker);
+    let outcome = run_worker(
+        &mut invalid,
+        &request,
+        &mut command,
+        &cancelled,
+        PACKAGE_TEST_TIMEOUT,
+    )?;
+    let Outcome::Failed { detail } = outcome else {
+        return Err("installed worker accepted an open discrete surface".into());
+    };
+    assert!(detail.contains("closed"), "{detail}");
     Ok(())
 }
 
-fn installed_command(executable: &Path, directory: &Path) -> Command {
-    let mut command = Command::new(executable);
-    command.arg(WORKER_ARGUMENT);
-    // Cargo 给测试进程添加本机库路径。安装包须从自身布局和系统默认路径加载。
-    for variable in [
-        "PATH",
-        "LD_LIBRARY_PATH",
-        "LD_PRELOAD",
-        "DYLD_LIBRARY_PATH",
-        "DYLD_FALLBACK_LIBRARY_PATH",
-        "DYLD_FRAMEWORK_PATH",
-        "DYLD_FALLBACK_FRAMEWORK_PATH",
-        "DYLD_INSERT_LIBRARIES",
-    ] {
-        command.env_remove(variable);
+fn assert_preserved_boundary(source: &SurfaceMesh, mesh: &TetMesh) {
+    let key = |triangle: [[f64; 3]; 3]| {
+        let mut vertices = triangle.map(|point| {
+            point.map(|coordinate| {
+                if coordinate == 0.0 {
+                    0
+                } else {
+                    coordinate.to_bits()
+                }
+            })
+        });
+        vertices.sort_unstable();
+        vertices
+    };
+    let mut original = source
+        .triangles
+        .iter()
+        .copied()
+        .map(key)
+        .collect::<Vec<_>>();
+    let mut generated = mesh
+        .boundary
+        .iter()
+        .map(|triangle| key(triangle.nodes.map(|node| mesh.nodes[node as usize])))
+        .collect::<Vec<_>>();
+    original.sort_unstable();
+    generated.sort_unstable();
+    assert_eq!(generated, original);
+}
+
+fn tetrahedron_points() -> [[f64; 3]; 4] {
+    [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]]
+}
+
+fn subdivided_sphere() -> SurfaceMesh {
+    let points = [
+        [1., 0., 0.],
+        [0., 1., 0.],
+        [-1., 0., 0.],
+        [0., -1., 0.],
+        [0., 0., 1.],
+        [0., 0., -1.],
+    ];
+    let mut triangles = [
+        [4, 0, 1],
+        [4, 1, 2],
+        [4, 2, 3],
+        [4, 3, 0],
+        [5, 1, 0],
+        [5, 2, 1],
+        [5, 3, 2],
+        [5, 0, 3],
+    ]
+    .map(|triangle| triangle.map(|index| points[index]))
+    .to_vec();
+    let midpoint = |a: [f64; 3], b: [f64; 3]| {
+        let sum = std::array::from_fn::<_, 3, _>(|axis| a[axis] + b[axis]);
+        let length = sum.iter().map(|value| value * value).sum::<f64>().sqrt();
+        sum.map(|value| value / length)
+    };
+    for _ in 0..2 {
+        triangles = triangles
+            .into_iter()
+            .flat_map(|[a, b, c]| {
+                let ab = midpoint(a, b);
+                let bc = midpoint(b, c);
+                let ca = midpoint(c, a);
+                [[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]]
+            })
+            .collect();
     }
-    for variable in ["TMPDIR", "TMP", "TEMP"] {
-        command.env(variable, directory);
-    }
-    command
+    SurfaceMesh { triangles }
+}
+
+fn capped_cylinder() -> SurfaceMesh {
+    let ring = (0..16)
+        .map(|index| {
+            let angle = f64::from(index) * std::f64::consts::TAU / 16.0;
+            let (y, x) = angle.sin_cos();
+            [x, y, 0.0]
+        })
+        .collect::<Vec<_>>();
+    let triangles = (0..ring.len())
+        .flat_map(|index| {
+            let a = ring[index];
+            let b = ring[(index + 1) % ring.len()];
+            let c = [a[0], a[1], 1.0];
+            let d = [b[0], b[1], 1.0];
+            [
+                [a, b, d],
+                [a, d, c],
+                [[0., 0., 0.], b, a],
+                [[0., 0., 1.], c, d],
+            ]
+        })
+        .collect();
+    SurfaceMesh { triangles }
+}
+
+fn surface_request(stage: &Stage, digest: String, max_size_mm: f64) -> io::Result<Request> {
+    Ok(Request {
+        version: PROTOCOL_VERSION,
+        request_id: stage.id.clone(),
+        source: SourceKind::Surface,
+        max_size_mm,
+        recipe: current_recipe_id()?.to_owned(),
+        surface_digest: Some(digest),
+    })
+}
+
+fn run_surface_worker(
+    worker: &Path,
+    surface: &SurfaceMesh,
+    max_size_mm: f64,
+) -> Result<MeshWorkerResult, Box<dyn Error>> {
+    let mut stage = Stage::create()?;
+    let (asset, digest) = panta_mesh::encode_mesh_asset_ref(MeshAssetRef::Surface(surface))?;
+    write_new(&stage.path.join(SURFACE_FILE), &asset)?;
+    let request = surface_request(&stage, digest, max_size_mm)?;
+    let mut command = Command::new(worker);
+    let cancelled = AtomicBool::new(false);
+    let outcome = run_worker(
+        &mut stage,
+        &request,
+        &mut command,
+        &cancelled,
+        PACKAGE_TEST_TIMEOUT,
+    )?;
+    Ok(read_completed_mesh(&stage, outcome, &cancelled)?)
 }

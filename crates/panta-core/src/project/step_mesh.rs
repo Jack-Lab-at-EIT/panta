@@ -33,6 +33,22 @@ impl PreparedStepMesh {
     pub fn max_length_mm(&self) -> f64 {
         self.max_length_mm
     }
+
+    fn generation(
+        &self,
+        source_face_count: u32,
+        boundary_group_face_ids: Vec<u32>,
+        mesher: Option<String>,
+    ) -> StepGeneration {
+        StepGeneration {
+            source_name: self.source_name.clone(),
+            source_size_bytes: self.bytes.len() as u64,
+            max_length_mm: self.max_length_mm,
+            source_face_count,
+            boundary_group_face_ids,
+            mesher,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -42,6 +58,8 @@ pub(super) struct StepGeneration {
     pub max_length_mm: f64,
     pub source_face_count: u32,
     pub boundary_group_face_ids: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mesher: Option<String>,
 }
 
 impl StepGeneration {
@@ -154,6 +172,20 @@ impl ProjectService {
         })
     }
 
+    /// 用桌面共用的 Gmsh 进程生成并提交不可变 STEP 网格。
+    pub fn generate_step_mesh(
+        &mut self,
+        source: &Path,
+        max_length_mm: f64,
+    ) -> Result<GeneratedStepMesh, ProjectError> {
+        let request = self.prepare_step_mesh(source, max_length_mm)?;
+        let result = super::mesh_worker::run_step(request.source(), request.max_length_mm())?;
+        let faces = result.mesh.boundary_group_count;
+        let generation =
+            request.generation(faces, (0..faces).collect(), Some(result.metadata.recipe));
+        self.publish_step_mesh(request, result.mesh, generation, || false)
+    }
+
     /// 仅在工程会话、修订和提交裁决都有效时发布新的不可变网格资产。
     pub fn commit_step_mesh(
         &mut self,
@@ -161,6 +193,17 @@ impl ProjectService {
         mesh: TetMesh,
         source_face_count: u32,
         boundary_group_face_ids: Vec<u32>,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<GeneratedStepMesh, ProjectError> {
+        let generation = request.generation(source_face_count, boundary_group_face_ids, None);
+        self.publish_step_mesh(request, mesh, generation, cancelled)
+    }
+
+    fn publish_step_mesh(
+        &mut self,
+        request: PreparedStepMesh,
+        mesh: TetMesh,
+        generation: StepGeneration,
         cancelled: impl Fn() -> bool,
     ) -> Result<GeneratedStepMesh, ProjectError> {
         self.ensure_project_writable()?;
@@ -174,13 +217,6 @@ impl ProjectService {
         if cancelled() {
             return Err(invalid("STEP mesh commit cancelled"));
         }
-        let generation = StepGeneration {
-            source_name: request.source_name,
-            source_size_bytes: request.bytes.len() as u64,
-            max_length_mm: request.max_length_mm,
-            source_face_count,
-            boundary_group_face_ids,
-        };
         drop(request.bytes);
         if mesh.region_count != 1
             || mesh.boundary_group_count as usize != generation.boundary_group_face_ids.len()

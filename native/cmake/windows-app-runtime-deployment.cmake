@@ -7,9 +7,8 @@
 # 1. windeployqt（托管 Qt 供给）：Qt6 DLL、平台/图像格式/QML 插件与 Qt
 #    QML 模块树；--qmldir 指向仓库 QML 源供推导 Qt 模块集（app 目标没有
 #    可扫描的源文件，见 native/app/CMakeLists.txt 说明）。
-# 2. 已供给 SDK 的 DLL 目录整目录复制：顶层 bin 与 OCCT 式嵌套 bin 都被
-#    覆盖，目录集合随 manifest 登记与 staging 实况增长，调用方无需维护
-#    名单（netgen bin、occt win64/vc14/bin、vtk bin 等）。
+# 2. 复制当前构建使用的 SDK DLL。顶层 bin、lib 与 OCCT 的嵌套 bin 都由
+#    native 构建图统一扫描，确保独立启动 app 和 worker 时使用同一套运行库。
 # 3. d3dcompiler_47.dll（System32 副本）：Dawn 的 HLSL 编译要求它位于应
 #    用目录，仅 System32 可见时 LoadLibraryEx 报 Error 87、WebGPU 设备创
 #    建失败并 SEH 崩溃。
@@ -68,30 +67,23 @@ function(panta_deploy_windows_app_runtime target qml_dir d3dcompiler_dll dxcompi
     COMMENT "部署 Qt 运行库到 $<TARGET_FILE_NAME:${target}> 目录"
     VERBATIM)
 
-  get_property(_sdk_names GLOBAL PROPERTY panta_sdk_names)
-  foreach(_name IN LISTS _sdk_names)
-    get_property(_version GLOBAL PROPERTY "panta_sdk_version_${_name}")
-    if(_version STREQUAL "")
-      continue()
-    endif()
-    panta_sdk_triple(_triple)
-    set(_staging "${PANTA_SDK_PROVISION_DIR}/${_name}/${_version}/${_triple}")
-    file(GLOB_RECURSE _sdk_dlls "${_staging}/*.dll")
-    set(_dll_dirs "")
-    foreach(_dll IN LISTS _sdk_dlls)
-      get_filename_component(_dir "${_dll}" DIRECTORY)
-      list(APPEND _dll_dirs "${_dir}")
-    endforeach()
-    list(REMOVE_DUPLICATES _dll_dirs)
-    foreach(_dir IN LISTS _dll_dirs)
-      add_custom_command(
-        TARGET ${target}
-        POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${_dir}" "$<TARGET_FILE_DIR:${target}>"
-        COMMENT "拷贝 ${_name} SDK 运行库到 $<TARGET_FILE_NAME:${target}> 目录"
-        VERBATIM)
-    endforeach()
-  endforeach()
+  if(PANTA_RUNTIME_SDK_DLLS)
+    set(_panta_copy_sdk_dlls "${CMAKE_CURRENT_BINARY_DIR}/copy-sdk-dlls.cmake")
+    configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/copy-sdk-dlls.cmake.in"
+                   "${_panta_copy_sdk_dlls}" @ONLY)
+    # SDK 可独立更新，DLL 或生成脚本变化时重新部署应用的同目录运行库。
+    set_property(
+      TARGET ${target}
+      APPEND
+      PROPERTY LINK_DEPENDS "${_panta_copy_sdk_dlls}" ${PANTA_RUNTIME_SDK_DLLS})
+    add_custom_command(
+      TARGET ${target}
+      POST_BUILD
+      COMMAND "${CMAKE_COMMAND}" "-DPANTA_SDK_DLL_DESTINATION=$<TARGET_FILE_DIR:${target}>" -P
+              "${_panta_copy_sdk_dlls}"
+      COMMENT "部署 SDK 运行库到 $<TARGET_FILE_NAME:${target}> 目录"
+      VERBATIM)
+  endif()
 
   # Qt6Test：手动基准与测试 exe 和 app 同目录裸启时需要；windeployqt 按
   # app 依赖推导不会包含它。非测试供给树没有该 DLL，跳过。

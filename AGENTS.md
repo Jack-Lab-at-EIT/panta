@@ -26,7 +26,7 @@
 ## 架构边界
 
 - Rust 承担领域数据、业务规则与编排。CXX 只声明映射和签名；C++ 适配层调用重型库并封装类型、异常与所有权。
-- VTK 窗口、输入和逐帧显示由 C++ 管理。QML 经 C++ ViewModel 调用服务，不直接操作 OCCT、Netgen 或 VTK。自有 C++ 使用 C++20。详细边界见[分层规则](ai-docs/standards/layering.md)和[职责审计](ai-docs/architecture/native-domain-boundaries.md)。
+- VTK 窗口、输入和逐帧显示由 C++ 管理。QML 经 C++ ViewModel 调用服务，不直接操作 OCCT、Gmsh 或 VTK。自有 C++ 使用 C++20。详细边界见[分层规则](ai-docs/standards/layering.md)和[职责审计](ai-docs/architecture/native-domain-boundaries.md)。
 - 外部求解器通过进程和版本化协议接入，不链接其 C++ ABI；大型数据走数据面。
 - Cargo 提供统一入口，CMake 拥有 native 构建图；Rust/C++ 桥接优先验证 CXX。
 - `yuki-*` 用于可独立维护的 Rust 库，`panta-*` 用于 Panta 产品与工程工具。依赖从 `panta-*` 指向 `yuki-*`，具体规则与分包条件见[分层规范](ai-docs/standards/layering.md#rust-crate-命名与提取)。

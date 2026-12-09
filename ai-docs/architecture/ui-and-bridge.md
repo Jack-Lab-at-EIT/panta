@@ -10,7 +10,7 @@ UI 源文案统一英文，翻译由语言字典提供，具体规划见[国际�
 
 桌面包含顶部菜单与 Ribbon、左侧工程任务区和 Layers Dock、中央 3D 视口与文档页签，以及可展开的底部分析日志。任务区显示零件与分析设置、体网格修订和结果入口。现有工程、文档和资产身份用于关联面板与视口。后续模型、网格分支和按网格选择结果的交互见 [零件工作区 UI/UX 设计](imported-model-workspace.md)。
 
-QML 负责布局、主题、控件和状态绑定。`CaeViewport` 是嵌入 QML 的原生渲染组件，具体渲染集成见[可视化](visualization.md)。不能让各面板直接持有或操作 OCCT、Netgen、VTK 对象。
+QML 负责布局、主题、控件和状态绑定。`CaeViewport` 是嵌入 QML 的原生渲染组件，具体渲染集成见[可视化](visualization.md)。不能让各面板直接持有或操作 OCCT 和 VTK 对象或 Gmsh 进程。
 
 ## ViewModel 契约
 

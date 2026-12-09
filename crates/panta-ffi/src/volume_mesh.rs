@@ -1,7 +1,9 @@
 //! 桌面体网格请求、取消令牌和边界显示缓冲的 CXX 适配。
 
-use crate::{ProjectOperationCompletion, bridge, mesh, project::ProjectService};
-use panta_core::project::mesh_worker::MeshWorkerSource;
+#[cfg(test)]
+use crate::mesh;
+use crate::{ProjectOperationCompletion, bridge, project::ProjectService};
+use panta_core::project::mesh_worker::MeshSurfaceStrategy;
 use panta_core::project::{self, ProjectError, mesh_worker::MeshWorkerInput};
 use panta_core::solver::{self, FillMeshPlan, resolve_volume_mesh};
 use std::io;
@@ -48,14 +50,8 @@ fn volume_mesh_source(request: &VolumeMeshRequest) -> Result<Vec<f64>, ProjectEr
 #[cfg(test)]
 fn volume_mesh_finish(
     request: Box<VolumeMeshRequest>,
-    data: bridge::TetMeshData,
-    error: &str,
+    outcome: Result<panta_mesh::TetMesh, ProjectError>,
 ) -> Box<ProjectOperationCompletion> {
-    let outcome = if error.is_empty() {
-        mesh::tet_mesh_from_data(data).map_err(ProjectError::CommandInvalid)
-    } else {
-        Err(ProjectError::CommandInvalid(error.to_owned()))
-    };
     Box::new(ProjectOperationCompletion {
         completion: Ok(request.0.finish(outcome)),
     })
@@ -68,54 +64,74 @@ pub(super) fn mesh_worker_open() -> io::Result<Box<MeshWorkerInputHandle>> {
     MeshWorkerInput::open(directory).map(|input| Box::new(MeshWorkerInputHandle(input)))
 }
 
-pub(super) fn mesh_worker_brep(input: &MeshWorkerInputHandle) -> &[u8] {
-    match input.0.source() {
-        MeshWorkerSource::Brep(bytes) => bytes,
-        MeshWorkerSource::Surface(_) => &[],
-    }
+pub(super) fn mesh_worker_prepare_input(input: &mut MeshWorkerInputHandle) -> io::Result<()> {
+    input.0.prepare()
 }
 
-pub(super) fn mesh_worker_surface(input: &MeshWorkerInputHandle) -> Result<Vec<f64>, String> {
-    match input.0.source() {
-        MeshWorkerSource::Surface(surface) => mesh::mesh_coordinates(surface),
-        MeshWorkerSource::Brep(_) => Err("mesh worker input does not contain a surface".to_owned()),
-    }
+pub(super) fn mesh_worker_cad_path(input: &MeshWorkerInputHandle) -> &str {
+    input.0.cad_path()
+}
+
+pub(super) fn mesh_worker_cad_is_step(input: &MeshWorkerInputHandle) -> bool {
+    input.0.cad_is_step()
 }
 
 pub(super) fn mesh_worker_max_size_mm(input: &MeshWorkerInputHandle) -> f64 {
     input.0.max_size_mm()
 }
 
+pub(super) fn mesh_worker_algorithm_3d(input: &MeshWorkerInputHandle) -> io::Result<f64> {
+    input.0.algorithm_3d()
+}
+
+pub(super) fn mesh_worker_take_surface_points(input: &mut MeshWorkerInputHandle) -> Vec<f64> {
+    input.0.take_surface_points()
+}
+
+pub(super) fn mesh_worker_take_surface_triangles(input: &mut MeshWorkerInputHandle) -> Vec<u32> {
+    input.0.take_surface_triangles()
+}
+
 pub(super) fn mesh_worker_write_mesh(
     input: &MeshWorkerInputHandle,
-    data: bridge::TetMeshData,
-) -> Result<(), String> {
-    let mesh = mesh::tet_mesh_from_data(data)?;
-    input.0.write_mesh(&mesh).map_err(|error| error.to_string())
+    applied: &bridge::MeshWorkerAppliedSettings,
+    node_tags: &[usize],
+    points: &[f64],
+    tet_nodes: &[usize],
+    tri_nodes: &[usize],
+    boundary_group_ends: &[usize],
+) -> io::Result<()> {
+    let surface = match applied.surface {
+        bridge::MeshWorkerSurface::Cad => MeshSurfaceStrategy::Cad,
+        bridge::MeshWorkerSurface::Remeshed => MeshSurfaceStrategy::Remeshed,
+        bridge::MeshWorkerSurface::Preserved => MeshSurfaceStrategy::Preserved,
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "unknown mesh surface strategy",
+            ));
+        }
+    };
+    input.0.write_mesh(
+        (&applied.gmsh_version, applied.algorithm_3d, surface),
+        node_tags,
+        points,
+        tet_nodes,
+        tri_nodes,
+        boundary_group_ends,
+    )
 }
 
 pub(super) fn mesh_worker_write_failure(
     input: &MeshWorkerInputHandle,
-    surface_meshing_failed: bool,
     detail: &str,
 ) -> io::Result<()> {
-    input.0.write_failure(surface_meshing_failed, detail)
+    input.0.write_failure(detail)
 }
 
-pub(super) fn volume_mesh_run(
-    request: Box<VolumeMeshRequest>,
-    surface_meshing_failed: &mut bool,
-) -> Box<ProjectOperationCompletion> {
-    *surface_meshing_failed = false;
-    let outcome = match project::mesh_worker::run(&request.0) {
-        Ok(mesh) => Ok(mesh),
-        Err(failure) => {
-            *surface_meshing_failed = failure.surface_meshing_failed;
-            Err(failure.error)
-        }
-    };
+pub(super) fn volume_mesh_run(request: Box<VolumeMeshRequest>) -> Box<ProjectOperationCompletion> {
     Box::new(ProjectOperationCompletion {
-        completion: Ok(request.0.finish(outcome)),
+        completion: Ok(project::mesh_worker::run_import(request.0)),
     })
 }
 
@@ -174,6 +190,10 @@ pub(super) fn volume_mesh_geometry_ordinal(service: &ProjectService, asset: &str
         .volume_mesh_generation(asset)
         .unwrap_or_default()
         .0
+}
+
+pub(super) fn volume_mesh_preserves_surface(service: &ProjectService, asset: &str) -> bool {
+    service.service.volume_mesh_preserves_surface(asset)
 }
 
 pub(super) fn volume_preview_coordinates(preview: &VolumeMeshPreview) -> &[f64] {
@@ -383,17 +403,20 @@ mod tests {
             volume_mesh_source(&request)?,
             [0., 0., 0., 1., 0., 0., 0., 1., 0.]
         );
-        let mesh = || bridge::TetMeshData {
-            nodes: vec![0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 1.],
-            tets: vec![0, 1, 2, 3],
-            tet_regions: vec![0],
-            boundary: vec![1, 2, 3, 0, 3, 2, 0, 1, 3, 0, 2, 1],
-            boundary_groups: vec![0; 4],
+        let mesh = || panta_mesh::TetMesh {
+            nodes: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+            tets: vec![panta_mesh::Tetrahedron {
+                nodes: [0, 1, 2, 3],
+                region: 0,
+            }],
+            boundary: [[1, 2, 3], [0, 3, 2], [0, 1, 3], [0, 2, 1]]
+                .map(|nodes| panta_mesh::SurfaceTriangle { nodes, group: 0 })
+                .into(),
             region_count: 1,
             boundary_group_count: 1,
         };
         let success =
-            project_service_finish_operation(&mut service, volume_mesh_finish(request, mesh(), ""));
+            project_service_finish_operation(&mut service, volume_mesh_finish(request, Ok(mesh())));
         assert!(success.error.code.is_empty(), "{}", success.error.detail);
         let revision = project_service_persisted_revision(&service);
         let active = project_part_asset_capabilities(&project.path, revision, &part.id)?;
@@ -418,7 +441,7 @@ mod tests {
 
         let request = volume_mesh_begin(&mut service, &part.id, 1.5)?;
         let success =
-            project_service_finish_operation(&mut service, volume_mesh_finish(request, mesh(), ""));
+            project_service_finish_operation(&mut service, volume_mesh_finish(request, Ok(mesh())));
         assert!(success.error.code.is_empty(), "{}", success.error.detail);
         let latest = volume_mesh_preview(&project.path, &part.id, "")?;
         assert_ne!(latest.asset, version.asset);
@@ -439,10 +462,14 @@ mod tests {
             volume_mesh_source(&request),
             Err(ProjectError::VolumeMeshCancelled)
         ));
-        let empty = || mesh::mesh_allocate_tet_data(0, 0, 0);
         let cancelled = project_service_finish_operation(
             &mut service,
-            volume_mesh_finish(request, empty()?, "host stopped producing mesh"),
+            volume_mesh_finish(
+                request,
+                Err(ProjectError::CommandInvalid(
+                    "host stopped producing mesh".to_owned(),
+                )),
+            ),
         );
         assert_eq!(cancelled.error.code, "project.volume_mesh_cancelled");
         assert!(cancelled.error.detail.is_empty());
@@ -451,7 +478,10 @@ mod tests {
         let request = volume_mesh_begin(&mut service, &part.id, 1.0)?;
         let failed = project_service_finish_operation(
             &mut service,
-            volume_mesh_finish(request, empty()?, host_error),
+            volume_mesh_finish(
+                request,
+                Err(ProjectError::CommandInvalid(host_error.to_owned())),
+            ),
         );
         assert_eq!(failed.error.code, "project.command_invalid");
         assert_eq!(failed.error.detail, host_error);

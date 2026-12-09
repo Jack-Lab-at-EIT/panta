@@ -1,11 +1,11 @@
 # 079 — 清理 Netgen mesh 销毁 workaround
 
-- 状态：planned
+- 状态：done
 - 阶段：CAE 接入基础维护
 - 依赖：[010](010-netgen-adapter-smoke.md)、[038](038-native-sdk-artifact-production.md)
 - 优先级：P2
 - 负责人：待分配
-- 创建 / 更新：2026-09-24 / 2026-09-24
+- 创建 / 更新：2026-09-24 / 2026-12-09
 
 ## 目标与背景
 
@@ -13,7 +13,7 @@
 
 ## 必读
 
-- [Netgen 规范](../standards/netgen.md)
+- [Netgen 规范（历史）](https://github.com/Jack-Lab-at-EIT/panta/blob/85cfcba010833e9526e12236d31104a649ce0a5f/ai-docs/standards/netgen.md)
 - [代码生命周期规范](../standards/code-lifecycle.md)
 - [验证与评审规范](../standards/validation-and-review.md)
 

@@ -13,9 +13,6 @@ endfunction()
 panta_performance_target(panta_benchmark_support_test support/benchmark_support_test.cpp)
 target_link_libraries(panta_benchmark_support_test PRIVATE Qt6::Test)
 
-panta_performance_target(panta_mesh_ir_benchmark cpu/mesh_ir_benchmark.cpp)
-target_link_libraries(panta_mesh_ir_benchmark PRIVATE panta::mesh)
-
 foreach(_kind cpu gpu)
   panta_performance_target(panta_qml_${_kind}_benchmark ${_kind}/project_docks_benchmark.cpp)
   target_link_libraries(panta_qml_${_kind}_benchmark PRIVATE panta_shell panta_shellplugin Qt6::Gui

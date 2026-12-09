@@ -30,7 +30,7 @@
 
 | 命令 | 行为 |
 |---|---|
-| `panta mesh generate <工程.panta> <文件.step> <最大边长>` | 用 Netgen 生成线性四面体并提交工程。 |
+| `panta mesh generate <工程.panta> <文件.step> <最大边长>` | 用 Gmsh 生成线性四面体并提交工程。 |
 | `panta mesh list <工程.panta>` | 以制表符分隔列出已提交的 STEP 网格 ID、修订号与来源 SHA-256。 |
 | `panta mesh quality <工程.panta> <资产ID>` | 输出四面体数、毫米立方体积、最小内二面角和半径比分布及最差单元 ID。 |
 | `panta mesh export-vtu <工程.panta> <资产ID> <输出.vtu>` | 导出四面体、边界三角形、区域和来源 CAD 面编号。 |
@@ -43,6 +43,10 @@ cargo panta-run -p panta-cli -- project create target/cli-demo Cavity
 cargo panta-run -- mesh generate target/cli-demo/Cavity/Cavity.panta tests/fixtures/geometry/box_mm.step 8
 cargo panta-run -- mesh list target/cli-demo/Cavity/Cavity.panta
 ```
+
+### Gmsh 运行组件
+
+桌面和 `mesh generate` 都会启动随包交付的 `panta-mesh-worker`，使用固定的 Gmsh 4.15.2 C++ 库。运行时保持安装目录结构即可。从源码运行时，Cargo 与 CMake 会构建同一网格 worker。查询和导出命令直接读取工程已发布的网格。[打包与运行库布局](package.md#gmsh-运行组件)
 
 ## 导出工程资产和结果
 

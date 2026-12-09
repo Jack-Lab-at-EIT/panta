@@ -1,8 +1,5 @@
 # geometry 的自有几何契约和 STEP、IGES 适配器。
-# panta_require_sdk 要求三平台使用同源 OCCT 制品，禁止源码回退。
-# standards/occt.md：OCCT include 与类型限定在 src/occt/，公共头零第三方
-# 类型，因此第三方库全部 PRIVATE 链接。
-panta_require_sdk("occt" _occt_staging)
+# OCCT 类型限定在 src/occt/ 和复用其原生形状的网格 worker，公共头保持独立。
 
 add_library(panta_geometry STATIC)
 add_library(panta::geometry ALIAS panta_geometry)

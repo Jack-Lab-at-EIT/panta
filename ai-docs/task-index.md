@@ -126,7 +126,7 @@
 | 067 | [Rust 统一 STL 解析与 Mesh IR 领域校验](task/067-rust-mesh-domain-migration.md) | CAE 领域模块迁移 | 010, 063, 066 | done |
 | 068 | [QML 工程 / 任务 Dock 与 Layers Dock](task/068-qml-project-and-layers-docks.md) | 应用平台扩展 | 063, 060, 062 | done |
 | 069 | [工程 / Tasks / Layers 面板整体 Review 与性能消融](task/069-project-docks-review-and-ablation.md) | 应用平台扩展 | 068 | done |
-| 079 | [清理 Netgen mesh 销毁 workaround](task/079-remove-netgen-mesh-cleanup-workaround.md) | CAE 接入基础维护 | 010, 038 | planned |
+| 079 | [清理 Netgen mesh 销毁 workaround](task/079-remove-netgen-mesh-cleanup-workaround.md) | CAE 接入基础维护 | 010, 038 | done |
 | 080 | [视口文档页签与 STL 按需激活](task/080-qml-viewport-document-tabs.md) | 应用平台扩展 | 007, 063, 068, 073, 086 | done |
 | 088 | [Mesh 资产旁置存储与按需加载](task/088-mesh-asset-sidecar-storage.md) | CAE 领域模块迁移 | 063, 067, 073, 080 | done |
 | 089 | [CI 修复：STL benchmark RSS 头文件识别](task/089-ci-stl-benchmark-rusage-include.md) | 验证基础 | 048, 080 | done |
@@ -178,11 +178,11 @@
 | 195 | [结果色标范围与网格修订对照](task/195-result-scales-and-mesh-comparison.md) | 应用平台扩展 | 152, 162, 169, 189 | planned |
 | 196 | [查询结果图上的位置数值](task/196-result-value-inspection.md) | 应用平台扩展 | 146, 169, 175, 189 | planned |
 | 199 | [桌面网格生成子进程](task/199-mesh-generation-worker-process.md) | CAE 网格扩展 | 141, 192 | done |
-| 200 | [细长 STEP 面的体网格划分](task/200-netgen-narrow-step-faces.md) | CAE 网格扩展 | 192 | in-progress |
-| 201 | [Gmsh 体网格后端接入](task/201-gmsh-mesh-backend.md) | CAE 网格扩展 | 199、200 的对照验证 | planned |
-| 202 | [OCCT SDK 升级](task/202-occt-sdk-upgrade.md) | CAE 接入基础维护 | 038、204 | planned |
+| 200 | [细长 STEP 面的体网格划分](task/200-netgen-narrow-step-faces.md) | CAE 网格扩展 | 192 | done |
+| 201 | [Gmsh 体网格后端接入](task/201-gmsh-mesh-backend.md) | CAE 网格扩展 | 199、200 的对照验证 | in-progress |
+| 202 | [OCCT SDK 升级](task/202-occt-sdk-upgrade.md) | CAE 接入基础维护 | 038、204 | in-progress |
 | 203 | [VTK 原模型显示优化](task/203-vtk-original-model-preview.md) | 应用平台扩展 | 160, 192 | ready |
-| 204 | [移除 Netgen 直接依赖](task/204-remove-netgen-backend.md) | CAE 接入基础维护 | 201 完整替代验收 | planned |
+| 204 | [移除 Netgen 直接依赖](task/204-remove-netgen-backend.md) | CAE 接入基础维护 | 201 默认后端接入 | in-progress |
 
 ## 验证与质量扩展队列
 

@@ -28,12 +28,10 @@ time "$PANTA" mesh generate "$WORK/box.panta" tests/fixtures/geometry/box_mm.ste
 "$PANTA" mesh export-vtu "$WORK/box.panta" mesh-step-r1 "$WORK/box.vtu"
 ```
 
-在锁定版 Netgen 上，第一条生成命令预期以退出码 2 报告
-`OCC-Triangulation could not be built for face 10`，且工程修订保持 0。
-这是待验证问题的基线结果，不能计作测试工具或 SDK 缺失。另两例应成功；
-质量报告给出四面体数和体积。工程清单中的 `step_generation` 记录来源面数
-及边界面 ID；成功生成同时通过 Panta 的体网格边界验证。需要检查导出数据时，
-VTU 的 `boundary_group_id` 与 `source_face_id` 可核对 CAD 面归属。
+前版 Netgen 在薄环第 10 面的先行三角化失败，现行 Gmsh 路径生成网格。
+质量报告给出四面体数和体积；`step_generation` 保存来源面数、配方和面 ID。
+导出 VTU 的 `boundary_group_id` 和 `source_face_id` 可核对面归属。
+原失败复现和历史网格器对照见[任务 200](../../ai-docs/task/200-netgen-narrow-step-faces.md)。
 
 Gmsh 使用独立发行版的 3D Delaunay 算法和相同的全局最大边长。从临时目录
 加载会话配置，固定一阶单元和优化选项。每例输出 MSH4 文件：
@@ -64,7 +62,7 @@ Gmsh 4.15.2 的一次 CLI 运行在三个输入上均生成网格，本地总耗
 `time` 记录的是整条 CLI 路径：Panta 包括进程启动和工程资产发布，Gmsh 包括
 STEP 导入及网格生成。检查后可用 `rm -rf "$WORK"` 删除临时文件。
 
-## Gmsh Netgen 后处理对照
+## 迁移前的 Gmsh Netgen 后处理对照
 
 在 macOS arm64 用官方 Gmsh 4.15.2 Python API 运行同一组输入。固定单线程、
 3D Delaunay 和上面的边长上限，保留 Gmsh 自带优化。每次用

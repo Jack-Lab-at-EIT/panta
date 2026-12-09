@@ -30,8 +30,7 @@ Python docstring 是对象定义中的首个字符串语句；PEP 257 区分摘�
 - include-cleaner 的 provider 诊断用于定位直接依赖，不代表自动修复后无需验证：区分
   声明函数所需的头文件与调用成员函数/实例化对象所需的完整类型头；两者都直接使用时
   保留两者，并重新编译受影响 target。不要为单文件误报扩大 `IgnoreHeaders` 或加 NOLINT。
-- 提供"编译前提副作用"的第三方契约头（如 netgen 的 mystdlib.h 提供
-  `using namespace std`）必须登记进 `.clang-tidy` 的
+- 提供编译前提副作用的第三方契约头必须登记进 `.clang-tidy` 的
   `misc-include-cleaner.IgnoreHeaders`，禁止用 NOLINT 或 clang-format off
   在单个文件里长期规避。
 - 为隔离链接依赖而显式包含的 Qt AUTOMOC 生成源文件，在 `.clang-tidy` 的

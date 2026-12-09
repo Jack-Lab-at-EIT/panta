@@ -3,7 +3,6 @@
 #include "fill_controller.hpp"
 #include "import_interaction_controller.hpp"
 #include "mesh_frame_tracker.hpp"
-#include "panta/mesh/worker_entry.hpp"
 #include "panta/visualization/mesh_source.hpp"
 #include "panta/visualization/render_scene.hpp"
 #include "project_operation_helpers.hpp"
@@ -34,15 +33,19 @@
 #include <QtCore/qtestsupport_core.h>
 #include <QtEnvironmentVariables>
 #include <QtTest/qtest.h>
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
 #include <future>
 #include <gtest/gtest.h>
+#include <map>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -71,6 +74,74 @@ constexpr auto kClosedTetrahedron = "vertex 10 0 0\nvertex 0 10 0\nvertex 0 0 10
                                     "vertex 0 0 0\nvertex 0 0 10\nvertex 0 10 0\n"
                                     "vertex 0 0 0\nvertex 10 0 0\nvertex 0 0 10\n"
                                     "vertex 0 0 0\nvertex 0 10 0\nvertex 10 0 0\n";
+
+bool write_subdivided_sphere_stl(const QString& path) {
+    using Point = std::array<double, 3>;
+    using Triangle = std::array<std::size_t, 3>;
+    std::vector<Point> points{{1., 0., 0.},  {-1., 0., 0.}, {0., 1., 0.},
+                              {0., -1., 0.}, {0., 0., 1.},  {0., 0., -1.}};
+    std::vector<Triangle> triangles{{4, 0, 2}, {4, 2, 1}, {4, 1, 3}, {4, 3, 0},
+                                    {5, 2, 0}, {5, 1, 2}, {5, 3, 1}, {5, 0, 3}};
+    const auto orient_outward = [&points](Triangle& triangle) {
+        const auto& a = points[triangle[0]];
+        const auto& b = points[triangle[1]];
+        const auto& c = points[triangle[2]];
+        const std::array<double, 3> ab{b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+        const std::array<double, 3> ac{c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+        const auto cross =
+            std::array<double, 3>{ab[1] * ac[2] - ab[2] * ac[1], ab[2] * ac[0] - ab[0] * ac[2],
+                                  ab[0] * ac[1] - ab[1] * ac[0]};
+        const double direction = cross[0] * (a[0] + b[0] + c[0]) + cross[1] * (a[1] + b[1] + c[1]) +
+                                 cross[2] * (a[2] + b[2] + c[2]);
+        if (direction < 0.0)
+            std::swap(triangle[1], triangle[2]);
+    };
+    for (auto& triangle : triangles)
+        orient_outward(triangle);
+    for (int subdivision = 0; subdivision < 2; ++subdivision) {
+        std::map<std::pair<std::size_t, std::size_t>, std::size_t> midpoints;
+        const auto midpoint = [&points, &midpoints](std::size_t first, std::size_t second) {
+            const auto key = std::minmax(first, second);
+            if (const auto found = midpoints.find(key); found != midpoints.end())
+                return found->second;
+            const auto& a = points[first];
+            const auto& b = points[second];
+            Point point{a[0] + b[0], a[1] + b[1], a[2] + b[2]};
+            const double length = std::hypot(point[0], point[1], point[2]);
+            for (double& coordinate : point)
+                coordinate /= length;
+            const auto index = points.size();
+            points.push_back(point);
+            midpoints.emplace(key, index);
+            return index;
+        };
+        std::vector<Triangle> refined;
+        refined.reserve(triangles.size() * 4);
+        for (const auto& triangle : triangles) {
+            const auto a = triangle[0];
+            const auto b = triangle[1];
+            const auto c = triangle[2];
+            const auto ab = midpoint(a, b);
+            const auto bc = midpoint(b, c);
+            const auto ca = midpoint(c, a);
+            refined.insert(refined.end(), {{a, ab, ca}, {ab, b, bc}, {ca, bc, c}, {ab, bc, ca}});
+        }
+        triangles = std::move(refined);
+    }
+    std::ostringstream stl;
+    stl << "solid sphere\n";
+    const auto append_triangle = [&stl](const auto& a, const auto& b, const auto& c) {
+        stl << "facet normal 0 0 0\nouter loop\n";
+        for (const auto& vertex : {a, b, c})
+            stl << "vertex " << vertex[0] << ' ' << vertex[1] << ' ' << vertex[2] << '\n';
+        stl << "endloop\nendfacet\n";
+    };
+    for (const auto& triangle : triangles)
+        append_triangle(points[triangle[0]], points[triangle[1]], points[triangle[2]]);
+    stl << "endsolid sphere\n";
+    const auto contents = stl.str();
+    return write_fixture_file(path, QByteArray::fromStdString(contents));
+}
 
 int simulate_fill_process(const QStringList& arguments) {
     // 求解适配器捕获子进程的 stderr，Qt 日志在无控制台的 Windows 上可能写入调试器。
@@ -629,6 +700,34 @@ TEST(ProjectViewModelExternalSyncTest, VolumeMeshPublishesAndRefreshesTheActiveP
                     .startsWith(QStringLiteral("Volume mesh generation failed.")));
 }
 
+TEST(ProjectViewModelExternalSyncTest, PreservedSurfacePolicyIsShownForGenerationAndReuse) {
+    QTemporaryDir fixture;
+    ASSERT_TRUE(fixture.isValid());
+    const auto sourcePath = fixture.filePath(QStringLiteral("sphere.stl"));
+    ASSERT_TRUE(write_subdivided_sphere_stl(sourcePath));
+    ProjectViewModel model;
+    ASSERT_TRUE(finish_project_operation(
+        model, model.createProject(QStringLiteral("Sphere"), fixture.path())));
+    ASSERT_TRUE(import_stl(model, sourcePath, QStringLiteral("millimeters"), false));
+    const auto part = model.activeDocumentId();
+    ASSERT_TRUE(wait_for_active_mesh(model, part));
+    ASSERT_TRUE(select_solid_mesh(model));
+
+    QSignalSpy finished(&model, &ProjectViewModel::volumeMeshGenerationFinished);
+    const auto notice = QStringLiteral("Original surface mesh was preserved. Target edge length "
+                                       "applies only to newly generated cells.");
+    model.generateVolumeMesh(0.35);
+    QTRY_VERIFY_WITH_TIMEOUT(!model.volumeMeshBusy(), 30000);
+    ASSERT_EQ(finished.count(), 1);
+    EXPECT_TRUE(finished.last().at(0).toString().contains(notice));
+    EXPECT_TRUE(model.volumeMeshStatus().contains(notice));
+
+    model.generateVolumeMesh(0.35);
+    QTRY_VERIFY_WITH_TIMEOUT(!model.volumeMeshBusy(), 30000);
+    EXPECT_EQ(finished.count(), 1);
+    EXPECT_TRUE(model.volumeMeshStatus().contains(notice));
+}
+
 TEST(ProjectViewModelExternalSyncTest,
      VolumeMeshGenerationCompletesForOriginatingPartAfterDocumentSwitch) {
     QTemporaryDir fixture;
@@ -697,10 +796,13 @@ TEST(ProjectViewModelGeometryRepairTest, RepairedSourcesPublishAndMeshIndependen
     const auto part = model.activeDocumentId();
     ASSERT_TRUE(wait_for_active_mesh(model, part));
     ASSERT_TRUE(select_solid_mesh(model));
+    QSignalSpy meshLog(&model, &ProjectViewModel::volumeMeshGenerationFinished);
     model.generateVolumeMesh(2.0);
     QTRY_VERIFY_WITH_TIMEOUT(!model.volumeMeshBusy(), 20000);
     const auto originalMesh = model.previewedVolumeMesh();
-    ASSERT_FALSE(originalMesh.isEmpty()) << model.volumeMeshStatus().toStdString();
+    ASSERT_FALSE(originalMesh.isEmpty())
+        << (meshLog.isEmpty() ? model.volumeMeshStatus() : meshLog.last().at(0).toString())
+               .toStdString();
 
     const auto canRepair = QStringLiteral("canRepair");
     const auto candidate = QStringLiteral("candidate");
@@ -2167,9 +2269,6 @@ TEST(ProjectViewModelExternalSyncTest, PreviewNotificationsCanReplaceOrCancelThe
 }
 
 int main(int argc, char** argv) {
-    if (const auto worker_result = panta::mesh::run_worker_if_requested(argc, argv)) {
-        return *worker_result;
-    }
     QCoreApplication app(argc, argv);
     const auto arguments = QCoreApplication::arguments();
     if (arguments.contains(QStringLiteral("--output")) &&

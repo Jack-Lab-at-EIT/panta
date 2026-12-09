@@ -7,14 +7,16 @@
 ```text
 QML → C++ ViewModel / Controller → CXX → Rust 应用服务 / 领域模型
                                          ↓ 自有后端接口
-                                     CXX → C++ adapter → OCCT / Netgen
+                                     CXX → C++ adapter → OCCT
+
+Rust 网格服务 → 独立网格 worker → C++ adapter → OCCT / Gmsh
 
 Rust 资产 / 显示快照 → CXX → C++ RenderScene / ViewportBackend → VTK
                            （原生窗口与逐帧显示留在 C++）
 Rust Solver Client → 进程协议 → [External] MoldSolver
 ```
 
-这是目标职责，不代表五个规划领域 crate 已建立。当前 STEP shape 仓库和 Netgen 消费仍是 native 适配冒烟（126）；Netgen Mesh IR 已由 067 接入 Rust 权威模型与校验。
+STEP shape 仓库由 Native 几何适配持有（126）。Rust 的 `panta-mesh` 负责权威网格模型与校验（067）；网格 worker 通过 CXX 使用该领域模型（201）。
 
 ## 当前分层与允许方向
 
@@ -42,9 +44,9 @@ Rust Solver Client → 进程协议 → [External] MoldSolver
 
 | 层级 | 当前成员 | 允许的 Native target 依赖 | 跨语言边界 |
 |---|---|---|---|
-| Native L1：适配与基础服务 | `panta_foundation`、`panta_geometry`、`panta_qt_adapter`、`panta_i18n`、`panta_vtk_io`、`panta_visualization` | 各自依赖职责范围内的 Qt、OCCT、Netgen、VTK 或平台库。`panta_vtk_io` 私有链接 `VTK::IOXML`、`VTK::IOXMLParser`、`VTK::FiltersGeometry`，用于 XML 文件交换和结果表面提取（无 Qt / WebGPU） | 无 Rust/C++ 依赖逆转 |
-| Native L2：领域适配与 UI bridge | `panta_mesh`、`panta_bridge` / `panta::bridge`、`panta_shell` / `Panta.Shell` | Mesh → `panta::geometry`；Bridge → `panta::visualization`、`panta::vtk_io`、`panta::qt_adapter`、`panta::geometry`（STEP 预览和恢复）、`panta::mesh`（后台生成 DTO）；Shell → `panta::qt_adapter` 与 Rust FFI staticlib；QML module 启用 Bridge 时 → `panta_bridge`、`panta_visualization` | `panta_mesh`、Bridge 和 Shell 主题 ViewModel 通过 Rust FFI staticlib 调用 Rust；QML 只经 ViewModel 使用服务 |
-| Native L3：应用组合根 | `panta_native_app` | → `panta::foundation`、`panta::shell`、`panta_shellplugin`、`panta::i18n`、`panta::mesh`；启用 Bridge 时还 → `panta::bridge`、`panta::visualization`、Bridge/Visualization plugins | 桌面和无窗口命令共享导出适配；网格命令调用 Mesh adapter |
+| Native L1：适配与基础服务 | `panta_foundation`、`panta_geometry`、`panta_qt_adapter`、`panta_i18n`、`panta_vtk_io`、`panta_visualization` | 各自依赖职责范围内的 Qt、OCCT、VTK 或平台库。`panta_vtk_io` 私有链接 `VTK::IOXML`、`VTK::IOXMLParser`、`VTK::FiltersGeometry`，用于 XML 文件交换和结果表面提取（无 Qt / WebGPU） | 无 Rust/C++ 依赖逆转 |
+| Native L2：领域适配与 UI bridge | `panta_bridge` / `panta::bridge`、`panta_shell` / `Panta.Shell` | Bridge → `panta::visualization`、`panta::vtk_io`、`panta::qt_adapter`、`panta::geometry`。Shell → `panta::qt_adapter` 与 Rust FFI staticlib。启用 Bridge 的 QML module 依赖 `panta_bridge`、`panta_visualization` | Bridge 和 Shell 主题 ViewModel 通过 Rust FFI staticlib 调用 Rust。QML 只经 ViewModel 使用服务 |
+| Native L3：可执行入口 | `panta_native_app` 和 `panta_mesh` | 桌面 → `panta::foundation`、`panta::shell`、`panta_shellplugin`、`panta::i18n`，启用 Bridge 时链接对应适配和插件。网格 worker → `panta::geometry`、`gmsh::shared` 和 Rust FFI staticlib | 桌面与 CLI 通过 Rust 监督独立 worker。worker 在进程内通过 CXX 调用 Rust 网格验证 |
 | 测试与性能（生产层外） | native test、benchmark targets | 可依赖被测生产 target，不进入生产依赖图 | 性能基准由单独入口运行 |
 
 Rust/CMake/QML 的当前允许边据实际清单核对；新增边须先更新分层归属和相应任务，lint 尚未更新时不得用“当前能构建”替代架构评审。跨语言链接须登记在边界表中，不能以新增反向依赖消除构建问题。
@@ -57,7 +59,7 @@ Cargo 表覆盖 workspace manifest 中声明的正常、build 与 dev 依赖；C
 
 ## 领域、适配与桥接
 
-- Rust 拥有业务逻辑、领域数据、单位 / 引用 / 修订校验、轻量算法与任务编排。OCCT / Netgen 的几何和网格核心算法必须通过 C++ adapter 实际调用重库，不在 Rust 或 adapter 重写。
+- Rust 拥有业务逻辑、领域数据、单位 / 引用 / 修订校验、轻量算法与任务编排。几何和网格核心算法由 C++ adapter 调用 OCCT 或 Gmsh。
 - C++ adapter 负责第三方类型转换、异常归一化、具体模板实例化、迭代器到数组、所有权和库调用次序 / 锁；不决定工程事务、材料 / 边界业务规则或分析质量阈值。索引起点、局部节点顺序和布局归一化属于转换，可进行必要计算。
 - `#[cxx::bridge]` 只声明类型映射和函数签名。`panta-ffi` 的实现仅转换 DTO / 错误 / 句柄、组装并转发服务，不承载领域算法。CXX 不自动证明生命周期、线程安全或业务正确性。
 - 资产激活的过期裁决、缓存提交、attempt 收尾和工作区更新属于 core 的完整用例；FFI 不把这些步骤拼成另一套提交流程。GUI 工程 I/O 通过独占请求的 begin / 后台 wait / 服务线程 finish 适配，准入与最终成功分别通知；CLI 同步入口复用相同事务。收尾实施及验证见 [127](../task/127-rust-qt-boundary-followup.md)。

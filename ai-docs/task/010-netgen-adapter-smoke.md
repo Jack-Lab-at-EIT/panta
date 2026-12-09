@@ -15,7 +15,7 @@ Netgen 适配器、Mesh IR 转换和跨平台消费测试已实现。固定 Netg
 
 ## 必读
 
-- [规范：netgen](../standards/netgen.md)
+- [规范：netgen（历史）](https://github.com/Jack-Lab-at-EIT/panta/blob/85cfcba010833e9526e12236d31104a649ce0a5f/ai-docs/standards/netgen.md)
 - [规范：occt](../standards/occt.md)
 - [规范：cpp](../standards/cpp.md)
 - [规范：cmake](../standards/cmake.md)

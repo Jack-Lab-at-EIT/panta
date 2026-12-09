@@ -452,7 +452,6 @@ fn scan_cppcheck() -> Result<(), Box<dyn Error>> {
             // 被 Cppcheck 误判为无效访问。升级工具时复查这两个生成文件的规则。
             "--suppress=eraseDereference:*cxxbridge/include/rust/cxx.h",
             "--suppress=eraseDereference:*cxxbridge/sources/panta-ffi/src/platform_bridge.rs.cc",
-            "--suppress=eraseDereference:*cxxbridge/sources/panta-ffi/src/mesh_bridge.rs.cc",
             "--suppress=eraseDereference:*cxxbridge/sources/panta-ffi/src/export_bridge.rs.cc",
             "--suppress=eraseDereference:*cxxbridge/sources/panta-ffi/src/fill_bridge.rs.cc",
             "--suppress=eraseDereference:*cxxbridge/sources/panta-ffi/src/step_mesh_bridge.rs.cc",

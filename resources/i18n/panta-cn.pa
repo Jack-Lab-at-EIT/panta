@@ -1017,10 +1017,6 @@ generation-failed-with-log:
   src: Volume mesh generation failed. See the mesh log.
   tr: 体网格生成失败。请查看网格日志。
 
-surface-generation-failed:
-  src: Surface meshing failed. Try a smaller global edge length.
-  tr: 表面网格划分失败。可尝试减小全局边长。
-
 loading-preview:
   src: Loading mesh preview…
   tr: 正在加载网格预览…
@@ -1028,6 +1024,10 @@ loading-preview:
 volume-preview:
   src: Volume mesh preview
   tr: 体网格预览
+
+preserved-surface-notice:
+  src: Original surface mesh was preserved. Target edge length applies only to newly generated cells.
+  tr: 已保留原始表面网格。目标边长仅用于新生成的单元。
 
 cancel-volume:
   src: Cancelling mesh generation…

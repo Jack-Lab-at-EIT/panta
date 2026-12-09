@@ -65,6 +65,6 @@ cargo panta-run
 
 命令、输出布局、本地内部包和 GitHub Actions 交付见 [桌面打包与交付](../../package.md)。无开发环境变量的启动和真实窗口检查按 AGENTS.md 执行。
 
-Qt 部署脚本收集运行期 QML imports、平台插件和 Qt 动态库；CMake runtime dependency set 收集应用实际链接的 SDK 动态依赖。当前 app 链接 VTK，OCCT / Netgen 由几何和网格目标消费，不属于 app 运行时闭包。
+Qt 部署脚本收集运行期 QML imports、平台插件和 Qt 动态库。CMake runtime dependency set 收集桌面程序及网格 worker 实际链接的 SDK 动态依赖。桌面程序链接 VTK 和 OCCT，网格 worker 链接 Gmsh 及同一套 OCCT。
 
 许可、SDK provenance 与 Qt SBOM 在 macOS 的 `.app/Contents/Resources/{licenses,sdk,sbom}`，其他平台在安装前缀的 `share/panta/`。发布前按实际包内容复核再分发要求；验证结果和未完成的平台验收统一记录在任务 013。

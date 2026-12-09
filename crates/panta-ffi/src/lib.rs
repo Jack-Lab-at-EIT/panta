@@ -44,7 +44,6 @@ mod path;
 pub use path::PathService;
 mod export_bridge;
 mod fill_bridge;
-mod mesh_bridge;
 mod platform_bridge;
 mod project;
 mod step_mesh_bridge;
@@ -108,10 +107,12 @@ use indexed_import::{
 use native_import::file_import_format;
 use volume_mesh::{
     MeshWorkerInputHandle, VolumeMeshCancellation, VolumeMeshPreview, VolumeMeshRequest,
-    mesh_worker_brep, mesh_worker_max_size_mm, mesh_worker_open, mesh_worker_surface,
-    mesh_worker_write_failure, mesh_worker_write_mesh, project_part_asset_capabilities,
-    project_service_persisted_revision, project_volume_mesh_catalog, volume_mesh_abort,
-    volume_mesh_bind, volume_mesh_cancel, volume_mesh_cancellation, volume_mesh_geometry_ordinal,
+    mesh_worker_algorithm_3d, mesh_worker_cad_is_step, mesh_worker_cad_path,
+    mesh_worker_max_size_mm, mesh_worker_open, mesh_worker_prepare_input,
+    mesh_worker_take_surface_points, mesh_worker_take_surface_triangles, mesh_worker_write_failure,
+    mesh_worker_write_mesh, project_part_asset_capabilities, project_service_persisted_revision,
+    project_volume_mesh_catalog, volume_mesh_abort, volume_mesh_bind, volume_mesh_cancel,
+    volume_mesh_cancellation, volume_mesh_geometry_ordinal, volume_mesh_preserves_surface,
     volume_mesh_preview, volume_mesh_run, volume_preview_asset, volume_preview_coordinates,
     volume_preview_geometry_ordinal, volume_preview_project_revision, volume_preview_revision,
     volume_preview_triangles,
@@ -433,6 +434,18 @@ mod project_bridge {
         pub fill_jobs: Vec<AssetFillJob>,
     }
 
+    enum MeshWorkerSurface {
+        Cad,
+        Remeshed,
+        Preserved,
+    }
+
+    struct MeshWorkerAppliedSettings {
+        gmsh_version: String,
+        algorithm_3d: f64,
+        surface: MeshWorkerSurface,
+    }
+
     pub struct AnalysisAssetRevision {
         pub asset: String,
         pub revision: u64,
@@ -603,9 +616,7 @@ mod project_bridge {
 
     unsafe extern "C++" {
         include!("panta/ffi.hpp");
-        include!("panta-ffi/src/mesh_bridge.rs.h");
 
-        type TetMeshData = crate::mesh_bridge::bridge::TetMeshData;
         fn cpp_prefix() -> String;
         type FileExchangeBackend;
         fn decode_step(self: &FileExchangeBackend, bytes: &[u8]) -> Result<GeometryImportData>;
@@ -897,19 +908,24 @@ mod project_bridge {
         fn volume_mesh_cancellation(request: &VolumeMeshRequest) -> Box<VolumeMeshCancellation>;
         fn volume_mesh_cancel(handle: &VolumeMeshCancellation);
         fn mesh_worker_open() -> Result<Box<MeshWorkerInputHandle>>;
-        fn mesh_worker_brep(input: &MeshWorkerInputHandle) -> &[u8];
-        fn mesh_worker_surface(input: &MeshWorkerInputHandle) -> Result<Vec<f64>>;
+        fn mesh_worker_prepare_input(input: &mut MeshWorkerInputHandle) -> Result<()>;
+        fn mesh_worker_cad_path(input: &MeshWorkerInputHandle) -> &str;
+        fn mesh_worker_cad_is_step(input: &MeshWorkerInputHandle) -> bool;
         fn mesh_worker_max_size_mm(input: &MeshWorkerInputHandle) -> f64;
-        fn mesh_worker_write_mesh(input: &MeshWorkerInputHandle, data: TetMeshData) -> Result<()>;
-        fn mesh_worker_write_failure(
+        fn mesh_worker_algorithm_3d(input: &MeshWorkerInputHandle) -> Result<f64>;
+        fn mesh_worker_take_surface_points(input: &mut MeshWorkerInputHandle) -> Vec<f64>;
+        fn mesh_worker_take_surface_triangles(input: &mut MeshWorkerInputHandle) -> Vec<u32>;
+        fn mesh_worker_write_mesh(
             input: &MeshWorkerInputHandle,
-            surface_meshing_failed: bool,
-            detail: &str,
+            applied: &MeshWorkerAppliedSettings,
+            node_tags: &[usize],
+            points: &[f64],
+            tet_nodes: &[usize],
+            tri_nodes: &[usize],
+            boundary_group_ends: &[usize],
         ) -> Result<()>;
-        fn volume_mesh_run(
-            request: Box<VolumeMeshRequest>,
-            surface_meshing_failed: &mut bool,
-        ) -> Box<ProjectOperationCompletion>;
+        fn mesh_worker_write_failure(input: &MeshWorkerInputHandle, detail: &str) -> Result<()>;
+        fn volume_mesh_run(request: Box<VolumeMeshRequest>) -> Box<ProjectOperationCompletion>;
         fn volume_mesh_abort(
             request: Box<VolumeMeshRequest>,
             error: &str,
@@ -926,6 +942,7 @@ mod project_bridge {
         fn volume_preview_project_revision(preview: &VolumeMeshPreview) -> u64;
         fn volume_preview_geometry_ordinal(preview: &VolumeMeshPreview) -> u32;
         fn volume_mesh_geometry_ordinal(service: &ProjectService, asset: &str) -> u32;
+        fn volume_mesh_preserves_surface(service: &ProjectService, asset: &str) -> bool;
         /// 毫米坐标，每个点三个分量。
         fn volume_preview_coordinates(preview: &VolumeMeshPreview) -> &[f64];
         /// 每三个零起索引构成一个边界面，顺序沿用体网格边界。
@@ -955,8 +972,6 @@ mod project_bridge {
 pub mod bridge {
     pub use super::export_bridge::bridge::*;
     pub use super::fill_bridge::bridge::*;
-    pub use super::mesh_bridge::bridge::TetMeshData;
-    pub use super::mesh_bridge::bridge::*;
     pub use super::platform_bridge::bridge::*;
     pub use super::project_bridge::FileExchangeBackend;
     pub use super::project_bridge::*;

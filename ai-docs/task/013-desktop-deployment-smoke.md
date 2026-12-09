@@ -19,7 +19,7 @@
 - [规范：qml](../standards/qml.md)
 - [规范：vtk](../standards/vtk.md)
 - [规范：occt](../standards/occt.md)
-- [规范：netgen](../standards/netgen.md)
+- [规范：netgen（历史）](https://github.com/Jack-Lab-at-EIT/panta/blob/85cfcba010833e9526e12236d31104a649ce0a5f/ai-docs/standards/netgen.md)
 - [规范：cmake](../standards/cmake.md)
 - [架构：build-and-development](../architecture/build-and-development.md)
 

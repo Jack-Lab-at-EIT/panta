@@ -15,7 +15,7 @@
 | 导入模型、网格修订与结果 | [零件工作区 UI/UX 设计](imported-model-workspace.md) | 规划 |
 | STEP、拓扑与 OCCT | [几何模型](geometry.md) | 本仓库 |
 | 外部格式的解析、导入与导出 | [File Exchange 文件交换](file-exchange.md) | 当前支持范围与模块边界 |
-| Solid 3D 与 Dual Domain、Mesh IR、Netgen、资产修订与旁置存储 | [网格](mesh.md) | 本仓库；持久化与按需加载见 [088](../task/088-mesh-asset-sidecar-storage.md) |
+| Solid 3D 与 Dual Domain、Mesh IR、Gmsh、资产修订与旁置存储 | [网格](mesh.md) | 本仓库；持久化与按需加载见 [088](../task/088-mesh-asset-sidecar-storage.md) |
 | VTK、视口与字段 | [可视化](visualization.md) | 本仓库 |
 | Rust、工程与持久化 | [应用平台与存储](application-and-storage.md) | 本仓库 |
 | FSM DSL 与 Rust 状态机 | [FSM 编译期声明与事务设计](../modules/fsm.md) | 本仓库；后续规划 |
@@ -27,14 +27,14 @@
 
 ## 当前实现与目标边界
 
-在 STEP 四面体网格路径中，OCCT 适配器读取几何，Netgen 适配器生成网格，Rust 工程服务提交网格资产及其修订。可用命令见[CLI 使用指南](../../cli.md)，平台验收和实施进度见[任务索引](../task-index.md)，后续目标见[里程碑](milestones-and-validation.md)。
+在 STEP 四面体网格路径中，OCCT 适配器读取几何，独立 Gmsh 进程生成网格，Rust 工程服务提交网格资产及其修订。可用命令见[CLI 使用指南](../../cli.md)，平台验收和实施进度见[任务索引](../task-index.md)，后续目标见[里程碑](milestones-and-validation.md)。
 
 ## 分层和依赖方向
 
 ```text
 QML → C++ ViewModel → CXX → Rust 应用服务 / 领域模型
                               ↓ 自有后端接口
-                          CXX → C++ adapter → OCCT / Netgen
+                          CXX → C++ adapter → OCCT
 Rust 资产 / 显示快照 → CXX → C++ RenderScene / ViewportBackend → VTK
 Rust Solver Client → 进程协议 → [External] MoldSolver
 ```

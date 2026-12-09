@@ -1,4 +1,4 @@
-# VTK/OCCT/Netgen/GoogleTest 预编译 SDK 供给（任务 031/071）。
+# VTK/OCCT/GoogleTest 预编译 SDK 供给（任务 031/071）。
 #
 # 托管原则（standards/dependency-acquisition.md、modules/native-dependency-supply.md）：
 # - 只消费 manifest 中 URL + SHA256 固定的预编译 SDK；本平台缺资产时立即
@@ -470,167 +470,78 @@ panta_sdk_declare_asset(
   LICENSE
   "${_panta_vtk_licenses}")
 
-panta_sdk_declare_version(occt 8.0.1)
-# OCCT 8.0.1 制品（038 受信 CI 生产，Release sdk-occt-netgen-8.0.1-6.2.2604，
-# 2026-09-18 登记；2026-09-21 随任务 049 单一 tag 重产覆盖，与 Netgen 同管线
-# 成对生产。2026-10-14 以 macOS 13.0 为部署目标再次重产，workflow run
-# 38509650514 三平台自检、打包、发布全绿；下方 SHA 按 sidecar 与 Release API
-# digest 实测回填，见外部生产记录：
-# https://github.com/Jack-Lab-at-EIT/sdk-packaging/blob/main/tools/sdk/releases/occt-netgen-8.0.1-6.2.2604.md）。
-# 外部仓库 2026-10-24 Release sidecar 与 API digest 已核对，下方摘要为外部新资产。
-# 2026-10-25 run 40164987110 按 Ubuntu 24.04 / GCC 13 基线重产并发布。
-# 维护者决策：三平台统一自托管，官方
-# Windows SDK 不再消费（仅 Windows 有归档、跨平台工具链不一致）。源码 tag
-# V8.0.1 → commit b8f597c677811d1f9f4d8a97f5ae2825c0353a42（unmodified）；
-# Release/Shared，Draw/Visualization/DETools 与 USE_FREETYPE/USE_XLIB 关闭
-# （渲染归 VTK）。
-panta_sdk_declare_asset(
-  occt
-  macos-arm64
-  URL
-  https://github.com/Jack-Lab-at-EIT/sdk-packaging/releases/download/sdk-occt-netgen-8.0.1-6.2.2604/occt-8.0.1-macos-arm64.tar.gz
-  SHA256
-  d25cf9505824215a53c825ff510a509fd6da53517efbea0d23bde699b3e4ec16
-  PACKAGE
-  OpenCASCADE
-  REQUIRED_TARGETS
-  TKernel
-  TKDEIGES
-  TKDESTEP
-  ABI
-  macos-15-apple-clang-arm64-Release-shared
-  MODULES
-  ModelingData/ModelingAlgorithms/DataExchange/ApplicationFramework（Draw/Visualization/DETools
-  关闭）
-  LICENSE
-  share/licenses/OCCT
-  (LGPL-2.1 + OCCT exception))
-panta_sdk_declare_asset(
-  occt
-  linux-x86_64
-  URL
-  https://github.com/Jack-Lab-at-EIT/sdk-packaging/releases/download/sdk-occt-netgen-8.0.1-6.2.2604/occt-8.0.1-linux-x86_64.tar.gz
-  SHA256
-  da42e7a38d1d4ee240490689c38737d5347d90a788f399c46ee6d56c545b9d5a
-  PACKAGE
-  OpenCASCADE
-  REQUIRED_TARGETS
-  TKernel
-  TKDEIGES
-  TKDESTEP
-  ABI
-  ubuntu-24.04-gcc13-x86_64-Release-shared
-  MODULES
-  ModelingData/ModelingAlgorithms/DataExchange/ApplicationFramework（Draw/Visualization/DETools
-  关闭）
-  LICENSE
-  share/licenses/OCCT
-  (LGPL-2.1 + OCCT exception))
-panta_sdk_declare_asset(
-  occt
-  windows-x86_64
-  URL
-  https://github.com/Jack-Lab-at-EIT/sdk-packaging/releases/download/sdk-occt-netgen-8.0.1-6.2.2604/occt-8.0.1-windows-x86_64.tar.gz
-  SHA256
-  7dc5ccea375d8709b49e39774cbb0248e549ac59777ee408c03276f09d364f4a
-  PACKAGE
-  OpenCASCADE
-  REQUIRED_TARGETS
-  TKernel
-  TKDEIGES
-  TKDESTEP
-  ABI
-  windows-msvc2022-v143-x64-Release-shared-MD
-  MODULES
-  ModelingData/ModelingAlgorithms/DataExchange/ApplicationFramework（Draw/Visualization/DETools
-  关闭）
-  LICENSE
-  share/licenses/OCCT
-  (LGPL-2.1 + OCCT exception))
+# OCCT 和 Gmsh 由 SDK 仓库从固定源码成对构建。两份归档在同一 runner
+# 上生产，使用同一份 OCCT ABI，并在重定位后通过 C++ 网格自检。
+# 归档摘要与 Release API、发布校验文件一致，验证见 202。
+panta_sdk_declare_version(occt 8.0.2)
+set(_panta_gmsh_recipe_path "${CMAKE_CURRENT_LIST_DIR}/../mesh/gmsh-recipe.json")
+set_property(
+  DIRECTORY
+  APPEND
+  PROPERTY CMAKE_CONFIGURE_DEPENDS "${_panta_gmsh_recipe_path}")
+file(READ "${_panta_gmsh_recipe_path}" _panta_gmsh_recipe)
+string(JSON _panta_gmsh_version GET "${_panta_gmsh_recipe}" gmsh_version)
+panta_sdk_declare_version(gmsh "${_panta_gmsh_version}")
+function(_panta_declare_occt_gmsh_pair triple occt_sha gmsh_sha abi)
+  get_property(_occt_version GLOBAL PROPERTY panta_sdk_version_occt)
+  get_property(_gmsh_version GLOBAL PROPERTY panta_sdk_version_gmsh)
+  set(_release
+      "https://github.com/Jack-Lab-at-EIT/sdk-packaging/releases/download/sdk-occt-gmsh-${_occt_version}-${_gmsh_version}"
+  )
+  panta_sdk_declare_asset(
+    occt
+    "${triple}"
+    URL
+    "${_release}/occt-${_occt_version}-${triple}.tar.gz"
+    SHA256
+    "${occt_sha}"
+    PACKAGE
+    OpenCASCADE
+    REQUIRED_TARGETS
+    TKernel
+    TKBRep
+    TKDEIGES
+    TKDESTEP
+    TKMesh
+    TKBool
+    TKBO
+    ABI
+    "${abi}"
+    MODULES
+    Foundation/Modeling/DataExchange/ApplicationFramework
+    LICENSE
+    share/licenses/OCCT)
+  panta_sdk_declare_asset(
+    gmsh
+    "${triple}"
+    URL
+    "${_release}/gmsh-${_gmsh_version}-${triple}.tar.gz"
+    SHA256
+    "${gmsh_sha}"
+    PACKAGE
+    gmsh
+    REQUIRED_TARGETS
+    gmsh::shared
+    ABI
+    "${abi}"
+    MODULES
+    OCC/Mesh/HXT
+    LICENSE
+    share/licenses/Gmsh)
+endfunction()
 
-panta_sdk_declare_version(netgen 6.2.2604)
-# Netgen v6.2.2604 制品（038 同管线生产，与 OCCT 成对发布——USE_OCC 链接
-# 其构建时的 OCCT，硬 ABI 锁定，升级必须成对；2026-09-18 登记，2026-09-21
-# 按任务 049 覆盖重产。2026-10-14 随 OCCT 以 macOS 13.0 为目标重产，
-# workflow run 38509650514 三平台自检、打包、发布全绿；下方 SHA 按 sidecar
-# 与 Release API digest 实测回填。源码 tag v6.2.2604 → commit
-# 3ee489c7d58fdbc2a6708cca3cbaefaae506dc17（unmodified）；GUI/Python/MPI
-# 关闭；USE_NATIVE_ARCH=OFF（上游默认 ON 会使制品绑定生产机 ISA，linux
-# 首版因此内含 AVX-512，无 AVX-512 消费机加载即 SIGILL）。包配置文件名为
-# NetgenConfig.cmake（大写 N）：find_package 须用 `Netgen`。运行期依赖同
-# 平台 OCCT 资产（消费侧处理加载路径，009/010）。
-panta_sdk_declare_asset(
-  netgen
-  macos-arm64
-  URL
-  https://github.com/Jack-Lab-at-EIT/sdk-packaging/releases/download/sdk-occt-netgen-8.0.1-6.2.2604/netgen-6.2.2604-macos-arm64.tar.gz
-  SHA256
-  0afa15b75946bc655afb0ab9625521324abcc71e1653f69fbd79011dd7904303
-  PACKAGE
-  Netgen
-  REQUIRED_TARGETS
-  ngcore
-  nglib
-  ABI
-  macos-15-apple-clang-arm64-Release-shared（链接本
-  Release
-  的
-  occt
-  macos-arm64）
-  MODULES
-  网格生成内核（ngcore/nglib；GUI/Python/MPI
-  关闭）
-  LICENSE
-  share/licenses/Netgen/LICENSE
-  (LGPL-2.1))
-panta_sdk_declare_asset(
-  netgen
-  linux-x86_64
-  URL
-  https://github.com/Jack-Lab-at-EIT/sdk-packaging/releases/download/sdk-occt-netgen-8.0.1-6.2.2604/netgen-6.2.2604-linux-x86_64.tar.gz
-  SHA256
-  4b08285371a36e16f023bccb30ca84af7c3e3cd88e83f1396f11222bdd83d63c
-  PACKAGE
-  Netgen
-  REQUIRED_TARGETS
-  ngcore
-  nglib
-  ABI
-  ubuntu-24.04-gcc13-x86_64-Release-shared（链接本
-  Release
-  的
-  occt
-  linux-x86_64）
-  MODULES
-  网格生成内核（ngcore/nglib；GUI/Python/MPI
-  关闭）
-  LICENSE
-  share/licenses/Netgen/LICENSE
-  (LGPL-2.1))
-panta_sdk_declare_asset(
-  netgen
-  windows-x86_64
-  URL
-  https://github.com/Jack-Lab-at-EIT/sdk-packaging/releases/download/sdk-occt-netgen-8.0.1-6.2.2604/netgen-6.2.2604-windows-x86_64.tar.gz
-  SHA256
-  3a8f9bcd64412ea5a0f734c9b0ec409f9b17681a67a4e6242f2e78f9a39485d4
-  PACKAGE
-  Netgen
-  REQUIRED_TARGETS
-  ngcore
-  nglib
-  ABI
-  windows-msvc2022-v143-x64-Release-shared-MD（链接本
-  Release
-  的
-  occt
-  windows-x86_64）
-  MODULES
-  网格生成内核（ngcore/nglib；GUI/Python/MPI
-  关闭）
-  LICENSE
-  share/licenses/Netgen/LICENSE
-  (LGPL-2.1))
+_panta_declare_occt_gmsh_pair(
+  macos-arm64 87786d6add23ea553df1eec16b2a6b5941bb71940c54f4863e8638b386e24851
+  59a9d25683534891a34266369ee9a902ced667b17e321ecbb0b33352ad309296
+  macos-arm64-apple-clang-Release-shared)
+_panta_declare_occt_gmsh_pair(
+  linux-x86_64 6f4b8fd8817a927123c02102679cc8d31c47df35902262d0edbb78b4850fd758
+  266fa71f606b2213f5193723fdeca3bd8249ab5843cc8038bd8d7a67a961b650
+  ubuntu-24.04-gcc13-x86_64-Release-shared)
+_panta_declare_occt_gmsh_pair(
+  windows-x86_64 c69ca2dbe67ff69b81d1a8043addb0cf045e3c7aa7cd8b6f0968dbad8b6b9b30
+  8445c12cc6e2944726340fee752c7b5864ad7e5a86e3de92caaab509e4231540
+  windows-msvc2022-v143-x64-Release-shared-MD)
 
 panta_sdk_declare_version(googletest 1.18.0)
 # GoogleTest 1.18.0 测试专用静态 SDK（任务 070/071；workflow run

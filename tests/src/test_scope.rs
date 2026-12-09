@@ -188,6 +188,7 @@ fn native_scope_for_paths(paths: &[String]) -> NativeLintScope {
     let shared_input = paths.iter().any(|path| {
         let source = Path::new(path);
         is_cmake_path(path)
+            || is_workspace_build_input(path)
             || panta_build::database::is_header(source)
             || path.starts_with("crates/panta-build/")
             || is_yuki_platform_shared_build_input(path)
@@ -213,6 +214,14 @@ pub(super) fn is_cmake_path(path: &str) -> bool {
         .file_name()
         .is_some_and(|name| name == "CMakeLists.txt")
         || path.ends_with(".cmake")
+}
+
+fn is_workspace_build_input(path: &str) -> bool {
+    // 网格配方同时为 Rust worker 协议及 CMake SDK 供给提供输入。
+    matches!(
+        path,
+        "Cargo.toml" | "Cargo.lock" | "rust-toolchain.toml" | "native/mesh/gmsh-recipe.json"
+    ) || path.starts_with(".cargo/")
 }
 
 pub(super) fn is_empty_local_change_set(paths: &[String], explicit_path_source: bool) -> bool {
@@ -548,11 +557,7 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
             plan.runner_tests = true;
             continue;
         }
-        if path == "Cargo.toml"
-            || path == "Cargo.lock"
-            || path == "rust-toolchain.toml"
-            || path.starts_with(".cargo/")
-        {
+        if is_workspace_build_input(path) {
             plan.full = true;
             plan.rust = true;
             plan.cpp = true;
@@ -871,14 +876,7 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
         plan.layering = true;
         plan.native = true;
         plan.qml = true;
-        if paths.is_empty()
-            || paths.iter().any(|path| {
-                matches!(
-                    path.as_str(),
-                    "Cargo.toml" | "Cargo.lock" | "rust-toolchain.toml"
-                ) || path.starts_with(".cargo/")
-            })
-        {
+        if paths.is_empty() || paths.iter().any(|path| is_workspace_build_input(path)) {
             plan.cpp = true;
             plan.cmake = true;
             plan.cpp_lint = true;

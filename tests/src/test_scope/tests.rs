@@ -431,11 +431,11 @@ fn ffi_changes_select_mesh_consumers() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn mesh_adapter_changes_select_geometry_and_mesh_tests() -> Result<(), Box<dyn Error>> {
+fn mesh_worker_changes_select_geometry_and_cli_tests() -> Result<(), Box<dyn Error>> {
     let root = repository_root()?;
-    let plan = make_plan(&["native/mesh/src/netgen/netgen_mesher.cpp".into()], &root)?;
+    let plan = make_plan(&["native/mesh/src/worker_entry.cpp".into()], &root)?;
     assert!(plan.native_labels.contains("geometry"), "{plan:?}");
-    assert!(plan.native_labels.contains("mesh"), "{plan:?}");
+    assert!(plan.native_labels.contains("mesh-cli"), "{plan:?}");
     assert!(!plan.full, "{plan:?}");
     Ok(())
 }
@@ -510,6 +510,20 @@ fn public_rust_build_inputs_expand_quality_together_with_tests() -> Result<(), B
 }
 
 #[test]
+fn gmsh_recipe_only_change_checks_rust_and_native_sdk_consumers() -> Result<(), Box<dyn Error>> {
+    let root = repository_root()?;
+    let paths = ["native/mesh/gmsh-recipe.json".into()];
+    let plan = make_plan(&paths, &root)?;
+    assert!(plan.full && plan.rust && plan.cmake && plan.layering && plan.native);
+    assert!(plan.rust_lint_packages.contains("panta-core"));
+    assert!(plan.packages_l2.contains("panta-launcher"));
+    assert!(plan.native_labels.contains("build"));
+    assert!(plan.native_labels.contains("mesh-cli"));
+    assert_eq!(native_scope_for_paths(&paths), NativeLintScope::All);
+    Ok(())
+}
+
+#[test]
 fn native_module_change_selects_registered_label_closure() -> Result<(), Box<dyn Error>> {
     let root = repository_root()?;
     let plan = make_plan(&["native/geometry/src/adapter.cpp".into()], &root)?;
@@ -538,7 +552,7 @@ fn step_mesh_changes_select_cli_round_trip() -> Result<(), Box<dyn Error>> {
         "native/geometry/src/occt/geometry_asset.cpp",
         "native/geometry/src/occt/iges_reader.cpp",
         "native/geometry/src/occt/shape_repository.cpp",
-        "native/mesh/src/netgen/netgen_mesher.cpp",
+        "native/mesh/src/worker_entry.cpp",
         "crates/panta-core/src/project/step_mesh.rs",
         "crates/panta-ffi/src/step_mesh.rs",
         "crates/panta-mesh/src/tet_quality.rs",

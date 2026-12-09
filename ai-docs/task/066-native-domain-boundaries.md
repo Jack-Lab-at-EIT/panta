@@ -14,7 +14,7 @@
 ## 必读
 
 - [分层](../standards/layering.md)、[跨语言边界](../standards/ffi.md)、[CXX](../standards/cxx.md)
-- [VTK](../standards/vtk.md)、[OCCT](../standards/occt.md)、[Netgen](../standards/netgen.md)
+- [VTK](../standards/vtk.md)、[OCCT](../standards/occt.md)、[Netgen（历史）](https://github.com/Jack-Lab-at-EIT/panta/blob/85cfcba010833e9526e12236d31104a649ce0a5f/ai-docs/standards/netgen.md)
 - [目录规划](../architecture/repository-layout.md)、[可视化](../architecture/visualization.md)
 - [文档规范](../standards/documentation.md)、[仓库文件规范](../standards/repository-hygiene.md)、[提交规范](../standards/commits.md)
 

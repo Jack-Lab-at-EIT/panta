@@ -24,5 +24,5 @@
 | Mesh 资产 revision、旁置存储与按需加载 | [工程存储](../architecture/application-and-storage.md)、[网格架构](../architecture/mesh.md) | [088](../task/088-mesh-asset-sidecar-storage.md) |
 | Qt 交互状态机准则与导入窗口 | [Qt 交互状态机](qt-interaction-state-machines.md) | [074](../task/074-qt-interaction-state-machine.md) |
 | 打包后软件内增量更新、签名、回滚 | [软件内增量更新](incremental-updates.md) | [037](../task/037-incremental-update-foundation.md) |
-| VTK/OCCT/Netgen 预编译 SDK 与受信制品 | [Native 依赖供给](native-dependency-supply.md) | [031](../task/031-prebuilt-native-dependencies.md)、[038](../task/038-native-sdk-artifact-production.md) |
+| VTK、OCCT 和 Gmsh 预编译 SDK 与受信制品 | [Native 依赖供给](native-dependency-supply.md) | [031](../task/031-prebuilt-native-dependencies.md)、[038](../task/038-native-sdk-artifact-production.md)、[202](../task/202-occt-sdk-upgrade.md) |
 | 性能基线、剖析与回归对比（开发侧，非 CI 门禁） | [性能测试与剖析](performance.md) | [048](../task/048-performance-testing.md) |

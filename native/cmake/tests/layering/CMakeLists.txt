@@ -30,7 +30,6 @@ endforeach()
 
 add_library(panta::foundation ALIAS panta_foundation)
 add_library(panta::geometry ALIAS panta_geometry)
-add_library(panta::mesh ALIAS panta_mesh)
 add_library(panta::qt_adapter ALIAS panta_qt_adapter)
 add_library(panta::i18n ALIAS panta_i18n)
 add_library(panta::vtk_io ALIAS panta_vtk_io)
@@ -51,7 +50,6 @@ target_link_libraries(
             panta::shell
             panta_shellplugin
             panta::i18n
-            panta::mesh
             "${PANTA_FFI_STATIC_LIB}"
             panta_visualization
             panta_bridgeplugin

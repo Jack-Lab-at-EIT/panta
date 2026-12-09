@@ -23,7 +23,7 @@ pybind11 文档区分持有/释放 GIL 的执行环境，释放 GIL 的 native �
 
 ## 重库服务边界
 
-2026-09-23 项目约定：OCCT / Netgen / VTK 通过自有 C++ adapter 接入；Rust 不直接声明重库 ABI。自有领域类型与桥接 DTO 分离，值、借用或 opaque 句柄的选择须写明所有权和线程。领域 crate 不依赖 `panta-ffi`，native 后端通过窄接口注入，避免依赖循环；大数据按快照批量传递。完整规则见 [分层](layering.md)，现有代码差距见 [边界审计](../architecture/native-domain-boundaries.md)。
+2026-09-23 项目约定：OCCT / VTK 通过自有 C++ adapter 接入；Rust 不直接声明重库 ABI。自有领域类型与桥接 DTO 分离，值、借用或 opaque 句柄的选择须写明所有权和线程。领域 crate 不依赖 `panta-ffi`，native 后端通过窄接口注入，避免依赖循环；大数据按快照批量传递。完整规则见 [分层](layering.md)，现有代码差距见 [边界审计](../architecture/native-domain-boundaries.md)。
 
 ## 验证
 

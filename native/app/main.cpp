@@ -25,7 +25,6 @@
 #include <cstdio>
 #include <icon_provider.hpp>
 #include <panta/foundation/version.hpp>
-#include <panta/mesh/worker_entry.hpp>
 #include <rust/cxx.h>
 #include <string>
 #include <string_view>
@@ -101,9 +100,6 @@ void write_stderr_utf8(std::string_view message) {
 } // namespace
 
 int main(int argc, char* argv[]) {
-    if (const auto worker_result = panta::mesh::run_worker_if_requested(argc, argv)) {
-        return *worker_result;
-    }
     // 原生崩溃记录由 yuki_platform::crash 提供（任务 047、187）：
     // 在宿主初始化前安装；网格子进程由父进程收集退出状态和暂存目录中的 stderr。
     try {

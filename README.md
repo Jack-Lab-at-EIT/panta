@@ -5,7 +5,7 @@
 
 > **命名**：Panta 取自赫拉克利特的名言 *Panta rhei*（希腊语 **πάντα ῥεῖ**，意为"万物皆流"）。注塑过程中，聚合物熔体、温度场、压力场与材料形态始终处于动态演化之中；CAE 的本质，正是对这一"流变万物"过程的数值再现。
 
-Panta 是一个规划中的 CAE 桌面平台，使用 Qt Quick/QML 构建界面，以 OpenCASCADE、Netgen 和 VTK 提供几何、网格与可视化基础；物理求解通过外部进程接入。
+Panta 是一个规划中的 CAE 桌面平台，使用 Qt Quick/QML 构建界面，以 OpenCASCADE、Gmsh 和 VTK 提供几何、网格与可视化基础；物理求解通过外部进程接入。
 
 **当前已交付：** Rust workspace、Cargo 驱动的 native 构建、Qt Quick/C++ ViewModel 桌面骨架、`.pa` parser/formatter CLI、工程与 STL、STEP/STP、IGES/IGS 导入、VTU 网格和 VTP 三角表面及其节点和单元标量导入、PVTU/PVTP 分块导入，Legacy VTK 网格和标量交换、PVD 固定网格结果序列导入播放和历史 Fill 作业导出，以及 STEP 四面体网格生成、质量统计和 VTU 检查导出。外部物理求解接入仍在开发中。
 
@@ -66,7 +66,7 @@ Cargo 负责 Rust workspace 和 native 构建调度，CMake 管理 C++、Qt/QML 
 
 ## 项目说明
 
-项目采用 Apache-2.0，第三方依赖按各自许可分发，见[依赖获取规范](ai-docs/standards/dependency-acquisition.md)。
+Panta 源码采用 Apache-2.0。安装包内独立的网格 worker 使用 Gmsh 4.15.2 C++ 库，其组合发行采用 GPLv3。桌面和 CLI 自动调用随附的 worker。[交付、许可与对应源码](package.md#gmsh-运行组件) · [依赖获取规范](ai-docs/standards/dependency-acquisition.md)
 
 - [架构总览](ai-docs/architecture/README.md)
 - [构建、开发与部署](ai-docs/architecture/build-and-development.md)

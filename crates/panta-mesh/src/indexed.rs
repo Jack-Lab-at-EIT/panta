@@ -331,6 +331,15 @@ impl IndexedMesh {
         self.match_boundary_faces(self.tetrahedron_boundary()?, |supplied, _| supplied)
     }
 
+    pub(super) fn gmsh_display_triangles(
+        &self,
+    ) -> Result<impl ExactSizeIterator<Item = Result<[&[f64; 3]; 3], String>> + '_, String> {
+        let faces = self.display_faces()?;
+        Ok(faces
+            .into_iter()
+            .map(|face| self.display_triangle(face.nodes)))
+    }
+
     fn match_boundary_faces(
         &self,
         mut boundary: BoundaryFaces,

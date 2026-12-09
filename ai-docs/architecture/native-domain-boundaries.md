@@ -9,7 +9,7 @@
 ```text
 QML → C++ ViewModel → CXX → Rust 应用服务 / 领域模型
                                   ↓ 通过注入的后端接口提交粗粒度操作
-                              CXX → C++ adapter → OCCT / Netgen
+                              CXX → C++ adapter → OCCT
 
 Rust 已提交的资产 / 显示配置 → CXX → C++ RenderScene / ViewportBackend
                                              ↓
@@ -19,7 +19,7 @@ Rust 已提交的资产 / 显示配置 → CXX → C++ RenderScene / ViewportBac
 
 Rust 管理工程身份、单位、修订、引用、操作状态与成功提交，C++ 适配器负责实际调用重库、转换输入输出及管理 native 资源。CXX 声明受支持的类型和签名、生成胶水，不决定业务行为。调用流程不等同于 crate 依赖图；领域层通过自有后端接口接收能力，不反向依赖桥接 crate。
 
-Qt 是体量较大的原生 GUI 框架，在这条边界中单独作为**界面与平台运行时**看待，不与 OCCT / Netgen 的几何算法适配角色混为一谈。QML / Qt Quick 继续负责界面组合、布局、输入、动画和即时显示，使用 Qt scene graph、Controls、模型视图等已有的渲染与交互能力；C++ ViewModel / Controller 负责 Qt 对象生命周期、信号属性、模型 / 委托接口、线程亲和性、平台对话框及 QML 与服务 DTO 之间的类型适配。`native/qt-adapter` 集中标准目录、系统偏好等需要选择 Qt 平台 API 或操作系统 API 的服务，并以稳定值和 Qt 属性交给上层；该 target 不依赖 Rust、Bridge 或 VTK。Qt Quick 与 VTK hardware window 紧耦合的 surface 创建和同步仍由 Visualization 管理，避免把 VTK 窗口所有权抽到通用平台层。继续使用当前 Qt 基线和其已供给的界面、绘制及平台能力，包括 Qt 已有的高性能场景图和适用的绘图 / 可视化组件；不为语言统一而在 Rust 重写 Qt 的图形、事件循环或工具能力。
+Qt 是体量较大的原生 GUI 框架，在这条边界中单独作为**界面与平台运行时**看待，不与 OCCT 的几何算法适配角色混为一谈。QML / Qt Quick 继续负责界面组合、布局、输入、动画和即时显示，使用 Qt scene graph、Controls、模型视图等已有的渲染与交互能力；C++ ViewModel / Controller 负责 Qt 对象生命周期、信号属性、模型 / 委托接口、线程亲和性、平台对话框及 QML 与服务 DTO 之间的类型适配。`native/qt-adapter` 集中标准目录、系统偏好等需要选择 Qt 平台 API 或操作系统 API 的服务，并以稳定值和 Qt 属性交给上层；该 target 不依赖 Rust、Bridge 或 VTK。Qt Quick 与 VTK hardware window 紧耦合的 surface 创建和同步仍由 Visualization 管理，避免把 VTK 窗口所有权抽到通用平台层。继续使用当前 Qt 基线和其已供给的界面、绘制及平台能力，包括 Qt 已有的高性能场景图和适用的绘图 / 可视化组件；不为语言统一而在 Rust 重写 Qt 的图形、事件循环或工具能力。
 
 Qt 边界不改变领域权威归属：工程身份与持久化、导入解析、单位 / 修订 / 引用规则、成功提交、业务任务和支持 locale/当前 locale 状态由 Rust 服务管理；QML 表达展示与用户意图，C++ ViewModel / Controller 只做 Qt 适配并转发粗粒度命令。翻译目录和 locale 校验由 Rust 提供；Bridge `Settings` 将已校验 locale 映射到构建资源命名并请求 QML 重翻译，通用 Qt adapter 管理 `QTranslator` 安装/卸载。Rust 不引入 Qt 类型、事件循环或 QM 资源 URL。Rust 服务应按用例返回拥有内存的批量快照 / DTO；C++ 可把 DTO 映射为 Qt 属性或 `QAbstractItemModel` 角色供 QML 使用，但不能让 ViewModel 通过逐行 FFI 查询拼装业务对象，也不能把 Rust 领域状态藏入 QObject 或 QML 作为第二份权威数据。跨过 CXX 边界后，传给 Qt 的数据必须由 C++ 值对象或具有明确共享所有权的不可变快照承载；不能把借用的 Rust 缓冲区直接放进排队信号。跨线程信号参数须满足 Qt queued connection 的类型和生命周期要求，并按 Qt 要求注册元类型；具体 payload 大小时，在对应任务中确定复制、移动或共享快照策略。
 
@@ -43,9 +43,9 @@ Qt 对象、GUI 事件循环和线程亲和性留在 C++。仅当 Rust 调用是
 
 Rust 服务和领域操作失败时应通过结构化错误 DTO 返回稳定错误码、类别 / 严重级别及必要上下文（例如相关实体 ID 与修订）；不得只返回供界面解析的拼接文本。C++ ViewModel 将结构化字段适配为 Qt 属性 / 模型角色，并提供适合界面的本地化消息；QML 可按稳定错误码选择交互，但不得通过拆分、匹配错误文案来推断错误类型或领域状态。若操作失败但保留了旧状态，服务应继续返回当前有效的旧快照 / 实体及其修订，让界面能同时表达失败和仍可用的数据；错误 DTO 本身不取代该状态。
 
-“不直接链接 OCCT/Netgen”在此指 Rust 业务代码不得直接声明或调用重库 ABI、不得暴露其对象布局；桌面最终产物仍需链接重库。当前最终链接由 CMake 拥有，CXX 不消除链接和运行库部署要求。
+“不直接链接 OCCT”在此指 Rust 业务代码不得直接声明或调用重库 ABI、不得暴露其对象布局；桌面最终产物仍需链接重库。当前最终链接由 CMake 拥有，CXX 不消除链接和运行库部署要求。
 
-适配器对外使用小型值 DTO、连续数组或自有 opaque 所有者。大型 B-rep 无须强行完整复制到 Rust：126 已由 C++ adapter 的进程内仓库持有并显式释放 native shape，STEP 读取返回摘要及 `ShapeRef`，Netgen 可复用同一个 shape。`ShapeId`、revision 和该 revision 的 `FaceId` 仅在当前进程有效，不是工程几何资产持久化或 Rust 几何领域模型。后续工程资产通路应由 Rust 保存稳定领域身份和修订，跨 FFI 传 ID、修订和操作结果，不泄漏裸句柄，并拒绝旧修订。
+适配器对外使用小型值 DTO、连续数组或自有 opaque 所有者。大型 B-rep 无须强行完整复制到 Rust：126 已由 C++ adapter 的进程内仓库持有并显式释放 native shape，STEP 读取返回摘要及 `ShapeRef`，网格准备进程从持久化几何恢复对应形状。`ShapeId`、revision 和该 revision 的 `FaceId` 仅在当前进程有效，不是工程几何资产持久化或 Rust 几何领域模型。后续工程资产通路应由 Rust 保存稳定领域身份和修订，跨 FFI 传 ID、修订和操作结果，不泄漏裸句柄，并拒绝旧修订。
 
 ## 适配器允许做什么
 
@@ -53,14 +53,14 @@ Rust 服务和领域操作失败时应通过结构化错误 DTO 返回稳定错�
 |---|---|---|
 | Qt Quick / QML 界面、窗口、输入、场景图渲染及 Qt 工具链 | Qt / QML 提供平台集成、事件循环、控件、布局、即时图形能力和开发检查工具；C++ ViewModel 适配 QObject 属性、信号和 Rust 值 DTO | Rust 依赖 Qt；ViewModel 或 QML 承担工程持久化、导入 / 几何解析、领域校验或重库算法；为迁移语言重写 Qt 已提供的图形 / 工具能力；无任务论证而新增 Qt 运行时模块 |
 | STEP 与 IGES 读取、拓扑操作、几何修复、几何三角化 | C++ adapter 调用 OCCT；Rust 决定领域操作选项和是否提交，C++ 映射 OCCT 专属参数 | 适配层重写几何修复算法或自行决定领域提交 |
-| 网格生成、库提供的网格优化 | C++ adapter 调用 Netgen；Rust 选择领域参数、输入修订与任务策略，C++ 映射 Netgen 参数 | 适配层维护独立于领域层的网格有效性规则 |
-| 异常归一化、类型转换、数组展开、索引起点与单元节点顺序转换 | C++ adapter，属于接口语义转换 | 对外泄漏 OCCT/Netgen 类型或未声明所有权的指针 |
+| 网格生成、库提供的网格优化 | Rust 选择参数和输入修订并监督独立的网格 worker | 适配层维护独立于领域层的网格有效性规则 |
+| 异常归一化、类型转换、数组展开、索引起点与单元节点顺序转换 | C++ adapter，属于接口语义转换 | 对外泄漏 OCCT 类型或未声明所有权的指针 |
 | 工程网格有效性、应用质量阈值、区域 / 边界引用、资产失效 | Rust 领域层；边界仍保留必要长度 / 溢出 / 范围检查 | Rust 重写重库的几何修复或网格生成算法 |
 | 运行期 `SurfaceMesh` 缓存预算、LRU、驻留查询和关闭释放 | Rust `ProjectService`，其 `DocumentWorkspace` 管活动文档；C++ ViewModel 转发意图并投影批量工作区 / 驻留快照 | 在 ViewModel 按 ID 保留 Mesh 集合、计算预算、决定淘汰次序或另建活动文档权威 |
 | VTK 数据对象、mapper/filter/actor、相机及显示命中、GPU 资源 | C++ 显示后端；调用 VTK 的绘制和数据处理能力 | 由 Rust 驱动逐帧导航或管理 VTK/GPU 生命周期 |
 | 导入格式解析、领域网格 / 字段、显示选项与选择状态 | Rust；轻量解析 / 校验可自有实现 | 用泛型解析接口抹平不同格式的语义 |
 
-“薄适配”限制领域策略与重库算法重写，不禁止必要转换中的循环和计算。Netgen 输出索引归一化、异常封装和 native 锁是适配职责。VTK 的 C++ 模块还包含原生显示控制器；将每个鼠标事件、像素命中和相机插值搬到 Rust 不会使接口更清楚。
+“薄适配”限制领域策略与重库算法重写，不禁止必要转换中的循环和计算。Gmsh 输出索引和面身份在 Rust 中归一化，OCCT 异常与 native 锁由 C++ adapter 处理。VTK 的 C++ 模块还包含原生显示控制器；将每个鼠标事件、像素命中和相机插值搬到 Rust 不会使接口更清楚。
 
 ## 方案分析序列与网格类型
 
@@ -106,7 +106,7 @@ Rust 工作区由 `panta-file-exchange` 承担统一的**导入服务契约**。
 | VTP | 复用 VTU 的索引拓扑校验、结果绑定和工程发布 | C++ VTK IOXML 解码一个 PolyData 块，沿用原编号 | 保留 Tri3、原节点与单元标量，复用索引结果显示与 VTU 导出。见 [168](../task/168-vtp-surface-import.md) |
 | Legacy VTK | `panta-file-exchange` 按格式读写，`panta-core` 发布网格与结果 | Rust `vtkio` Legacy codec | 保留原点、原单元、点与单元标量及适用网格标签。 |
 
-跨格式共享导入编排和工程资产元数据。STEP/IGES 的 B-rep 由 C++ adapter 的 native shape 所有者管理并释放，Rust 保存稳定领域 ID、修订、来源和持久化引用。跨 FFI 通过 ID 寻址，修订不匹配则拒绝操作。可视化三角化是派生数据，精确几何有独立载荷。STL 作为表面网格直接显示，也可由独立的 Netgen 任务生成体网格。
+跨格式共享导入编排和工程资产元数据。STEP/IGES 的 B-rep 由 C++ adapter 的 native shape 所有者管理并释放，Rust 保存稳定领域 ID、修订、来源和持久化引用。跨 FFI 通过 ID 寻址，修订不匹配则拒绝操作。可视化三角化是派生数据，精确几何有独立载荷。STL 作为表面网格直接显示，也可由独立的 Gmsh 任务生成体网格。
 
 从 STL 派生显示和生成体网格已有桌面入口。表中的几何修复为规划。
 
@@ -115,9 +115,9 @@ Rust 工作区由 `panta-file-exchange` 承担统一的**导入服务契约**。
 | 读取 STL | `panta-file-exchange` 读取来源快照并解析为 `panta-mesh::SurfaceMesh` | 无格式解析或业务选择 | 原始 source asset 与 Surface Mesh revision 分别标识 |
 | A. 直接显示 | 选择活动 Mesh revision，返回拥有内存的批量快照 | C++ 将三角面转换为 `vtkPolyData`，VTK 管 renderer / WebGPU 生命周期 | 无工程写入，仅显示派生数据 |
 | B. 修复为几何 | 决定是否启动转换任务、领域操作选项和来源 revision；校验并提交新 `GeometryAsset` | C++ adapter 将领域选项映射到 OCCT 参数，重建 faceted B-rep、执行范围明确的 B-rep 修复并返回诊断 | 新几何 ID / revision 与来源 Mesh revision 关联；原 Mesh 保留 |
-| C. 生成体网格 | 选择 `SurfaceMesh` revision、领域网格参数和任务语义；`panta-mesh` 校验 `TetMesh` 并提交 | C++ adapter 调用 Netgen 的 STL 几何入口与适用的表面 / 体网格优化步骤，转换输出 DTO，不持有 Rust 领域规则 | 新 Volume Mesh ID / revision 与来源 Mesh 和参数关联 |
+| C. 生成体网格 | 选择 `SurfaceMesh` revision、领域网格参数和任务语义；`panta-mesh` 校验 `TetMesh` 并提交 | Gmsh 划分闭合的离散表面，worker 结合 Rust 验证批量节点和分组 | 新 Volume Mesh ID / revision 与来源 Mesh 和参数关联 |
 
-读取 / 解析、OCCT 修复和 Netgen 网格生成都是不可预测耗时操作，应在 Rust 后台任务中编排并支持取消 / 过期结果拒绝。固定 SDK Netgen 6.2.2604 的 [`nglib.h`](https://github.com/NGSolve/netgen/blob/v6.2.2604/nglib/nglib.h) 暴露 STL 几何、表面网格和体网格入口；其具体优化步骤与输入要求由对应 adapter / 网格任务验证，不据此推断 Netgen 执行 B-rep 修复。Rust 保存领域操作选项和提交策略，C++ adapter 负责映射到底层库参数并执行调用。CXX 只声明快照 / DTO 与受控适配调用，不存领域策略。Mesh sidecar 和 `.panta` 索引见 [088](../task/088-mesh-asset-sidecar-storage.md)；该格式仅持久化 Surface / Volume Mesh IR，不持久化 OCCT B-rep。
+读取、解析、OCCT 修复和 Gmsh 划分由 Rust 编排。划分进程支持取消与超时，提交前核对工程修订。CXX 传递适配参数、句柄和快照。Mesh sidecar 和工程索引见[资产格式](mesh-file-format.md)。
 
 格式分发以显式声明或扩展名为入口，再由实际解析器验证内容；扩展名本身不保证格式有效。各格式返回结构化错误，公共流程只决定是否提交，不吞掉 OCCT / STL 的专门诊断。新的导入格式在有端到端使用者时才加入路由、bridge 和测试；若新增本构、网格生成或格式修复算法，仍调用相应重库或另立明确的轻量功能任务。
 
@@ -131,12 +131,12 @@ Rust 工作区由 `panta-file-exchange` 承担统一的**导入服务契约**。
 
 依赖方向为 `panta-core → panta-file-exchange → panta-mesh`。核心也可直接使用领域 crate。Cargo 图、构建监听、分层规则和影响范围选择器使用实际 crate 名称。
 
-## OCCT / Netgen 当前边界
+## OCCT 与 Gmsh 的交接
 
-- `native/geometry/src/occt/step_reader.cpp` 的 `import_step` 一次读取 STEP、生成摘要并保存同一个 `TopoDS_Shape`。native 仓库返回的 `ShapeId + revision` 只是在当前进程中寻址的句柄，不是工程资产身份；调用方显式释放。该仓库负责 OCCT 对象的运行期所有权，不取代未来 Rust `panta-geom` 的资产与修订模型。
-- `native/mesh/src/netgen/netgen_mesher.cpp` 的 `generate_tet_mesh` 从 geometry 仓库借用 shape 构造 Netgen OCC 几何，不再重复解析 STEP。借用期间持有 OCCT 串行锁；Netgen 面通过拓扑对象映射到导入 revision 的 `FaceId`，Mesh DTO 的连续边界组另带组到 FaceId 的映射。压缩组序号本身不作为几何身份。
-- 桌面体网格任务在计算子进程的 shape 仓库中恢复已保存的 B-rep。进程监督、回执验证和工程发布归 Rust，原生 worker 入口负责恢复几何、调用 Netgen 和转换 DTO。公开 STEP 网格 CLI 仍直接调用现有适配器并发布到工程。参见 [199](../task/199-mesh-generation-worker-process.md)。
-- 067 已将校验与总体积计算迁入 `panta-mesh`。`native/mesh/include/panta/mesh/mesh_ir.hpp` 的 `Native*Dto` 和 `validate_native_mesh_with_rust` 只是 CXX 适配输入与结果，不是第二套 Mesh IR 领域模型；native mesh 保留 Netgen 转换、为满足 Rust 契约而调整节点顺序及必要的数组长度检查。私有 geometry→mesh shape 访问契约只供 native adapter 内部使用，不进入安装头文件或 CXX。Netgen 资源释放仍遵循 010/038 的版本特定清理约定。
+- Panta C++ 适配器在网格 worker 中读取冻结 STEP 或 BinTools 几何，用配对 SDK 在进程内向 Gmsh 交接原生形状和面。
+- Rust 监督网格 worker，校验 Tet4、来源面和发布状态。原生 STEP CLI 与桌面共用计算链。
+- 历史工程保留既有网格资产及分析引用。新修订记录 Gmsh 配方，精确几何的边界组采用来源面序号。[进程](processes.md) · [网格](mesh.md)
+
 
 ## Rust crate 划分
 
@@ -146,7 +146,7 @@ Rust 工作区由 `panta-file-exchange` 承担统一的**导入服务契约**。
 |---|---|---|---|
 | `panta-file-exchange`（067、178） | 外部格式的来源识别、解码或解码验证和导出 | `panta-mesh` | 已接入 STL 字节解析、STEP、IGES 和 VTU 的原生解码结果验证及 STL、VTU、Legacy VTK 写出。工程资产由 `panta-core` 持有 |
 | `panta-geom`（规划） | Shape/Face/Edge ID、几何修订、单位、导入请求与摘要、拓扑引用有效性、后端操作契约 | 无 | 实现 STEP 导入到工程资产的完整通路；不存 `TopoDS_Shape` |
-| `panta-mesh`（067） | 表面 / 体 Mesh IR、连接关系、分组、来源几何修订、体网格校验与总体积摘要 | `panta-geom`，仅当实际需要来源几何契约时 | 提供 STL 导入后的网格模型及显示数据，并承接 Netgen DTO 校验 |
+| `panta-mesh`（067） | 表面 / 体 Mesh IR、连接关系、分组、来源几何修订、体网格校验与总体积摘要 | `panta-geom`，仅当实际需要来源几何契约时 | 提供 STL 导入后的网格模型及显示数据，并校验外部候选 |
 | `panta-material`（规划） | 材料定义、属性及单位、来源版本、表格数据和校验 | 无 | 首次材料编辑 / 持久化功能；不实现外部求解器的本构计算 |
 | `panta-bc`（规划） | 边界条件定义、目标实体 / 分组引用、参数单位、修订与客户端校验 | `panta-geom` / `panta-mesh`，仅当实际需要目标引用契约时 | 首次 Study 边界配置；不负责组装方程或施加数值边界 |
 | `panta-visualization`（规划） | 后端中立显示配置、字段关联与范围策略、实体选择语义、可保存相机书签 | `panta-geom` / `panta-mesh`，仅当实际需要显示来源契约时 | 首次字段显示 / 选择 / 显示配置持久化的真实消费者；不含 VTK/GPU/Qt 或逐帧导航 |
@@ -173,6 +173,6 @@ geom、material → 无其他上述领域 crate
 
 ## 实施顺序与门槛
 
-1. [067](../task/067-rust-mesh-domain-migration.md) 已统一 Rust STL 解析并返回表面 Mesh，通过一次批量快照交付给 C++ VTK 转换；Rust `panta-mesh` 拥有体网格 IR、规则校验和总体积计算，native Netgen DTO 不重复承载领域规则。
-2. 工程内保存的 STEP 与 IGES 几何通过同一 native shape 仓库交给 Netgen。稳定的工程几何引用和取消、失败保留旧资产与过期修订拒绝由 `panta-core` 管理。更广的拓扑编辑和引用能力按需要引入几何领域 crate。
+1. [067](../task/067-rust-mesh-domain-migration.md) 已统一 Rust STL 解析并返回表面 Mesh，通过一次批量快照交付给 C++ VTK 转换；Rust `panta-mesh` 拥有体网格 IR、规则校验和总体积计算，Gmsh 产物在 Rust 归一化。
+2. 工程内保存的 STEP 与 IGES 几何经冻结形状转换及面描述交给 Gmsh。稳定的工程几何引用和取消、失败保留旧资产与过期修订拒绝由 `panta-core` 管理。更广的拓扑编辑和引用能力按需要引入几何领域 crate。
 3. 随材料 / Study 边界和字段显示功能分别建立余下三个 crate。每次迁移包含实现、旧代码删除、测试、构建和规则同步，不保留双权威模型或空包装层。

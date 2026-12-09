@@ -10,7 +10,7 @@ VTK 对象，原生视口负责 VTK WebGPU 生命周期、平台 surface 与 Qt 
 - 消费统一走 `panta_require_sdk(vtk ...)`。manifest 锁定 Release `sdk-vtk-9.7.2-webgpu` 及三个资产的 SHA-256。配置检查 WebGPU 渲染、IOXML、IOHDF 和同包 Dawn 的 imported targets。Linux 制品仅支持 Wayland，`VTK_USE_X=OFF`。[SDK Release](https://github.com/Jack-Lab-at-EIT/sdk-packaging/releases/tag/sdk-vtk-9.7.2-webgpu)
 - 链接边界：VTK/Dawn 全部 PRIVATE（公共头只有 Qt 类型，`Qt6::Quick` 因公共头基类保持 PUBLIC），静态库符号经 LINK_ONLY 传播给最终链接者；消费 `VTK::RenderingWebGPU` 的 target 必须调用 `vtk_module_autoinit`（缺省时 render window 可创建、帧可提交，但 renderer/mapper 工厂未注册，场景空白）。
 - Windows 的 VTK DLL 使用 `vtk*-9.7.dll` 文件名。同一构建树的 CMake 配置为 `native_test_env` 提供锁定的 SDK DLL 目录。Dawn 静态链接，macOS 和 Linux 的 VTK 动态库通过构建 rpath 解析。
-- 适配层结构：公共契约在 `include/panta/visualization/`，第三方头收敛在 `src/vtk/`（与 `geometry/src/occt`、`mesh/src/netgen` 同构）。
+- 适配层结构：公共契约在 `include/panta/visualization/`，第三方头收敛在 `src/vtk/`（与 `geometry/src/occt` 同构）。
 
 ## WebGPU 硬件窗口路线
 
