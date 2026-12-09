@@ -107,12 +107,14 @@ use indexed_import::{
 };
 use native_import::file_import_format;
 use volume_mesh::{
-    VolumeMeshCancellation, VolumeMeshPreview, VolumeMeshRequest, project_part_asset_capabilities,
-    project_service_persisted_revision, project_volume_mesh_catalog, volume_mesh_bind,
-    volume_mesh_brep, volume_mesh_cancel, volume_mesh_cancellation, volume_mesh_finish,
-    volume_mesh_geometry_ordinal, volume_mesh_preview, volume_mesh_source, volume_preview_asset,
-    volume_preview_coordinates, volume_preview_geometry_ordinal, volume_preview_project_revision,
-    volume_preview_revision, volume_preview_triangles,
+    MeshWorkerInputHandle, VolumeMeshCancellation, VolumeMeshPreview, VolumeMeshRequest,
+    mesh_worker_brep, mesh_worker_max_size_mm, mesh_worker_open, mesh_worker_surface,
+    mesh_worker_write_failure, mesh_worker_write_mesh, project_part_asset_capabilities,
+    project_service_persisted_revision, project_volume_mesh_catalog, volume_mesh_abort,
+    volume_mesh_bind, volume_mesh_cancel, volume_mesh_cancellation, volume_mesh_geometry_ordinal,
+    volume_mesh_preview, volume_mesh_run, volume_preview_asset, volume_preview_coordinates,
+    volume_preview_geometry_ordinal, volume_preview_project_revision, volume_preview_revision,
+    volume_preview_triangles,
 };
 
 const MAX_REPEAT: u32 = 8;
@@ -879,6 +881,7 @@ mod project_bridge {
         ) -> Box<ProjectOperationCompletion>;
         type VolumeMeshRequest;
         type VolumeMeshCancellation;
+        type MeshWorkerInputHandle;
         fn volume_mesh_begin_from_geometry(
             service: &mut ProjectService,
             part: &str,
@@ -893,11 +896,22 @@ mod project_bridge {
         ) -> String;
         fn volume_mesh_cancellation(request: &VolumeMeshRequest) -> Box<VolumeMeshCancellation>;
         fn volume_mesh_cancel(handle: &VolumeMeshCancellation);
-        fn volume_mesh_source(request: &VolumeMeshRequest) -> Result<Vec<f64>>;
-        fn volume_mesh_brep(request: &VolumeMeshRequest) -> Result<Vec<u8>>;
-        fn volume_mesh_finish(
+        fn mesh_worker_open() -> Result<Box<MeshWorkerInputHandle>>;
+        fn mesh_worker_brep(input: &MeshWorkerInputHandle) -> &[u8];
+        fn mesh_worker_surface(input: &MeshWorkerInputHandle) -> Result<Vec<f64>>;
+        fn mesh_worker_max_size_mm(input: &MeshWorkerInputHandle) -> f64;
+        fn mesh_worker_write_mesh(input: &MeshWorkerInputHandle, data: TetMeshData) -> Result<()>;
+        fn mesh_worker_write_failure(
+            input: &MeshWorkerInputHandle,
+            surface_meshing_failed: bool,
+            detail: &str,
+        ) -> Result<()>;
+        fn volume_mesh_run(
             request: Box<VolumeMeshRequest>,
-            data: TetMeshData,
+            surface_meshing_failed: &mut bool,
+        ) -> Box<ProjectOperationCompletion>;
+        fn volume_mesh_abort(
+            request: Box<VolumeMeshRequest>,
             error: &str,
         ) -> Box<ProjectOperationCompletion>;
         /// 预览独占边界几何。资产 ID、坐标与三角面索引仅在句柄存活期间借用。

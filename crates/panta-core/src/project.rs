@@ -75,6 +75,7 @@ pub use panta_file_exchange::parser::vtu::MAX_SOURCE_BYTES as MAX_VTU_SOURCE_BYT
 mod import_volume_mesh;
 pub use import_volume_mesh::PreparedImportVolumeMesh;
 mod mesh_assets;
+pub mod mesh_worker;
 mod native_import;
 pub use native_import::{NativeImportCancellation, NativeImportScope, NativeImportSource};
 mod geometry_import;

@@ -17,6 +17,7 @@ pub enum ProjectError {
     NoProject,
     CommandInvalid(String),
     VolumeMeshCancelled,
+    VolumeMeshWorkerReapFailed(String),
     ImportFileMissing(String),
     ImportInvalidFile(String),
     ImportUnsupportedUnits(String),
@@ -45,6 +46,7 @@ impl ProjectError {
             Self::NoProject => "project.no_project",
             Self::CommandInvalid(_) => "project.command_invalid",
             Self::VolumeMeshCancelled => "project.volume_mesh_cancelled",
+            Self::VolumeMeshWorkerReapFailed(_) => "project.volume_mesh_worker_reap_failed",
             Self::ImportFileMissing(_) => "project.import_file_missing",
             Self::ImportInvalidFile(_) => "project.import_invalid_file",
             Self::ImportUnsupportedUnits(_) => "project.import_unsupported_units",
@@ -77,7 +79,10 @@ impl ProjectError {
             | Self::ImportInvalidFile(_)
             | Self::ImportUnsupportedUnits(_)
             | Self::ImportParseFailed(_) => "format",
-            Self::LocationCreateFailed(_) | Self::ImportAssetWriteFailed(_) | Self::Io(_) => "io",
+            Self::LocationCreateFailed(_)
+            | Self::ImportAssetWriteFailed(_)
+            | Self::VolumeMeshWorkerReapFailed(_)
+            | Self::Io(_) => "io",
         }
     }
 
@@ -95,6 +100,7 @@ impl ProjectError {
             | Self::AlreadyExists(name)
             | Self::ManifestInvalid(name)
             | Self::CommandInvalid(name)
+            | Self::VolumeMeshWorkerReapFailed(name)
             | Self::ImportFileMissing(name)
             | Self::ImportInvalidFile(name)
             | Self::ImportUnsupportedUnits(name)

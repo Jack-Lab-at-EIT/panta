@@ -1,6 +1,6 @@
 # 测试目录与入口规范
 
-更新日期：2026-10-28。本文定义测试代码归属、发现方式和当前入口；具体领域断言由[验证与评审](validation-and-review.md)、[GTest](gtest.md)、[Rust](rust.md) 和 [QML](qml.md) 约束。
+更新日期：2026-12-09。本文定义测试代码归属、发现方式和当前入口；具体领域断言由[验证与评审](validation-and-review.md)、[GTest](gtest.md)、[Rust](rust.md) 和 [QML](qml.md) 约束。
 
 ## 目录职责
 
@@ -29,7 +29,9 @@ tests/
 - 生产 QML 仍在 `qml/`；`tests/qml/` 只存 QtTest 驱动的验证代码，不复制生产组件。
 - 小型、可追溯的输入夹具放 `tests/fixtures/<module>/`；生成物、日志和覆盖率报告放构建树或 `artifacts/`，不混入源码目录。
 
-## Rust 测试边界
+## Rust 测试与脚本
+
+- 新增的仓库维护、CI、打包验证和测试脚本优先使用 Rust。跨语言编排复用 `panta-tests`，领域验证复用所属 crate 的类型与测试入口。确有现成工具、格式库或平台集成需要时，可使用 Python 或相应工具，在同一变更记录原因。
 
 - Rust 私有单元测试布局遵循 [Rust 编码与工具链](rust.md)：职责明确或规模较大的测试可放到父模块注册的同级 `tests.rs`，保持对子模块私有项的访问；crate 根较大测试放 `src/tests.rs`。小型测试可内联，公共 API 黑盒测试则放根 `tests/rust/`。新建或重构模块采用 `module.rs` 入口；既有 `mod.rs` 不要求无关迁移。
 - crate 级公共行为、跨模块和黑盒测试优先放根 `tests/rust/`，按领域命名并由所属 crate 注册；只能使用公开 API。已有的 crate 内 `tests/` 可随相关任务逐步迁移，不能保留同一用例的双份实现。

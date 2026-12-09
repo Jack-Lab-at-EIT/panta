@@ -1,7 +1,8 @@
 //! 桌面体网格请求、取消令牌和边界显示缓冲的 CXX 适配。
 
 use crate::{ProjectOperationCompletion, bridge, mesh, project::ProjectService};
-use panta_core::project::{self, ProjectError};
+use panta_core::project::mesh_worker::MeshWorkerSource;
+use panta_core::project::{self, ProjectError, mesh_worker::MeshWorkerInput};
 use panta_core::solver::{self, FillMeshPlan, resolve_volume_mesh};
 use std::io;
 use std::sync::Arc;
@@ -38,16 +39,14 @@ pub(super) fn volume_mesh_cancel(handle: &VolumeMeshCancellation) {
     handle.0.store(true, Ordering::Release);
 }
 
-pub(super) fn volume_mesh_source(request: &VolumeMeshRequest) -> Result<Vec<f64>, ProjectError> {
+#[cfg(test)]
+fn volume_mesh_source(request: &VolumeMeshRequest) -> Result<Vec<f64>, ProjectError> {
     let surface = request.0.read_surface()?;
     mesh::mesh_coordinates(&surface).map_err(ProjectError::CommandInvalid)
 }
 
-pub(super) fn volume_mesh_brep(request: &VolumeMeshRequest) -> Result<Vec<u8>, ProjectError> {
-    request.0.read_brep().map(Option::unwrap_or_default)
-}
-
-pub(super) fn volume_mesh_finish(
+#[cfg(test)]
+fn volume_mesh_finish(
     request: Box<VolumeMeshRequest>,
     data: bridge::TetMeshData,
     error: &str,
@@ -59,6 +58,75 @@ pub(super) fn volume_mesh_finish(
     };
     Box::new(ProjectOperationCompletion {
         completion: Ok(request.0.finish(outcome)),
+    })
+}
+
+pub struct MeshWorkerInputHandle(MeshWorkerInput);
+
+pub(super) fn mesh_worker_open() -> io::Result<Box<MeshWorkerInputHandle>> {
+    let directory = std::env::current_dir()?;
+    MeshWorkerInput::open(directory).map(|input| Box::new(MeshWorkerInputHandle(input)))
+}
+
+pub(super) fn mesh_worker_brep(input: &MeshWorkerInputHandle) -> &[u8] {
+    match input.0.source() {
+        MeshWorkerSource::Brep(bytes) => bytes,
+        MeshWorkerSource::Surface(_) => &[],
+    }
+}
+
+pub(super) fn mesh_worker_surface(input: &MeshWorkerInputHandle) -> Result<Vec<f64>, String> {
+    match input.0.source() {
+        MeshWorkerSource::Surface(surface) => mesh::mesh_coordinates(surface),
+        MeshWorkerSource::Brep(_) => Err("mesh worker input does not contain a surface".to_owned()),
+    }
+}
+
+pub(super) fn mesh_worker_max_size_mm(input: &MeshWorkerInputHandle) -> f64 {
+    input.0.max_size_mm()
+}
+
+pub(super) fn mesh_worker_write_mesh(
+    input: &MeshWorkerInputHandle,
+    data: bridge::TetMeshData,
+) -> Result<(), String> {
+    let mesh = mesh::tet_mesh_from_data(data)?;
+    input.0.write_mesh(&mesh).map_err(|error| error.to_string())
+}
+
+pub(super) fn mesh_worker_write_failure(
+    input: &MeshWorkerInputHandle,
+    surface_meshing_failed: bool,
+    detail: &str,
+) -> io::Result<()> {
+    input.0.write_failure(surface_meshing_failed, detail)
+}
+
+pub(super) fn volume_mesh_run(
+    request: Box<VolumeMeshRequest>,
+    surface_meshing_failed: &mut bool,
+) -> Box<ProjectOperationCompletion> {
+    *surface_meshing_failed = false;
+    let outcome = match project::mesh_worker::run(&request.0) {
+        Ok(mesh) => Ok(mesh),
+        Err(failure) => {
+            *surface_meshing_failed = failure.surface_meshing_failed;
+            Err(failure.error)
+        }
+    };
+    Box::new(ProjectOperationCompletion {
+        completion: Ok(request.0.finish(outcome)),
+    })
+}
+
+pub(super) fn volume_mesh_abort(
+    request: Box<VolumeMeshRequest>,
+    error: &str,
+) -> Box<ProjectOperationCompletion> {
+    Box::new(ProjectOperationCompletion {
+        completion: Ok(request
+            .0
+            .finish(Err(ProjectError::CommandInvalid(error.to_owned())))),
     })
 }
 

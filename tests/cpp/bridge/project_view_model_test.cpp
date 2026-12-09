@@ -3,6 +3,7 @@
 #include "fill_controller.hpp"
 #include "import_interaction_controller.hpp"
 #include "mesh_frame_tracker.hpp"
+#include "panta/mesh/worker_entry.hpp"
 #include "panta/visualization/mesh_source.hpp"
 #include "panta/visualization/render_scene.hpp"
 #include "project_operation_helpers.hpp"
@@ -2166,6 +2167,9 @@ TEST(ProjectViewModelExternalSyncTest, PreviewNotificationsCanReplaceOrCancelThe
 }
 
 int main(int argc, char** argv) {
+    if (const auto worker_result = panta::mesh::run_worker_if_requested(argc, argv)) {
+        return *worker_result;
+    }
     QCoreApplication app(argc, argv);
     const auto arguments = QCoreApplication::arguments();
     if (arguments.contains(QStringLiteral("--output")) &&

@@ -1,13 +1,16 @@
 /// 以正常 CLI 生成资产，再用独立 VTK XML reader 核对其体单元和边界。
 #include <QByteArray>
 #include <QCryptographicHash>
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QObject>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QString>
 #include <QStringList>
 #include <QTemporaryDir>
@@ -18,8 +21,10 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <panta/geometry/geometry_import.hpp>
 #include <qtenvironmentvariables.h>
 #include <set>
+#include <sstream>
 #include <vtkCellData.h>
 #include <vtkCellType.h>
 #include <vtkDataArray.h>
@@ -42,8 +47,16 @@ struct Response {
     QByteArray errors;
 };
 
-Response run(const QStringList& arguments) {
+Response run(const QStringList& arguments, const QString& directory = {}) {
     QProcess command;
+    if (!directory.isEmpty()) {
+        command.setWorkingDirectory(directory);
+        auto environment = QProcessEnvironment::systemEnvironment();
+        for (const auto* variable : {"TMPDIR", "TMP", "TEMP"}) {
+            environment.insert(QString::fromLatin1(variable), directory);
+        }
+        command.setProcessEnvironment(environment);
+    }
     command.start(qEnvironmentVariable("PANTA_MESH_TEST_APP"), arguments);
     if (!command.waitForFinished(30'000) || command.exitStatus() != QProcess::NormalExit) {
         return {-1, command.readAllStandardOutput(),
@@ -133,6 +146,67 @@ void check_box_sections(const QTemporaryDir& temporary, const QString& path, vtk
 class MeshCommandsTest final : public QObject {
     Q_OBJECT
   private slots:
+    void worker_calculates_frozen_geometry() {
+        const auto fixtures = qEnvironmentVariable("PANTA_MESH_TEST_FIXTURES");
+        std::istringstream step(read(fixtures + QStringLiteral("/box_mm.step")).toStdString());
+        const auto geometry = panta::geometry::prepare_step_asset(step);
+        QVERIFY2(geometry.status == panta::geometry::GeometryImportStatus::kNone,
+                 geometry.detail.c_str());
+        const QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        const auto requestId = QFileInfo(temporary.path()).fileName();
+        const auto write = [&temporary](const QString& name, const QByteArray& contents) {
+            QFile target(temporary.filePath(name));
+            return target.open(QFile::WriteOnly) && target.write(contents) == contents.size();
+        };
+        const auto requestPath = QStringLiteral("request.json");
+        const auto sourcePath = QStringLiteral("source.brep");
+        const auto receiptPath = QStringLiteral("receipt.json");
+        const QJsonObject request{{QStringLiteral("version"), 1},
+                                  {QStringLiteral("request_id"), requestId},
+                                  {QStringLiteral("source"), QStringLiteral("brep")},
+                                  {QStringLiteral("max_size_mm"), 8.0}};
+        QVERIFY(write(requestPath, QJsonDocument(request).toJson()));
+        QVERIFY(write(sourcePath, QByteArray::fromStdString(geometry.brep)));
+
+        const QStringList args{QStringLiteral("--mesh-worker")};
+        const auto success = run(args, temporary.path());
+        QVERIFY2(success.exit_code == 0, success.errors.constData());
+        const auto receipt =
+            QJsonDocument::fromJson(read(temporary.filePath(receiptPath))).object();
+        QCOMPARE(receipt.value(QStringLiteral("version")).toInt(), 1);
+        QCOMPARE(receipt.value(QStringLiteral("request_id")).toString(), requestId);
+        const auto outcome = receipt.value(QStringLiteral("outcome")).toObject();
+        QCOMPARE(outcome.value(QStringLiteral("status")).toString(), QStringLiteral("completed"));
+        const auto candidate = outcome.value(QStringLiteral("artifact")).toString();
+        QCOMPARE(candidate, QStringLiteral("mesh.pmesh"));
+        QVERIFY(!read(temporary.filePath(candidate)).isEmpty());
+        QVERIFY(outcome.value(QStringLiteral("digest"))
+                    .toString()
+                    .startsWith(QStringLiteral("sha256:")));
+        QVERIFY(QFile::remove(temporary.filePath(candidate)));
+        QVERIFY(QFile::remove(temporary.filePath(receiptPath)));
+
+        QVERIFY(write(sourcePath, QByteArrayLiteral("invalid BREP")));
+        const auto invalid = run(args, temporary.path());
+        QVERIFY2(invalid.exit_code == 0, invalid.errors.constData());
+        const auto failed = QJsonDocument::fromJson(read(temporary.filePath(receiptPath)))
+                                .object()
+                                .value(QStringLiteral("outcome"))
+                                .toObject();
+        QCOMPARE(failed.value(QStringLiteral("status")).toString(), QStringLiteral("failed"));
+        QVERIFY(failed.value(QStringLiteral("detail")).toString().contains(QStringLiteral("BREP")));
+        QVERIFY(!QFile::exists(temporary.filePath(candidate)));
+
+        QVERIFY(write(requestPath, QByteArrayLiteral("{}")));
+        const auto malformed = run(args, temporary.path());
+        QCOMPARE(malformed.exit_code, 2);
+        QVERIFY(malformed.errors.contains("mesh worker"));
+        QVERIFY(QDir(temporary.path())
+                    .entryList({QStringLiteral("panta-native-crash-*.log")}, QDir::Files)
+                    .isEmpty());
+    }
+
     void vtu_round_trip_data() {
         QTest::addColumn<QString>("fixture");
         QTest::addColumn<QString>("max_size");

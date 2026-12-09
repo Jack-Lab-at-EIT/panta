@@ -30,9 +30,9 @@ if(BUILD_TESTING)
     ../../tests/cpp/geometry/step_import_test.cpp ../../tests/cpp/geometry/iges_import_test.cpp
     ../../tests/cpp/geometry/geometry_repair_test.cpp)
   panta_native_defaults(panta_geometry_import_test)
-  target_link_libraries(panta_geometry_import_test PRIVATE panta::geometry GTest::gtest_main)
-  target_include_directories(panta_geometry_import_test SYSTEM
-                             PRIVATE "${_occt_staging}/include/opencascade")
+  # 几何夹具直接创建 OCCT 实体，由 SDK target 提供各平台的头文件路径与链接库。
+  target_link_libraries(panta_geometry_import_test PRIVATE panta::geometry GTest::gtest_main TKBRep
+                                                           TKTopAlgo TKPrim)
   # 裸路径（不带引号）：编译数据库里的引号转义会被 cppcheck 误读为宏值
   # 的一部分导致语法错误；测试代码内用字符串化宏还原字面量。
   target_compile_definitions(panta_geometry_import_test

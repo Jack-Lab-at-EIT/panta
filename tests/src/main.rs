@@ -22,6 +22,9 @@ fn main() -> ExitCode {
         Some("quality") => quality(),
         Some("verify-changed") => verify_changed(),
         Some("performance") => performance::run(arguments.collect()),
+        Some("package-mesh-worker") => {
+            build::verify_packaged_mesh_worker(std::env::args_os().skip(2))
+        }
         Some("test") => build::test_all(),
         Some("test-plan") => test_scope::print_plan(arguments.collect()),
         Some("test-scope") => test_scope::run_scope(arguments.collect()),
@@ -59,12 +62,12 @@ fn main() -> ExitCode {
         }
         Some(command) => Err(format!(
             "未知命令 '{command}'；可用：quality、verify-changed、test、test-plan、test-scope、audit、lint、format、coverage、sanitize、\
-             ub-check、toolchain [hyperfine <参数>…]、performance"
+             ub-check、toolchain [hyperfine <参数>…]、performance、package-mesh-worker"
         )
         .into()),
         None => Err(
             "缺少命令；可用：quality、verify-changed、test、test-plan、test-scope、audit、lint、format、coverage、sanitize、ub-check、\
-                 toolchain [hyperfine <参数>…]、performance"
+                 toolchain [hyperfine <参数>…]、performance、package-mesh-worker"
                 .into(),
         ),
     };

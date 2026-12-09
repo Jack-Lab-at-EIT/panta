@@ -22,6 +22,12 @@ cargo panta-run --locked --release -p panta-launcher -- package "target/package/
 
 macOS 先在系统临时目录部署 Qt 并检查动态库和签名，通过后才将 `panta.app` 发布到指定目录。部署失败时保留已有应用包。成功发布替换整个 `panta.app`，同目录的其他文件保持原样。
 
+可用 Rust 冒烟测试验证安装包中的网格子进程。参数为安装目录，与 CI 使用同一入口。
+
+```sh
+cargo panta-run --locked -p panta-tests -- package-mesh-worker target/package/debug
+```
+
 ## Windows 本地内部包
 
 在本机 `3rdparty/` 下准备一个运行包，例如 `3rdparty/solid-3d-runtime/`。可执行文件须适用于目标 Windows 架构，配置使用本地维护者提供的值。打包只复制下列文件和 `licenses/` 中的普通文件。运行程序应当自包含，或依赖目标机预装的运行库。
