@@ -5,15 +5,16 @@
 #include "vtu_result_controller.hpp"
 #include <QCoreApplication>
 #include <QMap>
+#include <QScopedValueRollback>
 #include <QString>
 #include <QVariant>
 #include <QVariantMap>
 #include <QtCore/qcontainerfwd.h>
 #include <QtCore/qglobal.h>
 #include <QtCore/qtmetamacros.h>
-#include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <exception>
 #include <future>
 #include <ios>
@@ -126,48 +127,88 @@ bool ProjectViewModel::hasActiveSolidPart() const {
 }
 
 void ProjectViewModel::generateVolumeMesh(double sizeMm) {
-    if (!hasActiveSolidPart() || m_volumeWork.valid()) {
+    const auto ordinal = static_cast<std::uint32_t>(m_geometryOrdinal);
+    const bool compatible = ordinal == 0 ? hasActiveSolidPart() : bool(m_repairSourceMesh);
+    const auto unavailable = [this] {
+        return volumeMeshBusy() || m_geometryPreviewPending || m_geometrySelectionPending ||
+               m_geometryRepairSaving || m_repairCandidate;
+    };
+    if (!compatible || m_volumeGenerationTransition || unavailable()) {
         return;
     }
+    // 直接连接的信号处理器可能切换来源或重新提交划分。
+    const QScopedValueRollback transition(m_volumeGenerationTransition, true);
+    const auto part = m_activeDocumentId.toStdString();
+    const auto selection = m_meshSelection;
+    const auto geometryEpoch = m_geometryRepairEpoch;
+    const auto currentSource = [this, selection, geometryEpoch, &unavailable] {
+        return m_meshSelection == selection && m_geometryRepairEpoch == geometryEpoch &&
+               !unavailable() && !m_pendingVolumePreview;
+    };
     m_pendingVolumePreview.reset();
     clearError();
+    if (!currentSource())
+        return;
     if (!std::isfinite(sizeMm) || sizeMm <= 0.0) {
         m_volumeMeshStatus = mesh_text("Enter a positive global edge length.");
         emit volumeMeshChanged();
         return;
     }
+    cancelMatchingVolumeMesh();
+    if (!currentSource())
+        return;
+    const auto existing = ffi::volume_mesh_matching(*m_service, part, ordinal, sizeMm);
+    if (!existing.empty()) {
+        loadVolumeMeshPreview(QString::fromUtf8(existing), sizeMm);
+        return;
+    }
+    startVolumeMeshGeneration(sizeMm);
+}
+
+void ProjectViewModel::startVolumeMeshGeneration(double sizeMm) {
+    const auto ordinal = static_cast<std::uint32_t>(m_geometryOrdinal);
+    const auto owner = m_activeDocumentId;
+    const auto project = currentPath();
+    const auto selection = m_meshSelection;
     using Request = rust::Box<ffi::VolumeMeshRequest>;
     auto input = std::make_shared<std::optional<Request>>();
     auto result = std::make_shared<std::promise<VolumeMeshWork>>();
-    emit volumeMeshGenerationStarted(currentPath(), m_activeDocumentId, sizeMm);
     try {
         const auto& started = input->emplace(
-            ffi::volume_mesh_begin(*m_service, m_activeDocumentId.toStdString(), sizeMm));
+            ffi::volume_mesh_begin_from_geometry(*m_service, owner.toStdString(), ordinal, sizeMm));
         m_volumeCancellation.emplace(ffi::volume_mesh_cancellation(*started));
-        startBackgroundWork([input, result, sizeMm] {
+        m_volumeGenerationPart = owner;
+        startBackgroundWork([input, result, sizeMm, owner] {
             auto request = std::move(**input);
             ffi::TetMeshData data{};
+            VolumeMeshWork work;
+            work.part = owner;
             std::string error;
             try {
                 const auto built = generate_volume(*request, sizeMm);
                 if (built.status == mesh::TetMeshGenerationStatus::kNone) {
                     data = mesh::to_rust_tet_mesh_data(built.mesh);
                 } else {
+                    work.surfaceMeshingFailed =
+                        built.status == mesh::TetMeshGenerationStatus::kSurfaceMeshingFailed;
                     error = built.detail;
                 }
             } catch (const std::exception& exception) {
                 error = exception.what();
             }
-            VolumeMeshWork work;
             work.completion.emplace(
                 ffi::volume_mesh_finish(std::move(request), std::move(data), error));
             result->set_value(std::move(work));
         });
         m_volumeWork = result->get_future();
         m_volumeDiscard = false;
-        m_volumeSelection = m_meshSelection;
-        m_volumeMeshStatus = mesh_text("Generating volume mesh…");
+        m_volumeSelection = selection;
+        m_volumeGeometryOrdinal = ordinal;
+        m_volumeRequestedSize = sizeMm;
+        if (m_meshSelection == selection)
+            m_volumeMeshStatus = mesh_text("Generating volume mesh…");
         m_volumePoll.start();
+        emit volumeMeshGenerationStarted(project, owner, sizeMm);
     } catch (const std::exception& error) {
         if (*input) {
             auto completion = ffi::volume_mesh_finish(std::move(**input), {}, error.what());
@@ -175,9 +216,12 @@ void ProjectViewModel::generateVolumeMesh(double sizeMm) {
                 ffi::project_service_finish_operation(*m_service, std::move(completion)));
         }
         m_volumeCancellation.reset();
-        m_volumeMeshStatus = mesh_text(error.what());
-        emit volumeMeshGenerationFinished(mesh_text("Volume mesh generation failed.") +
-                                          QStringLiteral("\n") + m_volumeMeshStatus);
+        m_volumeGenerationPart.clear();
+        if (m_meshSelection == selection)
+            m_volumeMeshStatus = mesh_text("Volume mesh generation failed. See the mesh log.");
+        emit volumeMeshGenerationStarted(project, owner, sizeMm);
+        emit volumeMeshGenerationFinished(mesh_text("Volume mesh generation failed.") + u'\n' +
+                                          QString::fromUtf8(error.what()));
     }
     emit volumeMeshChanged();
 }
@@ -185,7 +229,8 @@ void ProjectViewModel::generateVolumeMesh(double sizeMm) {
 void ProjectViewModel::toggleVolumeMeshPreview() {
     if (m_activeDocumentId.isEmpty() ||
         m_planSettings.value(QStringLiteral("importId")).toString() != m_activeDocumentId ||
-        m_volumeWork.valid()) {
+        volumeMeshBusy() || m_geometryPreviewPending || m_geometrySelectionPending ||
+        m_geometryRepairSaving || m_repairCandidate) {
         return;
     }
     m_pendingVolumePreview.reset();
@@ -194,45 +239,40 @@ void ProjectViewModel::toggleVolumeMeshPreview() {
         return;
     }
     clearError();
-    loadVolumeMeshPreview();
+    const auto mesh = selectedGeometryVolumeMesh();
+    if (!mesh.isEmpty())
+        loadVolumeMeshPreview(mesh);
 }
 
 void ProjectViewModel::previewVolumeMesh(const QString& part, const QString& asset) {
-    if (m_volumeWork.valid() || !m_importedPartIds.contains(part) || asset.isEmpty()) {
+    if (volumeMeshBusy() || m_repairCandidate || !m_importedPartIds.contains(part) ||
+        asset.isEmpty()) {
         return;
     }
+    ++m_geometrySelectionRequest;
+    m_pendingGeometrySelection.reset();
     m_pendingVolumePreview.reset();
     if (m_activeDocumentId != part) {
-        openImportRecord(part);
-    }
-    if (m_activeDocumentId == part) {
+        if (m_geometrySelectionPending || m_geometryPreviewPending)
+            ++m_geometryRepairEpoch;
         clearError();
-        loadVolumeMeshPreview(asset);
-    } else {
-        m_pendingVolumePreview = PendingVolumePreview{part, asset};
-        resumeVolumeMeshPreview();
+        loadPartAsset(part, ffi::volume_mesh_geometry_ordinal(*m_service, asset.toStdString()),
+                      asset);
+        return;
     }
+    m_pendingVolumePreview = PendingVolumePreview{part, asset};
+    resumeVolumeMeshPreview();
 }
 
 void ProjectViewModel::resumeVolumeMeshPreview() {
-    if (!m_pendingVolumePreview || m_volumeWork.valid()) {
+    if (!m_pendingVolumePreview || m_volumeWork.valid() || m_geometryRepairWork.valid()) {
         return;
     }
-    const auto& target = *m_pendingVolumePreview;
+    const auto target = std::move(*m_pendingVolumePreview);
+    m_pendingVolumePreview.reset();
     if (m_activeDocumentId == target.part) {
-        const auto asset = target.asset;
-        m_pendingVolumePreview.reset();
         clearError();
-        loadVolumeMeshPreview(asset);
-        return;
-    }
-    const bool loading = std::ranges::any_of(m_openDocuments, [&target](const QVariant& item) {
-        const auto document = item.toMap();
-        return document.value(QStringLiteral("id")).toString() == target.part &&
-               document.value(QStringLiteral("state")).toString() == QStringLiteral("loading");
-    });
-    if (!loading) {
-        m_pendingVolumePreview.reset();
+        loadVolumeMeshPreview(target.asset);
     }
 }
 
@@ -244,22 +284,72 @@ void ProjectViewModel::showSourceGeometry() {
     }
 }
 
-void ProjectViewModel::loadVolumeMeshPreview(const QString& asset) {
+void ProjectViewModel::loadVolumeMeshPreview(const QString& asset,
+                                             std::optional<double> reuseSize) {
+    const auto targetOrdinal = ffi::volume_mesh_geometry_ordinal(*m_service, asset.toStdString());
+    loadPartAsset(m_activeDocumentId, targetOrdinal, asset, reuseSize);
+}
+
+void ProjectViewModel::loadPartAsset(const QString& part, std::uint32_t targetOrdinal,
+                                     const QString& meshAsset, std::optional<double> reuseSize) {
+    std::shared_ptr<rust::Box<ffi::GeometryRepairSource>> geometrySource;
+    if (part != m_activeDocumentId ||
+        targetOrdinal != static_cast<std::uint32_t>(m_geometryOrdinal)) {
+        try {
+            geometrySource = std::make_shared<rust::Box<ffi::GeometryRepairSource>>(
+                ffi::geometry_repair_begin(*m_service, part.toStdString(), targetOrdinal));
+        } catch (const std::exception& error) {
+            m_volumeMeshStatus = mesh_text(error.what());
+            emit volumeMeshChanged();
+            return;
+        }
+    }
+    const auto expectedRevision = ffi::project_service_persisted_revision(*m_service);
+    const auto request =
+        part == m_activeDocumentId ? std::nullopt : std::optional{m_geometrySelectionRequest};
     auto result = std::make_shared<std::promise<VolumeMeshWork>>();
     try {
-        startBackgroundWork([project = m_currentPath, part = m_activeDocumentId, asset, result] {
+        startBackgroundWork([project = m_currentPath, part, asset = meshAsset, result,
+                             targetOrdinal, geometrySource, expectedRevision, request] {
             VolumeMeshWork work;
+            work.part = part;
+            work.workspaceSelectionRequest = request;
             try {
-                const auto source = ffi::volume_mesh_preview(
-                    project.toStdString(), part.toStdString(), asset.toStdString());
-                auto preview = std::make_shared<visualization::SurfaceMeshSnapshot>();
-                preview->project_revision = ffi::volume_preview_revision(*source);
-                preview->geometry = indexed_mesh_geometry(ffi::volume_preview_coordinates(*source),
-                                                          ffi::volume_preview_triangles(*source));
-                preview->draw_edges = true;
+                std::shared_ptr<visualization::SurfaceMeshSnapshot> preview;
+                if (!asset.isEmpty()) {
+                    const auto source = ffi::volume_mesh_preview(
+                        project.toStdString(), part.toStdString(), asset.toStdString());
+                    if (ffi::volume_preview_project_revision(*source) != expectedRevision ||
+                        ffi::volume_preview_geometry_ordinal(*source) != targetOrdinal)
+                        throw std::runtime_error("Project changed while loading the mesh preview.");
+                    preview = std::make_shared<visualization::SurfaceMeshSnapshot>();
+                    preview->project_revision = ffi::volume_preview_revision(*source);
+                    preview->geometry =
+                        indexed_mesh_geometry(ffi::volume_preview_coordinates(*source),
+                                              ffi::volume_preview_triangles(*source));
+                    preview->draw_edges = true;
+                    const auto id = ffi::volume_preview_asset(*source);
+                    work.asset = QString::fromUtf8(id.data(), static_cast<qsizetype>(id.size()));
+                }
+                if (geometrySource) {
+                    auto geometry =
+                        inspectGeometrySource(**geometrySource, static_cast<int>(targetOrdinal));
+                    if (geometry.diagnosis.isEmpty())
+                        throw std::runtime_error(geometry.report.toStdString());
+                    const auto name = ffi::geometry_repair_name(**geometrySource);
+                    const auto format = ffi::geometry_repair_format(**geometrySource);
+                    work.geometrySourceName =
+                        QString::fromUtf8(name.data(), static_cast<qsizetype>(name.size()));
+                    work.geometryFormat =
+                        QString::fromUtf8(format.data(), static_cast<qsizetype>(format.size()));
+                    work.geometry = std::move(geometry.mesh);
+                    work.geometryOrdinal = targetOrdinal;
+                    work.geometryDiagnosis = std::move(geometry.diagnosis);
+                    work.geometryReport = std::move(geometry.report);
+                    work.geometryCanRepair = geometry.canRepair;
+                }
+                work.projectRevision = expectedRevision;
                 work.preview = std::move(preview);
-                const auto id = ffi::volume_preview_asset(*source);
-                work.asset = QString::fromUtf8(id.data(), static_cast<qsizetype>(id.size()));
             } catch (const std::exception& error) {
                 work.error = mesh_text(error.what());
             }
@@ -268,7 +358,10 @@ void ProjectViewModel::loadVolumeMeshPreview(const QString& asset) {
         m_volumeWork = result->get_future();
         m_volumeDiscard = false;
         m_volumeSelection = m_meshSelection;
-        m_volumeMeshStatus = mesh_text("Loading mesh preview…");
+        m_volumeReuseSize = reuseSize;
+        m_volumeMeshStatus = meshAsset.isEmpty() ? QCoreApplication::translate("MeshGeometryRepair",
+                                                                               "Checking geometry…")
+                                                 : mesh_text("Loading mesh preview…");
         m_volumePoll.start();
     } catch (const std::exception& error) {
         m_volumeMeshStatus = mesh_text(error.what());
@@ -276,8 +369,25 @@ void ProjectViewModel::loadVolumeMeshPreview(const QString& asset) {
     emit volumeMeshChanged();
 }
 
+void ProjectViewModel::applyPartAsset(VolumeMeshWork& work) {
+    if (work.geometryOrdinal) {
+        m_geometryOrdinal = static_cast<int>(*work.geometryOrdinal);
+        m_repairSourceMesh = std::move(work.geometry);
+        m_geometrySources = m_geometryRepairCatalog.value(m_activeDocumentId).toList();
+        m_geometrySourceName = std::move(work.geometrySourceName);
+        m_geometryFormat = std::move(work.geometryFormat);
+        m_geometryDiagnosis = std::move(work.geometryDiagnosis);
+        m_geometryInspectionReport = std::move(work.geometryReport);
+        m_geometryRepairReport.clear();
+        m_geometryCanRepair = work.geometryCanRepair;
+    }
+    m_volumeMeshStatus = work.preview ? mesh_text("Volume mesh preview") : QString{};
+    m_volumePreview = std::move(work.preview);
+    m_previewedVolumeMesh = std::move(work.asset);
+}
+
 void ProjectViewModel::bindPreviewedVolumeMesh() {
-    if (!hasActiveSolidPart() || m_volumeWork.valid() || m_previewedVolumeMesh.isEmpty()) {
+    if (!hasActiveSolidPart() || volumeMeshBusy() || m_previewedVolumeMesh.isEmpty()) {
         return;
     }
     m_pendingVolumePreview.reset();
@@ -287,6 +397,7 @@ void ProjectViewModel::bindPreviewedVolumeMesh() {
         startBackgroundWork([project = m_currentPath, part = m_activeDocumentId,
                              asset = m_previewedVolumeMesh, result] {
             VolumeMeshWork work;
+            work.part = part;
             try {
                 ffi::volume_mesh_bind(project.toStdString(), part.toStdString(),
                                       asset.toStdString());
@@ -353,6 +464,9 @@ void ProjectViewModel::startVolumeMeshCatalogRead() {
                             fields.insert(QStringLiteral("tetrahedra"),
                                           QVariant::fromValue<qulonglong>(mesh.tetrahedra));
                         }
+                        fields.insert(QStringLiteral("geometryOrdinal"), mesh.geometry_ordinal);
+                        if (mesh.size_mm > 0.0)
+                            fields.insert(QStringLiteral("sizeMm"), mesh.size_mm);
                         versions.push_back(std::move(fields));
                     }
                     catalog.versions.insert(id, versions);
@@ -383,7 +497,7 @@ void ProjectViewModel::pollVolumeMeshCatalog() {
     }
     if (m_volumeCatalogStarted == m_volumeCatalogRequest) {
         m_volumeCatalog = std::move(catalog);
-        emit volumeMeshCatalogChanged();
+        retranslateGeometryLabels();
     } else if (!m_volumeCatalogPath.isEmpty()) {
         startVolumeMeshCatalogRead();
     }
@@ -469,6 +583,8 @@ void ProjectViewModel::pollAssetCapabilities() {
 }
 
 void ProjectViewModel::pollVolumeMesh() {
+    if (m_volumeGenerationTransition)
+        return;
     pollVolumeMeshCatalog();
     pollAssetCapabilities();
     if (!m_volumeWork.valid() && !m_volumeCatalogRead.valid() && !m_assetCapabilitiesRead.valid()) {
@@ -478,81 +594,137 @@ void ProjectViewModel::pollVolumeMesh() {
         m_volumeWork.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
         return;
     }
+    // 完成通知送达后，下一次划分才能占用当前的日志记录。
+    const QScopedValueRollback transition(m_volumeGenerationTransition, true);
     auto work = m_volumeWork.get();
+    const auto generationPart = work.completion ? work.part : QString{};
     m_volumeCancellation.reset();
+    m_volumeGenerationPart.clear();
+    const auto reuseSize = std::exchange(m_volumeReuseSize, std::nullopt);
     const bool binding = std::exchange(m_volumeBinding, false);
-    const bool current = m_meshSelection == m_volumeSelection && !m_volumeDiscard;
+    const auto selection = m_volumeSelection;
+    const auto generatedOrdinal = m_volumeGeometryOrdinal;
+    const auto generatedSize = m_volumeRequestedSize;
+    const auto current = [this, selection, generationPart] {
+        return m_meshSelection == selection && !m_volumeDiscard && !m_volumeWork.valid() &&
+               (generationPart.isEmpty() || m_activeDocumentId == generationPart);
+    };
     if (m_volumeDiscard && m_meshSelection == m_volumeSelection) {
         m_volumeMeshStatus.clear();
     }
-    if (work.completion) {
+    if (work.workspaceSelectionRequest &&
+        *work.workspaceSelectionRequest != m_geometrySelectionRequest) {
+        if (current())
+            m_volumeMeshStatus.clear();
+        emit volumeMeshChanged();
+        return;
+    }
+    if (current() && (work.preview || work.geometryOrdinal) &&
+        work.projectRevision != ffi::project_service_persisted_revision(*m_service)) {
+        m_volumeMeshStatus = mesh_text("Project changed while loading the mesh preview.");
+        emit volumeMeshChanged();
+        resumeVolumeMeshPreview();
+        return;
+    }
+    if (reuseSize && current()) {
+        if (!work.preview) {
+            // 先验证文件完整性。损坏的同参网格不再阻挡用户发起的划分。
+            startVolumeMeshGeneration(*reuseSize);
+            return;
+        }
+        m_matchingVolumeMesh = std::move(work.asset);
+        m_matchingVolumeSize = *reuseSize;
+        m_matchingVolumePreview = std::move(work.preview);
+        m_volumeMeshStatus.clear();
+        emit geometryRepairChanged();
+    } else if (work.completion) {
         const auto snapshot =
             ffi::project_service_finish_operation(*m_service, std::move(*work.completion));
         if (snapshot.error.code.empty()) {
             applySnapshot(snapshot.value);
             refreshPlanSettings();
-            emit volumeMeshCommitted();
+            emit volumeMeshCommitted(generationPart);
             emit volumeMeshGenerationFinished(
-                mesh_text("Volume mesh generated and assigned for analysis."));
-            if (current) {
-                loadVolumeMeshPreview();
-                return;
+                generatedOrdinal == 0
+                    ? mesh_text("Volume mesh generated.")
+                    : mesh_text("Volume mesh generated from the repaired geometry."));
+            if (current()) {
+                const auto generated = ffi::volume_mesh_matching(
+                    *m_service, generationPart.toStdString(), generatedOrdinal, generatedSize);
+                if (!generated.empty()) {
+                    loadVolumeMeshPreview(QString::fromUtf8(generated));
+                    return;
+                }
             }
         } else {
             const bool cancelled = QString::fromUtf8(snapshot.error.code) ==
                                    QStringLiteral("project.volume_mesh_cancelled");
             const QString error = QString::fromUtf8(snapshot.error.detail);
-            const QString message = cancelled ? mesh_text("Volume mesh generation cancelled.")
-                                              : mesh_text("Volume mesh generation failed.") +
-                                                    QStringLiteral("\n") + error;
+            const QString summary =
+                work.surfaceMeshingFailed
+                    ? mesh_text("Surface meshing failed. Try a smaller global edge length.")
+                    : mesh_text("Volume mesh generation failed. See the mesh log.");
+            const QString message =
+                cancelled ? mesh_text("Volume mesh generation cancelled.")
+                          : mesh_text("Volume mesh generation failed.") + u'\n' + error;
             emit volumeMeshGenerationFinished(message);
-            if (current) {
-                m_volumeMeshStatus = cancelled ? message : mesh_text(error.toUtf8().constData());
-            }
+            if (current())
+                m_volumeMeshStatus = cancelled ? message : summary;
         }
     } else if (binding) {
         if (work.error.isEmpty()) {
-            emit volumeMeshCommitted();
+            emit volumeMeshCommitted(work.part);
         }
-        if (current) {
+        if (current()) {
             m_volumeMeshStatus = std::move(work.error);
         }
-    } else if (current) {
-        m_volumeMeshStatus =
-            work.preview ? mesh_text("Volume mesh preview") : std::move(work.error);
+    } else if (current()) {
+        if ((work.preview || work.geometryOrdinal) && work.part != m_activeDocumentId) {
+            const auto target = work.part;
+            m_preparedPartAsset.emplace(std::move(work));
+            openImportRecord(target);
+            return;
+        }
+        m_volumeMeshStatus = std::move(work.error);
         if (work.preview) {
-            m_volumePreview = std::move(work.preview);
-            m_previewedVolumeMesh = std::move(work.asset);
+            applyPartAsset(work);
+            const auto part = m_activeDocumentId;
+            const auto asset = m_previewedVolumeMesh;
+            m_vtuResult->clear();
+            if (work.geometryOrdinal)
+                emit geometryRepairChanged();
+            emit volumeMeshChanged();
             emit meshChanged();
+            if (current() && m_previewedVolumeMesh == asset)
+                emit volumeMeshPreviewReady(part, asset);
+            resumeVolumeMeshPreview();
+            return;
         }
     }
     emit volumeMeshChanged();
     resumeVolumeMeshPreview();
 }
 
-void ProjectViewModel::cancelVolumeMeshTool() {
-    if (m_volumeBinding) {
-        return;
+bool ProjectViewModel::cancelVolumeMeshTool() {
+    if (m_volumeBinding || !m_volumeCancellation || m_volumeGenerationPart != m_activeDocumentId) {
+        return false;
     }
     m_pendingVolumePreview.reset();
-    resetVolumeMeshTool();
-    if (volumeGenerating()) {
-        m_volumeMeshStatus = mesh_text("Cancelling mesh generation…");
-        emit volumeMeshGenerationCancelling();
-        emit volumeMeshChanged();
-    }
-    emit meshChanged();
+    ffi::volume_mesh_cancel(**m_volumeCancellation);
+    m_volumeDiscard = true;
+    m_volumeMeshStatus = mesh_text("Cancelling mesh generation…");
+    emit volumeMeshGenerationCancelling();
+    emit volumeMeshChanged();
+    return true;
 }
 
-void ProjectViewModel::resetVolumeMeshTool() {
-    if (m_volumeCancellation) {
-        ffi::volume_mesh_cancel(**m_volumeCancellation);
-    }
+void ProjectViewModel::resetVolumeMeshTool(bool notify) {
     m_volumeDiscard = true;
     m_volumePreview.reset();
     m_previewedVolumeMesh.clear();
     m_volumeMeshStatus.clear();
-    emit volumeMeshChanged();
+    if (notify)
+        emit volumeMeshChanged();
 }
 
 } // namespace panta::bridge

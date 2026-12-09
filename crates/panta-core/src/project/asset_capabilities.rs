@@ -123,8 +123,13 @@ fn project_capabilities(
     let root = mesh_assets::project_root(state)?;
     let (source_mesh, source_region_count) = source_mesh(root, source)?;
     let source_geometry = source_geometry(&record.format, source);
-    let eligibility =
+    let mut eligibility =
         analysis_mesh_type::mesh_source(record, Some(source), state.mesh_assets.values());
+    if eligibility == MeshSource::DisplayOnly
+        && analysis_mesh_type::has_repair_geometry(&record.id, &state.geometry_repairs)
+    {
+        eligibility = MeshSource::Generatable;
+    }
     let mut analysis_meshes = Vec::new();
     let mut volume_mesh_availability = HashMap::new();
     for asset in state.mesh_assets.values().filter(|asset| {

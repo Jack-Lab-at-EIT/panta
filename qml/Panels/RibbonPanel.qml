@@ -28,6 +28,12 @@ Rectangle {
     property var meshPlan: ({})
     property bool meshTypeSelectionAvailable: false
     property bool meshTypeSelectionPending: false
+    property bool meshHasImportedParts: false
+    property bool meshHasGeometrySources: false
+    property bool meshBusy: false
+    property bool meshCanGenerate: false
+    property bool meshPreviewAvailable: false
+    signal meshCommandRequested(string command)
     signal analysisMeshTypeRequested(string projectPath, real revision, string importId, string meshType)
 
     implicitHeight: Theme.ribbonHeight
@@ -54,6 +60,8 @@ Rectangle {
                     return resultsComponent;
                 case "tools":
                     return toolsComponent;
+                case "mesh":
+                    return meshComponent;
                 case "view":
                     return viewComponent;
                 default:
@@ -94,6 +102,19 @@ Rectangle {
     Component {
         id: toolsComponent
         ToolsRibbon {}
+    }
+
+    Component {
+        id: meshComponent
+        MeshRibbon {
+            cameraNavigationAvailable: panel.cameraNavigationAvailable
+            hasImportedParts: panel.meshHasImportedParts
+            hasGeometrySources: panel.meshHasGeometrySources
+            meshBusy: panel.meshBusy
+            canGenerate: panel.meshCanGenerate
+            meshPreviewAvailable: panel.meshPreviewAvailable
+            onCommandRequested: command => panel.meshCommandRequested(command)
+        }
     }
 
     Component {

@@ -338,6 +338,32 @@ fn import_replace_error_after_rename_is_success() -> Result<(), Box<dyn std::err
 }
 
 #[test]
+fn manifest_replace_error_after_rename_is_success() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = temp_directory::Fixture::new()?;
+    let mut service = ProjectService::new();
+    let project = service.create(&fixture.root, "Manifest replaced")?;
+    let mut state = service.current.as_ref().ok_or("missing state")?.clone();
+    state.revision += 1;
+    let lease = super::WriteLease::acquire(&state)?;
+
+    let receipt = lease.commit_protocol(
+        &mut state,
+        None,
+        || Ok(()),
+        |from, to| {
+            fs::rename(from, to)?;
+            Err(std::io::Error::other("reported after rename"))
+        },
+        |path| fs::read(path),
+    )?;
+
+    assert_eq!(state.persisted_revision, Some(1));
+    assert!(receipt.is_none());
+    assert!(!super::has_import_recovery_receipt(&project.path)?);
+    Ok(())
+}
+
+#[test]
 fn import_known_old_cleans_only_owned_candidate_file() -> Result<(), Box<dyn std::error::Error>> {
     let fixture = temp_directory::Fixture::new()?;
     let mut service = ProjectService::new();

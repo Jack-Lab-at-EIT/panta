@@ -221,18 +221,12 @@ fn rejects_unsupported_manifest_schema() -> Result<(), Box<dyn std::error::Error
     let project = fixture.root.join("Demo");
     fs::create_dir_all(&project)?;
     let project_file = project.join("Demo.panta");
-    fs::write(
-        &project_file,
-        format!(
-            r#"{{"schema":{},"name":"Demo","revision":0}}"#,
-            PROJECT_SCHEMA_VERSION + 1
-        ),
-    )?;
+    fs::write(&project_file, r#"{"schema":99,"name":"Demo","revision":0}"#)?;
     let error = match ProjectService::new().open(&project_file) {
         Ok(snapshot) => panic!("unsupported schema opened: {snapshot:?}"),
         Err(error) => error,
     };
-    assert!(matches!(error, ProjectError::UnsupportedSchema(_)));
+    assert!(matches!(error, ProjectError::UnsupportedSchema(99)));
     Ok(())
 }
 

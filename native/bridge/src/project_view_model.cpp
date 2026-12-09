@@ -140,7 +140,7 @@ ProjectViewModel::ProjectViewModel(QObject* parent)
             &ProjectViewModel::refreshPlanSettings);
     connect(this, &ProjectViewModel::projectChanged, this, &ProjectViewModel::refreshPlanSettings);
 
-    // 激活结果为拉取式队列（073）；10ms 轮询仅在存在 Loading 文档时运转。
+    // 激活结果由界面从队列拉取。10 ms 轮询仅在存在加载中的文档时运行。
     m_activationPoll.setInterval(10);
     connect(&m_activationPoll, &QTimer::timeout, this, &ProjectViewModel::drain_activations);
     m_metadataConfirmationPoll.setInterval(10);
@@ -152,6 +152,8 @@ ProjectViewModel::ProjectViewModel(QObject* parent)
     connect(&m_importPoll, &QTimer::timeout, this, &ProjectViewModel::finish_import);
     m_volumePoll.setInterval(20);
     connect(&m_volumePoll, &QTimer::timeout, this, &ProjectViewModel::pollVolumeMesh);
+    m_geometryRepairPoll.setInterval(20);
+    connect(&m_geometryRepairPoll, &QTimer::timeout, this, &ProjectViewModel::pollGeometryRepair);
     connect(this, &ProjectViewModel::volumeMeshCatalogChanged, this,
             &ProjectViewModel::volumeMeshCatalogErrorChanged);
     connect(this, &ProjectViewModel::activeDocumentChanged, this,
@@ -165,9 +167,15 @@ std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot>
 ProjectViewModel::mesh_snapshot() const {
     // 绘制刷新路径只读取这个本地共享快照，不能在这里跨 CXX 调 Rust。
     // Welcome / 空白 / 加载中返回空，由 placeholder_visible 区分欢迎字样与空白。
+    if (m_geometryCandidateShown && m_repairCandidateMesh)
+        return m_repairCandidateMesh;
+    if (m_repairCandidate)
+        return m_repairSourceMesh ? m_repairSourceMesh : m_activeMesh;
     if (const auto vtuMesh = m_vtuResult->activeMesh())
         return vtuMesh;
-    return m_volumePreview ? m_volumePreview : m_activeMesh;
+    if (m_volumePreview)
+        return m_volumePreview;
+    return m_repairSourceMesh ? m_repairSourceMesh : m_activeMesh;
 }
 
 QString ProjectViewModel::result_colormap_id() const {
@@ -190,6 +198,7 @@ void ProjectViewModel::startAssetCapabilitiesWork(std::function<void()> work) {
 void ProjectViewModel::finishBackgroundWork() {
     native_preview_pool().waitForDone();
     project_worker_pool().waitForDone();
+    detail::geometry_repair_worker_pool().waitForDone();
     detail::volume_mesh_catalog_worker_pool().waitForDone();
     detail::asset_capabilities_worker_pool().waitForDone();
 }
@@ -461,6 +470,7 @@ bool ProjectViewModel::beginProjectOperation(panta::ffi::ProjectOperationInput i
                 succeeded = refreshImports();
                 resetVariableDocument();
                 m_pendingVolumePreview.reset();
+                m_preparedPartAsset.reset();
                 refresh_workspace(true);
                 refreshVolumeMeshCatalog();
             } else if (succeeded) {
@@ -619,6 +629,12 @@ void ProjectViewModel::applyImports(const rust::Vec<panta::ffi::ProjectImport>& 
         m_importedPartNames != nextImportedPartNames || m_importedPartIds != nextPartIds;
     m_importedPartNames = std::move(nextImportedPartNames);
     m_importedPartIds = std::move(nextPartIds);
+    if (m_pendingGeometrySelection &&
+        !m_importedPartIds.contains(m_pendingGeometrySelection->part)) {
+        ++m_geometrySelectionRequest;
+        m_pendingGeometrySelection.reset();
+    }
+    refreshGeometryRepairCatalog();
     if (changed) {
         emit importsChanged();
     }

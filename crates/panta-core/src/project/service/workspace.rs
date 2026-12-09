@@ -77,6 +77,20 @@ impl ProjectService {
         self.apply_workspace_activation_request(request);
     }
 
+    /// 取消待定激活，保留页签与当前活动文档。
+    pub fn cancel_workspace_activation(&mut self, document_id: &str) {
+        if let Some(attempt) = self.workspace.activation_attempt(document_id) {
+            self.cancel_asset_activation(attempt);
+            self.forget_asset_activation(document_id);
+            self.resolve_workspace_activation(
+                document_id,
+                attempt,
+                ActivationResultKind::Cancelled,
+                DocumentDiagnostic::default(),
+            );
+        }
+    }
+
     /// 关闭文档、释放其驻留资源，并在活动文档被关闭时处理回退。
     pub fn close_workspace_document(&mut self, document_id: &str) {
         let Some(result) = self.workspace.close(document_id) else {

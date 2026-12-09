@@ -265,6 +265,7 @@ pub(super) fn prepare_create(
         dirty: false,
         imports: Vec::new(),
         mesh_assets: BTreeMap::new(),
+        geometry_repairs: BTreeMap::new(),
         analysis_sequences: BTreeMap::new(),
         analysis_mesh_types: BTreeMap::new(),
         materials: BTreeMap::new(),

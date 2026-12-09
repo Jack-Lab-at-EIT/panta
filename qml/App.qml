@@ -73,6 +73,12 @@ ApplicationWindow {
     readonly property bool projectOpen: projectViewModel.currentPath.length > 0
     readonly property real nativeControlsLeftInset: WindowChromeMetrics.leadingSystemControlsInset
     readonly property bool layersDockShown: layersPanel.dockOpen
+    readonly property var geometryRepairState: projectViewModel.geometryRepair
+    readonly property bool repairedGeometrySelected: geometryRepairState.selectedOrdinal > 0
+    readonly property bool selectedGeometryMeshable: repairedGeometrySelected ? geometryRepairState.canGenerate === true : (projectViewModel.planSettings.canGenerateVolumeMesh ?? false)
+    readonly property bool selectedGeometryMeshTypeReady: repairedGeometrySelected || projectViewModel.planSettings.meshType === "solid-3d"
+    readonly property bool meshTypeSelectionAvailable: fillController.meshChangeAllowed && !projectViewModel.volumeMeshBusy && !geometryRepairState.busy && !geometryRepairState.candidate && projectViewModel.planSettings.importId === projectViewModel.activeDocumentId && (projectViewModel.planSettings.canSelectSolid3d ?? false)
+    readonly property var selectedGeometryMeshes: (projectViewModel.volumeMeshCatalog[projectViewModel.activeDocumentId] ?? []).filter(mesh => mesh.asset === projectViewModel.previewedVolumeMesh || (mesh.geometryOrdinal ?? 0) === geometryRepairState.selectedOrdinal)
     readonly property bool meshStatusVisible: projectViewModel.volumeMeshStatus.length > 0
     readonly property bool gateStatusVisible: fillController.gateEditing || fillController.gateSaving || fillController.gateError.length > 0
     property string exportNotice: ""
@@ -120,7 +126,7 @@ ApplicationWindow {
 
     function selectRibbonTab(tab) {
         // 工程工具仅在打开工程后可达，开始页始终可达。
-        if (tab === "start-learn" || ((tab === "home" || tab === "results" || tab === "tools" || tab === "view") && projectOpen))
+        if (tab === "start-learn" || ((tab === "home" || tab === "results" || tab === "tools" || tab === "view" || tab === "mesh") && projectOpen))
             activeRibbonTab = tab;
     }
 
@@ -137,6 +143,12 @@ ApplicationWindow {
         fillController.bindPlan(projectViewModel.currentPath, projectViewModel.planSettings, projectViewModel.activeDocumentId);
     }
 
+    function selectAnalysisMeshType(projectPath, revision, importId, meshType) {
+        const plan = projectViewModel.planSettings;
+        if (meshTypeSelectionAvailable && !projectViewModel.projectOperationPending && plan.projectPath === projectPath && plan.revision === revision && plan.importId === importId)
+            projectViewModel.setAnalysisMeshType(projectPath, revision, importId, meshType);
+    }
+
     FillController {
         id: fillController
         objectName: "fillModel"
@@ -150,7 +162,10 @@ ApplicationWindow {
         objectName: "projectModel"
         onPlanSettingsChanged: shellWindow.bindFillPlan()
         onActiveDocumentChanged: shellWindow.bindFillPlan()
-        onVolumeMeshCommitted: fillController.refreshMeshBinding()
+        onVolumeMeshCommitted: part => {
+            if (part === projectViewModel.activeDocumentId)
+                fillController.refreshMeshBinding();
+        }
         onVolumeMeshGenerationStarted: (project, part, sizeMm) => {
             fillController.recordVolumeMeshStart(project, part, sizeMm);
             viewportPane.logsOpen = true;
@@ -158,6 +173,24 @@ ApplicationWindow {
         }
         onVolumeMeshGenerationFinished: message => fillController.recordVolumeMeshFinish(message)
         onVolumeMeshGenerationCancelling: fillController.recordVolumeMeshCancelling()
+        onGeometrySourceSelected: (part, ordinal) => {
+            if (part === projectViewModel.activeDocumentId)
+                fillController.showGeometry();
+        }
+        onGeometryRepairSaved: (part, ordinal) => {
+            if (part !== projectViewModel.activeDocumentId)
+                return;
+            fillController.showGeometry();
+            if (sidebarPanel.meshToolOpen && sidebarPanel.meshToolMode === "repair")
+                sidebarPanel.revealCurrentAsset(false);
+        }
+        onVolumeMeshPreviewReady: (part, asset) => {
+            if (part !== projectViewModel.activeDocumentId)
+                return;
+            fillController.showGeometry();
+            if (sidebarPanel.meshToolOpen && sidebarPanel.meshToolMode === "generate")
+                sidebarPanel.revealCurrentAsset(false);
+        }
         // 仅成功创建 / 打开时导航；改名、保存和失败不打断当前页签。
         onProjectCreated: path => {
             fillController.beginProjectSession();
@@ -192,6 +225,7 @@ ApplicationWindow {
         target: Settings
         function onLanguageChanged() {
             projectViewModel.retranslateError();
+            projectViewModel.retranslateGeometryLabels();
         }
     }
 
@@ -309,13 +343,34 @@ ApplicationWindow {
             fillModel: fillController
             meshTypes: projectViewModel.meshTypes
             meshPlan: projectViewModel.planSettings
-            meshTypeSelectionAvailable: fillController.meshChangeAllowed && !projectViewModel.volumeMeshBusy && projectViewModel.planSettings.importId === projectViewModel.activeDocumentId && (projectViewModel.planSettings.canSelectSolid3d ?? false)
+            meshTypeSelectionAvailable: shellWindow.meshTypeSelectionAvailable
             meshTypeSelectionPending: projectViewModel.projectOperationPending
-            onAnalysisMeshTypeRequested: (projectPath, revision, importId, meshType) => {
-                const plan = projectViewModel.planSettings;
-                if (importId === projectViewModel.activeDocumentId && plan.projectPath === projectPath && plan.revision === revision && plan.importId === importId)
-                    projectViewModel.setAnalysisMeshType(projectPath, revision, importId, meshType);
+            meshHasImportedParts: projectViewModel.importedPartIds.length > 0
+            meshHasGeometrySources: (shellWindow.geometryRepairState.sources ?? []).length > 0
+            meshBusy: projectViewModel.volumeMeshBusy || shellWindow.geometryRepairState.busy || shellWindow.geometryRepairState.candidate || projectViewModel.projectOperationPending || !fillController.meshChangeAllowed
+            meshCanGenerate: shellWindow.selectedGeometryMeshable
+            meshPreviewAvailable: fillController.meshChangeAllowed && shellWindow.selectedGeometryMeshes.some(mesh => mesh.available)
+            onMeshCommandRequested: command => {
+                if (command === "fit-model") {
+                    viewportPane.camera.zoomAll();
+                } else if (command === "preview") {
+                    if (projectViewModel.previewedVolumeMesh.length > 0)
+                        projectViewModel.selectPartGeometry(projectViewModel.activeDocumentId, shellWindow.geometryRepairState.selectedOrdinal);
+                    else
+                        projectViewModel.toggleVolumeMeshPreview();
+                } else if (command === "statistics") {
+                    sidebarPanel.openMeshTool("statistics");
+                } else if (command === "geometry-check") {
+                    sidebarPanel.openMeshTool("diagnosis");
+                } else if (command === "repair") {
+                    sidebarPanel.openMeshTool("repair");
+                } else if (command === "source") {
+                    sidebarPanel.revealCurrentAsset(true);
+                } else {
+                    sidebarPanel.openMeshTool("generate");
+                }
             }
+            onAnalysisMeshTypeRequested: (projectPath, revision, importId, meshType) => shellWindow.selectAnalysisMeshType(projectPath, revision, importId, meshType)
             projectOpen: shellWindow.projectOpen
             cameraNavigationAvailable: viewportPane.visible && viewportPane.camera.hasModel
             perspectiveProjection: viewportPane.camera.perspectiveProjection
@@ -328,7 +383,7 @@ ApplicationWindow {
             onExportRequested: results => fileExportDialog.open(projectViewModel.currentPath, projectViewModel.activeDocumentId, results)
             onResultsRequested: shellWindow.selectRibbonTab("results")
             onLogsRequested: viewportPane.logsOpen = !viewportPane.logsOpen
-            onFillMeshRequested: sidebarPanel.openMeshTool()
+            onFillMeshRequested: sidebarPanel.openMeshTool("generate")
             onAnalyzeRequested: shellWindow.analyzeFill()
             onInjectionLocationsRequested: {
                 projectViewModel.vtuResult.clear();
@@ -375,48 +430,37 @@ ApplicationWindow {
                     vtuResultFrame: projectViewModel.vtuResult.frame
                     vtuResultPlaying: projectViewModel.vtuResult.playing
                     fillModel: fillController
-                    meshActionsAvailable: fillController.meshChangeAllowed && projectViewModel.planSettings.importId === projectViewModel.activeDocumentId && meshType === "solid-3d" && canGenerateVolumeMesh && !projectViewModel.projectOperationPending
-                    canSelectSolid3d: fillController.meshChangeAllowed && projectViewModel.planSettings.importId === projectViewModel.activeDocumentId && (projectViewModel.planSettings.canSelectSolid3d ?? false)
-                    canGenerateVolumeMesh: projectViewModel.planSettings.canGenerateVolumeMesh ?? false
-                    meshSelectionPending: projectViewModel.projectOperationPending
-                    analysisMeshType: projectViewModel.planSettings.meshType ?? ""
-                    meshPreviewAvailable: fillController.meshChangeAllowed && (volumeMeshCatalog[activeDocumentId] ?? []).some(mesh => mesh.available)
-                    meshSourceDescription: {
-                        const versions = volumeMeshCatalog[activeDocumentId] ?? [];
-                        const mesh = versions.find(entry => entry.tetrahedra > 0);
-                        if (!canGenerateVolumeMesh && mesh)
-                            return qsTranslate("MeshTool", "Imported volume mesh · %1 tetrahedra").arg(Number(mesh.tetrahedra).toLocaleString(Qt.locale(), 'f', 0));
-                        return !(projectViewModel.planSettings.canSelectSolid3d ?? false) && projectViewModel.planSettings.importId === projectViewModel.activeDocumentId && !projectViewModel.projectOperationPending ? qsTranslate("MeshTool", "3D analysis unavailable for this source") : "";
-                    }
-                    onAnalysisMeshTypeRequested: meshType => {
-                        const plan = projectViewModel.planSettings;
-                        projectViewModel.setAnalysisMeshType(plan.projectPath, plan.revision, plan.importId, meshType);
-                    }
-                    meshBusy: projectViewModel.volumeMeshBusy
+                    meshActionsAvailable: fillController.meshChangeAllowed && projectViewModel.planSettings.importId === projectViewModel.activeDocumentId && canGenerateVolumeMesh && !projectViewModel.projectOperationPending
+                    geometryRepair: shellWindow.geometryRepairState
+                    geometryRepairCatalog: projectViewModel.geometryRepairCatalog
+                    selectedGeometryOrdinal: geometryRepair.selectedOrdinal
+                    geometrySelectionBusy: projectViewModel.volumeMeshBusy || projectViewModel.projectOperationPending || !fillController.meshChangeAllowed
+                    meshStatisticsCatalog: shellWindow.selectedGeometryMeshes
+                    meshStatisticsPreviewedAsset: projectViewModel.previewedVolumeMesh
+                    canGenerateVolumeMesh: shellWindow.selectedGeometryMeshable && shellWindow.selectedGeometryMeshTypeReady
+                    meshPlan: projectViewModel.planSettings
+                    meshTypeSelectionAvailable: shellWindow.meshTypeSelectionAvailable
+                    meshSourceDescription: projectViewModel.planSettings.importId === projectViewModel.activeDocumentId && !projectViewModel.planSettings.canSelectSolid3d ? qsTranslate("MeshTool", "3D analysis unavailable for this source") : ""
+                    meshBusy: projectViewModel.volumeMeshBusy || projectViewModel.projectOperationPending || !fillController.meshChangeAllowed
                     volumeMeshCatalog: projectViewModel.volumeMeshCatalog
                     previewedVolumeMesh: projectViewModel.previewedVolumeMesh
                     volumeMeshBusy: projectViewModel.volumeMeshBusy
-                    onVolumeMeshPreviewRequested: (part, asset) => {
-                        fillController.showGeometry();
-                        projectViewModel.vtuResult.clear();
-                        projectViewModel.previewVolumeMesh(part, asset);
-                    }
+                    onVolumeMeshPreviewRequested: (part, asset) => projectViewModel.previewVolumeMesh(part, asset)
                     onVolumeMeshBindingRequested: projectViewModel.bindPreviewedVolumeMesh()
-                    onMeshGenerateRequested: sizeMm => {
-                        fillController.showGeometry();
-                        projectViewModel.vtuResult.clear();
-                        projectViewModel.generateVolumeMesh(sizeMm);
-                    }
-                    onMeshPreviewRequested: {
-                        fillController.showGeometry();
-                        projectViewModel.vtuResult.clear();
-                        projectViewModel.toggleVolumeMeshPreview();
-                    }
+                    onAnalysisMeshTypeRequested: (projectPath, revision, importId, meshType) => shellWindow.selectAnalysisMeshType(projectPath, revision, importId, meshType)
+                    onMeshGenerateRequested: sizeMm => projectViewModel.generateVolumeMesh(sizeMm)
                     onMeshCancelRequested: {
-                        projectViewModel.cancelVolumeMeshTool();
-                        if (!projectViewModel.volumeMeshBusy)
-                            sidebarPanel.closeMeshTool();
+                        if (!projectViewModel.cancelVolumeMeshTool()) {
+                            projectViewModel.cancelMatchingVolumeMesh();
+                            sidebarPanel.revealCurrentAsset(false);
+                        }
                     }
+                    onGeometrySourceRequested: (part, ordinal) => projectViewModel.selectPartGeometry(part, ordinal)
+                    onRepairRequested: toleranceMm => projectViewModel.previewGeometryRepair(toleranceMm)
+                    onRepairSavedRequested: projectViewModel.saveGeometryRepair()
+                    onRepairDiscardedRequested: projectViewModel.discardGeometryRepair()
+                    onMatchingMeshRequested: projectViewModel.showMatchingVolumeMesh()
+                    onMatchingMeshCancelled: projectViewModel.cancelMatchingVolumeMesh()
                     onAnalyzeRequested: shellWindow.analyzeFill()
                     onInjectionLocationsRequested: {
                         projectViewModel.vtuResult.clear();
@@ -473,12 +517,11 @@ ApplicationWindow {
                         projectViewModel.clearError();
                         analysisSequenceDialog.open();
                     }
-                    onOpenImportRequested: recordId => {
-                        fillController.showGeometry();
-                        projectViewModel.openImportRecord(recordId);
-                        projectViewModel.showSourceGeometry();
+                    onOpenImportRequested: recordId => projectViewModel.selectPartGeometry(recordId, 0)
+                    onCloseRequested: {
+                        sidebarPanel.leaveMeshTool();
+                        sidebarPanel.visible = false;
                     }
-                    onCloseRequested: sidebarPanel.visible = false
                     onOpenProjectRequested: openProjectFileDialog.open()
                     onNewProjectRequested: newProjectDialog.open()
                 }
@@ -515,6 +558,7 @@ ApplicationWindow {
                 id: viewportPane
 
                 meshSource: projectViewModel
+                geometryRepair: shellWindow.geometryRepairState
                 fillModel: fillController
                 vtuResultScale: projectViewModel.vtuResult.scale
                 logRuns: fillController.logRuns
@@ -527,6 +571,7 @@ ApplicationWindow {
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 onCloseRequested: viewportPane.visible = false
+                onGeometryRepairShownRequested: shown => projectViewModel.showGeometryRepairCandidate(shown)
             }
         }
 
@@ -542,18 +587,16 @@ ApplicationWindow {
                 color: Theme.colorChromeLine
             }
 
-            Row {
+            ThemedLabel {
                 anchors.left: parent.left
+                anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                anchors.leftMargin: Theme.spacingStrip
-
-                ThemedLabel {
-                    Layout.fillWidth: true
-                    text: shellWindow.statusMessage.length > 0 ? shellWindow.statusMessage : qsTr("Ready")
-                    textSize: Theme.fontSmall
-                    textColor: fillController.gateError.length > 0 || (!shellWindow.gateStatusVisible && shellWindow.statusMessage.length > 0 && !shellWindow.meshStatusVisible) ? Theme.colorError : Theme.colorTextMuted
-                    elide: Text.ElideRight
-                }
+                anchors.margins: Theme.spacingStrip
+                text: shellWindow.statusMessage.length > 0 ? shellWindow.statusMessage : qsTr("Ready")
+                textSize: Theme.fontSmall
+                textColor: fillController.gateError.length > 0 || (!shellWindow.gateStatusVisible && shellWindow.statusMessage.length > 0 && !shellWindow.meshStatusVisible) ? Theme.colorError : Theme.colorTextMuted
+                maximumLineCount: 1
+                elide: Text.ElideRight
             }
         }
     }

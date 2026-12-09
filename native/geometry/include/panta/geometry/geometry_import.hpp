@@ -2,9 +2,11 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <iosfwd>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -105,6 +107,9 @@ struct GeometryImportResult {
 
 using SurfaceTriangle = std::array<std::array<double, 3>, 3>;
 
+/// Maximum triangle count accepted by optional faceted B-rep repair.
+inline constexpr std::size_t kMaxFacetedRepairTriangles = 12'288;
+
 /// 从交换格式得到的工程载荷。坐标为毫米；三角面可由来源提供或从精确面生成。
 struct GeometryProjectAsset {
     GeometryImportStatus status = GeometryImportStatus::kNone;
@@ -115,6 +120,40 @@ struct GeometryProjectAsset {
     std::uint64_t embedded_triangle_count = 0;
     bool can_mesh_solid = false;
 };
+
+enum class GeometryRepairKind : std::uint8_t {
+    kReady,
+    kOpenShell,
+    kClosedShell,
+    kMultipleBodies,
+    kInvalidSolid,
+    kUnsupported,
+    kFailed,
+};
+
+struct GeometryRepairReport {
+    GeometryRepairKind kind = GeometryRepairKind::kFailed;
+    std::uint32_t free_edges = 0;
+    std::uint32_t multiple_edges = 0;
+    std::string detail;
+};
+
+struct GeometryRepairCandidate {
+    GeometryProjectAsset asset;
+    GeometryRepairReport before;
+    GeometryRepairReport after;
+};
+
+/// 检查 BinTools v4 B-rep 的实体数量、边界边与实体有效性；不修改输入。
+GeometryRepairReport inspect_brep(std::string_view brep);
+
+/// 在毫米公差内缝合单一 shell（可被一个仅含该 shell 的 compound
+/// 包裹）；仅在源面唯一保留、几何改变量受限且结果为单一有效实体时返回候选。 无法从 BinTools v4
+/// 证明来源分组的散面集合会被拒绝；输入根与装配来源不可分辨时不合并。
+GeometryRepairCandidate sew_brep(std::string_view brep, double tolerance_mm);
+
+/// 从闭合、连通、绕序一致的三角面集合构造实体；输入坐标单位为毫米。
+GeometryRepairCandidate build_faceted_solid(std::span<const SurfaceTriangle> triangles);
 
 struct ShapeFaceSummary {
     /// 对应 ShapeRef revision 内的零起 FaceId。

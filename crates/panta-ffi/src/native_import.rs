@@ -59,7 +59,19 @@ fn prepare_geometry(
     source: project::NativeImportSource,
     input: bridge::GeometryImportData,
 ) -> Result<project::PreparedGeometryImport, ProjectError> {
-    let (triangles, remainder) = input.coordinates.as_chunks::<9>();
+    source.prepare_geometry(project::GeometryImportInput {
+        mesh: geometry_surface(&input.coordinates)?,
+        brep: input.brep,
+        embedded_triangle_count: input.embedded_triangle_count,
+        can_mesh_solid: input.can_mesh_solid,
+        source_units: input.source_units,
+    })
+}
+
+pub(super) fn geometry_surface(
+    coordinates: &[f64],
+) -> Result<panta_mesh::SurfaceMesh, ProjectError> {
+    let (triangles, remainder) = coordinates.as_chunks::<9>();
     if !remainder.is_empty() {
         return Err(ProjectError::ImportParseFailed(
             "invalid geometry triangle buffer".to_owned(),
@@ -79,13 +91,7 @@ fn prepare_geometry(
             [triangle[6], triangle[7], triangle[8]],
         ]
     }));
-    source.prepare_geometry(project::GeometryImportInput {
-        mesh: surface,
-        brep: input.brep,
-        embedded_triangle_count: input.embedded_triangle_count,
-        can_mesh_solid: input.can_mesh_solid,
-        source_units: input.source_units,
-    })
+    Ok(surface)
 }
 
 pub(super) fn native_import_preview(preview: &ImportPreview) -> bridge::NativeImportPreviewInfo {

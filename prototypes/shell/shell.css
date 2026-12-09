@@ -556,6 +556,9 @@ body.imported-project-workspace .tasks-panel .panel-content { overflow: hidden; 
 .mesh-revision-preview { position: absolute; left: 50%; top: 50%; height: 64%; width: auto; transform: translate(-50%, -50%); }
 .task-page-split { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .task-page-project { flex: 0 0 36%; min-height: 0; overflow: auto; }
+.task-page-project:has([data-repair-tree]:not([hidden]), [data-repair-mesh-tree]:not([hidden])) {
+  flex-basis: min(58%, 12.5rem);
+}
 .task-page-plan { flex: 1; min-height: 0; overflow: auto; border-top: 1px solid var(--color-panel-line); }
 .part-inspector { min-width: 0; padding: 0 0 12px; }
 .inspector-heading { display: flex; align-items: center; gap: 6px; min-height: 26px; padding: 3px 8px; border-bottom: 1px solid var(--color-panel-line); font-weight: 500; }
@@ -571,29 +574,91 @@ button.inspector-row:hover { background: linear-gradient(to right, transparent c
 .inspector-muted { color: var(--color-muted); }
 .empty-checkbox { flex: none; width: 12px; height: 12px; border: 1px solid var(--color-panel-line); background: var(--color-panel); }
 
-/* 工具页和任务页共享侧栏，切换工具不会重建工作区。 */
 .mesh-tool-page {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   min-height: 100%;
   padding: 10px;
+  container-type: inline-size;
 }
+.mesh-tool-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .mesh-tool-title { margin: 0; font-size: inherit; font-weight: 600; }
-.mesh-tool-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; padding: 4px 2px; }
-.mesh-tool-actions button { min-width: 0; min-height: 28px; padding: 0 10px; border: 1px solid var(--color-panel-line); border-radius: var(--radius); background: var(--color-panel); }
+.mesh-tool-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.mesh-tool-actions button { flex: 1 1 auto; min-width: 0; min-height: 28px; padding: 3px 9px; border: 1px solid var(--color-panel-line); border-radius: var(--radius); background: var(--color-panel); }
 .mesh-tool-actions .mesh-primary { border-color: var(--color-dialog-primary-border); background: var(--color-dialog-primary); font-weight: 600; }
-.mesh-tool-settings { display: grid; gap: 10px; }
+.mesh-tool-actions button:enabled:hover,
+.mesh-tool-actions button[aria-pressed="true"],
+.mesh-ribbon button[aria-pressed="true"] { background: var(--color-selected); border-color: var(--color-focus); }
+.mesh-ribbon .ribbon-button { min-width: 76px; }
+.mesh-ribbon .ribbon-group:has(.ribbon-button + .ribbon-button) .ribbon-tools {
+  gap: 8px;
+  padding-inline: 8px;
+}
+.mesh-geometry, .mesh-tool-settings { display: grid; gap: 8px; border-top: 1px solid var(--color-panel-line); padding-top: 10px; }
+.mesh-existing-dialog h3 { margin: 0; font-size: inherit; font-weight: 600; }
+.mesh-summary { display: grid; gap: 4px; }
+.mesh-geometry-diagnosis {
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid #dfbf8b;
+  border-radius: var(--radius);
+  background: #fff4df;
+  color: #684713;
+  font-weight: 600;
+}
+.mesh-geometry-diagnosis[data-ready="true"] { border-color: #a7c9b6; background: #eaf5ee; color: #285840; }
+.mesh-repair-settings {
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--color-panel-line);
+  border-radius: var(--radius);
+  background: var(--color-status);
+}
+.mesh-repair-settings p { margin: 0; line-height: 1.45; }
+.mesh-repair-overlay {
+  position: absolute;
+  inset: 12px auto auto 12px;
+  z-index: 7;
+  display: grid;
+  gap: 6px;
+  max-width: calc(100% - 24px);
+  padding: 8px;
+  border: 1px solid var(--color-panel-line);
+  border-radius: var(--radius);
+  background: var(--color-panel);
+  box-shadow: 0 1px 5px #24374626;
+}
+.mesh-repair-edge {
+  position: absolute;
+  top: 59px;
+  right: 28px;
+  z-index: 3;
+  width: 55px;
+  border-top: 4px dashed #a14616;
+  transform: rotate(-32deg);
+}
+.mesh-repair-edge[data-closed="true"] { border-top-style: solid; border-color: #317253; }
+.mesh-existing-dialog {
+  max-width: calc(100% - 24px);
+  min-width: min(280px, calc(100% - 24px));
+  padding: 16px;
+  border: 1px solid var(--color-panel-line);
+  border-radius: var(--radius);
+  color: var(--color-text);
+}
+.mesh-existing-dialog::backdrop { background: #182c4352; }
 .mesh-tool-type { display: grid; gap: 6px; font-weight: 600; }
 .mesh-tool-type select { width: 100%; min-height: var(--control-height); padding: 2px 8px; border: 1px solid var(--color-panel-line); border-radius: var(--radius); background: var(--color-panel); color: var(--color-text); font: inherit; font-weight: 400; }
 .mesh-tool-description { max-width: 38em; margin: 0; color: var(--color-muted); line-height: 1.45; }
+[data-mesh-source-file], [data-repair-overlay-source] { overflow-wrap: anywhere; }
 .mesh-tool-global-length { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 12px; margin-block: auto; }
 .mesh-tool-global-length > label { font-weight: 600; }
 .mesh-tool-number { display: flex; align-items: center; gap: 10px; }
 .mesh-tool-number input { width: 82px; height: 28px; padding: 0 8px; border: 1px solid var(--color-panel-line); border-radius: var(--radius); background: var(--color-panel); text-align: right; }
 .mesh-tool-number span { min-width: 22px; color: var(--color-muted); }
-@media (max-width: 420px) {
-  .mesh-tool-page { padding: 8px; gap: 8px; }
+@container (max-width: 240px) {
   .mesh-tool-global-length { grid-template-columns: 1fr; row-gap: 6px; }
 }
 

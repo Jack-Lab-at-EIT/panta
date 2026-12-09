@@ -18,6 +18,7 @@ use yuki_platform::canonicalize_within;
 
 static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
 const TEMPORARY_ATTEMPTS: usize = 32;
+const PROJECT_SCHEMA_VERSION_WITH_GEOMETRY_REPAIRS: u32 = 6;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct ProjectManifest {
@@ -28,6 +29,8 @@ struct ProjectManifest {
     imports: Vec<ImportRecord>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     mesh_assets: BTreeMap<String, MeshAssetRef>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    geometry_repairs: BTreeMap<String, BTreeMap<u32, super::geometry_repair::GeometryRepairRef>>,
     // 稀疏覆盖表；未设置的方案采用领域默认 Fill。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     analysis_sequences: BTreeMap<String, String>,
@@ -58,17 +61,25 @@ fn read_project_bytes(path: &Path, bytes: &[u8]) -> Result<ProjectState, Project
 
     let envelope: SchemaEnvelope = serde_json::from_slice(bytes)
         .map_err(|error| ProjectError::ManifestInvalid(format!("{}: {error}", path.display())))?;
-    if envelope.schema != PROJECT_SCHEMA_VERSION {
+    if envelope.schema != PROJECT_SCHEMA_VERSION
+        && envelope.schema != PROJECT_SCHEMA_VERSION_WITH_GEOMETRY_REPAIRS
+    {
         return Err(ProjectError::UnsupportedSchema(envelope.schema));
     }
     let manifest = decode_manifest(path, bytes)?;
     validate_mesh_assets(&manifest.imports, &manifest.mesh_assets)?;
+    super::geometry_repair::validate_geometry_repairs(
+        &manifest.imports,
+        &manifest.mesh_assets,
+        &manifest.geometry_repairs,
+    )?;
     validate_name(&manifest.name)?;
     analysis_sequence::validate_sequences(&manifest.imports, &manifest.analysis_sequences)?;
     analysis_mesh_type::validate_mesh_types(
         &manifest.imports,
         &manifest.mesh_assets,
         &manifest.analysis_mesh_types,
+        &manifest.geometry_repairs,
     )?;
     material::validate_materials(&manifest.imports, &manifest.materials)?;
     process_settings::validate_settings(&manifest.imports, &manifest.fill_settings)?;
@@ -93,6 +104,7 @@ fn read_project_bytes(path: &Path, bytes: &[u8]) -> Result<ProjectState, Project
         dirty: false,
         imports: manifest.imports,
         mesh_assets: manifest.mesh_assets,
+        geometry_repairs: manifest.geometry_repairs,
         analysis_sequences: manifest.analysis_sequences,
         analysis_mesh_types: manifest.analysis_mesh_types,
         materials: manifest.materials,
@@ -375,11 +387,16 @@ impl WriteLease {
         }
         self.check_disk_revision()?;
         let manifest = ProjectManifest {
-            schema: PROJECT_SCHEMA_VERSION,
+            schema: if state.geometry_repairs.is_empty() {
+                PROJECT_SCHEMA_VERSION
+            } else {
+                PROJECT_SCHEMA_VERSION_WITH_GEOMETRY_REPAIRS
+            },
             name: state.name.clone(),
             revision: state.revision,
             imports: state.imports.clone(),
             mesh_assets: state.mesh_assets.clone(),
+            geometry_repairs: state.geometry_repairs.clone(),
             analysis_sequences: state.analysis_sequences.clone(),
             analysis_mesh_types: state.analysis_mesh_types.clone(),
             materials: state.materials.clone(),
@@ -469,7 +486,7 @@ impl WriteLease {
                         ));
                     }
                 }
-            } else {
+            } else if !observe(&self.target).is_ok_and(|observed| observed == bytes) {
                 return Err(ProjectError::Io(format!(
                     "{}: {error}",
                     self.target.display()

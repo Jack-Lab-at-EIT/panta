@@ -284,6 +284,13 @@ pub(super) fn project_service_workspace_activate(service: &mut ProjectService, d
     service.service.activate_workspace_document(document_id);
 }
 
+pub(super) fn project_service_workspace_cancel_activation(
+    service: &mut ProjectService,
+    document_id: &str,
+) {
+    service.service.cancel_workspace_activation(document_id);
+}
+
 pub(super) fn project_service_workspace_close(service: &mut ProjectService, document_id: &str) {
     service.service.close_workspace_document(document_id);
 }

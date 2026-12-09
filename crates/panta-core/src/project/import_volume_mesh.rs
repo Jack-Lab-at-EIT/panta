@@ -24,6 +24,10 @@ pub(super) struct VolumeImport {
     max_size_mm: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     geometry_digest: Option<String>,
+    #[serde(default)]
+    pub(super) geometry_repair_ordinal: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    geometry_identity: Option<String>,
 }
 
 impl VolumeImport {
@@ -34,6 +38,8 @@ impl VolumeImport {
             surface_revision: surface.revision,
             max_size_mm: None,
             geometry_digest: None,
+            geometry_repair_ordinal: 0,
+            geometry_identity: None,
         }
     }
 
@@ -42,6 +48,25 @@ impl VolumeImport {
     }
 
     pub(super) fn matches_source(&self, record: &ImportRecord, surface: &MeshAssetRef) -> bool {
+        if self.geometry_repair_ordinal > 0 {
+            return record.id == self.import_id
+                && surface.kind == "surface"
+                && self.surface_asset_id == surface.id
+                && self.surface_revision == surface.revision
+                && self
+                    .geometry_digest
+                    .as_deref()
+                    .is_some_and(super::model::is_sha256_digest)
+                && self.geometry_identity.as_deref().is_some_and(|identity| {
+                    identity.starts_with("geometry-repair-")
+                        && identity.ends_with(&format!("-r{}", self.geometry_repair_ordinal))
+                })
+                && surface
+                    .source_revision
+                    .as_deref()
+                    .is_some_and(super::model::is_sha256_digest)
+                && self.valid_generation_size();
+        }
         record.id == self.import_id
             && match (
                 surface.kind.as_str(),
@@ -66,6 +91,16 @@ impl VolumeImport {
             && surface.id == record.mesh_asset_id
             && surface.revision == self.surface_revision
             && surface.source_revision == record.source_digest
+    }
+
+    pub(super) fn matches_repair(
+        &self,
+        repair: &super::geometry_repair::GeometryRepairRef,
+    ) -> bool {
+        self.geometry_repair_ordinal == repair.ordinal
+            && self.geometry_identity.as_deref() == Some(repair.geometry_identity.as_str())
+            && self.geometry_digest.as_deref() == Some(repair.brep_digest.as_str())
+            && self.surface_asset_id == repair.surface_asset_id
     }
 
     fn valid_generation_size(&self) -> bool {
@@ -109,6 +144,29 @@ fn volume_matches_source(
         && asset.source_revision.as_ref() == Some(&surface.digest)
 }
 
+fn volume_matches_state(state: &ProjectState, asset: &MeshAssetRef, record: &ImportRecord) -> bool {
+    let Some(origin) = &asset.volume_import else {
+        return false;
+    };
+    if origin.geometry_repair_ordinal == 0 {
+        return state
+            .mesh_assets
+            .get(&record.mesh_asset_id)
+            .is_some_and(|surface| volume_matches_source(asset, record, surface));
+    }
+    let Some(repair) = state
+        .geometry_repairs
+        .get(&record.id)
+        .and_then(|repairs| repairs.get(&origin.geometry_repair_ordinal))
+    else {
+        return false;
+    };
+    let Some(surface) = state.mesh_assets.get(&repair.surface_asset_id) else {
+        return false;
+    };
+    volume_matches_source(asset, record, surface) && origin.matches_repair(repair)
+}
+
 fn ordered_versions<'a>(assets: impl Iterator<Item = &'a MeshAssetRef>) -> Vec<(String, u64)> {
     let mut versions: Vec<_> = assets
         .map(|asset| (asset.id.clone(), asset.revision))
@@ -144,6 +202,24 @@ impl PreparedImportVolumeMesh {
 
     pub fn read_brep(&self) -> Result<Option<Vec<u8>>, ProjectError> {
         check_cancelled(&self.cancelled)?;
+        if self.generation.geometry_repair_ordinal > 0 {
+            let repair = self
+                .candidate
+                .geometry_repairs
+                .get(&self.generation.import_id)
+                .and_then(|repairs| repairs.get(&self.generation.geometry_repair_ordinal))
+                .ok_or_else(|| {
+                    ProjectError::ManifestInvalid(
+                        "volume generation repair source is missing".to_owned(),
+                    )
+                })?;
+            let bytes = super::geometry_repair::read_repair_brep(
+                mesh_assets::project_root(&self.candidate)?,
+                repair,
+            )?;
+            check_cancelled(&self.cancelled)?;
+            return Ok(Some(bytes));
+        }
         let source = &self.candidate.mesh_assets[&self.generation.surface_asset_id];
         let bytes = source
             .geometry
@@ -202,6 +278,15 @@ impl ProjectService {
         part: &str,
         max_size_mm: f64,
     ) -> Result<PreparedImportVolumeMesh, ProjectError> {
+        self.begin_import_volume_mesh_from_geometry(part, 0, max_size_mm)
+    }
+
+    pub fn begin_import_volume_mesh_from_geometry(
+        &mut self,
+        part: &str,
+        ordinal: u32,
+        max_size_mm: f64,
+    ) -> Result<PreparedImportVolumeMesh, ProjectError> {
         self.ensure_project_writable()?;
         let state = self.current.as_ref().ok_or(ProjectError::NoProject)?;
         next_revision(state.revision)?;
@@ -210,17 +295,32 @@ impl ProjectService {
             .iter()
             .find(|record| record.id == part)
             .ok_or_else(|| ProjectError::ImportRecordMissing(part.to_owned()))?;
-        if self.analysis_mesh_type(part) != Some(super::SOLID_3D_MESH_TYPE) {
+        if ordinal == 0 && self.analysis_mesh_type(part) != Some(super::SOLID_3D_MESH_TYPE) {
             return Err(ProjectError::CommandInvalid(
                 "select Solid 3D before generating a volume mesh".to_owned(),
             ));
         }
-        let surface = state
-            .mesh_assets
-            .get(&record.mesh_asset_id)
-            .ok_or_else(|| {
-                ProjectError::ManifestInvalid("import surface asset is missing".to_owned())
-            })?;
+        let repair = if ordinal == 0 {
+            None
+        } else {
+            Some(
+                state
+                    .geometry_repairs
+                    .get(part)
+                    .and_then(|revisions| revisions.get(&ordinal))
+                    .ok_or_else(|| {
+                        ProjectError::CommandInvalid(format!(
+                            "unknown geometry repair ordinal {ordinal}"
+                        ))
+                    })?,
+            )
+        };
+        let surface_id = repair.map_or(record.mesh_asset_id.as_str(), |repair| {
+            repair.surface_asset_id.as_str()
+        });
+        let surface = state.mesh_assets.get(surface_id).ok_or_else(|| {
+            ProjectError::ManifestInvalid("import surface asset is missing".to_owned())
+        })?;
         let generation = VolumeImport {
             import_id: part.to_owned(),
             surface_asset_id: surface.id.clone(),
@@ -229,9 +329,14 @@ impl ProjectService {
             geometry_digest: surface
                 .geometry
                 .as_ref()
-                .map(|geometry| geometry.digest.clone()),
+                .map(|geometry| geometry.digest.clone())
+                .or_else(|| repair.map(|repair| repair.brep_digest.clone())),
+            geometry_repair_ordinal: ordinal,
+            geometry_identity: repair.map(|repair| repair.geometry_identity.clone()),
         };
-        if !generation.matches_source(record, surface) {
+        if !generation.matches_source(record, surface)
+            || repair.is_some_and(|repair| !generation.matches_repair(repair))
+        {
             return Err(ProjectError::CommandInvalid(
                 "meshing requires a supported Solid 3D part and a positive finite size in millimeters"
                     .to_owned(),
@@ -254,8 +359,42 @@ impl ProjectService {
     /// 查找同一零件及来源表面修订最后发布的体网格，旧修订仍可独立读取。
     pub fn generated_volume_for_import(&self, part: &str) -> Option<(String, u64)> {
         self.volume_mesh_refs_for_import(part)
+            .filter(|asset| {
+                asset
+                    .volume_import
+                    .as_ref()
+                    .is_some_and(|origin| origin.geometry_repair_ordinal == 0)
+            })
             .max_by_key(|asset| asset.revision)
             .map(|asset| (asset.id.clone(), asset.revision))
+    }
+
+    pub fn matching_import_volume_mesh(
+        &self,
+        part: &str,
+        ordinal: u32,
+        max_size_mm: f64,
+    ) -> Option<(String, u64)> {
+        if !max_size_mm.is_finite() || max_size_mm <= 0.0 {
+            return None;
+        }
+        self.volume_mesh_refs_for_import(part)
+            .filter(|asset| {
+                asset.volume_import.as_ref().is_some_and(|origin| {
+                    origin.geometry_repair_ordinal == ordinal
+                        && origin
+                            .max_size_mm
+                            .is_some_and(|size| size.to_bits() == max_size_mm.to_bits())
+                }) && self.require_generated_volume_mesh_file(&asset.id).is_ok()
+            })
+            .max_by_key(|asset| asset.revision)
+            .map(|asset| (asset.id.clone(), asset.revision))
+    }
+
+    pub fn volume_mesh_generation(&self, asset: &str) -> Option<(u32, f64)> {
+        let (_, asset) = self.generated_volume_asset(asset).ok()?;
+        let origin = asset.volume_import.as_ref()?;
+        Some((origin.geometry_repair_ordinal, origin.max_size_mm?))
     }
 
     /// 列出同一导入表面的已提交体网格修订，从新到旧，不读取载荷。
@@ -276,13 +415,17 @@ impl ProjectService {
                 .into_iter()
                 .flatten()
                 .copied();
-            if mesh_source(record, Some(surface), candidates.clone()) == MeshSource::DisplayOnly {
+            if mesh_source(record, Some(surface), candidates.clone()) == MeshSource::DisplayOnly
+                && !candidates
+                    .clone()
+                    .any(|asset| volume_matches_state(state, asset, record))
+            {
                 return None;
             }
             Some(PartVolumeRevisions {
                 part: &record.id,
                 versions: ordered_versions(
-                    candidates.filter(|asset| volume_matches_source(asset, record, surface)),
+                    candidates.filter(|asset| volume_matches_state(state, asset, record)),
                 ),
             })
         }))
@@ -291,14 +434,13 @@ impl ProjectService {
     fn volume_mesh_refs_for_import(&self, part: &str) -> impl Iterator<Item = &MeshAssetRef> {
         let source = self.current.as_ref().and_then(|state| {
             let record = state.imports.iter().find(|record| record.id == part)?;
-            let surface = state.mesh_assets.get(&record.mesh_asset_id)?;
-            Some((state, record, surface))
+            Some((state, record))
         });
-        source.into_iter().flat_map(|(state, record, surface)| {
+        source.into_iter().flat_map(|(state, record)| {
             state
                 .mesh_assets
                 .values()
-                .filter(move |asset| volume_matches_source(asset, record, surface))
+                .filter(move |asset| volume_matches_state(state, asset, record))
         })
     }
 

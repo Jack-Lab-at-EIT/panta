@@ -192,6 +192,10 @@ impl std::fmt::Debug for ActivationCoordinator {
 }
 
 impl ActivationCoordinator {
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, CoordinatorState> {
         // 锁中毒只可能来自 panic 传播；恢复内层数据继续串行语义。
         self.state.lock().unwrap_or_else(PoisonError::into_inner)

@@ -11,7 +11,7 @@ ColumnLayout {
     property string projectName: ""
     property var importedPartNames: []
     // 稳定导入记录 ID，与 importedPartNames 按下标对应；行点击即请求
-    // 打开 / 激活对应视口文档（080）。
+    // 打开或激活对应的视口文档。
     property var importedPartIds: []
     property string activeDocumentId: ""
     property string activeDocumentTitle: ""
@@ -51,15 +51,32 @@ ColumnLayout {
     property bool vtuResultPlaying: false
     property var fillModel: null
     property var volumeMeshCatalog: ({})
+    // 零件 ID -> 已发布几何修订；ordinal 0 表示原始几何，不单独显示。
+    property var geometryRepairCatalog: ({})
+    property int selectedGeometryOrdinal: 0
+    property bool geometrySelectionBusy: false
     property string previewedVolumeMesh: ""
     property bool volumeMeshBusy: false
-    property var expandedMeshHistory: ({})
+    property string pendingRevealMesh: ""
     readonly property var activeVolumeMeshes: volumeMeshCatalog[activeDocumentId] ?? []
+    readonly property var activeGeometrySources: geometryRepairCatalog[activeDocumentId] ?? []
+    readonly property real projectTreeRatio: activeVolumeMeshes.length + activeGeometrySources.length > 3 ? Math.max(Theme.projectTreeHeightRatio, 0.58) : Theme.projectTreeHeightRatio
     readonly property var analysisVolumeMesh: activeVolumeMeshes.find(mesh => mesh.analysis)
     readonly property var previewedVersion: activeVolumeMeshes.find(mesh => mesh.asset === previewedVolumeMesh)
 
     onResultHistoryContextChanged: selectedHistoryId = ""
-    onActiveDocumentIdChanged: selectedHistoryId = ""
+    onActiveDocumentIdChanged: {
+        selectedHistoryId = "";
+        pendingRevealMesh = "";
+    }
+    onPreviewedVolumeMeshChanged: {
+        if (pendingRevealMesh !== previewedVolumeMesh)
+            pendingRevealMesh = "";
+    }
+    onVolumeMeshCatalogChanged: {
+        if (pendingRevealMesh.length > 0 && activeVolumeMeshes.some(mesh => mesh.asset === pendingRevealMesh))
+            focusCurrentAsset(false);
+    }
 
     function historyLabel(run) {
         const mesh = run.meshRevision ? qsTranslate("FillHistory", "Mesh r%1").arg(run.meshRevision) : qsTranslate("FillHistory", "Unknown mesh");
@@ -67,10 +84,35 @@ ColumnLayout {
         return [run.startedAt, mesh, status].join(" · ");
     }
 
-    function toggleMeshHistory(part) {
-        const next = Object.assign({}, expandedMeshHistory);
-        next[part] = !next[part];
-        expandedMeshHistory = next;
+    signal geometrySourceRequested(string part, int ordinal)
+
+    // Sidebar 在匹配、生成或保存资产后调用。仅滚动工程树，不转移键盘焦点。
+    function focusCurrentAsset(geometryOnly: bool) {
+        if (!panel.visible || panel.activeDocumentId.length === 0)
+            return;
+        const index = panel.importedPartIds.indexOf(panel.activeDocumentId);
+        if (index < 0)
+            return;
+        const requestedPart = panel.activeDocumentId;
+        const asset = geometryOnly ? "" : panel.previewedVolumeMesh;
+        const ordinal = panel.selectedGeometryOrdinal;
+        pendingRevealMesh = asset.length > 0 && !activeVolumeMeshes.some(mesh => mesh.asset === asset) ? asset : "";
+        projectTree.positionViewAtIndex(index, ListView.Contain);
+        Qt.callLater(() => {
+            if (!panel.visible || panel.activeDocumentId !== requestedPart || panel.selectedGeometryOrdinal !== ordinal || (!geometryOnly && panel.previewedVolumeMesh !== asset))
+                return;
+            const row = projectTree.itemAtIndex(index);
+            if (!row || row.recordId !== requestedPart)
+                return;
+            const target = row.assetRow(asset, ordinal);
+            if (target) {
+                const top = target.mapToItem(projectTree.contentItem, 0, 0).y;
+                if (top < projectTree.contentY)
+                    projectTree.contentY = top;
+                else if (top + target.height > projectTree.contentY + projectTree.height)
+                    projectTree.contentY = top + target.height - projectTree.height;
+            }
+        });
     }
 
     function meshTypeText() {
@@ -104,10 +146,10 @@ ColumnLayout {
         },
         {
             id: "bind-volume-mesh",
-            text: qsTranslate("VolumeMeshRevision", "Use r%1 for analysis").arg(panel.previewedVersion?.revision ?? ""),
+            text: qsTranslate("VolumeMeshRevision", "Use %1 for analysis").arg(panel.previewedVersion?.name ?? qsTranslate("VolumeMeshRevision", "Solid 3D mesh")),
             icon: "",
             visible: panel.previewedVersion !== undefined && !panel.previewedVersion.analysis && panel.previewedVersion.available,
-            enabled: !panel.volumeMeshBusy && (panel.fillModel?.meshChangeAllowed ?? false)
+            enabled: panel.meshType === "solid-3d" && !panel.volumeMeshBusy && (panel.fillModel?.meshChangeAllowed ?? false)
         },
         {
             id: "analysis-sequence",
@@ -171,7 +213,7 @@ ColumnLayout {
             id: "analyze-reason",
             text: panel.fillModel?.reason ?? "",
             icon: "",
-            visible: panel.activeDocumentId.length > 0 && !panel.fillModel?.canAnalyze && (panel.fillModel?.reason.length ?? 0) > 0,
+            visible: panel.activeDocumentId.length > 0 && !panel.fillModel?.canAnalyze && (panel.fillModel?.reason?.length ?? 0) > 0,
             labelOnly: true
         },
         {
@@ -231,7 +273,7 @@ ColumnLayout {
         required property string recordId
         readonly property bool showing: panel.activeDocumentId === recordId && panel.previewedVolumeMesh === version?.asset
         objectName: "volumeMeshRevision_" + (version?.asset ?? "")
-        text: qsTranslate("VolumeMeshRevision", "Solid 3D mesh · r%1").arg(version?.revision ?? "")
+        text: version?.name ?? qsTranslate("VolumeMeshRevision", "Solid 3D mesh")
         dimText: version?.analysis ? qsTranslate("VolumeMeshRevision", "· Analysis") : ""
         accessibleName: dimText.length > 0 ? text + " " + dimText : text
         iconName: "task-mesh"
@@ -251,7 +293,7 @@ ColumnLayout {
         id: projectTree
         objectName: "projectTreeSection"
         Layout.fillWidth: true
-        Layout.preferredHeight: Math.max(0, panel.height - (panel.projectOpen ? Theme.borderWidth : 0)) * Theme.projectTreeHeightRatio
+        Layout.preferredHeight: Math.max(0, panel.height - (panel.projectOpen ? Theme.borderWidth : 0)) * panel.projectTreeRatio
         clip: true
         model: panel.importedPartNames
         reuseItems: true
@@ -336,9 +378,14 @@ ColumnLayout {
             readonly property string recordId: panel.importedPartIds[index] ?? ""
             readonly property bool isActiveDocument: recordId !== "" && recordId === panel.activeDocumentId
             readonly property var versions: panel.volumeMeshCatalog[recordId] ?? []
-            readonly property var analysis: versions.find(mesh => mesh.analysis)
-            readonly property var history: versions.filter(mesh => !mesh.analysis)
-            readonly property bool historyOpen: panel.expandedMeshHistory[recordId] === true
+            readonly property var repairs: (panel.geometryRepairCatalog[recordId] ?? []).filter(repair => repair.ordinal > 0)
+            function assetRow(asset: string, ordinal: int): Item {
+                if (asset.length > 0)
+                    return meshRows.itemAt(versions.findIndex(mesh => mesh.asset === asset));
+                if (ordinal > 0)
+                    return geometryRows.itemAt(repairs.findIndex(repair => repair.ordinal === ordinal));
+                return importedPartEntry;
+            }
 
             width: projectTree.width
             spacing: 0
@@ -348,7 +395,9 @@ ColumnLayout {
                 objectName: "importedPartEntry"
                 width: partDelegate.width
                 height: Theme.controlHeight
-                color: partDelegate.isActiveDocument ? Theme.colorSelected : partHover.hovered ? Theme.colorDocumentHover : Theme.colorTransparent
+                enabled: !panel.volumeMeshBusy
+                readonly property bool showingOriginal: partDelegate.isActiveDocument && panel.previewedVolumeMesh.length === 0 && panel.selectedGeometryOrdinal === 0
+                color: showingOriginal ? Theme.colorSelected : partHover.hovered ? Theme.colorDocumentHover : Theme.colorTransparent
 
                 HoverHandler {
                     id: partHover
@@ -359,6 +408,14 @@ ColumnLayout {
                     gesturePolicy: TapHandler.ReleaseWithinBounds
                     onTapped: panel.openImportRequested(partDelegate.recordId)
                 }
+
+                Keys.onEnterPressed: panel.openImportRequested(partDelegate.recordId)
+                Keys.onReturnPressed: panel.openImportRequested(partDelegate.recordId)
+                Accessible.role: Accessible.ListItem
+                Accessible.name: panel.importedPartDisplayName(partDelegate.index)
+                Accessible.selected: showingOriginal
+                Accessible.onPressAction: panel.openImportRequested(partDelegate.recordId)
+                activeFocusOnTab: true
 
                 RowLayout {
                     anchors.fill: parent
@@ -384,42 +441,36 @@ ColumnLayout {
                 x: Theme.spacingLarge * 3
                 width: partDelegate.width - x
                 spacing: 0
-                visible: partDelegate.versions.length > 0
-
-                VolumeMeshRow {
-                    width: parent.width
-                    visible: partDelegate.analysis !== undefined
-                    version: partDelegate.analysis
-                    recordId: partDelegate.recordId
+                visible: partDelegate.versions.length > 0 || partDelegate.repairs.length > 0
+                Repeater {
+                    id: geometryRows
+                    model: partDelegate.repairs
+                    delegate: ThemedToolButton {
+                        required property var modelData
+                        width: parent.width
+                        objectName: "geometryRepair_" + partDelegate.recordId + "_" + modelData.ordinal
+                        text: modelData.name
+                        iconName: "stl-file"
+                        preserveIconColors: true
+                        iconSize: Theme.iconSizeSmall
+                        contentAlignLeft: true
+                        contentPadding: Theme.spacingSmall
+                        contentColor: Theme.colorText
+                        accessibleName: text
+                        primaryAction: partDelegate.isActiveDocument && panel.previewedVolumeMesh.length === 0 && panel.selectedGeometryOrdinal === modelData.ordinal
+                        Accessible.selected: primaryAction
+                        enabled: !panel.geometrySelectionBusy
+                        onClicked: panel.geometrySourceRequested(partDelegate.recordId, modelData.ordinal)
+                    }
                 }
-
-                ThemedToolButton {
-                    objectName: "meshHistory_" + partDelegate.recordId
-                    width: parent.width
-                    visible: partDelegate.history.length > 0
-                    text: qsTranslate("VolumeMeshRevision", "Mesh history (%1)").arg(partDelegate.history.length)
-                    contentAlignLeft: true
-                    contentPadding: Theme.spacingSmall
-                    contentColor: Theme.colorText
-                    iconName: "caret"
-                    iconSize: Theme.iconSizeCompact
-                    Accessible.expandable: true
-                    Accessible.expanded: partDelegate.historyOpen
-                    onClicked: panel.toggleMeshHistory(partDelegate.recordId)
-                }
-
-                Column {
-                    x: Theme.spacingLarge
-                    width: parent.width - x
-                    visible: partDelegate.historyOpen
-                    Repeater {
-                        model: partDelegate.historyOpen ? partDelegate.history : []
-                        delegate: VolumeMeshRow {
-                            required property var modelData
-                            width: parent.width
-                            version: modelData
-                            recordId: partDelegate.recordId
-                        }
+                Repeater {
+                    id: meshRows
+                    model: partDelegate.versions
+                    delegate: VolumeMeshRow {
+                        required property var modelData
+                        width: parent.width
+                        version: modelData
+                        recordId: partDelegate.recordId
                     }
                 }
             }
@@ -438,7 +489,7 @@ ColumnLayout {
         objectName: "planTasksSection"
         Layout.fillWidth: true
         Layout.fillHeight: true
-        Layout.preferredHeight: Math.max(0, panel.height - (panel.projectOpen ? Theme.borderWidth : 0)) * (1 - Theme.projectTreeHeightRatio)
+        Layout.preferredHeight: Math.max(0, panel.height - (panel.projectOpen ? Theme.borderWidth : 0)) * (1 - panel.projectTreeRatio)
         clip: true
         contentWidth: availableWidth
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff

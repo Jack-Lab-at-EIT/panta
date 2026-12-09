@@ -8,17 +8,17 @@
 
 V1 先保证导入与检查闭环，不预设完整 CAD 建模、布尔编辑或自动修复能力。原始输入和派生显示数据应分开管理，不能把三角化表面当成完整 B-rep 替代品。
 
-`panta-core` 拥有工程几何身份、发布和修订。C++ 负责 OCCT 对象生命周期。`import_step` 和 `restore_brep` 将 shape 存入进程内仓库，返回必须显式释放的临时 `ShapeId + revision`。桌面预览直接从解码的 shape 构建自有资产数据。独立的 `panta-geom` crate 仍在规划。所有权与依赖规则见 [适配边界](native-domain-boundaries.md) 和任务 [126](../task/126-native-shape-repository-and-netgen-reuse.md)。
+`panta-core` 拥有工程几何身份、发布和修订。C++ 负责 OCCT 对象生命周期。`import_step` 和 `restore_brep` 将 shape 存入进程内仓库，返回必须显式释放的临时 `ShapeId + revision`。桌面预览直接从解码的 shape 构建自有资产数据。独立的 `panta-geom` crate 仍在规划。[原生与领域适配边界](native-domain-boundaries.md)记录所有权与依赖规则。
 
-## 从 STL 表面构造 B-rep
+## 几何诊断与候选
 
-未来的 STL 修复路线以 Rust `panta-mesh::SurfaceMesh` 作为来源资产。Rust 领域任务根据几何摘要、用户选择和领域约束决定是否转换、采用哪类操作及其可移植选项；C++ OCCT adapter 将这些选项映射到 OCCT 专属参数，将三角片构造成 faceted B-rep、执行明确范围的 B-rep 修复并返回结构化诊断。Rust 验证结果后提交一个新的 `GeometryAsset` ID / revision，记录它来源于哪个 Mesh revision；失败、取消或来源 revision 变化不能覆盖旧 Mesh 或已提交几何。
+STEP 精确几何从工程内的 B-rep 读取拓扑诊断。缝合只接受一个明确的拓扑壳，使用 0.001 至 0.10 mm 的显式容差，并核对边、点和支撑面的几何约束。已有闭合壳直接转为实体，保留其裁剪曲线。适用的 STL 从工程内 `SurfaceMesh` 恢复三角面，检查闭合、连通和绕序后构造分面 B-rep。OCCT 适配器检查候选的闭合拓扑、正体积和自相交，再返回实体及显示表面。离散 STEP、多壳及不满足候选校验的输入保留原始模型。
 
-由三角片重建的 faceted B-rep 不会恢复原始 STEP/IGES 中的解析曲面、尺寸约束或设计历史。`ShapeFix` / `ShapeUpgrade` 的具体能力要按操作和输入 B-rep 验证；`BRepMesh` 负责从 B-rep 生成离散三角化，不等同于对任意 STL 表面网格做通用质量优化。曲面拟合、闭合判定、修复容差、拓扑身份映射和可逆性必须由单独任务定义，不可将 OCCT 接口调用描述为可无损“修复 STL”。提交后的 B-rep 需要独立的数据文件格式 / native shape 所有权策略；Mesh sidecar 任务 088 只负责 Surface / Volume Mesh 资产，不持久化 OCCT 对象。
+分面 B-rep 以输入三角形平面为几何精度边界。修复结果在用户确认前只保留临时候选。确认时 Rust 按当前工程修订核对来源，提交独立的 `.pbrep` 与 `.pmesh`，并记录零件、来源和修复序号。已有几何及网格保持可读。
 
 ## 外部几何导入工程资产
 
-当前 STEP adapter 提供进程内 shape 仓库、摘要查询和 Netgen 复用。[135](../task/135-step-volume-mesh-for-molding.md) 已将闭合 STEP 实体生成的体网格持久化到工程。[160](../task/160-step-geometry-import.md) 接入 `.step` / `.stp`，[167](../task/167-iges-geometry-import.md) 将 `.igs` / `.iges` 接入同一资产通路。
+STEP 适配器提供进程内 shape 仓库、摘要查询和 Netgen 复用。闭合 STEP 实体生成的体网格可持久化到工程。STEP 与 IGES 的受支持后缀和导入行为见[文件交换](file-exchange.md)。
 
 1. 校验路径可访问性，建立后台任务并记录来源。
 2. 通过独立的 OCCT STEP 或 IGES reader 转换来源快照，报告读取或转移失败。

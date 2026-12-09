@@ -1,8 +1,10 @@
 # 网格与结果资产格式
 
-工程 schema 5 将 `.pmesh` v3 存在 `assets/meshes/`，将 `.presult` v2 导入结果存在 `assets/results/`。`.panta` 保存稳定的资产标识、修订、相对路径及摘要。网格写入、结果写入与清单提交属于同一工程事务。[任务 164](../task/164-indexed-pmesh-vtu.md)
+工程将 `.pmesh` v3 保存在 `assets/meshes/`，将 `.presult` v2 导入结果保存在 `assets/results/`。`.panta` 保存稳定的资产标识、修订、相对路径及摘要。网格写入、结果写入与清单提交属于同一工程事务。
 
-同一 schema 中，`.panta` 的可选 `analysis_mesh_types` 按导入记录 ID 保存已确认的分析类型。缺少条目表示待选择。该设置独立于来源能力、体网格修订及结果绑定。[任务 172](../task/172-mesh-analysis-type.md)
+`.panta` 读取 schema 5 和 6，遇到其他版本返回版本错误。首次保存几何修复时以 schema 6 写入 `geometry_repairs`，防止只识别 schema 5 的版本打开并丢失修复记录。无几何修复的工程仍写 schema 5。先前试用版本写入 schema 5 的修复记录可正常读取，下一次写入时升级。
+
+可选的 `analysis_mesh_types` 按导入记录 ID 保存已确认的分析类型。缺少条目表示待选择。该设置独立于来源能力、体网格修订及结果绑定。
 
 ## `.pmesh` v3
 
@@ -37,16 +39,16 @@
 
 字段块按目录顺序紧密排列，每个值是一个小端 `f64`。固定的 NaN 位模式 `0x7ff8000000000000` 表示缺失项，其余值必须有限。块的偏移由前序块的长度推导。读取器验证清单中记录的文件头和目录摘要、网格绑定、字段目录及总文件长度，再按需定位和校验目标块。切换显示字段只读取所选结果块，完整导出读取全部结果块。
 
-PVD 导入使用同一份 `.pmesh`，`indexed_import.series` 记录严格递增的帧时间，每个条目保存结果引用和字段目录。每帧使用现有的 `.presult` v2，绑定共享网格的 ID、修订及摘要。索引时间同时写入结果目录并在读取时核对。序列提交复用工程事务，打开时从清单取时间轴，显示或导出时按帧读取结果。单文件结果继续使用 `indexed_import.results` 和 `fields`。[任务 169](../task/169-pvd-result-series-import.md)
+PVD 导入使用同一份 `.pmesh`，`indexed_import.series` 记录严格递增的帧时间，每个条目保存结果引用和字段目录。每帧使用现有的 `.presult` v2，绑定共享网格的 ID、修订及摘要。索引时间同时写入结果目录并在读取时核对。序列提交复用工程事务，打开时从清单取时间轴，显示或导出时按帧读取结果。单文件结果继续使用 `indexed_import.results` 和 `fields`。
 
-PVTU/PVTP 分块合并为单份索引网格及结果。工程记录使用 `pvtu` / `pvtp` 标记索引来源，合并后的编号作为点场和单元场保存。工程重开与 VTU 或 Legacy VTK 导出沿用单文件索引网格契约。[任务 170](../task/170-parallel-vtk-import.md)
+PVTU/PVTP 分块合并为单份索引网格及结果。工程记录使用 `pvtu` / `pvtp` 标记索引来源，合并后的编号作为点场和单元场保存。工程重开与 VTU 或 Legacy VTK 导出沿用单文件索引网格契约。
 
 ## 导入和导出边界
 
 外部格式、GUI 入口及 Rust 与原生后端的分工见 [File Exchange 文件交换](file-exchange.md)。
 
-`panta-mesh` 拥有索引网格语义及 `.pmesh` 编解码。可求解的导入 Tet4 通过分析资产引用复用同一拓扑文件。新划分与导入结果各自绑定对应修订。会话在一个有字节上限的显示缓存中复用最近网格的三角面及字段映射；字段块每次按清单校验。更换工程时，新会话使用独立缓存。[任务 175](../task/175-session-vtu-display.md) · [任务 178](../task/178-polymorphic-file-exchange.md)
+`panta-mesh` 拥有索引网格语义及 `.pmesh` 编解码。可求解的导入 Tet4 通过分析资产引用复用同一拓扑文件。新划分与导入结果各自绑定对应修订。会话在一个有字节上限的显示缓存中复用最近网格的三角面及字段映射；字段块每次按清单校验。更换工程时，新会话使用独立缓存。
 
 格式模块以规范名命名。`.step` 与 `.stp` 共用 `step`，`.igs` 与 `.iges` 共用 `iges`。两类来源分别由 OCCT 读取，共用工程几何数据契约。VTU 和 VTP 分别使用 `vtu` 和 `vtp`，由 VTK IOXML 解码。旧版 `.vtk` 使用 `vtk` 和 `vtkio`。三种网格格式都转换为共享的外部索引网格契约，VTP 的字段与标签按原点和原单元顺序随工程资产保存。
 
-`.pbrep` v1 保存 STEP 和 IGES 的精确几何。Schema 5 中几何引用的 JSON 字段 `step_geometry` 沿用既有名称，来源格式记录在 `ImportRecord.format`。当前工程读写器只支持 schema 5、`.pmesh` v3 和 `.presult` v2。旧版和未知版本在读取边界明确拒绝。既有 STL、STEP/STP、VTU 交换文件继续使用各自的格式契约。
+`.pbrep` v1 保存 STEP 和 IGES 的精确几何及已保存的修复几何。原始几何引用使用 JSON 字段 `step_geometry`，来源格式记录在 `ImportRecord.format`。`.pmesh` 和 `.presult` 在读取边界校验各自版本。

@@ -31,6 +31,8 @@ pub(super) struct ProjectState {
     pub(super) persisted_revision: Option<u64>,
     pub(super) imports: Vec<ImportRecord>,
     pub(super) mesh_assets: BTreeMap<String, MeshAssetRef>,
+    pub(super) geometry_repairs:
+        BTreeMap<String, BTreeMap<u32, super::geometry_repair::GeometryRepairRef>>,
     pub(super) analysis_sequences: BTreeMap<String, String>,
     pub(super) analysis_mesh_types: BTreeMap<String, AnalysisMeshType>,
     pub(super) materials: BTreeMap<String, String>,

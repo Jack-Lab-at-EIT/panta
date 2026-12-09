@@ -1,4 +1,4 @@
-//! 工程模块门面：领域数据、诊断与应用服务（057、063、107）。
+//! 工程领域数据、诊断与应用服务的公共入口。
 //!
 //! 工程目录由宿主选择，工程模型和清单事务由 Rust 持有。Qt/QML 只通过
 //! CXX adapter 传递 UTF-8 路径、名称和命令，不直接读写清单文件。
@@ -79,6 +79,8 @@ mod native_import;
 pub use native_import::{NativeImportCancellation, NativeImportScope, NativeImportSource};
 mod geometry_import;
 pub use geometry_import::PreparedGeometryImport;
+mod geometry_repair;
+pub use geometry_repair::{GeometryRepairSource, PreparedGeometryRepairCommit};
 mod indexed_import;
 pub use indexed_import::{ImportedVtuDisplay, PreparedIndexedImport, VtuDisplayInput};
 mod mesh_results;
@@ -94,7 +96,7 @@ mod storage;
 
 pub use crate::fsm::open_saved_stl::{ActivationAttempt, Outcome, OutcomeKind};
 
-/// 当前范例工程清单的 schema 版本。
+/// 无几何修复记录的工程清单 schema 版本。
 pub const PROJECT_SCHEMA_VERSION: u32 = 5;
 const PROJECT_FILE_EXTENSION: &str = "panta";
 

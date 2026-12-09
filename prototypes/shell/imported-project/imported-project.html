@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- 项目工作区与视口文档页签的视觉、交互状态参考；见任务 080。 -->
+<!-- 项目工作区与视口文档页签的交互参考。 -->
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -25,7 +25,7 @@
   <button type="button" data-ribbon-tab="tools">Tools</button>
   <button type="button" data-ribbon-tab="view">View</button>
   <button type="button">Geometry</button>
-  <button type="button">Mesh</button>
+  <button type="button" data-ribbon-tab="mesh">Mesh</button>
   <button type="button">Boundary Conditions</button>
   <button type="button">Optimization</button>
   <button type="button" data-ribbon-tab="results">Results</button>
@@ -89,6 +89,65 @@
         <button type="button" class="ribbon-button" aria-label="Shared Views"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-shared-views"/></svg><span class="label">Shared<br>Views</span></button>
       </div>
       <span class="ribbon-label">Share</span>
+    </div>
+  </section>
+</template>
+
+<template id="page-ribbon-mesh">
+  <section class="ribbon mesh-ribbon" data-ribbon-page="mesh" aria-label="Mesh commands" hidden>
+    <div class="ribbon-group">
+      <div class="ribbon-tools">
+        <button type="button" class="ribbon-button" data-mesh-open data-mesh-focus="[data-mesh-generate]">
+          <svg class="icon" aria-hidden="true"><use href="#i-ribbon-mesh"/></svg><span class="label">Generate<br>Mesh</span>
+        </button>
+        <button type="button" class="ribbon-button" data-mesh-preview aria-pressed="false" disabled>
+          <svg class="icon" aria-hidden="true"><use href="#i-results-lock-mesh"/></svg><span class="label">Preview<br>Mesh</span>
+        </button>
+      </div>
+      <span class="ribbon-label">Mesh</span>
+    </div>
+    <div class="ribbon-group">
+      <div class="ribbon-tools">
+        <button type="button" class="ribbon-button" data-mesh-open data-mesh-tool="statistics" data-mesh-focus="#mesh-summary" data-mesh-summary-jump disabled>
+          <svg class="icon" aria-hidden="true"><use href="#i-results-histogram"/></svg><span class="label">Mesh<br>Statistics</span>
+        </button>
+        <button type="button" class="ribbon-button" data-mesh-open data-mesh-tool="diagnosis" data-mesh-focus="[data-mesh-diagnosis]" data-mesh-geometry-check disabled>
+          <svg class="icon" aria-hidden="true"><use href="#i-ribbon-geometry"/></svg><span class="label">Geometry<br>Check</span>
+        </button>
+      </div>
+      <span class="ribbon-label">Mesh Diagnostics</span>
+    </div>
+    <div class="ribbon-group">
+      <div class="ribbon-tools">
+        <button type="button" class="ribbon-button" data-mesh-tool="repair" data-mesh-focus="[data-mesh-diagnosis]" data-mesh-repair-jump disabled>
+          <svg class="icon" aria-hidden="true"><use href="#i-results-mark"/></svg><span class="label">Repair<br>Geometry</span>
+        </button>
+      </div>
+      <span class="ribbon-label">Mesh Edit</span>
+    </div>
+    <div class="ribbon-group">
+      <div class="ribbon-tools">
+        <button type="button" class="ribbon-button" data-mesh-source-jump disabled>
+          <svg class="icon" aria-hidden="true"><use href="#i-results-window-grid"/></svg><span class="label">Geometry<br>Source</span>
+        </button>
+      </div>
+      <span class="ribbon-label">Selection</span>
+    </div>
+    <div class="ribbon-group">
+      <div class="ribbon-tools">
+        <button type="button" class="ribbon-button" data-mesh-open data-mesh-focus="#global-edge-length">
+          <svg class="icon" aria-hidden="true"><use href="#i-results-plot-properties"/></svg><span class="label">Mesh<br>Settings</span>
+        </button>
+      </div>
+      <span class="ribbon-label">Properties</span>
+    </div>
+    <div class="ribbon-group">
+      <div class="ribbon-tools">
+        <button type="button" class="ribbon-button" data-camera-action="fit" disabled>
+          <svg class="icon" aria-hidden="true"><use href="#i-view-zoom"/></svg><span class="label">Fit<br>Model</span>
+        </button>
+      </div>
+      <span class="ribbon-label">Utilities</span>
     </div>
   </section>
 </template>
@@ -298,6 +357,8 @@
         <div class="tree-children project-studies" role="group" aria-label="Imported studies">
           <button type="button" class="tree-node study-node part-node" role="treeitem" aria-selected="false" data-section-example data-import-id="section-example" data-study-name="Sample cavity" data-source-name="Sample cavity" hidden><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-ribbon-mesh"/></svg><span>Sample cavity</span></button>
           <button type="button" class="tree-node study-node part-node" role="treeitem" aria-selected="true" data-import-id="import-1" data-study-name="cover_study" data-source-name="cover.stl"><svg class="tree-caret icon" aria-hidden="true" focusable="false"><use href="#i-caret"/></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-stl-file"/></svg><span>cover_study</span></button>
+          <div class="tree-children" role="group" aria-label="Saved geometries" data-repair-tree hidden></div>
+          <div class="tree-children" role="group" aria-label="Mesh revisions" data-repair-mesh-tree hidden></div>
           <button type="button" class="tree-node study-node part-node" role="treeitem" aria-selected="false" data-import-id="import-2" data-study-name="housing_study" data-source-name="housing.stl"><svg class="tree-caret icon" aria-hidden="true" focusable="false"><use href="#i-caret"/></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-stl-file"/></svg><span>housing_study</span></button>
           <button type="button" class="tree-node study-node part-node" role="treeitem" aria-selected="false" data-import-id="import-3" data-study-name="bracket_study" data-source-name="bracket.stl"><svg class="tree-caret icon" aria-hidden="true" focusable="false"><use href="#i-caret"/></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-stl-file"/></svg><span>bracket_study</span></button>
         </div>
@@ -352,18 +413,41 @@
 </template>
 
 <template id="page-tools">
-  <section class="mesh-tool-page" aria-label="Mesh Tool" hidden>
-    <h2 class="mesh-tool-title" data-mesh-tool-title>Mesh Tool</h2>
-    <div class="mesh-tool-actions" role="group" aria-label="Mesh actions">
-      <button type="button" class="mesh-primary" data-mesh-generate>Mesh Now</button>
-      <button type="button" data-mesh-help aria-expanded="false" aria-controls="mesh-tool-help">Help</button>
-      <button type="button" data-mesh-preview>Preview</button>
-      <button type="button" data-mesh-cancel>Cancel</button>
-    </div>
-    <p class="mesh-tool-description" id="mesh-tool-help" hidden>Select an analysis mesh type. Mesh Now generates a volume mesh from supported geometry using the global edge length. Preview shows an existing volume mesh. Cancel stops generation or closes this tool.</p>
+  <section id="mesh-tool-page" class="mesh-tool-page" aria-label="Mesh Tool" hidden>
+    <header class="mesh-tool-header">
+      <h2 class="mesh-tool-title" tabindex="-1" data-mesh-tool-title>Mesh Tool</h2>
+      <button type="button" class="tool-button" data-mesh-cancel aria-label="Close Mesh Tool">
+        <svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>
+      </button>
+    </header>
+    <p class="mesh-tool-description" data-mesh-source-file></p>
+    <section class="mesh-geometry" aria-label="Geometry diagnosis">
+      <p class="mesh-geometry-diagnosis" data-mesh-diagnosis role="status" tabindex="-1"></p>
+      <p class="mesh-tool-description" data-mesh-diagnosis-detail hidden></p>
+      <p class="mesh-tool-description" id="analysis-mesh-source" role="status" hidden></p>
+      <section id="mesh-repair-settings" class="mesh-repair-settings" data-repair-settings aria-label="Repair settings" hidden>
+        <div class="mesh-tool-global-length" data-repair-tolerance>
+          <label for="mesh-repair-tolerance">Sewing tolerance</label>
+          <div class="mesh-tool-number">
+            <input id="mesh-repair-tolerance" type="number" value="0.02" min="0.001" max="0.10" step="any" required inputmode="decimal">
+            <span>mm</span>
+          </div>
+        </div>
+        <div class="mesh-tool-actions">
+          <button type="button" class="mesh-primary" data-repair-preview>Preview Repair</button>
+        </div>
+      </section>
+      <section class="mesh-repair-settings" data-repair-candidate aria-label="Repair candidate" hidden>
+        <p data-repair-report role="status"></p>
+        <div class="mesh-tool-actions">
+          <button type="button" class="mesh-primary" data-repair-save>Save Repair</button>
+          <button type="button" data-repair-discard>Discard</button>
+        </div>
+      </section>
+    </section>
     <section class="mesh-tool-settings" aria-label="Analysis mesh settings">
       <label class="mesh-tool-type" for="analysis-mesh-type">
-        <span>Analysis mesh type</span>
+        <span>Mesh Type</span>
         <select id="analysis-mesh-type" aria-describedby="analysis-mesh-source">
           <option value="" disabled selected>Choose a mesh type</option>
           <option value="Solid 3D">Solid 3D</option>
@@ -371,16 +455,30 @@
           <option value="Midplane" disabled>Midplane (Unavailable)</option>
         </select>
       </label>
-      <p class="mesh-tool-description" id="analysis-mesh-source" role="status" hidden></p>
       <div class="mesh-tool-global-length" data-mesh-length>
-        <label for="global-edge-length">Global edge length:</label>
+        <label for="global-edge-length">Global edge length</label>
         <div class="mesh-tool-number">
           <input id="global-edge-length" type="number" value="1.50" min="0" step="any" required inputmode="decimal">
           <span>mm</span>
         </div>
       </div>
+      <div class="mesh-tool-actions">
+        <button type="button" class="mesh-primary" data-mesh-generate disabled>Mesh</button>
+        <button type="button" data-mesh-return>Cancel</button>
+      </div>
+    </section>
+    <section id="mesh-summary" class="mesh-summary" tabindex="-1" aria-label="Mesh statistics" hidden>
+      <p class="mesh-tool-description" data-mesh-saved role="status"></p>
     </section>
   </section>
+  <dialog class="mesh-existing-dialog" data-mesh-existing aria-labelledby="mesh-existing-title">
+    <h3 id="mesh-existing-title">Mesh already exists</h3>
+    <p data-mesh-existing-name></p>
+    <form method="dialog" class="mesh-tool-actions">
+      <button value="cancel" autofocus>Cancel</button>
+      <button value="show" class="mesh-primary">Go to Mesh</button>
+    </form>
+  </dialog>
 </template>
 
 <template id="page-logs">
@@ -402,7 +500,16 @@
 <template id="page-viewport">
   <div class="viewport-scene" data-document-view="part" aria-label="STL model preview" hidden>
     <div class="scene-grid" aria-hidden="true"></div>
+    <section class="mesh-repair-overlay" data-repair-overlay aria-label="Geometry comparison" hidden>
+      <strong>Repair preview</strong>
+      <p class="mesh-tool-description" data-repair-overlay-source></p>
+      <div class="mesh-tool-actions" role="group" aria-label="Geometry to display">
+        <button type="button" data-repair-view="original" aria-pressed="false">Original</button>
+        <button type="button" data-repair-view="candidate" aria-pressed="true">Candidate</button>
+      </div>
+    </section>
     <div class="stl-model" aria-label="Imported STL preview">
+      <span class="mesh-repair-edge" aria-hidden="true" hidden></span>
       <span class="model-facet facet-one"></span>
       <span class="model-facet facet-two"></span>
       <span class="model-hole"></span>

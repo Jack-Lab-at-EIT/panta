@@ -86,6 +86,7 @@ pub(super) fn validate_mesh_types(
     imports: &[ImportRecord],
     mesh_assets: &BTreeMap<String, MeshAssetRef>,
     mesh_types: &BTreeMap<String, AnalysisMeshType>,
+    repairs: &BTreeMap<String, BTreeMap<u32, super::geometry_repair::GeometryRepairRef>>,
 ) -> Result<(), ProjectError> {
     if mesh_types.is_empty() {
         return Ok(());
@@ -102,6 +103,7 @@ pub(super) fn validate_mesh_types(
                 mesh_assets.get(&record.mesh_asset_id),
                 volumes.get(part.as_str()).into_iter().flatten().copied(),
             ) == MeshSource::DisplayOnly
+                && !has_repair_geometry(part, repairs)
         }) {
             return Err(ProjectError::ManifestInvalid(format!(
                 "invalid analysis mesh type for {part}"
@@ -155,6 +157,7 @@ pub(super) fn prepare_mesh_type(
             state.mesh_assets.get(&record.mesh_asset_id),
             state.mesh_assets.values(),
         ) == MeshSource::DisplayOnly
+            && !has_repair_geometry(import_id, &state.geometry_repairs)
     {
         return Err(ProjectError::CommandInvalid(
             "analysis mesh type is unavailable for this part".to_owned(),
@@ -171,4 +174,11 @@ pub(super) fn prepare_mesh_type(
         write_manifest(&mut candidate)?;
     }
     Ok(candidate)
+}
+
+pub(super) fn has_repair_geometry(
+    part: &str,
+    repairs: &BTreeMap<String, BTreeMap<u32, super::geometry_repair::GeometryRepairRef>>,
+) -> bool {
+    repairs.get(part).is_some_and(|entries| !entries.is_empty())
 }

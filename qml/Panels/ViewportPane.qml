@@ -11,6 +11,7 @@ PanelSurface {
     property var meshSource: null
     property var fillModel: null
     property var vtuResultScale: ({})
+    property var geometryRepair: ({})
     property bool reducedMotion: false
     property bool logsOpen: false
     property string logContextId: ""
@@ -22,6 +23,7 @@ PanelSurface {
     readonly property var selectedLogRun: analysisLogs.currentRun
     readonly property bool gateEditing: fillModel?.gateEditing ?? false
     signal closeRequested
+    signal geometryRepairShownRequested(bool shown)
 
     function selectLatestLogRun() {
         analysisLogs.selectLatestRun();
@@ -42,6 +44,60 @@ PanelSurface {
         anchors.fill: parent
         spacing: 0
 
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: visible ? repairCard.height + 2 * Theme.spacingSmall : 0
+            visible: panel.geometryRepair.candidate === true
+            color: viewport.backgroundColor
+            Rectangle {
+                id: repairCard
+                objectName: "geometryRepairViewportOverlay"
+                x: Theme.spacingSmall
+                y: Theme.spacingSmall
+                width: Math.max(0, Math.min(parent.width - 2 * Theme.spacingSmall, Theme.leftPanelMinimumWidth))
+                height: overlayColumn.implicitHeight + 2 * Theme.spacingSmall
+                color: Theme.colorPanel
+                border.color: Theme.colorPanelLine
+                radius: Theme.radiusSmall
+                Column {
+                    id: overlayColumn
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.margins: Theme.spacingSmall
+                    spacing: Theme.spacingXSmall
+                    ThemedLabel {
+                        width: parent.width
+                        text: qsTranslate("MeshGeometryRepair", "Repair preview")
+                        font.bold: true
+                    }
+                    ThemedLabel {
+                        width: parent.width
+                        text: [panel.geometryRepair.sourceName, panel.geometryRepair.displayName].filter(Boolean).join(" · ")
+                        textSize: Theme.fontSmall
+                        font.bold: true
+                        elide: Text.ElideRight
+                    }
+                    Row {
+                        spacing: Theme.spacingXSmall
+                        ThemedButton {
+                            text: qsTranslate("MeshGeometryRepair", "Original")
+                            checkable: true
+                            enabled: !panel.geometryRepair.busy
+                            checked: panel.geometryRepair.candidateShown !== true
+                            onClicked: panel.geometryRepairShownRequested(false)
+                        }
+                        ThemedButton {
+                            text: qsTranslate("MeshGeometryRepair", "Candidate")
+                            checkable: true
+                            enabled: !panel.geometryRepair.busy
+                            checked: panel.geometryRepair.candidateShown === true
+                            onClicked: panel.geometryRepairShownRequested(true)
+                        }
+                    }
+                }
+            }
+        }
+
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -52,7 +108,7 @@ PanelSurface {
                 objectName: "fillColorbarBackground"
                 Layout.fillHeight: true
                 Layout.preferredWidth: Math.max(Theme.controlHeight * 3, scaleTitle.implicitWidth) + 2 * Theme.spacingMedium
-                visible: (panel.fillModel?.showingResult === true || panel.vtuResultScale.rawName !== undefined) && !panel.gateEditing
+                visible: !panel.geometryRepair.candidate && (panel.fillModel?.showingResult === true || panel.vtuResultScale.rawName !== undefined) && !panel.gateEditing
                 color: viewport.backgroundColor
 
                 FocusScope {
@@ -152,7 +208,7 @@ PanelSurface {
                 objectName: "caeViewport"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                meshSource: panel.fillModel?.showingResult ? panel.fillModel : panel.meshSource
+                meshSource: !panel.geometryRepair.candidate && panel.fillModel?.showingResult ? panel.fillModel : panel.meshSource
                 neutralGeometry: panel.fillModel?.hasFillResults === true && !panel.gateEditing && panel.vtuResultScale.rawName === undefined
                 gatePicking: (panel.gateEditing || panel.fillModel?.reviewingGateCandidates === true) && panel.fillModel?.canEditGate === true && !panel.fillModel.showingResult
                 gateMarkers: panel.fillModel?.gateMarkers ?? []

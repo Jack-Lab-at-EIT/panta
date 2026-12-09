@@ -39,6 +39,7 @@ qt_add_qml_module(
   src/project_view_model.hpp
   src/project_view_model.cpp
   src/project_import.cpp
+  src/project_geometry_repair.cpp
   src/project_plan_settings.cpp
   src/project_volume_mesh.cpp
   src/project_workspace.cpp
@@ -72,7 +73,7 @@ if(BUILD_TESTING)
   target_link_libraries(panta_bridge_native_test_support INTERFACE "$<TARGET_FILE:panta_bridge>"
                                                                    ${_bridge_link_libraries})
 
-  # 路径宿主（023）覆盖标准目录注入、cwd 无关、拒绝矩阵、file URL 与
+  # 路径宿主测试覆盖标准目录注入、cwd 无关、拒绝矩阵、file URL 与
   # 非 Unicode 策略；symlink 用例仅在 Unix 编译（Windows junction 记录待测）。
   add_executable(panta_bridge_path_host_test ../../tests/cpp/bridge/path_host_test.cpp)
   panta_native_defaults(panta_bridge_path_host_test)
@@ -102,8 +103,8 @@ if(BUILD_TESTING)
   add_executable(panta_bridge_settings_test ../../tests/cpp/bridge/settings_test.cpp)
   panta_native_defaults(panta_bridge_settings_test)
   target_link_libraries(panta_bridge_settings_test PRIVATE panta::bridge panta::i18n Qt6::Test)
-  # 该行为测试加载 QML 引擎，按 QML 测试注册：任务 042 已登记的 TSan 与
-  # Windows ASan QML 第三方运行时边界会过滤 Qml.*。QtTest/add_test 允许
+  # 该测试加载 QML 引擎。TSan 和 Windows ASan 因第三方运行时边界过滤 Qml.*。
+  # QtTest/add_test 允许
   # CTest 直接过滤用例，无需启动程序来枚举。
   panta_add_qml_test(Qml.SettingsLanguageSwitch panta_bridge_settings_test bridge)
 endif()

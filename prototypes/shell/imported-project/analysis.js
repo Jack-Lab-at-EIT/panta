@@ -23,7 +23,9 @@
   const meshTypeControls = [meshTypeControl, ribbonMeshType];
   const meshSource = $("#analysis-mesh-source");
   const meshGenerate = $("[data-mesh-generate]");
-  const meshPreview = $("[data-mesh-preview]");
+  const meshPreviews = all("[data-mesh-preview]");
+  const meshSummary = $("#mesh-summary");
+  const meshSummaryJump = $("[data-mesh-summary-jump]");
   const candidateSection = $("[data-gate-candidates]");
   const candidateList = $("[data-gate-candidate-list]");
   const status = $(".statusbar");
@@ -73,9 +75,15 @@
 
   const supported = () => active && ["Fill", "Gate Location"].includes(sequence);
   const canSetGate = () => active?.meshType === "Solid 3D" && supported() && !job;
-  const canEditMesh = () => active && active.id !== "section-example" && !job && !gateTrigger;
+  const isRepairExample = () => fixture.has("repair-example") && active?.id === "import-1";
+  const canEditMesh = () => active && active.id !== "section-example" && !isRepairExample() && !job && !gateTrigger;
   const canGenerateVolume = () => ["stl", "cad"].includes(active?.source);
-  const canSelectMeshType = () => canEditMesh() && (canGenerateVolume() || active.source === "volume");
+  const canSelectMeshType = () => {
+    if (!active || active.id === "section-example" || job || gateTrigger) return false;
+    if (!isRepairExample()) return canGenerateVolume() || active.source === "volume";
+    return ["closed", "stl"].includes(fixture.get("repair-example"))
+      || $('[data-import-id="import-1"]').dataset.repairAssetReady === "true";
+  };
   const canGenerateMesh = () => canEditMesh() && canGenerateVolume() && active.meshType === "Solid 3D";
   const boundInlet = () => active?.inlet && active.mesh && active.inlet.revision === active.mesh.revision;
   const candidates = () => reviewing ?? active?.runs.findLast(run => run.candidates && run.revision === active.mesh?.revision);
@@ -85,6 +93,7 @@
 
   function analyzeReason() {
     if (!active) return "Open a part to start an analysis.";
+    if (isRepairExample()) return "This geometry repair example does not run analysis.";
     if (["surface", "cad-surface"].includes(active.source)) return "This part has a surface mesh only.";
     if (!active.meshType) return "Choose an analysis mesh type in Mesh.";
     if (!supported()) return "This analysis sequence is not supported.";
@@ -113,21 +122,33 @@
       const count = active.mesh ? ` · ${active.mesh.tetrahedra.toLocaleString()} tetrahedra` : "";
       meshNode.textContent = `Mesh (${active.meshType || "Not set"})${count}`;
     }
-    for (const control of meshTypeControls) {
-      control.disabled = !canSelectMeshType();
-      control.value = active?.meshType ?? "";
-    }
+    ribbonMeshType.disabled = !canSelectMeshType();
+    ribbonMeshType.value = active?.meshType ?? "";
+    meshTypeControl.disabled = ribbonMeshType.disabled;
+    meshTypeControl.value = ribbonMeshType.value;
     $("[data-ribbon-mesh-type-label]").textContent = active?.meshType || "Mesh Type";
     $("[data-ribbon-mesh-type-icon]").setAttribute("href", active?.meshType === "Solid 3D" ? "#i-ribbon-solid-3d" : "#i-ribbon-mesh");
-    meshSource.textContent = active?.source === "volume"
-      ? `Imported volume mesh · ${active.mesh.tetrahedra.toLocaleString()} tetrahedra`
-      : ["surface", "cad-surface"].includes(active?.source) ? "Imported surface mesh · 3D analysis unavailable" : "";
-    meshSource.hidden = !meshSource.textContent;
-    meshGenerate.disabled = !canGenerateMesh();
-    meshPreview.disabled = !canEditMesh() || !active.mesh;
-    $("#global-edge-length").disabled = !canEditMesh() || !canGenerateVolume();
-    $("[data-mesh-length]").hidden = !canGenerateVolume();
-    $("[data-mesh-tool-title]").textContent = canGenerateVolume() ? "Generate Mesh" : "Mesh Tool";
+    const sourceDescriptions = {
+      volume: "Imported volume mesh",
+      surface: "Imported surface mesh · 3D analysis unavailable",
+      "cad-surface": "Tessellated STEP · No solid geometry",
+      cad: "Closed solid · Ready to mesh",
+      stl: "Imported triangle surface",
+    };
+    if (isRepairExample()) {
+      meshSource.hidden = true;
+      document.dispatchEvent(new Event("panta-analysis-mesh-type-changed"));
+    } else {
+      meshSource.textContent = active ? sourceDescriptions[active.source] ?? "" : "";
+      meshSource.hidden = !meshSource.textContent;
+      meshGenerate.disabled = !canGenerateMesh();
+      meshPreviews.forEach(button => { button.disabled = !canEditMesh() || !active?.mesh; });
+      meshSummaryJump.disabled = !active?.mesh;
+      meshSummary.hidden = meshSummaryJump.disabled;
+      $("[data-mesh-saved]").textContent = active?.mesh ? `Volume mesh · ${active.mesh.tetrahedra.toLocaleString()} tetrahedra` : "";
+      $("#global-edge-length").disabled = !canEditMesh() || !canGenerateVolume();
+      $("[data-mesh-length]").hidden = !canGenerateVolume();
+    }
     $("[data-gate-task-label]").textContent = boundInlet() ? "Injection Location (Set)" : "Set Injection Locations...";
     $("[data-gate-status]").dataset.completed = String(Boolean(boundInlet()));
     gateTriggers.forEach(button => {
@@ -281,7 +302,7 @@
     const field = displayed && fields[displayed.field];
     const hasFill = active?.runs.some(run => run.kind === "fill" && run.state === "Completed");
     const meshPreview = scene.classList.contains("is-volume-preview") ||
-      scene.querySelector(".mesh-revision-preview:not([hidden]), .section-demo-model:not([hidden])");
+      scene.querySelector(".mesh-revision-preview:not([hidden]), .section-demo-model:not([hidden]), [data-repair-overlay]:not([hidden])");
     const showModel = Boolean(field || (hasFill && !gateTrigger && !reviewing && !meshPreview));
     model.hidden = !showModel;
     scene.classList.toggle("is-fill-result", showModel);
@@ -562,6 +583,7 @@
     refresh();
   });
   document.addEventListener("panta-document-activated", activatePart);
+  document.addEventListener("panta-geometry-sources-changed", renderTasks);
   document.addEventListener("panta-show-source-geometry", () => {
     reviewing = null;
     clearDisplayedResult();
