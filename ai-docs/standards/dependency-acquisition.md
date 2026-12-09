@@ -34,17 +34,18 @@ Ubuntu 宿主依赖的缓存仅保存 `.deb` 归档，按 Ubuntu 版本、runner
 | Qt | [qt-provision.cmake](../../native/cmake/qt-provision.cmake) | 官方 qtbase / qtdeclarative / qttools / qtsvg 与 qtscxml 包；Core / Gui / Qml / Quick / QuickControls2 / Test / StateMachine、固定 lrelease 及 qsvg 插件。StateMachine 仅在启用 bridge 时查找和链接。任务 005 / 029 / 034 / 074 / 133。 |
 | Linux ICU | 同 Qt 供给配置 | ICU 73.2 与 Qt Linux 工具 ABI 匹配，解包到 `qt/staging/lib`；不替换为系统 ICU、不伪造 SONAME。任务 036。 |
 | VTK / Dawn | [SDK manifest](../../native/cmake/sdk-provision.cmake)、[9.7.2 WebGPU Release](https://github.com/Jack-Lab-at-EIT/sdk-packaging/releases/tag/sdk-vtk-9.7.2-webgpu) | 固定归档提供 `VTK::RenderingWebGPU`、`VTK::RenderingUI`、`VTK::IOHDF` 及同包 `dawn::webgpu_dawn`。IOHDF 使用内置 HDF5 1.14.6。原生窗口支持 Cocoa、Wayland 和 Win32。Linux 制品由 Ubuntu 24.04 / GCC 13 生产，glibc 2.39 基线，仅支持 Wayland。消费与换版见任务 031、038、186，窗口见 007。 |
-| OCCT | [SDK manifest](../../native/cmake/sdk-provision.cmake)、[外部配对生产说明](https://github.com/Jack-Lab-at-EIT/sdk-packaging/blob/main/tools/sdk/releases/occt-netgen-8.0.1-6.2.2604.md) | `find_package(OpenCASCADE CONFIG)`；无命名空间的 `TKernel` / `TKDESTEP` 等 targets。共享库、关闭 Draw / Visualization / DETools / FreeType / Xlib，保留 STEP；进一步裁剪由 009 决定。Windows 运行库可能位于嵌套 `win64/vc14/bin/`。 |
-| Netgen | 同 OCCT 配对 manifest / 制品说明 | 必须以大写 N 调用 `find_package(Netgen CONFIG)`；targets 为 `ngcore` / `nglib`，`USE_OCC=ON`；GUI / Python / MPI / JPEG / MPEG 关闭。网格正确性见 010。 |
+| OCCT 8.0.2 | [SDK manifest](../../native/cmake/sdk-provision.cmake)、[配对制品说明](https://github.com/Jack-Lab-at-EIT/sdk-packaging/blob/main/tools/sdk/releases/gmsh-4.15.2.md) | `find_package(OpenCASCADE CONFIG)` 消费 `TKernel`、`TKDESTEP` 等 targets。保留建模、修复、STEP/XCAF、布尔和偏移。Windows 的运行库可能位于 `win64/vc14/bin/`。 |
 | GoogleTest | [SDK manifest](../../native/cmake/sdk-provision.cmake)、[外部生产说明](https://github.com/Jack-Lab-at-EIT/sdk-packaging/blob/main/tools/sdk/releases/googletest-1.18.0.md) | 仅 `BUILD_TESTING=ON` 获取静态 SDK，消费 `GTest::gtest` 与 `GTest::gtest_main`。现有制品关闭 GMock；引入前需生产并校验含 GMock targets 的制品。任务 019 / 070 / 071。 |
+| Gmsh 4.15.2 | [SDK manifest](../../native/cmake/sdk-provision.cmake)、[配对制品说明](https://github.com/Jack-Lab-at-EIT/sdk-packaging/blob/main/tools/sdk/releases/gmsh-4.15.2.md) | 只有独立网格 worker 链接 `gmsh::shared`。OCCT 与 Gmsh 使用同一 Release 中对应平台的两份校验归档。随包保留 Gmsh 上游许可、GPLv3 文本和制品元数据。 |
 
 Qt 缓存为 `.toolchain/deps/qt/staging`，跨 profile 共享。所有归档成功解包后写入 `qt/kit.sha256`，归档清单变化时重建 staging。官方源失败或摘要不符时可尝试 TUNA 镜像；`PANTA_QT_MIRROR` 可插入同构镜像，所有来源均强校验。SDK 使用 `panta_require_sdk`，在 `.toolchain/deps/sdk/<name>/<version>/<triple>` 缓存，并用受限的 `find_package(... CONFIG ... NO_DEFAULT_PATH)` 消费。
 
-许可证随发布包保留：CMake / VTK / GoogleTest 为 BSD 系列，Ninja 为 Apache-2.0，LLVM 带 LLVM exceptions，Qt 为 LGPL-3.0，OCCT 为 LGPL-2.1 加例外，Netgen 为 LGPL-2.1，Dawn / ICU 各按上游许可证。具体模块及再分发要求以各归档的 license / provenance 和制品说明为准，不将仓库许可证套用于依赖。
+许可证随发布包保留：CMake / VTK / GoogleTest 为 BSD 系列，Ninja 为 Apache-2.0，LLVM 带 LLVM exceptions，Qt 为 LGPL-3.0，OCCT 为 LGPL-2.1 加例外，网格 worker 与 Gmsh 的组合按 GPLv3 分发，Dawn / ICU 各按上游许可证。具体模块及再分发要求以各归档的 license / provenance 和制品说明为准，不将仓库许可证套用于依赖。
 
 ## 依赖间版本关系
 
-- **Netgen ↔ OCCT**：Netgen 只与构建时链接的 OCCT ABI 配对；外部生产仓库使用同工具链构建并作为一个 Release 成对发布，任何一侧升级都须成对重建。历史候选回退点为 OCCT `V7_9_3`，不能单独替换现有配对中的 OCCT；实际构建与几何到网格证据见 009 / 010。
+- **Panta OCCT ↔ Gmsh**：worker 从配对制品加载共享库，在同一进程内由 OCCT 读取二进制 B-rep，再通过 Gmsh C++ API 交接形状。
+
 - **VTK ↔ Qt**：WebGPU SDK 不依赖 Qt VTK GUI 模块；Qt Quick 承载界面，平台桥接管理 native view / layer / surface。窗口、事件及运行时加载由 007 验证，保留 WebGPU 与 Qt Quick 叠加的实机验收边界。
 - **Rust / CXX**：固定编译器与 MSRV 的区别、升级规则见 [Rust 规范](rust.md)；Rust 侧版本不替代 native ABI 验证。
 

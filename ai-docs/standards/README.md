@@ -33,7 +33,7 @@
 | QML | [QML](qml.md) | 界面组件 |
 | Qt 6 | [Qt](qt.md) | QObject、线程、部署 |
 | OpenCASCADE | [OCCT](occt.md) | 几何适配器 |
-| Netgen | [Netgen](netgen.md) | 网格适配器 |
+| Gmsh | [Gmsh](gmsh.md) | 独立体网格生成与 CAD 面交接 |
 | VTK | [VTK](vtk.md) | 渲染与原生视口 |
 | CXX 桥接 | [CXX](cxx.md) | Rust ↔ C++ 服务桥接与唯一错误语义权威 |
 | 跨语言边界 | [跨语言边界](ffi.md) | 通用 ABI 契约与后续 Python binding |

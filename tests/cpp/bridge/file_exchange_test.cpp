@@ -21,6 +21,7 @@
 #include <QUrl>
 #include <QVariantList>
 #include <QVariantMap>
+#include <QtEnvironmentVariables>
 #include <QtTest/qtest.h>
 #include <QtTest/qtestcase.h>
 #include <algorithm>
@@ -150,6 +151,35 @@ TEST(ProjectViewModelGeometryRepairTest, SaveNotificationCanSwitchToWelcome) {
     model.activateDocument(part);
     QTRY_COMPARE(model.geometryRepair().value(sources).toList().size(), 2);
     EXPECT_EQ(model.geometryRepair().value(QStringLiteral("selectedOrdinal")).toInt(), 0);
+}
+
+TEST(ProjectViewModelExternalSyncTest, GmshMeshesAndReusesNarrowStepRing) {
+    QTemporaryDir fixture;
+    ASSERT_TRUE(fixture.isValid());
+    const auto path = geometry_fixture(QStringLiteral("narrow_splitring_mm.step"));
+    ProjectViewModel model;
+    ASSERT_TRUE(finish_project_operation(
+        model, model.createProject(QStringLiteral("Narrow ring"), fixture.path())));
+    ASSERT_TRUE(panta::test::prepare_stl_import(model, path));
+    ASSERT_TRUE(panta::test::commit_stl_import(model, path, QString{}, false));
+    ASSERT_TRUE(wait_for_active_mesh(model, model.activeDocumentId()));
+    ASSERT_TRUE(select_solid_mesh(model));
+    model.generateVolumeMesh(0.5);
+    QTRY_VERIFY_WITH_TIMEOUT(!model.volumeMeshBusy(), 30000);
+    const auto asset = model.previewedVolumeMesh();
+    ASSERT_FALSE(asset.isEmpty()) << model.volumeMeshStatus().toStdString();
+    QFile manifest(model.currentPath());
+    ASSERT_TRUE(manifest.open(QIODevice::ReadOnly));
+    const auto before = manifest.readAll();
+    manifest.close();
+    const auto assets = QJsonDocument::fromJson(before).object().value("mesh_assets").toObject();
+    EXPECT_EQ(assets.value(asset).toObject().value("volume_import").toObject().value("mesher"),
+              QJsonValue(QStringLiteral("gmsh-4.15.2-delaunay-r1")));
+    model.generateVolumeMesh(0.5);
+    QTRY_VERIFY_WITH_TIMEOUT(!model.volumeMeshBusy(), 30000);
+    EXPECT_EQ(model.previewedVolumeMesh(), asset);
+    ASSERT_TRUE(manifest.open(QIODevice::ReadOnly));
+    EXPECT_EQ(manifest.readAll(), before);
 }
 
 TEST(ProjectViewModelExternalSyncTest, StepImportReopensAndUsesSavedGeometryForMeshTool) {

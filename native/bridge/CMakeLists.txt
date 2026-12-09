@@ -55,7 +55,7 @@ target_link_libraries(
   panta_bridge
   PUBLIC Qt6::Core Qt6::Qml Qt6::StateMachine panta::visualization panta::qt_adapter
          ${PANTA_FFI_LINK_LIBRARIES}
-  PRIVATE panta::geometry panta::mesh panta::vtk_io)
+  PRIVATE panta::geometry panta::vtk_io)
 
 if(BUILD_TESTING)
   include(GoogleTest)
@@ -97,8 +97,10 @@ if(BUILD_TESTING)
             PANTA_BRIDGE_VTK_IO_FIXTURES=${_panta_bridge_vtk_io_fixtures})
   target_link_libraries(panta_bridge_project_view_model_test
                         PRIVATE panta_bridge_native_test_support GTest::gtest Qt6::Test)
-  gtest_discover_tests(panta_bridge_project_view_model_test DISCOVERY_TIMEOUT 120 PROPERTIES LABELS
-                                                                                             bridge)
+  add_dependencies(panta_bridge_project_view_model_test panta_native_app)
+  gtest_discover_tests(
+    panta_bridge_project_view_model_test DISCOVERY_TIMEOUT 120
+    PROPERTIES LABELS bridge ENVIRONMENT "PANTA_MESH_WORKER_EXECUTABLE=$<TARGET_FILE:panta_mesh>")
 
   add_executable(panta_bridge_settings_test ../../tests/cpp/bridge/settings_test.cpp)
   panta_native_defaults(panta_bridge_settings_test)

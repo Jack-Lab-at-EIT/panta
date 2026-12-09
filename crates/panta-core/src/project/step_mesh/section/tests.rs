@@ -176,6 +176,7 @@ fn rejected_submission_notifies_the_current_request_and_clears_the_pending_slot(
                         max_length_mm: 1.0,
                         source_face_count: 4,
                         boundary_group_face_ids: vec![0, 1, 2, 3],
+                        mesher: None,
                     },
                 },
             }),

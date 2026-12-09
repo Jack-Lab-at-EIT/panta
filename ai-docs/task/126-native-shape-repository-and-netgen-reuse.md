@@ -19,7 +19,7 @@
 
 - [重库适配边界](../architecture/native-domain-boundaries.md)
 - [几何架构](../architecture/geometry.md) 与 [网格架构](../architecture/mesh.md)
-- [OCCT 规范](../standards/occt.md)、[Netgen 规范](../standards/netgen.md)、[分层规则](../standards/layering.md)
+- [OCCT 规范](../standards/occt.md)、[Netgen 规范（历史）](https://github.com/Jack-Lab-at-EIT/panta/blob/85cfcba010833e9526e12236d31104a649ce0a5f/ai-docs/standards/netgen.md)、[分层规则](../standards/layering.md)
 - [注释规范](../standards/comments.md)、[仓库文件规范](../standards/repository-hygiene.md)、[测试规范](../standards/testing.md)、[提交规范](../standards/commits.md)
 
 ## 范围与非目标

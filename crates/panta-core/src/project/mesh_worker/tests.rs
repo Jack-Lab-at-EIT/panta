@@ -1,11 +1,17 @@
 use super::*;
 use crate::project::{ProjectService, temp_directory::Fixture};
 use crate::solver::{FillMeshPlan, resolve_volume_mesh};
+use panta_mesh::SurfaceMesh;
 
 mod packaged;
 
 const TEST_CASE: &str = "PANTA_MESH_WORKER_TEST_CASE";
 const CHILD_TEST: &str = "project::mesh_worker::tests::fake_mesh_worker";
+const NODE_TAGS: &[usize] = &[1, 2, 3, 4];
+const POINTS: &[f64] = &[0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 1.];
+const TET_NODES: &[usize] = &[1, 2, 3, 4];
+const TRI_NODES: &[usize] = &[2, 3, 4, 1, 4, 3, 1, 2, 4, 1, 3, 2];
+const GROUP_ENDS: &[usize] = &[4];
 
 fn tetrahedron() -> TetMesh {
     TetMesh {
@@ -28,24 +34,71 @@ fn fake_mesh_worker() -> io::Result<()> {
         return Ok(());
     };
     let directory = std::env::current_dir()?;
-    let input = MeshWorkerInput::open(directory.clone())?;
+    let mut input = MeshWorkerInput::open(directory.clone())?;
+    assert_eq!(input.request.max_size_mm, 1.25);
     assert_eq!(input.max_size_mm(), 1.25);
-    assert!(matches!(input.source(), MeshWorkerSource::Brep(bytes) if bytes == b"frozen"));
+    let surface = if input.request.source == SourceKind::Surface {
+        assert!(input.cad_path().is_empty());
+        MeshSurfaceStrategy::Preserved
+    } else {
+        assert_eq!(input.cad_path(), CAD_FILE);
+        MeshSurfaceStrategy::Cad
+    };
+    let publish = || {
+        input.write_mesh(
+            (&recipe()?.gmsh_version, input.algorithm_3d()?, surface),
+            NODE_TAGS,
+            POINTS,
+            TET_NODES,
+            TRI_NODES,
+            GROUP_ENDS,
+        )
+    };
     match case.to_str() {
-        Some("success") => input.write_mesh(&tetrahedron())?,
-        Some("surface") => input.write_failure(true, "surface failed")?,
+        Some("request-recipe") => {
+            let Err(error) = input.prepare() else {
+                return Err(invalid_data("prepared a request for another recipe"));
+            };
+            input.write_failure(&error.to_string())?;
+        }
+        Some("success" | "preserved") => publish()?,
+        Some("applied-version" | "applied-algorithm") => {
+            let version = if case == "applied-version" {
+                "0.0.0"
+            } else {
+                &recipe()?.gmsh_version
+            };
+            let algorithm = if case == "applied-algorithm" {
+                input.algorithm_3d()? + 1.0
+            } else {
+                input.algorithm_3d()?
+            };
+            let Err(error) = input.write_mesh(
+                (version, algorithm, surface),
+                NODE_TAGS,
+                POINTS,
+                TET_NODES,
+                TRI_NODES,
+                GROUP_ENDS,
+            ) else {
+                return Err(invalid_data("invalid runtime settings produced a mesh"));
+            };
+            assert!(!directory.join(MESH_FILE).exists());
+            input.write_failure(&error.to_string())?;
+        }
+        Some("surface") => input.write_failure("injected calculation failure")?,
         Some("nonzero") => {
-            input.write_mesh(&tetrahedron())?;
+            publish()?;
             eprintln!("injected worker diagnostic");
             std::process::exit(7);
         }
         Some("crash") => std::process::abort(),
         Some("corrupt") => {
-            input.write_mesh(&tetrahedron())?;
+            publish()?;
             fs::write(directory.join(MESH_FILE), b"partial candidate")?;
         }
-        Some("stale" | "version" | "artifact" | "digest") => {
-            input.write_mesh(&tetrahedron())?;
+        Some("stale" | "version" | "artifact" | "digest" | "recipe" | "strategy") => {
+            publish()?;
             let path = directory.join(RECEIPT_FILE);
             let mut receipt: Receipt = read_control(&path)?;
             match case.to_str() {
@@ -56,6 +109,16 @@ fn fake_mesh_worker() -> io::Result<()> {
                         unreachable!();
                     };
                     *artifact = "../other-candidate".to_owned();
+                }
+                Some("recipe" | "strategy") => {
+                    let Outcome::Completed { metadata, .. } = &mut receipt.outcome else {
+                        unreachable!();
+                    };
+                    if case == "recipe" {
+                        metadata.recipe = "a different recipe".into();
+                    } else {
+                        metadata.surface = MeshSurfaceStrategy::Preserved;
+                    }
                 }
                 _ => {
                     let Outcome::Completed { digest, .. } = &mut receipt.outcome else {
@@ -81,7 +144,7 @@ fn fake_mesh_worker() -> io::Result<()> {
 
 fn staged_request() -> io::Result<Stage> {
     let stage = Stage::create()?;
-    write_new(&stage.path.join(BREP_FILE), b"frozen")?;
+    write_new(&stage.path.join(CAD_FILE), b"frozen")?;
     Ok(stage)
 }
 
@@ -97,17 +160,33 @@ fn compute_with_fixture(
     case: &str,
     cancelled: &AtomicBool,
     timeout: Duration,
-) -> Result<Result<TetMesh, MeshWorkerFailure>, io::Error> {
+) -> Result<Result<MeshWorkerResult, ProjectError>, io::Error> {
     let mut stage = staged_request()?;
     let path = stage.path.clone();
-    let result = compute(
+    let request = Request {
+        version: PROTOCOL_VERSION,
+        request_id: stage.id.clone(),
+        source: if case == "preserved" {
+            SourceKind::Surface
+        } else {
+            SourceKind::Brep
+        },
+        max_size_mm: 1.25,
+        recipe: if case == "request-recipe" {
+            "a different recipe".to_owned()
+        } else {
+            current_recipe_id()?.to_owned()
+        },
+        surface_digest: None,
+    };
+    let result = run_worker(
         &mut stage,
-        SourceKind::Brep,
-        1.25,
+        &request,
         &mut fake_command(case)?,
         cancelled,
         timeout,
-    );
+    )
+    .and_then(|outcome| read_completed_mesh(&stage, outcome, cancelled));
     drop(stage);
     assert!(!path.exists(), "staged inputs or outputs were left behind");
     Ok(result)
@@ -116,15 +195,14 @@ fn compute_with_fixture(
 #[test]
 fn accepts_only_the_successful_matching_candidate() -> io::Result<()> {
     let run = |case| compute_with_fixture(case, &AtomicBool::new(false), Duration::from_secs(10));
-    assert_eq!(
-        run("success")?.map_err(|failure| io::Error::other(failure.error))?,
-        tetrahedron()
-    );
+    let successful = run("success")?.map_err(io::Error::other)?;
+    assert_eq!(successful.mesh, tetrahedron());
+    assert_eq!(successful.metadata.recipe, current_recipe_id()?);
+    assert_eq!(successful.metadata.surface, MeshSurfaceStrategy::Cad);
     let Err(surface) = run("surface")? else {
         return Err(invalid_data("surface failure produced a candidate"));
     };
-    assert!(surface.surface_meshing_failed);
-    assert_eq!(surface.error.detail(), "surface failed");
+    assert_eq!(surface.detail(), "injected calculation failure");
 
     for (case, detail) in [
         ("nonzero", "injected worker diagnostic"),
@@ -135,22 +213,104 @@ fn accepts_only_the_successful_matching_candidate() -> io::Result<()> {
         ("version", "receipt does not match"),
         ("artifact", "unexpected worker artifact"),
         ("digest", "candidate digest mismatch"),
+        ("recipe", "unexpected recipe or surface strategy"),
+        ("strategy", "unexpected recipe or surface strategy"),
+        (
+            "request-recipe",
+            "mesh worker request has an incompatible recipe",
+        ),
+        (
+            "applied-version",
+            "applied mesh worker recipe does not match",
+        ),
+        (
+            "applied-algorithm",
+            "applied mesh worker recipe does not match",
+        ),
     ] {
         let Err(failed) = run(case)? else {
             return Err(invalid_data(format!("{case} produced a candidate")));
         };
-        assert!(
-            failed.error.detail().contains(detail),
-            "{case}: {:?}",
-            failed.error
-        );
-        assert!(!failed.surface_meshing_failed);
+        assert!(failed.detail().contains(detail), "{case}: {:?}", failed);
     }
     Ok(())
 }
 
 #[test]
+fn surface_preparation_failure_writes_a_specific_failure_receipt() -> io::Result<()> {
+    let stage = Stage::create()?;
+    let surface = SurfaceMesh {
+        triangles: vec![[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]],
+    };
+    let (bytes, digest) =
+        panta_mesh::encode_mesh_asset_ref(MeshAssetRef::Surface(&surface)).map_err(invalid_data)?;
+    write_new(&stage.path.join(SURFACE_FILE), &bytes)?;
+    let request = Request {
+        version: PROTOCOL_VERSION,
+        request_id: stage.id.clone(),
+        source: SourceKind::Surface,
+        max_size_mm: 1.25,
+        recipe: current_recipe_id()?.to_owned(),
+        surface_digest: Some(digest),
+    };
+    write_control(&stage.path.join(REQUEST_FILE), &request)?;
+
+    let mut input = MeshWorkerInput::open(stage.path.clone())?;
+    let error = match input.prepare() {
+        Ok(()) => return Err(invalid_data("open triangle was accepted")),
+        Err(error) => error,
+    };
+    input.write_failure(&error.to_string())?;
+    assert!(error.to_string().contains("closed"), "{error}");
+    let receipt: Receipt = read_control(&stage.path.join(RECEIPT_FILE))?;
+    assert_eq!(receipt.request_id, request.request_id);
+    let Outcome::Failed { detail } = receipt.outcome else {
+        return Err(invalid_data(
+            "surface preparation failure was not receipted",
+        ));
+    };
+    assert!(detail.contains("closed"), "{detail}");
+
+    let mismatch = Stage::create()?;
+    write_new(&mismatch.path.join(SURFACE_FILE), &bytes)?;
+    let request = Request {
+        version: PROTOCOL_VERSION,
+        request_id: mismatch.id.clone(),
+        source: SourceKind::Surface,
+        max_size_mm: 1.25,
+        recipe: current_recipe_id()?.to_owned(),
+        surface_digest: Some("wrong digest".to_owned()),
+    };
+    write_control(&mismatch.path.join(REQUEST_FILE), &request)?;
+    let mut input = MeshWorkerInput::open(mismatch.path.clone())?;
+    let Err(error) = input.prepare() else {
+        return Err(invalid_data(
+            "mismatched staged surface digest was accepted",
+        ));
+    };
+    input.write_failure(&error.to_string())?;
+    assert!(error.to_string().contains("digest mismatch"), "{error}");
+    let receipt: Receipt = read_control(&mismatch.path.join(RECEIPT_FILE))?;
+    let Outcome::Failed { detail } = receipt.outcome else {
+        return Err(invalid_data("surface digest failure was not receipted"));
+    };
+    assert!(detail.contains("digest mismatch"), "{detail}");
+    Ok(())
+}
+
+#[test]
 fn ends_a_running_worker_on_cancel_or_timeout() -> io::Result<()> {
+    cancel_running_worker()?;
+    let Err(timeout) =
+        compute_with_fixture("hang", &AtomicBool::new(false), Duration::from_millis(150))?
+    else {
+        return Err(invalid_data("running fixture did not time out"));
+    };
+    assert!(timeout.detail().contains("mesh worker timed out"));
+    Ok(())
+}
+
+fn cancel_running_worker() -> io::Result<()> {
     let cancelled = AtomicBool::new(false);
     let mut stage = staged_request()?;
     let path = stage.path.clone();
@@ -166,27 +326,28 @@ fn ends_a_running_worker_on_cancel_or_timeout() -> io::Result<()> {
                 std::thread::sleep(POLL_INTERVAL);
             }
         });
-        let Err(error) = compute(
+        let request = Request {
+            version: PROTOCOL_VERSION,
+            request_id: stage.id.clone(),
+            source: SourceKind::Brep,
+            max_size_mm: 1.25,
+            recipe: current_recipe_id()?.to_owned(),
+            surface_digest: None,
+        };
+        let Err(error) = run_worker(
             &mut stage,
-            SourceKind::Brep,
-            1.25,
+            &request,
             &mut fake_command("hang")?,
             &cancelled,
             Duration::from_secs(12),
         ) else {
             return Err(invalid_data("running fixture was not cancelled"));
         };
-        assert!(matches!(error.error, ProjectError::VolumeMeshCancelled));
+        assert!(matches!(error, ProjectError::VolumeMeshCancelled));
         Ok(())
     })?;
     drop(stage);
     assert!(!path.exists());
-    let Err(timeout) =
-        compute_with_fixture("hang", &AtomicBool::new(false), Duration::from_millis(150))?
-    else {
-        return Err(invalid_data("running fixture did not time out"));
-    };
-    assert!(timeout.error.detail().contains("mesh worker timed out"));
     Ok(())
 }
 
@@ -204,9 +365,8 @@ fn rejected_worker_outputs_preserve_the_published_mesh_and_analysis_binding()
     let generate = |service: &mut ProjectService, size| -> Result<(), Box<dyn std::error::Error>> {
         let request = service.begin_import_volume_mesh(&part.id, size)?;
         let cancellation = request.cancellation();
-        let result = compute_with_fixture("success", &cancellation, Duration::from_secs(10))?
-            .map_err(|failure| failure.error);
-        let committed = request.finish(result);
+        let result = compute_with_fixture("preserved", &cancellation, Duration::from_secs(10))?;
+        let committed = request.finish_computed(result);
         cancellation.store(true, Ordering::Release);
         service.finish_project_operation(committed)?;
         Ok(())
@@ -225,13 +385,12 @@ fn rejected_worker_outputs_preserve_the_published_mesh_and_analysis_binding()
         .join("assets/meshes");
     let files = fs::read_dir(&assets)?.count();
 
-    for case in ["crash", "nonzero", "corrupt", "stale"] {
+    for case in ["crash", "nonzero", "corrupt", "stale", "recipe", "strategy"] {
         let request = service.begin_import_volume_mesh(&part.id, 1.25)?;
-        let result = compute_with_fixture(case, &request.cancellation(), Duration::from_secs(10))?
-            .map_err(|failure| failure.error);
+        let result = compute_with_fixture(case, &request.cancellation(), Duration::from_secs(10))?;
         assert!(
             service
-                .finish_project_operation(request.finish(result))
+                .finish_project_operation(request.finish_computed(result))
                 .is_err(),
             "{case}"
         );
@@ -262,6 +421,38 @@ fn rejected_worker_outputs_preserve_the_published_mesh_and_analysis_binding()
         reopened.read_generated_volume_mesh(&bound)?.tets,
         tetrahedron().tets
     );
+    assert!(reopened.volume_mesh_preserves_surface(&bound));
+    assert_eq!(
+        reopened.matching_import_volume_mesh(&part.id, 0, 1.25),
+        revisions.first().cloned()
+    );
     generate(&mut reopened, 1.25)?;
+    drop(reopened);
+
+    // 未知历史配方仍可读取和绑定，但必须经当前 worker 重新生成才能复用同参网格。
+    let mut legacy: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+    for asset in legacy["mesh_assets"]
+        .as_object_mut()
+        .ok_or("missing mesh assets")?
+        .values_mut()
+    {
+        if let Some(origin) = asset
+            .get_mut("volume_import")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            origin.insert("mesher".to_owned(), "gmsh-unknown-historical-recipe".into());
+        }
+    }
+    fs::write(&path, serde_json::to_vec(&legacy)?)?;
+    let mut historical = ProjectService::new();
+    historical.open(&path)?;
+    assert_eq!(resolve_volume_mesh(&historical, &part.id, "")?.0, bound);
+    assert!(historical.read_generated_volume_mesh(&bound).is_ok());
+    assert!(historical.volume_mesh_preserves_surface(&bound));
+    assert!(
+        historical
+            .matching_import_volume_mesh(&part.id, 0, 1.25)
+            .is_none()
+    );
     Ok(())
 }

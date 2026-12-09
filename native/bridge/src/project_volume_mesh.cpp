@@ -30,6 +30,14 @@ namespace {
 
 QString mesh_text(const char* message) { return QCoreApplication::translate("MeshTool", message); }
 
+QString with_preserved_surface_notice(QString message) {
+    if (!message.isEmpty())
+        message += u'\n';
+    message += mesh_text("Original surface mesh was preserved. Target edge length applies only to "
+                         "newly generated cells.");
+    return message;
+}
+
 QVariantMap asset_capabilities_map(const ffi::PartAssetCapabilities& part) {
     if (part.part.empty()) {
         return {};
@@ -159,8 +167,7 @@ void ProjectViewModel::startVolumeMeshGeneration(double sizeMm) {
             auto request = std::move(**input);
             VolumeMeshWork work;
             work.part = owner;
-            work.completion.emplace(
-                ffi::volume_mesh_run(std::move(request), work.surfaceMeshingFailed));
+            work.completion.emplace(ffi::volume_mesh_run(std::move(request)));
             result->set_value(std::move(work));
         });
         m_volumeWork = result->get_future();
@@ -345,6 +352,9 @@ void ProjectViewModel::applyPartAsset(VolumeMeshWork& work) {
         m_geometryCanRepair = work.geometryCanRepair;
     }
     m_volumeMeshStatus = work.preview ? mesh_text("Volume mesh preview") : QString{};
+    if (work.preview && ffi::volume_mesh_preserves_surface(*m_service, work.asset.toStdString())) {
+        m_volumeMeshStatus = with_preserved_surface_notice(std::move(m_volumeMeshStatus));
+    }
     m_volumePreview = std::move(work.preview);
     m_previewedVolumeMesh = std::move(work.asset);
 }
@@ -599,34 +609,36 @@ void ProjectViewModel::pollVolumeMesh() {
         m_matchingVolumeSize = *reuseSize;
         m_matchingVolumePreview = std::move(work.preview);
         m_volumeMeshStatus.clear();
+        if (ffi::volume_mesh_preserves_surface(*m_service, m_matchingVolumeMesh.toStdString())) {
+            m_volumeMeshStatus = with_preserved_surface_notice(mesh_text("Volume mesh preview"));
+        }
         emit geometryRepairChanged();
     } else if (work.completion) {
         const auto snapshot =
             ffi::project_service_finish_operation(*m_service, std::move(*work.completion));
         if (snapshot.error.code.empty()) {
+            const auto generated = ffi::volume_mesh_matching(
+                *m_service, generationPart.toStdString(), generatedOrdinal, generatedSize);
+            const bool preservesSurface =
+                !generated.empty() && ffi::volume_mesh_preserves_surface(*m_service, generated);
             applySnapshot(snapshot.value);
             refreshPlanSettings();
+            auto message = generatedOrdinal == 0
+                               ? mesh_text("Volume mesh generated.")
+                               : mesh_text("Volume mesh generated from the repaired geometry.");
+            if (preservesSurface)
+                message = with_preserved_surface_notice(std::move(message));
             emit volumeMeshCommitted(generationPart);
-            emit volumeMeshGenerationFinished(
-                generatedOrdinal == 0
-                    ? mesh_text("Volume mesh generated.")
-                    : mesh_text("Volume mesh generated from the repaired geometry."));
-            if (current()) {
-                const auto generated = ffi::volume_mesh_matching(
-                    *m_service, generationPart.toStdString(), generatedOrdinal, generatedSize);
-                if (!generated.empty()) {
-                    loadVolumeMeshPreview(QString::fromUtf8(generated));
-                    return;
-                }
+            emit volumeMeshGenerationFinished(message);
+            if (current() && !generated.empty()) {
+                loadVolumeMeshPreview(QString::fromUtf8(generated));
+                return;
             }
         } else {
             const bool cancelled = QString::fromUtf8(snapshot.error.code) ==
                                    QStringLiteral("project.volume_mesh_cancelled");
             const QString error = QString::fromUtf8(snapshot.error.detail);
-            const QString summary =
-                work.surfaceMeshingFailed
-                    ? mesh_text("Surface meshing failed. Try a smaller global edge length.")
-                    : mesh_text("Volume mesh generation failed. See the mesh log.");
+            const QString summary = mesh_text("Volume mesh generation failed. See the mesh log.");
             const QString message =
                 cancelled ? mesh_text("Volume mesh generation cancelled.")
                           : mesh_text("Volume mesh generation failed.") + u'\n' + error;

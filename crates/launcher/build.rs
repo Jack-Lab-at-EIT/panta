@@ -148,7 +148,6 @@ fn orchestrate() -> Result<PathBuf, String> {
     for header in [
         "panta_ffi.h",
         "panta_platform_ffi.h",
-        "panta_mesh_ffi.h",
         "panta_export_ffi.h",
         "panta_fill_ffi.h",
         "panta_step_mesh_ffi.h",

@@ -1,10 +1,10 @@
 # 几何导入与修复夹具
 
-夹具由 `tests/cpp/geometry/step_import_test.cpp`、`tests/cpp/mesh/netgen_mesher_test.cpp` 等测试消费。修改夹具时同步更新对应断言和下表。
+夹具由 `tests/cpp/geometry/step_import_test.cpp`、`tests/cpp/bridge/file_exchange_test.cpp` 等测试消费。修改夹具时同步更新对应断言和下表。
 
 | 文件 | 来源 | 单位 | 预期摘要（毫米） |
 |---|---|---|---|
-| `box_mm.step` | `BRepPrimAPI_MakeBox(0,0,0 → 10,20,30)` 经 OCCT 8.0.1 `STEPControl_Writer`（`STEPControl_AsIs`，`write.step.unit=MM`）写出 | `SI_UNIT(.MILLI.,.METRE.)` | source_unit=Millimetre、系数 1、bbox `(0,0,0)-(10,20,30)`、solids=1、faces=6、edges=12、候选根全部转移 |
+| `box_mm.step` | `BRepPrimAPI_MakeBox(0,0,0 → 10,20,30)` 经 OCCT 8.0.1 `STEPControl_Writer`（`STEPControl_AsIs`，`write.step.unit=MM`）写出 | `SI_UNIT(.MILLI.,.METRE.)` | source_unit=Millimetre、系数 1、bbox `(0,0,0)-(10,20,30)`、solids=1、faces=6、edges=12、候选根全部转移。经 OCCT 枚举的面 ID 0–5 分别位于 `x=0`、`x=10`、`y=0`、`y=20`、`z=0`、`z=30` |
 | `box_mm_worker.brep` | 使用 OCCT 8.0.1，以 `panta::geometry::prepare_step_asset` 读取同目录的合成 `box_mm.step`，原样保存其 BinTools v4 B-rep。随仓库许可证分发 | mm | 同一闭合 10 × 20 × 30 mm 实体，用于直接启动三平台安装包中的网格子进程 |
 | `sewable_cube_mm.step` | OCCT 8.0.1 将边长 1 mm 的立方体壳作为 `SHELL_BASED_SURFACE_MODEL` 写出 | `SI_UNIT(.MILLI.,.METRE.)` | bbox `(0,0,0)-(1,1,1)` mm，有 6 个精确面和 1 个闭合壳，来源无实体。修复后产生一个可划分体网格的实体 |
 | `box_metre.step` | 同上，尺寸 `1000×1000×1000`，`write.step.unit=M` | `SI_UNIT($,.METRE.)` | source_unit=Metre、系数 1000、bbox `(0,0,0)-(1000,1000,1000)`、solids=1、faces=6、edges=12、候选根全部转移 |

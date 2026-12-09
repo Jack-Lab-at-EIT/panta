@@ -1,7 +1,3 @@
-# ThreadSanitizer 抑制清单（sanitizer 矩阵，任务 042/049）：仅登记第三方
+# ThreadSanitizer 抑制清单（sanitizer 矩阵，任务 042）：仅登记第三方
 # 预编译库内部的数据竞态（无符号制品无法在消费侧定位修复）；自有 C++ 帧
-# 的竞态仍然阻断。called_from_lib 按"栈中任一帧属于该库"匹配，与该库并发
-# 交互产生的竞态会被一并抑制；升级 Netgen 或新增并发消费路径时复查条目。
-# Netgen 预编译 SDK（NetgenMesher 测试仍在 tsan 下运行）
-called_from_lib:libnglib
-called_from_lib:libngcore
+# 的竞态仍然阻断。

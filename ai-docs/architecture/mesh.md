@@ -1,4 +1,4 @@
-# 网格模型、Netgen 与 Mesh IR
+# 网格模型、Gmsh 与 Mesh IR
 
 [架构总览](README.md)
 
@@ -16,11 +16,11 @@ STL 导入保存三角面外壳。Solid 3D 充填交接使用单型腔 `TetMesh`
 
 ## 自有 Mesh IR
 
-网格模块拥有独立于 Netgen 和 VTK 的中间表示（Mesh IR）。基本信息包括节点坐标、单元类型与连接关系、节点/单元 ID、区域与边界分组、单位、来源几何修订及生成参数。
+网格模块拥有独立于 Gmsh 和 VTK 的中间表示（Mesh IR）。基本信息包括节点坐标、单元类型与连接关系、节点/单元 ID、区域与边界分组、单位、来源几何修订及生成参数。
 
 混合单元必须明确各单元的类型和局部节点顺序；边界面、体单元及其对应关系应可验证。索引宽度、浮点精度和内存布局在实现时依据规模确定并写入格式说明，不能依赖某个库的隐式默认值。
 
-权威 Mesh IR、体网格校验与总体积计算由 `panta-mesh` 持有。`native/mesh/` 调用 Netgen，将库对象转换成明确命名的 native DTO，再经 CXX 委托 Rust 校验。C++ 只保留库结果转换、安全边界检查与局部节点顺序归一化；它不再保存第二套领域校验规则或重复计算网格总体积。`panta-file-exchange` 读取并解码 STL，生成 `panta-mesh::SurfaceMesh`。VTK 只接收已提交快照。职责与依赖方向见 [适配边界](native-domain-boundaries.md)。
+权威 Mesh IR、体网格校验与总体积计算由 `panta-mesh` 持有。Rust 监督网格 worker、转换网格数据并归一化边界方向。原生适配器负责 OCCT 几何准备和 Gmsh 计算。`panta-file-exchange` 读取并解码 STL，生成 `panta-mesh::SurfaceMesh`。VTK 只接收已提交快照。职责与依赖方向见 [适配边界](native-domain-boundaries.md)。
 
 ## 文件导入的内部表示
 
@@ -44,18 +44,18 @@ STL source asset → panta-file-exchange → panta-mesh::SurfaceMesh（Rust 权�
                                       ├─ B. 几何修复任务（规划）：C++ OCCT adapter → faceted B-rep
                                       │       → Rust 提交新 GeometryAsset / revision
                                       │       → OCCT 三角化 → vtkPolyData → VTK
-                                      └─ C. 体网格任务：C++ Netgen adapter → native DTO
+                                      └─ C. 体网格任务：独立 worker → Gmsh C++ API
                                               → panta-mesh 体 Mesh 校验 / 提交
                                               → 外边界 vtkPolyData 与边线 → VTK
 ```
 
-Rust 拥有资产身份、来源 revision、转换 / 网格任务策略、领域参数和成功提交；C++ adapter 调用 OCCT / Netgen，将领域选项映射为库参数、转换输入输出并管理 native 所有权；VTK 只承担显示对象与 GPU 生命周期。Netgen 可执行表面和体网格生成及相应网格优化；这些能力不等同于对原始 CAD 几何做 B-rep 修复。场景 A 使用单个批量快照，不让 QML 持有数组，也不将 VTK 类型穿过 Rust。当前 SurfaceMesh 以每个三角面三个 f64 顶点表示；C++ 直接生成面法线，绕过 VTK 上重复拆点 / 三角化的处理。
+Rust 拥有资产身份、来源 revision、转换 / 网格任务策略、领域参数和成功提交；C++ adapter 调用 OCCT 并管理 native 所有权。Gmsh 划分和优化网格，Rust 管理交换和工程状态。VTK 负责显示对象与 GPU 生命周期。场景 A 使用单个批量快照，不让 QML 持有数组，也不将 VTK 类型穿过 Rust。当前 SurfaceMesh 以每个三角面三个 f64 顶点表示；C++ 直接生成面法线，绕过 VTK 上重复拆点 / 三角化的处理。
 
 场景 B 从 STL 三角面重建的是离散面片构成的 faceted B-rep；这不会恢复原始 CAD 的解析曲面、参数和设计历史。需要曲面拟合或拓扑修复时，任务必须定义容差、诊断、实体有效性、失败保留旧 GeometryAsset 和映射失效行为。GeometryAsset 的 ID 与 revision 由 Rust 持有；C++ OCCT shape 是运行期 native 对象，不能当成跨 FFI 的 Rust 领域对象。
 
 场景 C 从当前零件已提交的毫米制 `SurfaceMesh` 旁置文件读取表面，冻结来源修订和全局边长。固定 SDK 先建立几何边与三角形表面网格，再划分四面体。开放或绕序不一致的外壳被拒绝。Rust 校验并提交独立的体网格旁置文件，工程索引记录来源零件、表面修订及摘要。预览只读取该体网格的外边界三角形，内部四面体仍在工程资产中。
 
-STEP 路径复用任务 126 的运行期 shape 仓库。任务 135 冻结 STEP 内容和生成参数，geometry adapter 从同一份字节导入一次。Netgen 通过 `ShapeRef` 生成四面体，Rust 校验唯一体区域、完整外边界和边界组映射，并提交 `TetMesh`。工程持久化边界组到来源面序号的映射，关联来源 SHA-256 与生成修订。每次重导入重新建立面映射，`ShapeRef` 由当前进程释放。
+STEP 路径复用任务 126 的运行期 shape 仓库。任务 135 冻结 STEP 内容和生成参数，geometry adapter 从同一份字节导入一次。worker 在进程内将 `ShapeRef` 的原生几何和来源面交给 Gmsh。Gmsh 生成四面体后，Rust 校验唯一体区域、完整外边界和边界组映射，再提交 `TetMesh`。工程持久化边界组到来源面序号的映射，关联来源 SHA-256 与生成修订。每次重导入重新建立面映射，`ShapeRef` 由计算进程释放。
 
 工程 `.panta` 保存 `mesh_assets` 索引，载荷通过工程内相对路径引用。打开工程读取索引，激活页签时加载网格。`.pmesh` v3 的表面载荷共享坐标位模式相同的节点，保留每个三角形的顺序与绕序。当前显示投影按面展开，仍约为 72 字节/面。读取按[网格与结果资产格式](mesh-file-format.md)校验版本、摘要与载荷。新导入不复制来源 STL。
 
@@ -65,7 +65,9 @@ STEP 路径复用任务 126 的运行期 shape 仓库。任务 135 冻结 STEP �
 
 CLI 和桌面均冻结输入修订及网格参数，再转换为 Mesh IR 并事务发布。[141](../task/141-background-step-mesh-operations.md) 记录桌面后台生成和预览。零件没有显式绑定时，分析默认使用最新同源资产；用户显式选择的有效绑定会持续生效，直到用户再次选择。质量摘要引用已发布的网格修订。
 
-[199](../task/199-mesh-generation-worker-process.md) 将桌面计算交给同一安装包内的 Panta 可执行文件。私有 `--mesh-worker` 入口在 Qt 启动前读取暂存目录中的版本化请求，恢复毫米制 B-rep 或表面网格并运行 Netgen。子进程以 `.pmesh` 交接 Tet4 候选，通过回执报告请求 ID、终态及产物摘要。主进程在子进程正常退出后验证回执和候选，再通过工程事务发布。取消和计算超时会终止并回收子进程。页签只改变显示目标，正常退出先取消在途请求并等待收尾。
+Rust 监督完成几何准备、Gmsh 计算和候选校验的单个网格 worker，并通过版本化回执交接数据。取消与超时由监督器处理。
+
+Gmsh 4.15.2 划分精确几何的单型腔 Tet4。worker 通过同一原生形状的面图索引绑定 Gmsh 标签，并与体域边界面集合核对。产物以来源 CAD 面序号存储边界组，来源几何修订、最大边长与后端配方一起决定已发布网格是否可复用。[进程交接](processes.md#桌面网格子进程) · [替代范围](../task/201-gmsh-mesh-backend.md)
 
 工程树按来源零件列出当前分析网格和历史修订。点选历史仅改变视口，显式绑定才切换后续分析输入。下方 Mesh 任务读取当前绑定资产的四面体数量。参见 [147](../task/147-volume-mesh-revisions.md)。
 

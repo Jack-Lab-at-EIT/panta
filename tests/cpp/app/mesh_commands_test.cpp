@@ -3,7 +3,6 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
-#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -21,10 +20,8 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
-#include <panta/geometry/geometry_import.hpp>
 #include <qtenvironmentvariables.h>
 #include <set>
-#include <sstream>
 #include <vtkCellData.h>
 #include <vtkCellType.h>
 #include <vtkDataArray.h>
@@ -146,67 +143,6 @@ void check_box_sections(const QTemporaryDir& temporary, const QString& path, vtk
 class MeshCommandsTest final : public QObject {
     Q_OBJECT
   private slots:
-    void worker_calculates_frozen_geometry() {
-        const auto fixtures = qEnvironmentVariable("PANTA_MESH_TEST_FIXTURES");
-        std::istringstream step(read(fixtures + QStringLiteral("/box_mm.step")).toStdString());
-        const auto geometry = panta::geometry::prepare_step_asset(step);
-        QVERIFY2(geometry.status == panta::geometry::GeometryImportStatus::kNone,
-                 geometry.detail.c_str());
-        const QTemporaryDir temporary;
-        QVERIFY(temporary.isValid());
-        const auto requestId = QFileInfo(temporary.path()).fileName();
-        const auto write = [&temporary](const QString& name, const QByteArray& contents) {
-            QFile target(temporary.filePath(name));
-            return target.open(QFile::WriteOnly) && target.write(contents) == contents.size();
-        };
-        const auto requestPath = QStringLiteral("request.json");
-        const auto sourcePath = QStringLiteral("source.brep");
-        const auto receiptPath = QStringLiteral("receipt.json");
-        const QJsonObject request{{QStringLiteral("version"), 1},
-                                  {QStringLiteral("request_id"), requestId},
-                                  {QStringLiteral("source"), QStringLiteral("brep")},
-                                  {QStringLiteral("max_size_mm"), 8.0}};
-        QVERIFY(write(requestPath, QJsonDocument(request).toJson()));
-        QVERIFY(write(sourcePath, QByteArray::fromStdString(geometry.brep)));
-
-        const QStringList args{QStringLiteral("--mesh-worker")};
-        const auto success = run(args, temporary.path());
-        QVERIFY2(success.exit_code == 0, success.errors.constData());
-        const auto receipt =
-            QJsonDocument::fromJson(read(temporary.filePath(receiptPath))).object();
-        QCOMPARE(receipt.value(QStringLiteral("version")).toInt(), 1);
-        QCOMPARE(receipt.value(QStringLiteral("request_id")).toString(), requestId);
-        const auto outcome = receipt.value(QStringLiteral("outcome")).toObject();
-        QCOMPARE(outcome.value(QStringLiteral("status")).toString(), QStringLiteral("completed"));
-        const auto candidate = outcome.value(QStringLiteral("artifact")).toString();
-        QCOMPARE(candidate, QStringLiteral("mesh.pmesh"));
-        QVERIFY(!read(temporary.filePath(candidate)).isEmpty());
-        QVERIFY(outcome.value(QStringLiteral("digest"))
-                    .toString()
-                    .startsWith(QStringLiteral("sha256:")));
-        QVERIFY(QFile::remove(temporary.filePath(candidate)));
-        QVERIFY(QFile::remove(temporary.filePath(receiptPath)));
-
-        QVERIFY(write(sourcePath, QByteArrayLiteral("invalid BREP")));
-        const auto invalid = run(args, temporary.path());
-        QVERIFY2(invalid.exit_code == 0, invalid.errors.constData());
-        const auto failed = QJsonDocument::fromJson(read(temporary.filePath(receiptPath)))
-                                .object()
-                                .value(QStringLiteral("outcome"))
-                                .toObject();
-        QCOMPARE(failed.value(QStringLiteral("status")).toString(), QStringLiteral("failed"));
-        QVERIFY(failed.value(QStringLiteral("detail")).toString().contains(QStringLiteral("BREP")));
-        QVERIFY(!QFile::exists(temporary.filePath(candidate)));
-
-        QVERIFY(write(requestPath, QByteArrayLiteral("{}")));
-        const auto malformed = run(args, temporary.path());
-        QCOMPARE(malformed.exit_code, 2);
-        QVERIFY(malformed.errors.contains("mesh worker"));
-        QVERIFY(QDir(temporary.path())
-                    .entryList({QStringLiteral("panta-native-crash-*.log")}, QDir::Files)
-                    .isEmpty());
-    }
-
     void vtu_round_trip_data() {
         QTest::addColumn<QString>("fixture");
         QTest::addColumn<QString>("max_size");
@@ -305,6 +241,7 @@ class MeshCommandsTest final : public QObject {
         vtkNew<vtkIdList> ids;
         std::set<double> face_ids;
         std::set<double> inlet_groups;
+        std::array<vtkIdType, 6> box_face_triangle_counts{};
         vtkIdType tetrahedra = 0;
         double actual_volume = 0.0;
         double inlet_area = 0.0;
@@ -339,6 +276,20 @@ class MeshCommandsTest final : public QObject {
                     group == std::trunc(group));
             QCOMPARE(faces->GetTuple1(index), mapping.at(static_cast<int>(group)).toInt(-1));
             face_ids.insert(faces->GetTuple1(index));
+            if (fixture == QStringLiteral("box_mm.step")) {
+                // 夹具 README 记录了 STEP 源面的物理平面；按面 ID 独立核对其边界坐标。
+                static constexpr std::array<int, 6> axes{0, 0, 1, 1, 2, 2};
+                static constexpr std::array<double, 6> positions{0., 10., 0., 20., 0., 30.};
+                const auto face_id = static_cast<std::size_t>(faces->GetTuple1(index));
+                QVERIFY(face_id < axes.size());
+                ++box_face_triangle_counts[face_id];
+                for (const auto* point : {a.data(), b.data(), c.data()}) {
+                    QVERIFY2(
+                        std::abs(point[axes[face_id]] - positions[face_id]) < 1e-6,
+                        qPrintable(QStringLiteral("source face %1 is not on its expected box plane")
+                                       .arg(face_id)));
+                }
+            }
             if (std::abs(a[2] - 2.5) < 1e-8 && std::abs(b[2] - 2.5) < 1e-8 &&
                 std::abs(c[2] - 2.5) < 1e-8) {
                 inlet_groups.insert(groups->GetTuple1(index));
@@ -355,6 +306,9 @@ class MeshCommandsTest final : public QObject {
             QVERIFY(std::abs(inlet_area - 4.0) < 1e-6);
         }
         if (fixture == QStringLiteral("box_mm.step")) {
+            for (const auto triangle_count : box_face_triangle_counts) {
+                QVERIFY(triangle_count > 0);
+            }
             check_box_sections(temporary, path, tetrahedra, asset_id);
         }
     }

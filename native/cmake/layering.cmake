@@ -187,9 +187,8 @@ function(panta_verify_layering)
       set(_allowed_aliases panta::geometry)
     elseif(_source STREQUAL "panta_bridge")
       set(_allowed_dependencies panta_visualization panta_vtk_io panta_qt_adapter panta_geometry
-                                panta_mesh panta_ffi)
-      set(_allowed_aliases panta::visualization panta::vtk_io panta::qt_adapter panta::geometry
-                           panta::mesh)
+                                panta_ffi)
+      set(_allowed_aliases panta::visualization panta::vtk_io panta::qt_adapter panta::geometry)
     elseif(_source STREQUAL "panta_shell")
       set(_allowed_dependencies panta_bridge panta_visualization panta_qt_adapter panta_ffi)
       set(_allowed_aliases panta::bridge panta::visualization panta::qt_adapter)
@@ -208,13 +207,12 @@ function(panta_verify_layering)
           panta_shell
           panta_shellplugin
           panta_i18n
-          panta_mesh
           panta_ffi
           panta_visualization
           panta_bridge
           panta_bridgeplugin
           panta_visualizationplugin)
-      set(_allowed_aliases panta::foundation panta::shell panta::i18n panta::mesh panta::bridge)
+      set(_allowed_aliases panta::foundation panta::shell panta::i18n panta::bridge)
     endif()
 
     set(_links)
@@ -228,6 +226,9 @@ function(panta_verify_layering)
     list(REMOVE_DUPLICATES _links)
 
     foreach(_link IN LISTS _links)
+      if(NOT _source STREQUAL "panta_mesh" AND _link MATCHES "gmsh::shared")
+        message(FATAL_ERROR "只有网格 worker 可以链接 Gmsh：${_source} -> ${_link}")
+      endif()
       if(_link MATCHES "\\$<")
         # 表达式可能藏在字面量后缀/前缀中；先验证所有含生成表达式的项，
         # 再按完整表达式处理，避免把合成库名当作外部依赖忽略。

@@ -9,7 +9,6 @@ use yuki_platform::sdk::{macos_sdk_path, msvc_environment};
 fn main() -> Result<(), io::Error> {
     println!("cargo:rerun-if-changed=src/lib.rs");
     println!("cargo:rerun-if-changed=src/platform_bridge.rs");
-    println!("cargo:rerun-if-changed=src/mesh_bridge.rs");
     println!("cargo:rerun-if-changed=src/export_bridge.rs");
     println!("cargo:rerun-if-changed=src/fill_bridge.rs");
     println!("cargo:rerun-if-changed=src/step_mesh_bridge.rs");
@@ -38,7 +37,6 @@ fn main() -> Result<(), io::Error> {
     let mut builder = cxx_build::bridges([
         "src/lib.rs",
         "src/platform_bridge.rs",
-        "src/mesh_bridge.rs",
         "src/export_bridge.rs",
         "src/fill_bridge.rs",
         "src/step_mesh_bridge.rs",
@@ -109,7 +107,6 @@ fn main() -> Result<(), io::Error> {
     for (generated, published) in [
         ("lib.rs.h", "panta_ffi.h"),
         ("platform_bridge.rs.h", "panta_platform_ffi.h"),
-        ("mesh_bridge.rs.h", "panta_mesh_ffi.h"),
         ("export_bridge.rs.h", "panta_export_ffi.h"),
         ("fill_bridge.rs.h", "panta_fill_ffi.h"),
         ("step_mesh_bridge.rs.h", "panta_step_mesh_ffi.h"),

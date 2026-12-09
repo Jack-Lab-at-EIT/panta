@@ -389,6 +389,10 @@ fn generated_mesh_reopens_from_frozen_step_and_exports_older_revisions() -> Test
     let expected = panta_file_exchange::import::source_digest(first.source());
     fs::write(&source, b"changed after the request was created")?;
     let first = commit(&mut service, first, || false)?;
+    assert!(
+        first.generation.mesher.is_none(),
+        "a supplied mesh has no worker recipe"
+    );
     let mut competing_service = ProjectService::new();
     competing_service.open(&path)?;
     let stale_on_disk = competing_service.prepare_step_mesh(&source, 0.5)?;

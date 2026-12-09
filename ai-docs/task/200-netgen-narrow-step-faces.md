@@ -1,6 +1,6 @@
 # 200 — 细长 STEP 面的体网格划分
 
-- 状态：in-progress
+- 状态：done
 - 阶段：CAE 网格扩展
 - 依赖：[192](192-geometry-repair-before-meshing.md)
 - 优先级：P1
@@ -9,21 +9,23 @@
 
 ## 目标与背景
 
-定位有效闭合 STEP 实体的细长裁剪面在 Netgen 划分中的失败阶段，用自造几何复现并验证修复。厘清原始 STEP 和 STL 在 VTK 中的显示差异。私有复现样本及其派生文件仅用于本地复验。
+定位有效闭合 STEP 实体的细长裁剪面在 Netgen 划分中的失败阶段，用自造几何复现并验证处理方案。厘清原始 STEP 和 STL 在 VTK 中的显示差异。私有复现样本及其派生文件仅用于本地复验。产品修复随 [201](201-gmsh-mesh-backend.md) 的 Gmsh 替代交付，Netgen 局部重试补丁作为本地对照。
 
 ## 必读
 
-[几何模型](../architecture/geometry.md)、[网格](../architecture/mesh.md)、[Netgen 适配](../standards/netgen.md)、[注释](../standards/comments.md)、[验证与评审](../standards/validation-and-review.md)。
+[几何模型](../architecture/geometry.md)、[网格](../architecture/mesh.md)、[Netgen 适配（历史）](https://github.com/Jack-Lab-at-EIT/panta/blob/85cfcba010833e9526e12236d31104a649ce0a5f/ai-docs/standards/netgen.md)、[注释](../standards/comments.md)、[验证与评审](../standards/validation-and-review.md)。
 
 ## 实施与验收
 
 - [x] 确认触发阶段和具体几何条件，使用可分发的独立合成样例复现。
 - [x] 在本地 SDK 候选验证细长面的划分，核对有效四面体、边界面身份和解析体积。
-- [ ] 在交付构建中复验。现有 SDK 保留至 Gmsh 完成替代验收，先以合成薄环核对新后端；若提前发布 Netgen 修复，用同一薄环复验配对 SDK。
+- [x] 用 Gmsh 在 macOS 交付构建中复验合成薄环。Linux、Windows 和默认后端切换由 [201](201-gmsh-mesh-backend.md) 验收。
 - [x] 核对常规实体与 STL 路径、精确几何不变及本地性能代价。区分 STEP 显示三角化和 STL 原有三角形的影响。
 - [x] 运行本地受影响测试与静态检查，分领域复核后完成独立最终评审。
 
 ## 验证计划与结果
+
+2026-12-09 在 macOS arm64 Release 安装包通过 `panta mesh generate` 使用正式配对 SDK 的 Gmsh 4.15.2 C++ worker 划分薄环。0.5 mm 边长得到 29,036 个线性四面体，体积 10.03737 mm³，较解析体积偏差约 0.18%。桌面 CTest 核对 11 个 CAD 面组并通过同参复用。独立 worker 与复用主程序二进制的性能见[对照记录](201-gmsh-mesh-backend.md#工程接入验证)。
 
 先定位所用 OCCT 和 Netgen 版本的失败路径。合成样例检验失败到成功的变化。如能修复，用原样本本地复验，将几何细节和日志留在仓库外。
 
@@ -40,3 +42,5 @@
 - 2026-12-09：在 macOS arm64 用锁定 SDK 运行 `ctest --test-dir target/native/debug -R '^NetgenMesher\.|^App\.MeshCommands$' --output-on-failure`，10 项通过。分领域检查核对了 CAD 面断言、对照表的计时口径，以及 Gmsh 接入、独立 Netgen 移除和 OCCT 升级的顺序。
 - 2026-12-09：最终独立评审核对了公开夹具、任务归类和依赖、对照方法。根据评审意见隔离 Gmsh CLI 配置，复跑三个样例并生成 MSH4。文档链接、索引唯一性和差异空白检查通过。
 - 2026-12-09：合并前独立评审发现划分可改变测试读取的面包围盒。已将查询前移至 CAD 划分前，并校正薄环夹具的闭合线框描述。复核无剩余发现，重建网格测试目标后复跑 10 项定向 CTest 均通过。
+- 2026-12-09：锁定 Netgen 6.2.2604 对同一薄环以 0.5 mm 再次报告第 10 面的先行三角化失败。Gmsh 4.15.2 用 Panta OCCT 8.0.1 从冻结几何转换出的 BRepTools V1 文本 B-rep 生成 29,076 个 Tet4。Rust 原型核对 11 个 CAD 面与全部外边界，网格体积 10.03944 mm³（解析体积 10.0556 mm³），最小内二面角约 0.78°。合成薄环已覆盖独立后端划分与回读路径，交付范围仍由 201 的工程接入与准确性验收确认。
+- 2026-12-09：macOS Debug 工程回归 `ProjectViewModelExternalSyncTest.GmshMeshesAndReusesNarrowStepRing` 通过。用 201 的开发后端在桌面业务入口从冻结 STEP 发布薄环网格，并检查后端配方与同参复用。交付范围和默认划分路径仍按 [201](201-gmsh-mesh-backend.md) 的跨平台与求解验收推进。

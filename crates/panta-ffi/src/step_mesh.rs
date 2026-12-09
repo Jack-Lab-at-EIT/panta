@@ -1,5 +1,5 @@
 //! 命令行宿主的工程网格适配，事务、质量和导出处置均由 core 执行。
-use crate::{bridge, mesh::tet_mesh_from_data};
+use crate::bridge;
 use panta_core::project::{self, ProjectError};
 use panta_mesh::QualityDistribution;
 use std::path::Path;
@@ -7,7 +7,6 @@ use std::path::Path;
 pub(super) struct StepMeshProject {
     pub(crate) service: project::ProjectService,
 }
-pub(super) struct PreparedStepMesh(project::PreparedStepMesh);
 
 pub(super) fn mesh_cli_open_project(path: &str) -> Result<Box<StepMeshProject>, ProjectError> {
     Ok(Box::new(StepMeshProject {
@@ -15,42 +14,18 @@ pub(super) fn mesh_cli_open_project(path: &str) -> Result<Box<StepMeshProject>, 
     }))
 }
 
-pub(super) fn step_mesh_prepare(
-    service: &StepMeshProject,
+pub(super) fn step_mesh_generate(
+    service: &mut StepMeshProject,
     source: &str,
     size_mm: &str,
-) -> Result<Box<PreparedStepMesh>, ProjectError> {
+) -> Result<String, ProjectError> {
     let size_mm = size_mm.parse::<f64>().map_err(|_| {
         ProjectError::CommandInvalid("maximum mesh size must be a number in millimeters".to_owned())
     })?;
     service
         .service
-        .prepare_step_mesh(Path::new(source), size_mm)
-        .map(|request| Box::new(PreparedStepMesh(request)))
-}
-
-pub(super) fn prepared_step_mesh_source(request: &PreparedStepMesh) -> &[u8] {
-    request.0.source()
-}
-
-pub(super) fn prepared_step_mesh_size(request: &PreparedStepMesh) -> f64 {
-    request.0.max_length_mm()
-}
-
-#[expect(clippy::boxed_local, reason = "CXX opaque 生成请求由调用方独占移交")]
-pub(super) fn step_mesh_commit(
-    service: &mut StepMeshProject,
-    request: Box<PreparedStepMesh>,
-    data: bridge::TetMeshData,
-    source_face_count: u32,
-    face_ids: Vec<u32>,
-) -> Result<String, ProjectError> {
-    let mesh = tet_mesh_from_data(data).map_err(ProjectError::CommandInvalid)?;
-    let record =
-        service
-            .service
-            .commit_step_mesh(request.0, mesh, source_face_count, face_ids, || false)?;
-    Ok(record.id)
+        .generate_step_mesh(Path::new(source), size_mm)
+        .map(|record| record.id)
 }
 
 pub(super) fn step_mesh_list(service: &StepMeshProject) -> Result<String, ProjectError> {
@@ -115,13 +90,21 @@ mod tests {
     use super::*;
     use std::fs;
 
-    fn tetrahedron() -> bridge::TetMeshData {
-        bridge::TetMeshData {
-            nodes: vec![0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 1.],
-            tets: vec![0, 1, 2, 3],
-            tet_regions: vec![0],
-            boundary: vec![1, 2, 3, 0, 3, 2, 0, 1, 3, 0, 2, 1],
-            boundary_groups: vec![0, 1, 2, 3],
+    fn tetrahedron() -> panta_mesh::TetMesh {
+        panta_mesh::TetMesh {
+            nodes: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+            tets: vec![panta_mesh::Tetrahedron {
+                nodes: [0, 1, 2, 3],
+                region: 0,
+            }],
+            boundary: [[1, 2, 3], [0, 3, 2], [0, 1, 3], [0, 2, 1]]
+                .into_iter()
+                .enumerate()
+                .map(|(group, nodes)| panta_mesh::SurfaceTriangle {
+                    nodes,
+                    group: group as u32,
+                })
+                .collect(),
             region_count: 1,
             boundary_group_count: 4,
         }
@@ -144,12 +127,14 @@ mod tests {
         let source_bytes = include_bytes!("../../../tests/fixtures/geometry/box_mm.step");
         fs::write(&source, source_bytes)?;
         let source_path = source.display().to_string();
-        assert!(step_mesh_prepare(&service, &source_path, "not-a-number").is_err());
-        let request = step_mesh_prepare(&service, &source_path, "2.5")?;
-        assert_eq!(prepared_step_mesh_source(&request), source_bytes);
-        assert_eq!(prepared_step_mesh_size(&request), 2.5);
-        // 宿主提供网格；这里验证桥接发布，不调用原生网格生成器。
-        let asset = step_mesh_commit(&mut service, request, tetrahedron(), 4, vec![2, 1, 3, 0])?;
+        assert!(step_mesh_generate(&mut service, &source_path, "not-a-number").is_err());
+        let request = service.service.prepare_step_mesh(&source, 2.5)?;
+        assert_eq!(request.source(), source_bytes);
+        assert_eq!(request.max_length_mm(), 2.5);
+        let asset = service
+            .service
+            .commit_step_mesh(request, tetrahedron(), 4, vec![2, 1, 3, 0], || false)?
+            .id;
         let reopened = mesh_cli_open_project(&project.path)?;
         let listed = step_mesh_list(&reopened)?;
         assert!(listed.starts_with("asset_id\trevision\tsource_sha256\n"));
@@ -202,10 +187,15 @@ mod tests {
         assert_eq!(fs::read(&section)?, section_bytes);
         assert!(step_mesh_export_vtu(&reopened, "missing", &export_path).is_err());
         assert_eq!(fs::read(&export)?, exported);
-        let invalid = step_mesh_prepare(&service, &source_path, "1")?;
+        let invalid = service.service.prepare_step_mesh(&source, 1.)?;
         let mut malformed = tetrahedron();
         malformed.nodes.pop();
-        assert!(step_mesh_commit(&mut service, invalid, malformed, 4, vec![2, 1, 3, 0]).is_err());
+        assert!(
+            service
+                .service
+                .commit_step_mesh(invalid, malformed, 4, vec![2, 1, 3, 0], || false)
+                .is_err()
+        );
         assert_eq!(step_mesh_list(&service)?, listed);
         assert_eq!(fs::read(&project.path)?, manifest);
         assert_eq!(

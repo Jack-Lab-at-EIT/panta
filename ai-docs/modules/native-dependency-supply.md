@@ -4,7 +4,7 @@
 
 ## 当前实现
 
-VTK、OCCT、Netgen 与 GoogleTest SDK 的生产、自检和发布由独立仓库 [sdk-packaging](https://github.com/Jack-Lab-at-EIT/sdk-packaging) 负责；Panta 仅在 `native/cmake/sdk-provision.cmake` 维护消费端 manifest。供给逻辑校验版本、平台、SHA256、缓存归档与 staging package；配置失败时不会退回系统包或本地源码构建。VTK WebGPU 单独发布，OCCT 与启用 `USE_OCC` 的 Netgen 成对发布以保持 C++ ABI 一致。实际消费版本、资产和验证证据以任务 031/038 与 manifest 为准。
+VTK、OCCT、Gmsh 与 GoogleTest SDK 的生产、自检和发布由独立仓库 [sdk-packaging](https://github.com/Jack-Lab-at-EIT/sdk-packaging) 负责；Panta 仅在 `native/cmake/sdk-provision.cmake` 维护消费端 manifest。供给逻辑校验版本、平台、SHA256、缓存归档与 staging package；配置失败时不会退回系统包或本地源码构建。VTK WebGPU 单独发布，OCCT 可单独发布，也与 Gmsh C++ SDK 成对发布。Panta 网格 worker 消费同一配对发布的两份归档，使用同一套 OCCT ABI。实际消费版本、资产和验证证据见 manifest 及任务 031、038、202。
 
 Qt、CMake 和 Ninja 使用各自的工具链供给入口；GoogleTest 虽由测试构建按需消费，仍属于本模块的 SDK manifest。实现与升级约束见[依赖获取规范](../standards/dependency-acquisition.md)。
 

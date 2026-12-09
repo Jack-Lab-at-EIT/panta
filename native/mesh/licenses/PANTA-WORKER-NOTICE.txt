@@ -1,0 +1,4 @@
+panta-mesh-worker  Copyright (C) 2026 Yuki
+
+The distributed combination of panta-mesh-worker and Gmsh is licensed under
+the GNU General Public License, version 3. See GPL-3.0.txt.

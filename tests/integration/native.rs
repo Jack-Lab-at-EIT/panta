@@ -229,8 +229,8 @@ mod tests {
     #[test]
     fn recognizes_google_test_discovery_placeholders() -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(
-            unbuilt_target_from_name("panta_mesh_netgen_test_NOT_BUILT")?,
-            Some("panta_mesh_netgen_test".into())
+            unbuilt_target_from_name("panta_bridge_project_view_model_test_NOT_BUILT")?,
+            Some("panta_bridge_project_view_model_test".into())
         );
         assert_eq!(unbuilt_target_from_name("Mesh.ValidatesInput")?, None);
         Ok(())

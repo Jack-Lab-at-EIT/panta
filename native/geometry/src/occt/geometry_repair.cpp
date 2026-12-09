@@ -556,7 +556,7 @@ GeometryRepairCandidate sew_brep(std::string_view brep, double tolerance_mm) {
         BRepBuilderAPI_Sewing sewing(tolerance_mm, true, true, true, false);
         TopoDS_Shape sewn;
         if (already_closed) {
-            // 闭合壳沿用原边，保留 Netgen 划分所用的裁剪曲线。
+            // 闭合壳沿用原边，保留网格划分所用的裁剪曲线。
             sewn = source_shell;
         } else {
             sewing.Add(source_shell);

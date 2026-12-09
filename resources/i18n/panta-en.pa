@@ -1017,10 +1017,6 @@ generation-failed-with-log:
   src: Volume mesh generation failed. See the mesh log.
   tr: Volume mesh generation failed. See the mesh log.
 
-surface-generation-failed:
-  src: Surface meshing failed. Try a smaller global edge length.
-  tr: Surface meshing failed. Try a smaller global edge length.
-
 loading-preview:
   src: Loading mesh preview…
   tr: Loading mesh preview…
@@ -1028,6 +1024,10 @@ loading-preview:
 volume-preview:
   src: Volume mesh preview
   tr: Volume mesh preview
+
+preserved-surface-notice:
+  src: Original surface mesh was preserved. Target edge length applies only to newly generated cells.
+  tr: Original surface mesh was preserved. Target edge length applies only to newly generated cells.
 
 cancel-volume:
   src: Cancelling mesh generation…

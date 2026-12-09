@@ -437,7 +437,6 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
         QString geometryDiagnosis;
         QString geometryReport;
         bool geometryCanRepair = false;
-        bool surfaceMeshingFailed = false;
         QString error;
         QString asset;
     };

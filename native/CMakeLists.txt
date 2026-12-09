@@ -61,7 +61,6 @@ if(PANTA_ENABLE_FFI_TEST)
   endif()
   if(NOT EXISTS "${PANTA_FFI_INCLUDE_DIR}/panta_ffi.h"
      OR NOT EXISTS "${PANTA_FFI_INCLUDE_DIR}/panta_platform_ffi.h"
-     OR NOT EXISTS "${PANTA_FFI_INCLUDE_DIR}/panta_mesh_ffi.h"
      OR NOT EXISTS "${PANTA_FFI_INCLUDE_DIR}/panta_export_ffi.h"
      OR NOT EXISTS "${PANTA_FFI_INCLUDE_DIR}/panta_fill_ffi.h"
      OR NOT EXISTS "${PANTA_FFI_INCLUDE_DIR}/panta_step_mesh_ffi.h"
@@ -114,8 +113,8 @@ qt_policy(SET QTP0001 NEW)
 qt_policy(SET QTP0004 NEW)
 qt_policy(SET QTP0005 NEW)
 
-# 预编译 SDK 供给（任务 031）：manifest 登记与 staging 供给 API；VTK/OCCT/
-# Netgen 供应用例引擎，GoogleTest 仅供 BUILD_TESTING；固定制品见
+# 预编译 SDK 供给（任务 031）：manifest 登记与 staging 供给 API；VTK/OCCT
+# 供应用例引擎，GoogleTest 仅供 BUILD_TESTING；固定制品见
 # dependency-acquisition.md，不回退系统库或源码获取。
 include(cmake/sdk-provision.cmake)
 # Windows 开发裸启运行库部署（任务 083）：依赖 qt-provision 的 QT_STAGING
@@ -141,6 +140,12 @@ if(BUILD_TESTING)
       "-DCONSUMER_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/cmake/tests/sdk/consumer" -P
       "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tests/check-sdk-provision.cmake")
   set_tests_properties(Build.SdkProvision PROPERTIES LABELS "build")
+  add_test(
+    NAME Build.SdkDllDeployment
+    COMMAND
+      "${CMAKE_COMMAND}" "-DTEST_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}/sdk-dll-deployment-test" -P
+      "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tests/check-sdk-dll-deployment.cmake")
+  set_tests_properties(Build.SdkDllDeployment PROPERTIES LABELS "build")
   # GoogleTest v1.18.0 通过固定 manifest 下载并缓存到共享 SDK 根目录。
   # GMock 所需制品见 ai-docs/standards/dependency-acquisition.md 的 GoogleTest 条目。
   panta_require_sdk(googletest PANTA_GOOGLETEST_STAGING)
@@ -151,41 +156,42 @@ add_subdirectory(foundation)
 add_subdirectory(i18n)
 # OCCT STEP 适配（任务 009、135）：经 031 固定供给消费 OpenCASCADE SDK，
 # 无 Qt/QML 依赖。
+panta_require_sdk(occt PANTA_OCCT_STAGING)
 add_subdirectory(geometry)
-# Mesh IR 与 Netgen 适配（任务 010）：netgen 侧依赖 OCCT targets，
-# 在 geometry 之后加入构建图。
-add_subdirectory(mesh)
-# Qt 平台服务由 Shell 使用，Bridge 关闭时也须构建；先于 Bridge 声明目标以便解析链接边。
-add_subdirectory(qt-adapter)
+# 只有计算子进程链接 Gmsh。它与几何适配共用配对的 OCCT SDK。
+panta_require_sdk(gmsh PANTA_GMSH_STAGING)
+set(_panta_runtime_sdks occt gmsh)
 # VTK 原生视口核心（任务 007）：bridge 经 Panta.Bridge 注册 CaeViewport；
 # 诊断构建（AppNoBridge）不带 VTK。
 if(PANTA_ENABLE_BRIDGE_MODULE)
   # Qt 的应用依赖扫描从 app 目录遍历视口的链接接口，需要能解析 VTK targets。
   panta_require_sdk(vtk PANTA_VTK_STAGING)
-  add_subdirectory(vtk-io)
-  add_subdirectory(visualization)
-  add_subdirectory(bridge)
+  list(APPEND _panta_runtime_sdks vtk)
 endif()
 
-# 安装时扫描 app 的真实动态依赖；搜索目录来自锁定供给树，避免依赖开发机
-# 的 DYLD_LIBRARY_PATH、LD_LIBRARY_PATH 或 PATH 才能解析 SDK 运行库。
+# 安装扫描与开发部署共享同一组已加载 SDK 的运行库。
 set(PANTA_RUNTIME_DEPENDENCY_DIRS)
-panta_sdk_triple(_panta_runtime_triple)
-foreach(_panta_sdk IN ITEMS vtk occt netgen)
-  get_property(_panta_sdk_version GLOBAL PROPERTY "panta_sdk_version_${_panta_sdk}")
-  set(_panta_sdk_root
-      "${PANTA_SDK_PROVISION_DIR}/${_panta_sdk}/${_panta_sdk_version}/${_panta_runtime_triple}")
-  if(EXISTS "${_panta_sdk_root}")
+set(PANTA_RUNTIME_SDK_DLLS)
+foreach(_panta_sdk IN LISTS _panta_runtime_sdks)
+  string(TOUPPER "${_panta_sdk}" _panta_sdk_key)
+  set(_panta_sdk_root "${PANTA_${_panta_sdk_key}_STAGING}")
+  if(WIN32)
     file(
       GLOB_RECURSE _panta_sdk_runtime_files
       LIST_DIRECTORIES false
-      "${_panta_sdk_root}/*.dylib" "${_panta_sdk_root}/*.so" "${_panta_sdk_root}/*.so.*"
       "${_panta_sdk_root}/*.dll")
-    foreach(_panta_sdk_runtime_file IN LISTS _panta_sdk_runtime_files)
-      get_filename_component(_panta_sdk_runtime_dir "${_panta_sdk_runtime_file}" DIRECTORY)
-      list(APPEND PANTA_RUNTIME_DEPENDENCY_DIRS "${_panta_sdk_runtime_dir}")
-    endforeach()
+    list(APPEND PANTA_RUNTIME_SDK_DLLS ${_panta_sdk_runtime_files})
+  else()
+    file(
+      GLOB_RECURSE _panta_sdk_runtime_files
+      LIST_DIRECTORIES false
+      "${_panta_sdk_root}/*.dylib" "${_panta_sdk_root}/*.so" "${_panta_sdk_root}/*.so.*")
   endif()
+  set(PANTA_${_panta_sdk_key}_RUNTIME_FILES "${_panta_sdk_runtime_files}")
+  foreach(_panta_sdk_runtime_file IN LISTS _panta_sdk_runtime_files)
+    get_filename_component(_panta_sdk_runtime_dir "${_panta_sdk_runtime_file}" DIRECTORY)
+    list(APPEND PANTA_RUNTIME_DEPENDENCY_DIRS "${_panta_sdk_runtime_dir}")
+  endforeach()
 endforeach()
 list(REMOVE_DUPLICATES PANTA_RUNTIME_DEPENDENCY_DIRS)
 
@@ -195,6 +201,15 @@ if(WIN32)
   string(REPLACE ";" "\n" _panta_runtime_dependency_dirs_text "${PANTA_RUNTIME_DEPENDENCY_DIRS}")
   file(WRITE "${CMAKE_BINARY_DIR}/panta-runtime-dependency-dirs.txt"
        "${_panta_runtime_dependency_dirs_text}")
+endif()
+
+add_subdirectory(mesh)
+# Qt 平台服务由 Shell 使用，Bridge 关闭时也须构建；先于 Bridge 声明目标以便解析链接边。
+add_subdirectory(qt-adapter)
+if(PANTA_ENABLE_BRIDGE_MODULE)
+  add_subdirectory(vtk-io)
+  add_subdirectory(visualization)
+  add_subdirectory(bridge)
 endif()
 
 # qml/ 位于仓库根（repository-layout）；二进制目录固定在 native 构建树内。
@@ -210,42 +225,34 @@ endif()
 
 # 应用随动态 SDK 库一起部署时也要带上各 SDK 的许可证与制品来源记录。
 # 只复制运行时依赖，不把 SDK 头文件、静态库和 CMake 包装进应用安装树。
-if(PANTA_ENABLE_BRIDGE_MODULE)
-  panta_sdk_triple(_panta_runtime_triple)
-  if(APPLE)
-    set(_panta_runtime_resource_dir "panta.app/Contents/Resources")
-  else()
-    set(_panta_runtime_resource_dir "share/panta")
-  endif()
-  foreach(_panta_sdk IN ITEMS vtk occt netgen)
-    get_property(_panta_sdk_version GLOBAL PROPERTY "panta_sdk_version_${_panta_sdk}")
-    set(_panta_sdk_root
-        "${PANTA_SDK_PROVISION_DIR}/${_panta_sdk}/${_panta_sdk_version}/${_panta_runtime_triple}")
-    # install() 会把源路径写入 cmake_install.cmake；将 Windows 反斜杠转成
-    # CMake 路径分隔符，避免 `\a`、`\t` 等被安装脚本当作转义序列。
-    string(REPLACE "\\" "/" _panta_sdk_root "${_panta_sdk_root}")
-    if(EXISTS "${_panta_sdk_root}/share/licenses")
-      install(
-        DIRECTORY "${_panta_sdk_root}/share/licenses/"
-        DESTINATION "${_panta_runtime_resource_dir}/licenses"
-        COMPONENT Runtime)
-    endif()
-    if(EXISTS "${_panta_sdk_root}/panta-sdk.json")
-      install(
-        FILES "${_panta_sdk_root}/panta-sdk.json"
-        DESTINATION "${_panta_runtime_resource_dir}/sdk/${_panta_sdk}"
-        COMPONENT Runtime)
-    endif()
-  endforeach()
-endif()
-
-# Qt 的 SPDX/CycloneDX 文档含运行时依赖逐组件的许可证表达式与来源信息。
-# 所有构建变体都会部署 Qt，即使裁掉 Bridge 也要保留这份机器可读清单。
 if(APPLE)
   set(_panta_runtime_resource_dir "panta.app/Contents/Resources")
 else()
   set(_panta_runtime_resource_dir "share/panta")
 endif()
+foreach(_panta_sdk IN LISTS _panta_runtime_sdks)
+  string(TOUPPER "${_panta_sdk}" _panta_sdk_key)
+  file(TO_CMAKE_PATH "${PANTA_${_panta_sdk_key}_STAGING}" _panta_sdk_root)
+  install(
+    DIRECTORY "${_panta_sdk_root}/share/licenses/"
+    DESTINATION "${_panta_runtime_resource_dir}/licenses"
+    COMPONENT Runtime)
+  install(
+    FILES "${_panta_sdk_root}/panta-sdk.json"
+    DESTINATION "${_panta_runtime_resource_dir}/sdk/${_panta_sdk}"
+    COMPONENT Runtime)
+endforeach()
+install(
+  FILES "${CMAKE_CURRENT_SOURCE_DIR}/mesh/licenses/GPL-3.0.txt"
+        "${CMAKE_CURRENT_SOURCE_DIR}/mesh/licenses/PANTA-WORKER-NOTICE.txt"
+  DESTINATION "${_panta_runtime_resource_dir}/licenses/Gmsh"
+  COMPONENT Runtime)
+install(
+  FILES "${CMAKE_CURRENT_SOURCE_DIR}/../LICENSE"
+  DESTINATION "${_panta_runtime_resource_dir}/licenses/Panta"
+  COMPONENT Runtime)
+
+# Qt 的 SPDX/CycloneDX 文档含运行时依赖逐组件的许可证表达式与来源信息。
 string(REPLACE "\\" "/" _panta_qt_staging "${QT_STAGING}")
 install(
   DIRECTORY "${_panta_qt_staging}/sbom/"

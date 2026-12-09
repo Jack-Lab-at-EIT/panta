@@ -1,4 +1,4 @@
-//! 面向工程旁置文件的版本化 Mesh 编解码；不依赖 VTK / Netgen 内存布局。
+//! 面向工程旁置文件的版本化 Mesh 编解码，独立于后端内存布局。
 
 use crate::{IndexedMesh, SurfaceMesh, TetMesh, validate_tet_mesh};
 use sha2::{Digest, Sha256};

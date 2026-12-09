@@ -1,4 +1,5 @@
 /// OCCT 形状的进程内所有权、恢复和显式释放。
+#include "gmsh_shape_access.hpp"
 #include "occt_import.hpp"
 #include "shape_repository_internal.hpp"
 #include <BRepBndLib.hxx>
@@ -10,6 +11,7 @@
 #include <istream>
 #include <mutex>
 #include <panta/geometry/geometry_import.hpp>
+#include <string>
 #include <unordered_map>
 #include <utility>
 
@@ -144,6 +146,29 @@ ShapeFacesResult query_shape_faces(ShapeRef shape) {
     return result;
 }
 
+ShapeRepositoryStatus detail::with_gmsh_shape(ShapeRef shape, const ShapeCallback& callback,
+                                              std::string& error_detail) {
+    const std::lock_guard<std::mutex> lock(detail::occt_mutex());
+    ShapeRepositoryStatus status = ShapeRepositoryStatus::kNone;
+    const ShapeEntry* entry = find_shape(shape, status);
+    if (!entry) {
+        error_detail = status == ShapeRepositoryStatus::kRevisionMismatch
+                           ? "shape revision does not match"
+                           : "shape handle was not found";
+        return status;
+    }
+    try {
+        callback(entry->shape, entry->faces);
+        return ShapeRepositoryStatus::kNone;
+    } catch (const std::exception& error) {
+        error_detail = error.what();
+        return ShapeRepositoryStatus::kInternalFailure;
+    } catch (...) {
+        error_detail = "unknown exception while importing the shape into Gmsh";
+        return ShapeRepositoryStatus::kInternalFailure;
+    }
+}
+
 ShapeRepositoryStatus release_shape(ShapeRef shape) {
     const std::lock_guard<std::mutex> lock(detail::occt_mutex());
     ShapeRepositoryStatus status = ShapeRepositoryStatus::kNone;
@@ -181,18 +206,6 @@ GeometryImportResult register_shape(DecodedShape decoded, bool require_solid) {
         result.summary = {};
     }
     return result;
-}
-
-ShapeRepositoryStatus with_shape(ShapeRef shape, ShapeConsumer consumer, void* context) {
-    if (consumer == nullptr)
-        return ShapeRepositoryStatus::kNotFound;
-    const std::lock_guard<std::mutex> lock(detail::occt_mutex());
-    ShapeRepositoryStatus status = ShapeRepositoryStatus::kNone;
-    const ShapeEntry* entry = find_shape(shape, status);
-    if (!entry)
-        return status;
-    consumer(entry->shape, entry->faces, context);
-    return ShapeRepositoryStatus::kNone;
 }
 
 } // namespace detail

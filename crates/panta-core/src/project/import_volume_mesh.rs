@@ -3,6 +3,9 @@
 use super::analysis_mesh_type::{MeshSource, mesh_source};
 use super::command_job::PendingProjectOperation;
 use super::mesh_assets::{self, VolumeOrigin};
+use super::mesh_worker::{
+    MeshSurfaceStrategy, MeshWorkerMetadata, MeshWorkerResult, current_recipe_id,
+};
 use super::model::{MeshAssetRef, next_revision};
 use super::{
     ImportRecord, ProjectError, ProjectOperationCompletion, ProjectService, ProjectState,
@@ -12,6 +15,7 @@ use panta_file_exchange::import::ImportFormat;
 use panta_mesh::{MeshAsset, SurfaceMesh, TetMesh};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -28,6 +32,10 @@ pub(super) struct VolumeImport {
     pub(super) geometry_repair_ordinal: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     geometry_identity: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mesher: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) surface_strategy: Option<MeshSurfaceStrategy>,
 }
 
 impl VolumeImport {
@@ -40,6 +48,8 @@ impl VolumeImport {
             geometry_digest: None,
             geometry_repair_ordinal: 0,
             geometry_identity: None,
+            mesher: None,
+            surface_strategy: None,
         }
     }
 
@@ -48,6 +58,11 @@ impl VolumeImport {
     }
 
     pub(super) fn matches_source(&self, record: &ImportRecord, surface: &MeshAssetRef) -> bool {
+        if (self.mesher.is_some() || self.surface_strategy.is_some())
+            && self.reuses_indexed_source()
+        {
+            return false;
+        }
         if self.geometry_repair_ordinal > 0 {
             return record.id == self.import_id
                 && surface.kind == "surface"
@@ -245,13 +260,42 @@ impl PreparedImportVolumeMesh {
         Ok(mesh)
     }
 
+    /// 将准入时冻结的表面资产原样复制到 worker 目录，并返回其清单摘要。
+    pub fn stage_surface(&self, destination: &Path) -> Result<String, ProjectError> {
+        check_cancelled(&self.cancelled)?;
+        let source = &self.candidate.mesh_assets[&self.generation.surface_asset_id];
+        let path = resolve_asset_path(
+            mesh_assets::project_root(&self.candidate)?,
+            &source.relative_path,
+        )?;
+        std::fs::copy(path, destination)
+            .map_err(|error| ProjectError::ManifestInvalid(error.to_string()))?;
+        check_cancelled(&self.cancelled)?;
+        Ok(source.digest.clone())
+    }
+
     /// 无论生成、读取或提交是否成功，都返回同一请求的一个完成值。
     pub fn finish(self, outcome: Result<TetMesh, ProjectError>) -> ProjectOperationCompletion {
+        self.finish_result(outcome.map(|mesh| (mesh, None)))
+    }
+
+    /// 将已核对的独立计算结果和来源元数据一同发布。
+    pub(super) fn finish_computed(
+        self,
+        outcome: Result<MeshWorkerResult, ProjectError>,
+    ) -> ProjectOperationCompletion {
+        self.finish_result(outcome.map(|result| (result.mesh, Some(result.metadata))))
+    }
+
+    fn finish_result(
+        self,
+        outcome: Result<(TetMesh, Option<MeshWorkerMetadata>), ProjectError>,
+    ) -> ProjectOperationCompletion {
         let Self {
             identity,
             cancelled,
             candidate,
-            generation,
+            mut generation,
         } = self;
         // 停止失败时子进程可能仍在运行。保留该诊断，而普通计算结果仍以取消为先。
         let outcome = match outcome {
@@ -262,7 +306,11 @@ impl PreparedImportVolumeMesh {
         };
         let result = (|| {
             check_cancelled(&cancelled)?;
-            let mesh = outcome?;
+            let (mesh, metadata) = outcome?;
+            if let Some(metadata) = metadata {
+                generation.mesher = Some(metadata.recipe);
+                generation.surface_strategy = Some(metadata.surface);
+            }
             let digest = candidate.mesh_assets[&generation.surface_asset_id]
                 .digest
                 .clone();
@@ -340,6 +388,8 @@ impl ProjectService {
                 .or_else(|| repair.map(|repair| repair.brep_digest.clone())),
             geometry_repair_ordinal: ordinal,
             geometry_identity: repair.map(|repair| repair.geometry_identity.clone()),
+            mesher: None,
+            surface_strategy: None,
         };
         if !generation.matches_source(record, surface)
             || repair.is_some_and(|repair| !generation.matches_repair(repair))
@@ -385,10 +435,12 @@ impl ProjectService {
         if !max_size_mm.is_finite() || max_size_mm <= 0.0 {
             return None;
         }
+        let recipe = current_recipe_id().ok()?;
         self.volume_mesh_refs_for_import(part)
             .filter(|asset| {
                 asset.volume_import.as_ref().is_some_and(|origin| {
                     origin.geometry_repair_ordinal == ordinal
+                        && origin.mesher.as_deref() == Some(recipe)
                         && origin
                             .max_size_mm
                             .is_some_and(|size| size.to_bits() == max_size_mm.to_bits())
@@ -402,6 +454,15 @@ impl ProjectService {
         let (_, asset) = self.generated_volume_asset(asset).ok()?;
         let origin = asset.volume_import.as_ref()?;
         Some((origin.geometry_repair_ordinal, origin.max_size_mm?))
+    }
+
+    /// 已发布的离散体网格在生成时是否保留了原始表面三角形。
+    pub fn volume_mesh_preserves_surface(&self, asset: &str) -> bool {
+        self.current
+            .as_ref()
+            .and_then(|state| state.mesh_assets.get(asset))
+            .and_then(|asset| asset.volume_import.as_ref())
+            .is_some_and(|origin| origin.surface_strategy == Some(MeshSurfaceStrategy::Preserved))
     }
 
     /// 列出同一导入表面的已提交体网格修订，从新到旧，不读取载荷。

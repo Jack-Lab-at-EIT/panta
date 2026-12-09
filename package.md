@@ -28,6 +28,14 @@ macOS 先在系统临时目录部署 Qt 并检查动态库和签名，通过后�
 cargo panta-run --locked -p panta-tests -- package-mesh-worker target/package/debug
 ```
 
+## Gmsh 运行组件
+
+安装包内的 `panta-mesh-worker` 与 `panta` 位于同一可执行文件目录。worker 使用配对的 Gmsh 4.15.2 与 OCCT 8.0.2，直接读取工程冻结的二进制 B-rep，并通过 C++ API 生成网格。安装冒烟测试使用包内实际程序和运行库。[网格后端规范](ai-docs/standards/gmsh.md)
+
+worker 与 Gmsh 的组合作品按 GPLv3 分发。随安装包提供 worker 的版权声明、Panta 的 Apache-2.0、Gmsh 上游许可和 GPLv3 文本。公共打包流程的 `panta-source.tar.gz` 对应同一次构建使用的 Panta 修订，Gmsh 修改后源码、配对 OCCT 源码和 SDK 构建配方随配对 Release 获取。[SDK 配对制品与源码](https://github.com/Jack-Lab-at-EIT/sdk-packaging/releases/tag/sdk-occt-gmsh-8.0.2-4.15.2)
+
+桌面与 worker 通过请求、冻结几何和网格文件交接。组合发行的授权范围还取决于这套协议的耦合程度和实际交付方式。向用户分发 GPLv3 二进制时，下载位置须提供完整对应源码或等效下载途径。采用 Gmsh 商业许可证发行后续闭源版本时，须确认授权覆盖修改版及其交付方式。[GNU GPL 聚合说明](https://www.gnu.org/licenses/gpl-faq.html#MereAggregation) · [GPLv3 第 6 节](https://opensource.org/license/gpl-3.0) · [Gmsh 商业授权](https://gmsh.info/#Licensing)
+
 ## Windows 本地内部包
 
 在本机 `3rdparty/` 下准备一个运行包，例如 `3rdparty/solid-3d-runtime/`。可执行文件须适用于目标 Windows 架构，配置使用本地维护者提供的值。打包只复制下列文件和 `licenses/` 中的普通文件。运行程序应当自包含，或依赖目标机预装的运行库。
@@ -73,4 +81,4 @@ macOS 内部包已验证签名及安装后预检，Windows 和 Linux 的内部�
 | Windows x86_64 | `panta-windows-x86_64.zip` |
 | Linux x86_64 | `panta-linux-x86_64.tar.gz` |
 
-在对应运行的 Artifacts 下载归档，解压一次即可使用。工作流目前设定保留 1 天。公开流程调用普通打包入口，不附加本地运行组件。目前该工作流只交付测试归档，GitHub Release、平台安装器和自动更新未在此自动发布。
+在对应运行的 Artifacts 下载归档，解压一次即可使用。同一次运行也提供匹配的 `panta-source.tar.gz`。工作流目前设定保留 1 天。公开流程调用普通打包入口，交付供测试的可搬迁包。

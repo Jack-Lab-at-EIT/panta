@@ -16,7 +16,7 @@
 ## 必读
 
 - [重库适配与 Rust 领域模块](../architecture/native-domain-boundaries.md)、[网格架构](../architecture/mesh.md)、[可视化架构](../architecture/visualization.md)
-- [分层](../standards/layering.md)、[CXX](../standards/cxx.md)、[跨语言边界](../standards/ffi.md)、[Netgen](../standards/netgen.md)、[VTK](../standards/vtk.md)
+- [分层](../standards/layering.md)、[CXX](../standards/cxx.md)、[跨语言边界](../standards/ffi.md)、[Netgen（历史）](https://github.com/Jack-Lab-at-EIT/panta/blob/85cfcba010833e9526e12236d31104a649ce0a5f/ai-docs/standards/netgen.md)、[VTK](../standards/vtk.md)
 - [Rust](../standards/rust.md)、[注释](../standards/comments.md)、[测试](../standards/testing.md)、[验证与评审](../standards/validation-and-review.md)
 - [代码生命周期](../standards/code-lifecycle.md)、[仓库文件](../standards/repository-hygiene.md)、[文档](../standards/documentation.md)、[提交](../standards/commits.md)
 

@@ -55,7 +55,18 @@ jobs:
         shell: pwsh
         run: |
           $buildDir = (Resolve-Path 'target/native/release').Path
+          $appExecutables = @(
+            @(
+              (Join-Path $buildDir 'app/panta.exe'),
+              (Join-Path $buildDir 'panta.exe')
+            ) | Where-Object { Test-Path -LiteralPath $_ }
+          )
+          if ($appExecutables.Count -ne 1) {
+            throw "预期唯一的桌面构建产物，找到 $($appExecutables.Count) 个：$($appExecutables -join '; ')"
+          }
+          $builtExe = [IO.Path]::GetFullPath($appExecutables[0])
           $expectedManifest = [IO.Path]::GetFullPath((Join-Path $buildDir 'app/panta.exe.manifest'))
+          $ninjaTarget = [IO.Path]::GetRelativePath($buildDir, $builtExe).Replace('\', '/')
           $cachePath = Join-Path $buildDir 'CMakeCache.txt'
           $makeProgramEntry = Select-String -Path $cachePath -Pattern '^CMAKE_MAKE_PROGRAM:[^=]+=([^\r\n]+)$' | Select-Object -First 1
           if (-not $makeProgramEntry) {
@@ -67,9 +78,9 @@ jobs:
             throw "CMakeCache.txt 中没有 CMAKE_RC_COMPILER：$cachePath"
           }
           $expectedManifestTool = [IO.Path]::GetFullPath((Join-Path (Split-Path $rcCompilerEntry.Matches[0].Groups[1].Value -Parent) 'mt.exe'))
-          $commands = @(& $ninja -C $buildDir -t commands panta_native_app)
+          $commands = @(& $ninja -C $buildDir -t commands -s $ninjaTarget)
           if ($LASTEXITCODE -ne 0) {
-            throw "无法读取 panta_native_app 的 Ninja 链接命令（退出码 $LASTEXITCODE）"
+            throw "无法读取桌面产物的 Ninja 链接命令（$ninjaTarget，退出码 $LASTEXITCODE）"
           }
           $linkCommands = @($commands | Where-Object { $_ -match 'vs_link_exe' })
           if ($linkCommands.Count -ne 1) {
@@ -103,6 +114,7 @@ jobs:
             throw "Windows SDK mt.exe 或 Qt 生成的源 manifest 不存在：$expectedManifestTool；$expectedManifest"
           }
           Add-Content -Path $env:GITHUB_ENV -Value "PANTA_WINDOWS_MANIFEST_TOOL=$expectedManifestTool"
+          Add-Content -Path $env:GITHUB_ENV -Value "PANTA_WINDOWS_APP_EXECUTABLE=$builtExe"
           $null = [xml](Get-Content -Raw -LiteralPath $expectedManifest)
 
       - name: Create relocatable installation tree
@@ -113,13 +125,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $buildDir = 'target/native/release'
-          $builtExe = @(
-            (Join-Path $buildDir 'app/panta.exe'),
-            (Join-Path $buildDir 'panta.exe')
-          ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-          if (-not $builtExe) {
-            throw "native 构建产物未找到：$buildDir/app/panta.exe 或 $buildDir/panta.exe"
+          $builtExe = $env:PANTA_WINDOWS_APP_EXECUTABLE
+          if (-not $builtExe -or -not (Test-Path -LiteralPath $builtExe)) {
+            throw "已验证的桌面构建产物不存在：$builtExe"
           }
           $packagedExe = Join-Path $env:PACKAGE_DIR 'bin/panta.exe'
           $builtHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $builtExe).Hash
@@ -212,11 +220,14 @@ jobs:
             HDF5/mercury-LICENSE.txt \
             OCCT/LICENSE_LGPL_21.txt \
             OCCT/OCCT_LGPL_EXCEPTION.txt \
-            Netgen/LICENSE; do
+            Gmsh/LICENSE.txt \
+            Gmsh/GPL-3.0.txt \
+            Gmsh/PANTA-WORKER-NOTICE.txt \
+            Panta/LICENSE; do
             test -s "$resource_dir/licenses/$license"
           done
 
-          for sdk in vtk occt netgen; do
+          for sdk in vtk occt gmsh; do
             metadata="$resource_dir/sdk/$sdk/panta-sdk.json"
             test -s "$metadata"
           done
@@ -254,6 +265,20 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           path: target/package/archive/${{ matrix.archive }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 1
+
+  corresponding-source:
+    name: archive matching Panta source
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Archive the source revision used by the packages
+        run: git archive --format=tar.gz --prefix=panta-source/ --output=panta-source.tar.gz "$GITHUB_SHA"
+      - uses: actions/upload-artifact@v7
+        with:
+          path: panta-source.tar.gz
           archive: false
           if-no-files-found: error
           retention-days: 1

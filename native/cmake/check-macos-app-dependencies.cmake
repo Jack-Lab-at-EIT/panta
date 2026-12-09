@@ -15,6 +15,7 @@ file(
   GET_RUNTIME_DEPENDENCIES
   EXECUTABLES
   "${_panta_app_executable}"
+  "${_panta_bundle}/Contents/MacOS/panta-mesh-worker"
   MODULES
   ${_panta_plugins}
   BUNDLE_EXECUTABLE

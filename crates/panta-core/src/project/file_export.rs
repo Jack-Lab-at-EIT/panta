@@ -445,10 +445,19 @@ impl ProjectService {
             .as_deref()
             .and_then(decode_digest)
             .ok_or_else(|| invalid("The volume mesh has no usable source digest."))?;
-        let face_ids = asset
-            .step_generation
-            .as_ref()
-            .map_or_else(Vec::new, |step| step.boundary_group_face_ids.clone());
+        let face_ids = asset.step_generation.as_ref().map_or_else(
+            || {
+                if asset.volume_import.as_ref().is_some_and(|origin| {
+                    origin.surface_strategy == Some(super::mesh_worker::MeshSurfaceStrategy::Cad)
+                }) {
+                    // Gmsh 候选在发布前已把每个分组映射到原 CAD 面索引。
+                    (0..mesh.boundary_group_count).collect()
+                } else {
+                    Vec::new()
+                }
+            },
+            |step| step.boundary_group_face_ids.clone(),
+        );
         Ok((asset.revision, Input::Volume(mesh, face_ids, source_digest)))
     }
 }

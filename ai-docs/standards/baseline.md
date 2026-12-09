@@ -14,8 +14,8 @@
 | CMake + Ninja | CMake 4.4.3 + Ninja 1.13.2（Cargo 引导供给，固定工具资产已接入） | 按任务记录验收各平台 native 配置与部署 | 002 / 003 / 020 |
 | Qt | 6.12.1 官方预编译包，包含 qtbase、qtdeclarative、QtSvg、QtTools 和 StateMachine；macOS 最低部署版本为 14.4 | 三平台 CI 与桌面部署冒烟 | 013 / 133 |
 | VTK | V1 渲染后端：9.7.2 WebGPU；使用三平台预编译 hardware-window SDK，制品含 IOHDF | 原生 surface/view 与 Qt Quick 叠加、图形后端、ABI 与运行时加载 | 002 / 007 / 031 / 038 / 186 |
-| OCCT | CAD/STEP：8.0.1；优先使用与目标 ABI 匹配的预编译 SDK | STEP/元数据路径、模块裁剪、与 Netgen 组合实测 | 002 / 009 / 031 |
-| Netgen | 自有 Mesh IR 的生成器：v6.2.2604；优先使用与 OCCT 匹配的预编译 SDK | 与 OCCT 8.0.1 组合实测、C++ 接口与导出 targets | 002 / 010 / 031 |
+| OCCT | 8.0.2；从配对发布消费固定 ABI 的预编译 SDK | STEP/元数据路径、模块裁剪 | 009 / 031 / 202 |
+| Gmsh | 4.15.2；由独立 worker 通过 C++ API 生成 Tet4 | 来源面映射、离散重划分、运行库部署 | 199 / 201 |
 | Python 工具环境 | uv 0.12.18 管理 CPython 3.14.7，锁定质量工具依赖；业务运行时 / binding 未接入 | 版本与 wheel 摘要见 `pyproject.toml` / `uv.lock` | 014 |
 | Rust/C++ FFI | CXX | CXX 已接入；接口与所有权随功能验收 | 006 |
 | Python binding | pybind11 / Rust binding 候选 | 另建 task 决策 | 不在本轮必做范围 |

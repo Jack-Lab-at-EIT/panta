@@ -141,7 +141,7 @@ Cargo 的 [build script 规则](https://doc.rust-lang.org/cargo/reference/build-
 
 清单替换出错时，在 `Committing` 阶段核对磁盘清单与持久化凭据。确认未发布时进入 `Failed`，确认候选已发布时进入 `Committed`，仍无法判定时进入 `RecoveryRequired`。如果 `Writing` 获取写租约时发现上次导入的未决凭据，也进入 `RecoveryRequired`。GUI 显式打开工程时核对凭据，并在确认已发布后恢复工作区。候选清理与工程写入准入见[工程存储契约](../architecture/application-and-storage.md#存储契约)。
 
-取消请求与取消完成分开。`cancel_requested` 表示意图，只有工作单元停止发布结果、资源已安全移交或清理后才确认 `Cancelled`。不可中断的 OCCT / Netgen 阶段在安全检查点处理取消。开始提交前由 core 在同一串行决策中裁决取消与提交。已越过提交边界的取消请求不予受理。
+取消请求与取消完成分开。`cancel_requested` 表示意图，只有工作单元停止发布结果、资源已安全移交或清理后才确认 `Cancelled`。进程内的 OCCT 操作在安全检查点处理取消。体网格监督器终止并回收独立 worker 后处理取消。开始提交前由 core 在同一串行决策中裁决取消与提交。已越过提交边界的取消请求不予受理。
 
 事件信封由 Rust 持有 `(project_id, generation, task_id, attempt_id, input_revision)` 等相关性信息，具体类型由实施任务冻结。关闭 / 重开工程必须使准备结果与 UI 投递的 generation 失效；同一任务的重试不能接受上一 attempt 的结果。输入修订用于提交前校验，提交成功回执携带实际提交修订，不能因提交本身推进了 revision 就被通用“修订不匹配”过滤器丢弃。进程内每个事务的终态至多发布一次，迟到 / 重复完成和进度事件不会触发副作用或重启流程；过时 payload 的资源仍须释放。重试创建新事务或 attempt，不给终态添加隐含返回初态的边；当前方案不承诺崩溃后的 exactly-once 执行。
 
