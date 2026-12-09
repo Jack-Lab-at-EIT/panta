@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use panta_core::project::{ProjectCommand, ProjectService, ProjectSnapshot};
+use panta_core::project::{ProjectService, ProjectSnapshot};
 use panta_core::solver::{
     FillInputProfile, FillMeshPlan, SolverAdapter, SolverResult, SolverStatus,
 };
@@ -171,9 +171,10 @@ fn run(arguments: &[OsString]) -> Result<CommandOutput, String> {
                 .to_str()
                 .ok_or_else(|| "网格资产 ID 必须是有效 UTF-8".to_owned())?;
             service
-                .execute(ProjectCommand::Open {
-                    path: resolve_project_path(PathBuf::from(project), &current_directory),
-                })
+                .open_published(&resolve_project_path(
+                    PathBuf::from(project),
+                    &current_directory,
+                ))
                 .map_err(|error| error.to_string())?;
             FillMeshPlan::bind(&service, part, asset)
                 .map(CommandOutput::WrittenPath)
@@ -212,9 +213,10 @@ fn run(arguments: &[OsString]) -> Result<CommandOutput, String> {
                 .and_then(|value| value.parse::<u32>().ok())
                 .ok_or_else(|| "入口组必须是从 0 开始的编号".to_owned())?;
             service
-                .execute(ProjectCommand::Open {
-                    path: resolve_project_path(PathBuf::from(project), &current_directory),
-                })
+                .open_published(&resolve_project_path(
+                    PathBuf::from(project),
+                    &current_directory,
+                ))
                 .map_err(|error| error.to_string())?;
             let (_, mesh) = service
                 .read_generated_step_mesh(asset)
@@ -287,6 +289,32 @@ mod tests {
             .ok_or("invalid project was accepted")?;
 
         assert!(error.contains("project.manifest_invalid"));
+        Ok(())
+    }
+
+    #[test]
+    fn inspect_leaves_an_import_receipt_for_explicit_open() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let fixture = temp_directory::Fixture::new()?;
+        let mut service = ProjectService::new();
+        let project = service.create(&fixture.root, "CLI recovery")?;
+        let receipt = project.path.with_extension("panta.import-recovery.json");
+        std::fs::write(&receipt, b"invalid receipt")?;
+        let arguments = [
+            OsString::from("project"),
+            OsString::from("inspect"),
+            project.path.as_os_str().to_owned(),
+        ];
+        let inspected = run(&arguments)
+            .err()
+            .ok_or("inspect accepted the receipt")?;
+        let explicit = service
+            .open(&project.path)
+            .err()
+            .ok_or("invalid receipt was accepted")?;
+        assert!(inspected.contains("project.import_recovery_required"));
+        assert_ne!(inspected, explicit.to_string());
+        assert_eq!(std::fs::read(receipt)?, b"invalid receipt");
         Ok(())
     }
 

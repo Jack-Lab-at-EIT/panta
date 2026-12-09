@@ -12,6 +12,7 @@ states:
   Writing: active
   Committing: active
   Committed: terminal
+  RecoveryRequired: terminal
   Failed: terminal
   Cancelled: terminal
 transitions:
@@ -63,3 +64,11 @@ transitions:
     from: Committing
     on: fail
     to: Failed
+  commit-outcome-unknown:
+    from: Committing
+    on: recovery-required
+    to: RecoveryRequired
+  lease-recovery-required:
+    from: Writing
+    on: recovery-required
+    to: RecoveryRequired

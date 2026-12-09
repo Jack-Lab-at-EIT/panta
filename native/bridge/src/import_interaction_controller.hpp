@@ -31,6 +31,7 @@ class ImportInteractionController final : public QObject {
         Previewing,
         Ready,
         Submitting,
+        RecoveryRequired,
         ProjectionRefreshFailed
     };
     Q_ENUM(State)
@@ -78,6 +79,7 @@ class ImportInteractionController final : public QObject {
     void submitRejectedToReady();
     void importCommitted();
     void importFailed();
+    void recoveryRequired();
     void projectionRefreshFailed();
 
   private:
@@ -86,6 +88,7 @@ class ImportInteractionController final : public QObject {
     void startRequestedState();
     void onPreviewFinished(quint64 requestId, bool succeeded);
     void onImportFinished(quint64 requestId, bool operationSucceeded, bool projectionUpdated);
+    void onImportRecoveryRequired(quint64 requestId);
 
     ProjectViewModel* m_project;
     QStateMachine m_machine;

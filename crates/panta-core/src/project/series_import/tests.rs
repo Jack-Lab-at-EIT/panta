@@ -116,6 +116,24 @@ fn reopens_shared_grid_and_frame_specific_results() -> Result<(), Box<dyn std::e
     assert_eq!(fs::read_dir(package.join("assets/meshes"))?.count(), 1);
     assert_eq!(fs::read_dir(package.join("assets/results"))?.count(), 3);
     assert_eq!(reopened.imported_vtu_times(&record.id), [0.0, 0.125, 1.25]);
+    let capabilities = reopened
+        .asset_capabilities(&record.id)?
+        .ok_or("asset capabilities missing")?;
+    assert_eq!(
+        capabilities
+            .result_fields
+            .iter()
+            .map(|field| (field.frame, field.field.name.as_str(), field.time_s))
+            .collect::<Vec<_>>(),
+        [
+            (0, "fill_fraction", Some(0.0)),
+            (0, "mesh_nodes", Some(0.0)),
+            (1, "temperature", Some(0.125)),
+            (1, "mesh_nodes", Some(0.125)),
+            (2, "pressure", Some(1.25)),
+            (2, "mesh_nodes", Some(1.25)),
+        ]
+    );
     assert_eq!(
         reopened.imported_vtu_fields(&record.id)[0].name,
         "fill_fraction"
@@ -124,6 +142,7 @@ fn reopens_shared_grid_and_frame_specific_results() -> Result<(), Box<dyn std::e
         reopened.imported_vtu_fields_at(&record.id, 1)[0].name,
         "temperature"
     );
+    assert_eq!(reopened.imported_vtu_fields_at(&record.id, 1).len(), 2);
     assert_eq!(
         reopened.imported_vtu_fields_at(&record.id, 2)[0].units,
         "Pa"

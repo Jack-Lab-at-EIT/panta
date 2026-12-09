@@ -8,11 +8,13 @@ use super::{
 };
 use fs4::{FileExt, TryLockError};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use yuki_platform::canonicalize_within;
 
 static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
 const TEMPORARY_ATTEMPTS: usize = 32;
@@ -43,6 +45,10 @@ struct ProjectManifest {
 /// 读取由应用命令确认的工程主文件，在候选状态发布前校验清单和资产引用。
 pub(super) fn read_project(path: &Path) -> Result<ProjectState, ProjectError> {
     let bytes = read_manifest_bytes(path)?;
+    read_project_bytes(path, &bytes)
+}
+
+fn read_project_bytes(path: &Path, bytes: &[u8]) -> Result<ProjectState, ProjectError> {
     // 先只读取版本号，确保旧 schema 不会因其记录形状与当前模型不同而
     // 被误报为当前清单损坏。
     #[derive(serde::Deserialize)]
@@ -50,12 +56,12 @@ pub(super) fn read_project(path: &Path) -> Result<ProjectState, ProjectError> {
         schema: u32,
     }
 
-    let envelope: SchemaEnvelope = serde_json::from_slice(&bytes)
+    let envelope: SchemaEnvelope = serde_json::from_slice(bytes)
         .map_err(|error| ProjectError::ManifestInvalid(format!("{}: {error}", path.display())))?;
     if envelope.schema != PROJECT_SCHEMA_VERSION {
         return Err(ProjectError::UnsupportedSchema(envelope.schema));
     }
-    let manifest = decode_manifest(path, &bytes)?;
+    let manifest = decode_manifest(path, bytes)?;
     validate_mesh_assets(&manifest.imports, &manifest.mesh_assets)?;
     validate_name(&manifest.name)?;
     analysis_sequence::validate_sequences(&manifest.imports, &manifest.analysis_sequences)?;
@@ -206,14 +212,49 @@ pub(crate) fn resolve_asset_path(root: &Path, relative: &str) -> Result<PathBuf,
 
 /// 租约覆盖资产写入、清单提交及失败回滚；销毁时先显式解锁再关闭句柄。
 /// 稳定锁文件不能删除，否则另一个等待者可能持有不同 inode。
+#[derive(Debug)]
 pub(super) struct WriteLease {
     target: PathBuf,
     expected_revision: Option<u64>,
     lock: File,
 }
 
+/// 供需要异步重试的写入方区分租约冲突。工程命令仍使用既有的工程诊断。
+#[derive(Debug)]
+pub(crate) enum WriteLeaseError {
+    Busy,
+    RevisionChanged,
+    Project(ProjectError),
+}
+
+impl From<ProjectError> for WriteLeaseError {
+    fn from(error: ProjectError) -> Self {
+        Self::Project(error)
+    }
+}
+
+impl From<WriteLeaseError> for ProjectError {
+    fn from(error: WriteLeaseError) -> Self {
+        match error {
+            WriteLeaseError::Busy => Self::CommandInvalid("project write pending".to_owned()),
+            WriteLeaseError::RevisionChanged => {
+                Self::CommandInvalid("project changed on disk".to_owned())
+            }
+            WriteLeaseError::Project(error) => error,
+        }
+    }
+}
+
 impl WriteLease {
     pub(super) fn acquire(state: &ProjectState) -> Result<Self, ProjectError> {
+        Self::try_acquire(state).map_err(ProjectError::from)
+    }
+
+    pub(super) fn try_acquire(state: &ProjectState) -> Result<Self, WriteLeaseError> {
+        Self::acquire_mode(state, false)
+    }
+
+    fn acquire_mode(state: &ProjectState, allow_receipt: bool) -> Result<Self, WriteLeaseError> {
         let path = state.path.with_extension("panta.lock");
         let lock = OpenOptions::new()
             .create(true)
@@ -223,26 +264,30 @@ impl WriteLease {
             .open(&path)
             .map_err(|error| ProjectError::Io(format!("{}: {error}", path.display())))?;
         FileExt::try_lock(&lock).map_err(|error| match error {
-            TryLockError::WouldBlock => {
-                ProjectError::CommandInvalid("project write pending".to_owned())
+            TryLockError::WouldBlock => WriteLeaseError::Busy,
+            TryLockError::Error(error) => {
+                ProjectError::Io(format!("{}: {error}", path.display())).into()
             }
-            TryLockError::Error(error) => ProjectError::Io(format!("{}: {error}", path.display())),
         })?;
         let lease = Self {
             target: state.path.clone(),
             expected_revision: state.persisted_revision,
             lock,
         };
+        if !allow_receipt && has_import_recovery_receipt(&lease.target)? {
+            return Err(ProjectError::ImportRecoveryRequired(
+                import_receipt_path(&lease.target).display().to_string(),
+            )
+            .into());
+        }
         lease.check_disk_revision()?;
         Ok(lease)
     }
 
-    fn check_disk_revision(&self) -> Result<(), ProjectError> {
+    fn check_disk_revision(&self) -> Result<(), WriteLeaseError> {
         let Some(expected) = self.expected_revision else {
             return if self.target.exists() {
-                Err(ProjectError::AlreadyExists(
-                    self.target.display().to_string(),
-                ))
+                Err(ProjectError::AlreadyExists(self.target.display().to_string()).into())
             } else {
                 Ok(())
             };
@@ -250,9 +295,7 @@ impl WriteLease {
         let bytes = read_manifest_bytes(&self.target)?;
         let manifest = decode_manifest(&self.target, &bytes)?;
         if manifest.revision != expected {
-            return Err(ProjectError::CommandInvalid(
-                "project changed on disk".to_owned(),
-            ));
+            return Err(WriteLeaseError::RevisionChanged);
         }
         Ok(())
     }
@@ -270,6 +313,61 @@ impl WriteLease {
         state: &mut ProjectState,
         before_replace: impl FnOnce() -> Result<(), ProjectError>,
     ) -> Result<(), ProjectError> {
+        self.commit_protocol(
+            state,
+            None,
+            before_replace,
+            |from, to| fs::rename(from, to),
+            |path| fs::read(path),
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn commit_import_with_before_publish(
+        &self,
+        state: &mut ProjectState,
+        import_id: &str,
+        candidate_created: &[(PathBuf, String)],
+        before_publish: impl FnOnce() -> Result<(), ProjectError>,
+    ) -> Result<PathBuf, ProjectError> {
+        self.commit_protocol(
+            state,
+            Some((import_id, candidate_created)),
+            before_publish,
+            |from, to| fs::rename(from, to),
+            |path| fs::read(path),
+        )?
+        .ok_or_else(|| ProjectError::Io("import commit receipt missing".to_owned()))
+    }
+
+    #[cfg(test)]
+    pub(super) fn commit_import_with_hooks(
+        &self,
+        state: &mut ProjectState,
+        import_id: &str,
+        candidate_created: &[(PathBuf, String)],
+        before_publish: impl FnOnce() -> Result<(), ProjectError>,
+        replace: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+        observe: impl FnOnce(&Path) -> std::io::Result<Vec<u8>>,
+    ) -> Result<PathBuf, ProjectError> {
+        self.commit_protocol(
+            state,
+            Some((import_id, candidate_created)),
+            before_publish,
+            replace,
+            observe,
+        )?
+        .ok_or_else(|| ProjectError::Io("import commit receipt missing".to_owned()))
+    }
+
+    fn commit_protocol(
+        &self,
+        state: &mut ProjectState,
+        import: Option<(&str, &[(PathBuf, String)])>,
+        before_publish: impl FnOnce() -> Result<(), ProjectError>,
+        replace: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+        observe: impl FnOnce(&Path) -> std::io::Result<Vec<u8>>,
+    ) -> Result<Option<PathBuf>, ProjectError> {
         if state.path != self.target || state.persisted_revision != self.expected_revision {
             return Err(ProjectError::CommandInvalid(
                 "project write lease changed".to_owned(),
@@ -300,13 +398,566 @@ impl WriteLease {
             .and_then(|()| file.sync_all())
             .map_err(|error| ProjectError::Io(format!("{}: {error}", temporary.path.display())))?;
         drop(temporary.file.take());
-        before_replace()?;
-        fs::rename(&temporary.path, &self.target)
-            .map_err(|error| ProjectError::Io(format!("{}: {error}", self.target.display())))?;
+        let receipt = if let Some((import_id, created_paths)) = import {
+            let old_bytes = read_manifest_bytes(&self.target)?;
+            let old_manifest = decode_manifest(&self.target, &old_bytes)?;
+            let mut candidate_created = Vec::with_capacity(created_paths.len());
+            for (path, sha256) in created_paths {
+                let relative = path
+                    .strip_prefix(self.target.parent().ok_or_else(|| {
+                        ProjectError::Io("project has no package directory".to_owned())
+                    })?)
+                    .map_err(|_| {
+                        ProjectError::Io("candidate file is outside project root".to_owned())
+                    })?;
+                let relative_path = relative
+                    .components()
+                    .map(|component| component.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                candidate_created.push(OwnedCandidateFile {
+                    relative_path,
+                    sha256: sha256.clone(),
+                });
+            }
+            Some(ImportRecoveryReceipt {
+                version: 1,
+                old: ManifestIdentity {
+                    sha256: bytes_digest(&old_bytes),
+                    revision: old_manifest.revision,
+                },
+                candidate: ManifestIdentity {
+                    sha256: bytes_digest(&bytes),
+                    revision: state.revision,
+                },
+                import_id: import_id.to_owned(),
+                old_import_ids: old_manifest
+                    .imports
+                    .iter()
+                    .map(|record| record.id.clone())
+                    .collect(),
+                candidate_created,
+            })
+        } else {
+            None
+        };
+        // 取消获受理后调用方可放弃回执，因此裁决必须早于任何持久恢复凭据。
+        before_publish()?;
+        if let Some(receipt) = &receipt {
+            write_import_receipt(&self.target, receipt)?;
+        }
+        if let Err(error) = replace(&temporary.path, &self.target) {
+            if let Some(receipt) = &receipt {
+                match observe(&self.target) {
+                    Ok(observed) if bytes_digest(&observed) == receipt.candidate.sha256 => (),
+                    Ok(observed) if bytes_digest(&observed) == receipt.old.sha256 => {
+                        let old_manifest = decode_manifest(&self.target, &observed)?;
+                        cleanup_candidate_files(&self.target, receipt, &old_manifest)?;
+                        fs::remove_file(import_receipt_path(&self.target)).map_err(
+                            |remove_error| {
+                                ProjectError::ImportRecoveryRequired(remove_error.to_string())
+                            },
+                        )?;
+                        return Err(ProjectError::Io(format!(
+                            "{}: {error}",
+                            self.target.display()
+                        )));
+                    }
+                    _ => {
+                        return Err(ProjectError::ImportRecoveryRequired(
+                            import_receipt_path(&self.target).display().to_string(),
+                        ));
+                    }
+                }
+            } else {
+                return Err(ProjectError::Io(format!(
+                    "{}: {error}",
+                    self.target.display()
+                )));
+            }
+        }
         temporary.committed = true;
         state.persisted_revision = Some(state.revision);
-        Ok(())
+        Ok(receipt.as_ref().map(|_| import_receipt_path(&self.target)))
     }
+}
+
+fn write_import_receipt(
+    target: &Path,
+    receipt: &ImportRecoveryReceipt,
+) -> Result<(), ProjectError> {
+    let path = import_receipt_path(target);
+    if has_import_recovery_receipt(target)? {
+        return Err(ProjectError::ImportRecoveryRequired(
+            path.display().to_string(),
+        ));
+    }
+    let bytes = serde_json::to_vec_pretty(receipt)
+        .map_err(|error| ProjectError::Io(format!("serialize import receipt: {error}")))?;
+    let mut temporary = Temporary::create(
+        target.with_extension("panta-recovery-write"),
+        &NEXT_TEMPORARY,
+    )?;
+    let file = temporary
+        .file
+        .as_mut()
+        .ok_or_else(|| ProjectError::Io("temporary receipt closed".to_owned()))?;
+    file.write_all(&bytes)
+        .and_then(|()| file.sync_all())
+        .map_err(|error| ProjectError::Io(format!("{}: {error}", temporary.path.display())))?;
+    drop(temporary.file.take());
+    if let Err(error) =
+        yuki_platform::file_publication::publish_without_replace(&temporary.path, &path)
+    {
+        return if has_import_recovery_receipt(target).unwrap_or(true) {
+            Err(ProjectError::ImportRecoveryRequired(
+                path.display().to_string(),
+            ))
+        } else {
+            Err(ProjectError::Io(format!("{}: {error}", path.display())))
+        };
+    }
+    // 成功后源文件可能仍存在；Temporary 会尽力清理，清理失败不影响收据发布。
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ImportRecoveryReceipt {
+    version: u32,
+    old: ManifestIdentity,
+    candidate: ManifestIdentity,
+    import_id: String,
+    old_import_ids: Vec<String>,
+    candidate_created: Vec<OwnedCandidateFile>,
+}
+
+#[derive(Debug)]
+pub(super) struct RecoveredImport {
+    pub(super) record: ImportRecord,
+    pub(super) acknowledgement: ImportPublicationAck,
+}
+
+#[derive(Debug)]
+pub(super) struct ImportPublicationAck {
+    receipt_path: PathBuf,
+    lease: WriteLease,
+}
+
+impl ImportPublicationAck {
+    pub(super) fn new(receipt_path: PathBuf, lease: WriteLease) -> Self {
+        Self {
+            receipt_path,
+            lease,
+        }
+    }
+
+    pub(super) fn acknowledge(self) -> Result<(), ProjectError> {
+        let result = match fs::remove_file(&self.receipt_path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(ProjectError::ImportRecoveryRequired(format!(
+                "{}: {error}",
+                self.receipt_path.display()
+            ))),
+        };
+        drop(self.lease);
+        result
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct ManifestIdentity {
+    sha256: String,
+    revision: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct OwnedCandidateFile {
+    relative_path: String,
+    sha256: String,
+}
+
+fn import_receipt_path(target: &Path) -> PathBuf {
+    target.with_extension("panta.import-recovery.json")
+}
+
+pub(super) fn has_import_recovery_receipt(target: &Path) -> Result<bool, ProjectError> {
+    let path = import_receipt_path(target);
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => Ok(true),
+        Ok(_) => Err(ProjectError::ImportRecoveryRequired(
+            path.display().to_string(),
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(ProjectError::ImportRecoveryRequired(format!(
+            "{}: {error}",
+            path.display()
+        ))),
+    }
+}
+
+pub(super) fn bytes_digest(bytes: &[u8]) -> String {
+    format!("sha256:{:x}", Sha256::digest(bytes))
+}
+
+fn valid_import_receipt(receipt: &ImportRecoveryReceipt) -> bool {
+    receipt.version == 1
+        && receipt
+            .import_id
+            .strip_prefix("import-")
+            .is_some_and(|number| {
+                !number.is_empty()
+                    && number.bytes().all(|byte| byte.is_ascii_digit())
+                    && number.parse::<usize>().ok() == Some(receipt.old_import_ids.len() + 1)
+            })
+        && !receipt
+            .old_import_ids
+            .iter()
+            .any(|id| id == &receipt.import_id)
+        && is_sha256_digest(&receipt.old.sha256)
+        && is_sha256_digest(&receipt.candidate.sha256)
+        && receipt.old.sha256 != receipt.candidate.sha256
+        && receipt.candidate.revision > receipt.old.revision
+        && receipt.candidate_created.iter().all(|entry| {
+            is_sha256_digest(&entry.sha256)
+                && is_import_asset_path(Path::new(&entry.relative_path), &receipt.import_id)
+        })
+}
+
+fn file_digest(path: &Path) -> Result<String, ProjectError> {
+    let mut file = File::open(path)
+        .map_err(|error| ProjectError::Io(format!("{}: {error}", path.display())))?;
+    let mut digest = Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let count = file
+            .read(&mut buffer)
+            .map_err(|error| ProjectError::Io(format!("{}: {error}", path.display())))?;
+        if count == 0 {
+            break;
+        }
+        digest.update(&buffer[..count]);
+    }
+    Ok(format!("sha256:{:x}", digest.finalize()))
+}
+
+/// 在工程写租约内协调一份持久导入收据。
+/// 未知或损坏状态保留收据，等待显式恢复。
+pub(super) fn recover_import_for_open(
+    path: &Path,
+) -> Result<(ProjectState, Option<RecoveredImport>), ProjectError> {
+    let receipt_path = import_receipt_path(path);
+    let receipt_present = has_import_recovery_receipt(path)?;
+    let initial = match read_project(path) {
+        Ok(state) => state,
+        Err(error) if receipt_present => {
+            return Err(ProjectError::ImportRecoveryRequired(format!(
+                "cannot inspect manifest: {error}"
+            )));
+        }
+        Err(error) => return Err(error),
+    };
+    if !receipt_present && !has_import_recovery_receipt(path)? {
+        return Ok((initial, None));
+    }
+    let lease = WriteLease::acquire_mode(&initial, true)?;
+    if !has_import_recovery_receipt(path)? {
+        let observed = fs::read(path).map_err(|error| {
+            ProjectError::ImportRecoveryRequired(format!("{}: {error}", path.display()))
+        })?;
+        let state = read_project_bytes(path, &observed)
+            .map_err(|error| ProjectError::ImportRecoveryRequired(error.to_string()))?;
+        drop(lease);
+        return Ok((state, None));
+    }
+    let raw = fs::read(&receipt_path).map_err(|error| {
+        ProjectError::ImportRecoveryRequired(format!("{}: {error}", receipt_path.display()))
+    })?;
+    let receipt: ImportRecoveryReceipt = serde_json::from_slice(&raw).map_err(|error| {
+        ProjectError::ImportRecoveryRequired(format!("{}: {error}", receipt_path.display()))
+    })?;
+    if !valid_import_receipt(&receipt) {
+        return Err(ProjectError::ImportRecoveryRequired(
+            receipt_path.display().to_string(),
+        ));
+    }
+    let observed = fs::read(path).map_err(|error| {
+        ProjectError::ImportRecoveryRequired(format!("{}: {error}", path.display()))
+    })?;
+    let observed_manifest = decode_manifest(path, &observed).map_err(|error| {
+        ProjectError::ImportRecoveryRequired(format!("cannot decode observed manifest: {error}"))
+    })?;
+    let identity = ManifestIdentity {
+        sha256: bytes_digest(&observed),
+        revision: observed_manifest.revision,
+    };
+    if identity == receipt.candidate {
+        let observed_ids = observed_manifest
+            .imports
+            .iter()
+            .map(|record| record.id.as_str())
+            .collect::<BTreeSet<_>>();
+        if receipt
+            .old_import_ids
+            .iter()
+            .any(|id| !observed_ids.contains(id.as_str()))
+        {
+            return Err(ProjectError::ImportRecoveryRequired(
+                receipt_path.display().to_string(),
+            ));
+        }
+        if !observed_manifest
+            .imports
+            .iter()
+            .any(|record| record.id == receipt.import_id)
+        {
+            return Err(ProjectError::ImportRecoveryRequired(
+                receipt_path.display().to_string(),
+            ));
+        }
+        let recovered = observed_manifest
+            .imports
+            .iter()
+            .find(|record| record.id == receipt.import_id)
+            .cloned()
+            .ok_or_else(|| {
+                ProjectError::ImportRecoveryRequired(receipt_path.display().to_string())
+            })?;
+        let state = read_project_bytes(path, &observed)
+            .map_err(|error| ProjectError::ImportRecoveryRequired(error.to_string()))?;
+        return Ok((
+            state,
+            Some(RecoveredImport {
+                record: recovered,
+                acknowledgement: ImportPublicationAck::new(receipt_path, lease),
+            }),
+        ));
+    }
+    if identity == receipt.old {
+        let observed_ids = observed_manifest
+            .imports
+            .iter()
+            .map(|record| record.id.as_str())
+            .collect::<BTreeSet<_>>();
+        if receipt
+            .old_import_ids
+            .iter()
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>()
+            != observed_ids
+        {
+            return Err(ProjectError::ImportRecoveryRequired(
+                receipt_path.display().to_string(),
+            ));
+        }
+        let state = read_project_bytes(path, &observed)
+            .map_err(|error| ProjectError::ImportRecoveryRequired(error.to_string()))?;
+        cleanup_candidate_files(path, &receipt, &observed_manifest)?;
+        fs::remove_file(&receipt_path).map_err(|error| {
+            ProjectError::ImportRecoveryRequired(format!("{}: {error}", receipt_path.display()))
+        })?;
+        drop(lease);
+        return Ok((state, None));
+    }
+    Err(ProjectError::ImportRecoveryRequired(
+        receipt_path.display().to_string(),
+    ))
+}
+
+fn cleanup_candidate_files(
+    path: &Path,
+    receipt: &ImportRecoveryReceipt,
+    old_manifest: &ProjectManifest,
+) -> Result<(), ProjectError> {
+    if receipt.candidate_created.is_empty() {
+        return Ok(());
+    }
+    let root = path
+        .parent()
+        .ok_or_else(|| ProjectError::ImportRecoveryRequired(path.display().to_string()))?;
+    let canonical_root = fs::canonicalize(root).map_err(|error| {
+        ProjectError::ImportRecoveryRequired(format!("{}: {error}", root.display()))
+    })?;
+    let root_metadata = fs::metadata(&canonical_root).map_err(|error| {
+        ProjectError::ImportRecoveryRequired(format!("{}: {error}", canonical_root.display()))
+    })?;
+    if !root_metadata.is_dir() {
+        return Err(ProjectError::ImportRecoveryRequired(
+            canonical_root.display().to_string(),
+        ));
+    }
+    let old_paths = referenced_asset_paths(&canonical_root, old_manifest.mesh_assets.values())
+        .map_err(|error| ProjectError::ImportRecoveryRequired(error.to_string()))?;
+    let mut targets = Vec::with_capacity(receipt.candidate_created.len());
+    'entries: for entry in &receipt.candidate_created {
+        let relative = Path::new(&entry.relative_path);
+        if relative.is_absolute()
+            || relative
+                .components()
+                .any(|part| !matches!(part, std::path::Component::Normal(_)))
+            || !is_import_asset_path(relative, &receipt.import_id)
+        {
+            return Err(ProjectError::ImportRecoveryRequired(
+                entry.relative_path.clone(),
+            ));
+        }
+        let mut components = relative.components();
+        let filename = components
+            .next_back()
+            .ok_or_else(|| ProjectError::ImportRecoveryRequired(entry.relative_path.clone()))?;
+        let mut parent = canonical_root.to_path_buf();
+        for component in components {
+            let directory = parent.join(component);
+            match fs::symlink_metadata(&directory) {
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue 'entries,
+                Err(error) => {
+                    return Err(ProjectError::ImportRecoveryRequired(format!(
+                        "{}: {error}",
+                        directory.display()
+                    )));
+                }
+            }
+            // 与资产写入共用根内判定，并将后续删除固定在解析后的目录上。
+            parent = canonicalize_within(&canonical_root, &directory).map_err(|error| {
+                ProjectError::ImportRecoveryRequired(format!("{}: {error}", directory.display()))
+            })?;
+            if !parent.is_dir() {
+                return Err(ProjectError::ImportRecoveryRequired(
+                    parent.display().to_string(),
+                ));
+            }
+        }
+        let target = parent.join(filename);
+        let metadata = match fs::symlink_metadata(&target) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(ProjectError::ImportRecoveryRequired(format!(
+                    "{}: {error}",
+                    target.display()
+                )));
+            }
+        };
+        if !metadata.is_file() || metadata.file_type().is_symlink() {
+            return Err(ProjectError::ImportRecoveryRequired(
+                target.display().to_string(),
+            ));
+        }
+        let canonical_target = canonicalize_within(&canonical_root, &target).map_err(|error| {
+            ProjectError::ImportRecoveryRequired(format!("{}: {error}", target.display()))
+        })?;
+        if old_paths.contains(&canonical_target) {
+            return Err(ProjectError::ImportRecoveryRequired(
+                target.display().to_string(),
+            ));
+        }
+        if file_digest(&canonical_target)
+            .map_err(|error| ProjectError::ImportRecoveryRequired(error.to_string()))?
+            != entry.sha256
+        {
+            return Err(ProjectError::ImportRecoveryRequired(
+                target.display().to_string(),
+            ));
+        }
+        // 删除解析后目录中的文件名，避免跟随最后一级链接。
+        targets.push(target);
+    }
+    for target in targets {
+        fs::remove_file(&target).map_err(|error| {
+            ProjectError::ImportRecoveryRequired(format!("{}: {error}", target.display()))
+        })?;
+    }
+    Ok(())
+}
+
+fn is_import_asset_path(path: &Path, import_id: &str) -> bool {
+    let Some(number) = import_id
+        .strip_prefix("import-")
+        .filter(|number| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()))
+    else {
+        return false;
+    };
+    let base = format!("mesh-import-{number}");
+    let parts = path
+        .components()
+        .filter_map(|component| match component {
+            std::path::Component::Normal(part) => part.to_str(),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let ["assets", kind, filename] = parts.as_slice() else {
+        return false;
+    };
+    for attempt in 0..=32 {
+        let asset_id = if attempt == 0 {
+            base.clone()
+        } else {
+            format!("{base}-recovery-{attempt}")
+        };
+        let file_prefix = if *kind == "geometry" {
+            format!("geometry-{asset_id}")
+        } else {
+            asset_id.clone()
+        };
+        let Some(suffix) = filename.strip_prefix(&file_prefix) else {
+            continue;
+        };
+        let valid = match *kind {
+            "meshes" => suffix == "-r1.pmesh",
+            "geometry" => suffix
+                .strip_prefix("-r1-")
+                .is_some_and(|value| value.strip_suffix(".pbrep").is_some_and(is_hex_digest)),
+            "results" => suffix
+                .strip_prefix('-')
+                .is_some_and(|value| value.strip_suffix(".presult").is_some_and(is_hex_digest)),
+            _ => false,
+        };
+        if valid {
+            return true;
+        }
+    }
+    false
+}
+
+fn referenced_asset_paths<'a>(
+    root: &Path,
+    assets: impl Iterator<Item = &'a MeshAssetRef>,
+) -> Result<BTreeSet<PathBuf>, ProjectError> {
+    let mut paths = BTreeSet::new();
+    for asset in assets {
+        let mut references = vec![asset.relative_path.as_str()];
+        if let Some(geometry) = &asset.geometry {
+            references.push(&geometry.relative_path);
+        }
+        if let Some(indexed) = &asset.indexed_import {
+            if let Some(results) = &indexed.results {
+                references.push(&results.relative_path);
+            }
+            if let Some(series) = &indexed.series {
+                references.extend(
+                    series
+                        .iter()
+                        .map(|frame| frame.results.relative_path.as_str()),
+                );
+            }
+        }
+        for relative in references {
+            let path = resolve_asset_path(root, relative)?;
+            match fs::canonicalize(&path) {
+                Ok(canonical) => {
+                    paths.insert(canonical);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(ProjectError::Io(format!("{}: {error}", path.display()))),
+            }
+        }
+    }
+    Ok(paths)
+}
+
+fn is_hex_digest(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 impl Drop for WriteLease {

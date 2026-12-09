@@ -345,18 +345,21 @@ impl ProjectService {
     pub fn imported_vtu_times(&self, part: &str) -> Vec<f64> {
         self.vtu_part(part)
             .ok()
-            .and_then(|(_, _, refs)| refs.series.as_ref())
-            .map_or_else(Vec::new, |frames| {
-                frames.iter().map(|frame| frame.time_s).collect()
-            })
+            .map(|(_, asset, _)| super::asset_capabilities::result_times_for(asset))
+            .unwrap_or_default()
     }
 
     /// 读取指定零起帧的字段目录。已有的单文件结果使用帧零。
     pub fn imported_vtu_fields_at(&self, part: &str, frame: usize) -> Vec<MeshResultField> {
         self.vtu_part(part)
             .ok()
-            .and_then(|(_, _, refs)| refs.frame(frame).ok())
-            .map_or_else(Vec::new, |frame| frame.fields.to_vec())
+            .map(|(_, asset, _)| {
+                super::asset_capabilities::result_fields_for_frame(asset, frame)
+                    .into_iter()
+                    .map(|field| field.field)
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     pub fn read_imported_vtu_display(

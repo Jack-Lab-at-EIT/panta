@@ -399,6 +399,23 @@ TEST(ProjectViewModelExternalSyncTest, VtuImportRetainsMeshAndBothScalarAssociat
     reopened.vtuResult()->clear();
     EXPECT_FALSE(reopened.mesh_snapshot()->has_scalars());
     QTRY_VERIFY(!reopened.volumeMeshCatalog().value(QStringLiteral("import-1")).toList().isEmpty());
+    reopened.requestAssetCapabilities();
+    QTRY_COMPARE(reopened.assetCapabilities().value(QStringLiteral("part")).toString(),
+                 QStringLiteral("import-1"));
+    const auto capabilities = reopened.assetCapabilities();
+    EXPECT_EQ(capabilities.value(QStringLiteral("sourceTopology")).toString(),
+              QStringLiteral("tet4-single-region"));
+    EXPECT_EQ(capabilities.value(QStringLiteral("sourceRegionCount")).toUInt(), 1U);
+    EXPECT_TRUE(capabilities.value(QStringLiteral("canReuseOriginalTet")).toBool());
+    EXPECT_FALSE(capabilities.value(QStringLiteral("canGenerateVolumeMesh")).toBool());
+    const auto resultFields = capabilities.value(QStringLiteral("resultFields")).toList();
+    ASSERT_GE(resultFields.size(), 2);
+    for (const auto& field : resultFields) {
+        EXPECT_EQ(field.toMap().value(QStringLiteral("asset")),
+                  capabilities.value(QStringLiteral("sourceAsset")));
+        EXPECT_EQ(field.toMap().value(QStringLiteral("revision")),
+                  capabilities.value(QStringLiteral("sourceRevision")));
+    }
     const auto meshVersions =
         reopened.volumeMeshCatalog().value(QStringLiteral("import-1")).toList();
     ASSERT_EQ(meshVersions.size(), 1);

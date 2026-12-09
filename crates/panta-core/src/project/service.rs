@@ -44,6 +44,7 @@ pub struct ProjectService {
     #[cfg(test)]
     pub(super) workspace: DocumentWorkspace,
     pub(super) runtime_context: Option<crate::runtime::RuntimeContext>,
+    pub(super) import_recovery_required: bool,
 }
 
 impl ProjectService {
@@ -55,6 +56,19 @@ impl ProjectService {
 
     // 后台候选已冻结；消费结果前，任何工程写入都会与候选清单竞争。
     pub(super) fn ensure_project_writable(&self) -> Result<(), ProjectError> {
+        if self.import_recovery_required {
+            return Err(ProjectError::ImportRecoveryRequired(
+                "import outcome requires reopen".to_owned(),
+            ));
+        }
+        self.ensure_project_idle()
+    }
+
+    pub(super) fn ensure_project_openable(&self) -> Result<(), ProjectError> {
+        self.ensure_project_idle()
+    }
+
+    fn ensure_project_idle(&self) -> Result<(), ProjectError> {
         if self.pending_project.is_some() {
             return Err(ProjectError::CommandInvalid(
                 "project operation pending".to_owned(),
@@ -85,13 +99,19 @@ impl ProjectService {
         &self,
         publish: impl FnOnce() -> io::Result<()>,
     ) -> io::Result<()> {
-        self.ensure_project_writable().map_err(io::Error::other)?;
-        let state = self
-            .current
-            .as_ref()
-            .ok_or_else(|| io::Error::other(ProjectError::NoProject))?;
-        let _lease = super::repository::WriteLease::acquire(state).map_err(io::Error::other)?;
-        publish()
+        self.with_project_write_lease(publish)
+            .map_err(|error| io::Error::other(ProjectError::from(error)))?
+    }
+
+    /// 在短期写租约内执行工程包写入，租约拒绝与写入结果分别交付。
+    pub(crate) fn with_project_write_lease<T>(
+        &self,
+        write: impl FnOnce() -> T,
+    ) -> Result<T, super::WriteLeaseError> {
+        self.ensure_project_writable()?;
+        let state = self.current.as_ref().ok_or(ProjectError::NoProject)?;
+        let _lease = super::repository::WriteLease::try_acquire(state)?;
+        Ok(write())
     }
 
     #[cfg(test)]
@@ -103,34 +123,59 @@ impl ProjectService {
 
     /// 同步工程入口供 CLI 使用；GUI 通过后台工程操作执行同一准备流程。
     pub fn create(&mut self, location: &Path, name: &str) -> Result<ProjectSnapshot, ProjectError> {
-        self.ensure_project_writable()?;
+        self.ensure_project_openable()?;
         let prepared = super::command_job::prepare_create(location, name)?;
         self.publish_project_replacement(prepared)
     }
 
-    /// 打开清单，不加载 Mesh sidecar；GUI 使用后台工程操作。
+    /// 打开并显式协调未决导入收据，不加载 Mesh sidecar；GUI 使用后台工程操作。
     pub fn open(&mut self, path: &Path) -> Result<ProjectSnapshot, ProjectError> {
-        self.ensure_project_writable()?;
+        self.ensure_project_openable()?;
         let prepared = super::command_job::prepare_open(path)?;
         self.publish_project_replacement(prepared)
+    }
+
+    /// 读取已发布工程快照，不消费未决导入收据；供后台只读观察者使用。
+    pub fn open_published(&mut self, path: &Path) -> Result<ProjectSnapshot, ProjectError> {
+        self.ensure_project_writable()?;
+        let prepared = super::command_job::prepare_open_published(path)?;
+        self.publish_project_replacement(prepared)
+    }
+
+    /// 当前会话上次确认的磁盘修订。
+    pub fn persisted_revision(&self) -> Option<u64> {
+        self.current
+            .as_ref()
+            .and_then(|state| state.persisted_revision)
     }
 
     pub(super) fn publish_project_replacement(
         &mut self,
         prepared: super::command_job::PreparedReplacement,
     ) -> Result<ProjectSnapshot, ProjectError> {
-        self.current = Some(prepared.state);
+        let super::command_job::PreparedReplacement {
+            state,
+            paths,
+            recovered_import,
+        } = prepared;
+        self.current = Some(state);
+        self.import_recovery_required = false;
         self.clear_import_preview();
         self.release_generated_step_mesh_section();
         self.mesh_cache.clear();
         self.vtu_display_cache = Arc::default();
         self.activation_attempts.clear();
         let generation = self.activation.advance_generation();
-        self.replace_runtime_context(Some(crate::runtime::RuntimeContext::new(
-            generation,
-            prepared.paths,
-        )));
+        self.replace_runtime_context(Some(crate::runtime::RuntimeContext::new(generation, paths)));
         self.reset_document_workspace("Welcome");
+        if let Some(recovered) = recovered_import {
+            let super::repository::RecoveredImport {
+                record,
+                acknowledgement,
+            } = *recovered;
+            self.open_import_document(&record.id, &record.display_name);
+            self.acknowledge_import_publication(acknowledgement);
+        }
         self.snapshot()
     }
 
@@ -203,18 +248,20 @@ impl ProjectService {
         expected_revision: u64,
         source: &str,
     ) -> Result<(String, crate::runtime::VariableSnapshot), VariableDocumentError> {
-        let scope = self.variable_scope(expected_generation, expected_revision)?;
-        let project_path = self
-            .current
-            .as_ref()
-            .ok_or(VariableDocumentError::Commit(
-                crate::runtime::RuntimeCommitError::NoContext,
-            ))?
-            .path
-            .clone();
-        let prepared = super::variable_document::prepare_save(&scope, &project_path, source)?;
-        super::variable_document::write_atomically(&prepared.path, prepared.source.as_bytes())
+        self.ensure_project_writable()
             .map_err(VariableDocumentError::Project)?;
+        let scope = self.variable_scope(expected_generation, expected_revision)?;
+        let state = self.current.as_ref().ok_or(VariableDocumentError::Commit(
+            crate::runtime::RuntimeCommitError::NoContext,
+        ))?;
+        let state = state.clone();
+        let prepared = super::variable_document::prepare_save(&scope, &state.path, source)?;
+        super::variable_document::write_atomically_with_guard(
+            &prepared.path,
+            prepared.source.as_bytes(),
+            || super::repository::WriteLease::acquire(&state),
+        )
+        .map_err(VariableDocumentError::Project)?;
         let snapshot = self
             .commit_runtime_variables(&scope, prepared.values)
             .map_err(VariableDocumentError::Commit)?;

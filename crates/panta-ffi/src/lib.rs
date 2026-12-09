@@ -68,9 +68,9 @@ use project::{
     project_service_resident_mesh_ids, project_service_variable_document_generation,
     project_service_workspace_activate, project_service_workspace_close,
     project_service_workspace_move, project_service_workspace_open_import,
-    project_service_workspace_reset, project_service_workspace_snapshot, stl_import_preview,
-    validate_fill_settings_draft, validate_gate_location_settings_draft,
-    validate_holding_profile_draft, variable_document_request_accepted, variable_document_wait,
+    project_service_workspace_snapshot, stl_import_preview, validate_fill_settings_draft,
+    validate_gate_location_settings_draft, validate_holding_profile_draft,
+    variable_document_request_accepted, variable_document_wait,
 };
 mod project_operation;
 pub use project_operation::{ProjectOperationCompletion, ProjectOperationRequest};
@@ -99,11 +99,11 @@ use indexed_import::{
 };
 use native_import::file_import_format;
 use volume_mesh::{
-    VolumeMeshCancellation, VolumeMeshPreview, VolumeMeshRequest, volume_mesh_begin,
+    VolumeMeshCancellation, VolumeMeshPreview, VolumeMeshRequest, project_part_asset_capabilities,
+    project_service_persisted_revision, project_volume_mesh_catalog, volume_mesh_begin,
     volume_mesh_bind, volume_mesh_brep, volume_mesh_cancel, volume_mesh_cancellation,
-    volume_mesh_catalog, volume_mesh_finish, volume_mesh_preview, volume_mesh_source,
-    volume_preview_asset, volume_preview_coordinates, volume_preview_revision,
-    volume_preview_triangles,
+    volume_mesh_finish, volume_mesh_preview, volume_mesh_source, volume_preview_asset,
+    volume_preview_coordinates, volume_preview_revision, volume_preview_triangles,
 };
 
 const MAX_REPEAT: u32 = 8;
@@ -395,6 +395,51 @@ mod project_bridge {
         pub tetrahedra: u64,
     }
 
+    #[derive(Default)]
+    pub struct PartAssetCapabilities {
+        pub part: String,
+        pub source_asset: String,
+        pub source_revision: u64,
+        pub source_geometry: String,
+        pub source_topology: String,
+        pub has_source_region_count: bool,
+        pub source_region_count: u32,
+        pub display_available: bool,
+        pub analysis_mesh_type: String,
+        pub can_select_solid_3d: bool,
+        pub can_generate_volume_mesh: bool,
+        pub can_reuse_original_tet: bool,
+        pub meshes: Vec<AnalysisAssetRevision>,
+        pub result_fields: Vec<AssetResultField>,
+        pub fill_jobs: Vec<AssetFillJob>,
+    }
+
+    pub struct AnalysisAssetRevision {
+        pub asset: String,
+        pub revision: u64,
+        pub original_import: bool,
+        pub generated: bool,
+        pub bound: bool,
+        pub available: bool,
+    }
+
+    /// 帧索引从零开始，时间使用秒；字段身份只对这份资产修订有效。
+    pub struct AssetResultField {
+        pub asset: String,
+        pub revision: u64,
+        pub frame: usize,
+        pub has_time: bool,
+        pub time_s: f64,
+        pub field: VtuFieldItem,
+    }
+
+    pub struct AssetFillJob {
+        pub asset: String,
+        pub revision: u64,
+        pub directory: String,
+        pub mesh_available: bool,
+    }
+
     /// 工程模型命令种类；新增值必须同步 Rust 映射与失败测试。
     pub enum ProjectCommandKind {
         Rename = 0,
@@ -632,7 +677,6 @@ mod project_bridge {
         #[rust_name = "project_service_imports_response"]
         fn project_service_imports(service: &ProjectService) -> ProjectImportsResult;
         fn project_service_workspace_snapshot(service: &ProjectService) -> WorkspaceSnapshot;
-        fn project_service_workspace_reset(service: &mut ProjectService, welcome_title: String);
         fn project_service_workspace_open_import(
             service: &mut ProjectService,
             import_id: &str,
@@ -813,7 +857,16 @@ mod project_bridge {
         fn volume_preview_coordinates(preview: &VolumeMeshPreview) -> &[f64];
         /// 每三个零起索引构成一个边界面，顺序沿用体网格边界。
         fn volume_preview_triangles(preview: &VolumeMeshPreview) -> &[u32];
-        fn volume_mesh_catalog(project_path: &str) -> Result<Vec<PartVolumeMeshes>>;
+        fn project_service_persisted_revision(service: &ProjectService) -> u64;
+        fn project_volume_mesh_catalog(
+            project_path: &str,
+            persisted_revision: u64,
+        ) -> Result<Vec<PartVolumeMeshes>>;
+        fn project_part_asset_capabilities(
+            project_path: &str,
+            persisted_revision: u64,
+            active_part: &str,
+        ) -> Result<PartAssetCapabilities>;
         fn volume_mesh_bind(project_path: &str, part: &str, asset: &str) -> Result<()>;
 
         /// QML 服务销毁、事件循环退出后等待已接受写入；禁止在写入 worker 调用。

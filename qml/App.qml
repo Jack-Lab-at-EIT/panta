@@ -142,6 +142,7 @@ ApplicationWindow {
         objectName: "fillModel"
         resultColormaps: Settings.resultColormaps
         meshGenerationBusy: projectViewModel.volumeWriting
+        onArchiveChanged: projectViewModel.refreshRequestedAssetCapabilities()
     }
 
     ProjectViewModel {
@@ -149,10 +150,7 @@ ApplicationWindow {
         objectName: "projectModel"
         onPlanSettingsChanged: shellWindow.bindFillPlan()
         onActiveDocumentChanged: shellWindow.bindFillPlan()
-        onVolumeMeshCommitted: {
-            fillController.refreshMeshBinding();
-            refreshVolumeMeshCatalog();
-        }
+        onVolumeMeshCommitted: fillController.refreshMeshBinding()
         onVolumeMeshGenerationStarted: (project, part, sizeMm) => {
             fillController.recordVolumeMeshStart(project, part, sizeMm);
             viewportPane.logsOpen = true;
@@ -160,17 +158,14 @@ ApplicationWindow {
         }
         onVolumeMeshGenerationFinished: message => fillController.recordVolumeMeshFinish(message)
         onVolumeMeshGenerationCancelling: fillController.recordVolumeMeshCancelling()
-        onImportsChanged: refreshVolumeMeshCatalog()
         // 仅成功创建 / 打开时导航；改名、保存和失败不打断当前页签。
         onProjectCreated: path => {
             fillController.beginProjectSession();
-            refreshVolumeMeshCatalog();
             Settings.recordRecentProject(path);
             shellWindow.selectRibbonTab("home");
         }
         onProjectOpened: path => {
             fillController.beginProjectSession();
-            refreshVolumeMeshCatalog();
             Settings.recordRecentProject(path);
             shellWindow.selectRibbonTab("home");
         }

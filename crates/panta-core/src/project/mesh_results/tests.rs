@@ -45,6 +45,14 @@ fn reads_requested_field_when_another_field_is_corrupted() -> Result<(), Box<dyn
     let catalog: Vec<_> = fields.iter().map(MeshResultField::from).collect();
     let skipped = ["velocity".to_owned()];
     let (reference, publication) = publish(&fixture.root, &mesh, &fields, &skipped, Some(0.5))?;
+    assert_eq!(
+        publication.receipt_digest,
+        Some(crate::project::repository::bytes_digest(&fs::read(
+            &publication.path
+        )?))
+    );
+    let (_, reused) = publish(&fixture.root, &mesh, &fields, &skipped, Some(0.5))?;
+    assert!(reused.receipt_digest.is_none());
     let mut reader = reference.open(&fixture.root, &mesh, &catalog)?;
     assert_eq!(reader.time, Some(0.5));
     assert_eq!(reader.skipped_arrays, skipped);

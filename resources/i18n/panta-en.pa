@@ -973,6 +973,10 @@ import-asset-write-failed:
   src: The asset could not be saved into the project.
   tr: The asset could not be saved into the project.
 
+import-recovery-required:
+  src: The import outcome could not be confirmed. Reopen the project to recover it before making changes.
+  tr: The import outcome could not be confirmed. Reopen the project to recover it before making changes.
+
 project-operation-failed:
   src: The project operation could not be completed.
   tr: The project operation could not be completed.

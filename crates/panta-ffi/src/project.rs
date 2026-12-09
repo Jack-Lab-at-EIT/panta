@@ -13,6 +13,17 @@ pub(super) fn project_service_new() -> Box<ProjectService> {
     })
 }
 
+/// 后台观察者读取已发布的快照，恢复凭据留给显式打开工程的入口。
+pub(super) fn open_published_project(
+    path: &str,
+) -> Result<panta_core::project::ProjectService, panta_core::project::ProjectError> {
+    let path = std::path::absolute(path)
+        .map_err(|error| panta_core::project::ProjectError::Io(error.to_string()))?;
+    let mut service = panta_core::project::ProjectService::new();
+    service.open_published(&path)?;
+    Ok(service)
+}
+
 /// 独占后台 receiver；C++ 只能移交给等待线程，不能借用 ProjectService。
 pub struct VariableDocumentRequest {
     request: Result<
@@ -259,10 +270,6 @@ pub(super) fn project_service_workspace_snapshot(
             .collect(),
         active_document_id: snapshot.active_document_id,
     }
-}
-
-pub(super) fn project_service_workspace_reset(service: &mut ProjectService, welcome_title: String) {
-    service.service.reset_document_workspace(&welcome_title);
 }
 
 pub(super) fn project_service_workspace_open_import(

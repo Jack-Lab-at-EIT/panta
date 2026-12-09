@@ -973,6 +973,10 @@ import-asset-write-failed:
   src: The asset could not be saved into the project.
   tr: 无法将资产保存到工程中。
 
+import-recovery-required:
+  src: The import outcome could not be confirmed. Reopen the project to recover it before making changes.
+  tr: 无法确认导入是否已写入。请重新打开工程进行恢复，再继续修改。
+
 project-operation-failed:
   src: The project operation could not be completed.
   tr: 无法完成工程操作。

@@ -1,6 +1,6 @@
 //! Solid 3D 作业的 CXX DTO 与所有者适配。
 
-use crate::{bridge, step_mesh::mesh_cli_open_project};
+use crate::{bridge, project::open_published_project};
 use panta_core::solver::{
     FillHistoryRun, FillPlanSnapshot, FillStage, FillUpdate, find_gate_candidates, save_gate,
 };
@@ -68,8 +68,8 @@ pub(super) fn fill_generate_gate_candidates(
     part: &str,
     asset: &str,
 ) -> io::Result<Vec<bridge::FillGatePoint>> {
-    let project = mesh_cli_open_project(project).map_err(io::Error::other)?;
-    find_gate_candidates(&project.service, part, asset).map(|patches| {
+    let project = open_published_project(project).map_err(io::Error::other)?;
+    find_gate_candidates(&project, part, asset).map(|patches| {
         patches
             .into_iter()
             .map(|patch| gate_point(patch.center_mm, patch.normal, 0.0, patch.area_mm2, true))
@@ -83,9 +83,9 @@ pub(super) fn fill_confirm_gate(
     asset: &str,
     point: bridge::FillGatePoint,
 ) -> io::Result<()> {
-    let project = mesh_cli_open_project(project).map_err(io::Error::other)?;
+    let project = open_published_project(project).map_err(io::Error::other)?;
     save_gate(
-        &project.service,
+        &project,
         part,
         asset,
         [point.x, point.y, point.z],
@@ -152,6 +152,7 @@ fn fill_update(update: FillUpdate) -> bridge::FillPoll {
             FillStage::Failed => bridge::FillStage::Failed,
         },
         terminal: update.stage.is_terminal(),
+        cancellable: update.cancellable,
         archived: update.archived,
         detail: update.detail,
         progress_text: update
