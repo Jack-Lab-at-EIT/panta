@@ -65,6 +65,7 @@
 - `cargo verify-changed` 的格式、lint 和 Rust 检查通过，155 项 native/QML CTest 有 154 项在默认沙箱通过。偏好域写入测试在沙箱外用 `ctest --test-dir target/native/debug -R '^QtAdapter.UserSettingsStore$' --output-on-failure` 单独复跑通过。最后的修复分支采样调整也通过定向 clang-tidy 与 CTest。
 - 同源对照在相同 Metal 窗口各切换 31 次，STEP 视口提交 P50 / P95 为 33.324 / 33.429 ms，粗 STL 为 33.359 / 33.467 ms。合并窗口进程峰值 RSS 为 260.25 MiB。
 - 同一私有样件经真实 ViewModel 导入并保存的单次进程级复验为 6.0 秒，含本地工程写入。私有数据及衍生文件保存在仓库外。
+- PR #163 首次 Ubuntu CI 中，200 mm 球面在 OCCT 离散状态为成功时仍被拒绝。补充跨平台退化面片处理，仅丢弃生成网格中的有限零面积面片，并继续校验索引、有限坐标和有效面覆盖。已有球面用例校验输出三角形面积和法线对齐。macOS 几何 CTest 41 项通过。
 
 ### STL 加载核对
 

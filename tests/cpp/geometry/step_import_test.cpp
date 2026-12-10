@@ -380,6 +380,12 @@ TEST(StepImport, LargeCurvedFaceKeepsPreviewTriangleDensityBounded) {
     // 激进的面内挠度曾为此球面生成逾 11 万片。留出不同 OCCT 平台离散结果的余量。
     EXPECT_GT(preview.triangles.size(), 128U);
     EXPECT_LT(preview.triangles.size(), 20000U);
+    ASSERT_EQ(preview.corner_normals.size(), preview.triangles.size());
+    for (const auto& [a, b, c] : preview.triangles) {
+        const gp_Vec ab(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+        const gp_Vec ac(c[0] - a[0], c[1] - a[1], c[2] - a[2]);
+        EXPECT_GT(ab.Crossed(ac).Magnitude(), 0.0);
+    }
 }
 
 TEST(StepImport, ProjectAssetsKeepBothAttachedAndDiscreteAp242Triangulations) {

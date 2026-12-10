@@ -116,13 +116,12 @@ bool can_mesh_solid(const TopoDS_Shape& shape) {
 
 namespace {
 
-bool has_area(const SurfaceTriangle& triangle) {
+double triangle_area_twice(const SurfaceTriangle& triangle) {
     const auto& [a, b, c] = triangle;
     const gp_Vec ab(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
     const gp_Vec ac(c[0] - a[0], c[1] - a[1], c[2] - a[2]);
     const auto cross = ab.Crossed(ac);
-    const auto area_twice = std::hypot(cross.X(), cross.Y(), cross.Z());
-    return std::isfinite(area_twice) && area_twice > 0.0;
+    return std::hypot(cross.X(), cross.Y(), cross.Z());
 }
 
 std::vector<SurfaceNormal> sample_face_normals(const TopoDS_Face& face,
@@ -202,20 +201,29 @@ bool append_face_triangles(const TopoDS_Face& face, GeometryProjectAsset& output
                      std::isfinite(point.Z()) &&
                      (exact_bounds.IsVoid() || !exact_bounds.IsOut(point));
         }
-        if (usable && (embedded ? triangle[0] != triangle[1] && triangle[1] != triangle[2] &&
-                                      triangle[0] != triangle[2]
-                                : has_area(triangle))) {
-            output.triangles.push_back(triangle);
-            if (keep_normals) {
-                SurfaceTriangleNormals corners{};
-                if (!normals.empty()) {
-                    for (std::size_t vertex = 0; vertex < nodes.size(); ++vertex)
-                        corners[vertex] = normals[static_cast<std::size_t>(nodes[vertex] - 1)];
-                }
-                output.corner_normals.push_back(corners);
-            }
-        } else {
+        if (!usable || (embedded && (triangle[0] == triangle[1] || triangle[1] == triangle[2] ||
+                                     triangle[0] == triangle[2]))) {
             valid = false;
+            continue;
+        }
+        if (!embedded) {
+            const auto area = triangle_area_twice(triangle);
+            if (!std::isfinite(area)) {
+                valid = false;
+                continue;
+            }
+            // OCCT 可在球极等退化边产生零面积面片。丢弃这类面片不减少表面覆盖。
+            if (area == 0.0)
+                continue;
+        }
+        output.triangles.push_back(triangle);
+        if (keep_normals) {
+            SurfaceTriangleNormals corners{};
+            if (!normals.empty()) {
+                for (std::size_t vertex = 0; vertex < nodes.size(); ++vertex)
+                    corners[vertex] = normals[static_cast<std::size_t>(nodes[vertex] - 1)];
+            }
+            output.corner_normals.push_back(corners);
         }
     }
     return valid;
