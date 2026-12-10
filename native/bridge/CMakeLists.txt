@@ -39,7 +39,9 @@ qt_add_qml_module(
   src/project_view_model.hpp
   src/project_view_model.cpp
   src/project_import.cpp
+  src/project_display.cpp
   src/project_geometry_repair.cpp
+  src/project_layers.cpp
   src/project_plan_settings.cpp
   src/project_volume_mesh.cpp
   src/project_workspace.cpp

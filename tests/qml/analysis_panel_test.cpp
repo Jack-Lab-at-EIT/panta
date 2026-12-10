@@ -235,7 +235,7 @@ class AnalysisPanelTest final : public QObject {
         tree->setProperty("run", QVariant{});
         QTRY_VERIFY(tree->property("selectedResultId").toString().isEmpty());
     }
-    void fill_history_selects_result_jobs_independently_of_logs() {
+    void mesh_logs_tree_groups_imported_fields_and_fill_jobs() {
         QQmlEngine engine;
         panta::install_icon_provider(engine);
         QQmlPropertyMap model;
@@ -247,54 +247,144 @@ class AnalysisPanelTest final : public QObject {
         panel->setProperty("importedPartIds", QStringList{QStringLiteral("part")});
         panel->setProperty("importedPartNames", QStringList{QStringLiteral("synthetic.stl")});
         panel->setProperty("activeDocumentId", QStringLiteral("part"));
-        panel->setProperty("resultHistoryContext", QStringLiteral("part"));
         panel->setProperty("fillModel", QVariant::fromValue(static_cast<QObject*>(&model)));
 
         const QVariantList fields{
             QVariantMap{{QStringLiteral("id"), QStringLiteral("fill")},
                         {QStringLiteral("sourceText"), QStringLiteral("Fill time")}}};
-        auto older = output_run(QStringLiteral("part"), QStringLiteral("old"), {});
-        older[QStringLiteral("fillHistory")] = true;
-        older[QStringLiteral("meshRevision")] = 2;
-        older[QStringLiteral("startedAt")] = QStringLiteral("2026-01-01 00:00:00");
-        older[QStringLiteral("status")] = QStringLiteral("Completed");
-        older[QStringLiteral("resultGroups")] =
+        auto fill = output_run(QStringLiteral("part"), QStringLiteral("fill-1"), {});
+        fill[QStringLiteral("startedAt")] = QStringLiteral("2026-01-01 00:00:00");
+        fill[QStringLiteral("status")] = QStringLiteral("Completed");
+        fill[QStringLiteral("resultGroups")] =
             QVariantList{QVariantMap{{QStringLiteral("sourceText"), QStringLiteral("Flow")},
                                      {QStringLiteral("results"), fields}}};
-        auto newer = older;
-        newer[QStringLiteral("id")] = QStringLiteral("new");
-        newer[QStringLiteral("meshRevision")] = 3;
-        auto damaged = newer;
-        damaged[QStringLiteral("id")] = QStringLiteral("damaged");
-        damaged[QStringLiteral("historyError")] = QStringLiteral("Missing frame");
-        damaged[QStringLiteral("resultGroups")] = QVariantList{};
-        auto unrelated = newer;
-        unrelated[QStringLiteral("contextId")] = QStringLiteral("other-part");
-        auto meshLog = output_run(QStringLiteral("part"), QStringLiteral("mesh"), {});
-        model.insert(QStringLiteral("logRuns"),
-                     QVariantList{older, newer, damaged, unrelated, meshLog});
+        const QVariantMap sourceMesh{{QStringLiteral("asset"), QString{}},
+                                     {QStringLiteral("name"), QStringLiteral("Imported mesh")},
+                                     {QStringLiteral("imported"), true},
+                                     {QStringLiteral("runs"), QVariantList{}}};
+        const QVariantMap generatedMesh{
+            {QStringLiteral("asset"), QStringLiteral("generated-asset:7")},
+            {QStringLiteral("name"), QStringLiteral("Mesh · 1.50 mm")},
+            {QStringLiteral("imported"), false},
+            {QStringLiteral("runs"), QVariantList{fill}}};
+        panel->setProperty("meshLogGroups", QVariantList{sourceMesh, generatedMesh});
 
-        auto* choice = visual_item(panel, QStringLiteral("fillResultRunChoice"));
-        QVERIFY(choice != nullptr);
-        QTRY_COMPARE(choice->property("count").toInt(), 3);
-        QTRY_COMPARE(choice->property("currentIndex").toInt(), 1);
+        const auto resultName = QStringLiteral("analysisResult_fill");
+        const auto logsToggleName = QStringLiteral("meshLogsNodeAction_generated-asset:7");
+        auto* result = visual_item(panel, resultName);
+        auto* meshLogsToggle = visual_item(panel, logsToggleName);
+        QVERIFY(result && result->isVisible());
+        QVERIFY(meshLogsToggle);
+        QVERIFY(QMetaObject::invokeMethod(meshLogsToggle, "clicked"));
+        QVERIFY(!result->isVisible());
+        panel->setProperty("viewportLogMeshKey", QStringLiteral("generated-asset:7"));
+        QVERIFY(QMetaObject::invokeMethod(panel, "revealCurrentLogs"));
+        QTRY_VERIFY(result->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(meshLogsToggle, "clicked"));
+
+        panel->setProperty(
+            "volumeMeshCatalog",
+            QVariantMap{
+                {QStringLiteral("part"),
+                 QVariantList{
+                     QVariantMap{{QStringLiteral("asset"), QStringLiteral("source-alias")},
+                                 {QStringLiteral("meshKey"), QStringLiteral("source-alias:3")},
+                                 {QStringLiteral("revision"), 3},
+                                 {QStringLiteral("name"), QStringLiteral("Reused source mesh")},
+                                 {QStringLiteral("available"), true},
+                                 {QStringLiteral("analysis"), true},
+                                 {QStringLiteral("reusesSource"), true}},
+                     QVariantMap{{QStringLiteral("asset"), QStringLiteral("generated-asset")},
+                                 {QStringLiteral("meshKey"), QStringLiteral("generated-asset:7")},
+                                 {QStringLiteral("revision"), 7},
+                                 {QStringLiteral("name"), QStringLiteral("Mesh · 1.50 mm")},
+                                 {QStringLiteral("available"), true},
+                                 {QStringLiteral("analysis"), false}}}}});
+        QCOMPARE(visual_items(panel, logsToggleName).size(), 1);
+        result = visual_item(panel, resultName);
+        meshLogsToggle = visual_item(panel, logsToggleName);
+        QVERIFY(result && !result->isVisible());
+        QVERIFY(meshLogsToggle);
+        QVERIFY(QMetaObject::invokeMethod(meshLogsToggle, "clicked"));
+        QVERIFY(result->isVisible());
+
+        QVERIFY(visual_item(panel, QStringLiteral("meshLogsNode_source:part")) != nullptr);
+        QVERIFY(visual_item(panel, QStringLiteral("meshLogsNode_generated-asset:7")) != nullptr);
+        QVERIFY(visual_item(panel, QStringLiteral("volumeMeshRevision_source-alias")) == nullptr);
+        QVERIFY(visual_item(panel, QStringLiteral("fillLogRun_fill-1")) != nullptr);
+        QVERIFY(visual_item(panel, QStringLiteral("importedVtuMesh_source:part")) != nullptr);
+        QVERIFY(panel->setProperty("vtuResultFields", fields));
+        auto* importedField = visual_item(panel, QStringLiteral("importedVtuField_source:part_0"));
+        QVERIFY(importedField != nullptr);
+        auto* sourceGroup = visual_item(panel, QStringLiteral("meshLogsNodeAction_source:part"));
+        QVERIFY(sourceGroup != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(sourceGroup, "clicked"));
+        QVERIFY(!importedField->isVisible());
+        auto changedMesh = generatedMesh;
+        auto changedRun = fill;
+        changedRun[QStringLiteral("status")] = QStringLiteral("Completed with warnings");
+        changedMesh[QStringLiteral("runs")] = QVariantList{changedRun};
+        QVERIFY(panel->setProperty("meshLogGroups", QVariantList{sourceMesh, changedMesh}));
+        importedField = visual_item(panel, QStringLiteral("importedVtuField_source:part_0"));
+        QVERIFY(importedField != nullptr);
+        QVERIFY(!importedField->isVisible());
+        sourceGroup = visual_item(panel, QStringLiteral("meshLogsNodeAction_source:part"));
+        QVERIFY(sourceGroup != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(sourceGroup, "clicked"));
+        QVERIFY(importedField->isVisible());
+        auto* sourceMeshToggle = visual_item(panel, QStringLiteral("meshNodeToggle_source:part"));
+        QVERIFY(sourceMeshToggle != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(sourceMeshToggle, "clicked"));
+        QVERIFY(!importedField->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(sourceMeshToggle, "clicked"));
+        QVERIFY(importedField->isVisible());
+        QSignalSpy fieldSelected(panel, SIGNAL(vtuResultSelected(int)));
+        QVERIFY(fieldSelected.isValid());
+        QVERIFY(QMetaObject::invokeMethod(importedField, "clicked"));
+        QCOMPARE(fieldSelected.size(), 1);
+        QCOMPARE(fieldSelected.constFirst().constFirst().toInt(), 0);
+
+        QSignalSpy logSelected(panel, SIGNAL(logRunSelected(QString)));
+        QVERIFY(logSelected.isValid());
+        result = visual_item(panel, resultName);
+        QVERIFY(result != nullptr);
+        QCOMPARE(result->property("text").toString(),
+                 QStringLiteral("Fill job · 2026-01-01 00:00:00 · Fill time"));
+        QVERIFY(result->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(result, "clicked"));
+        QCOMPARE(logSelected.size(), 0);
+        auto* detailsAction = visual_item(panel, QStringLiteral("fillLogDetailsAction_fill-1"));
+        QVERIFY(detailsAction != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(detailsAction, "clicked"));
+        QCOMPARE(logSelected.size(), 1);
+        QCOMPARE(logSelected.constFirst().constFirst().toString(), QStringLiteral("fill-1"));
+        meshLogsToggle = visual_item(panel, logsToggleName);
+        QVERIFY(meshLogsToggle != nullptr);
+        auto* generatedMeshToggle =
+            visual_item(panel, QStringLiteral("meshNodeToggle_generated-asset:7"));
+        QVERIFY(generatedMeshToggle != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(generatedMeshToggle, "clicked"));
+        QVERIFY(!result->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(generatedMeshToggle, "clicked"));
+        QVERIFY(result->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(meshLogsToggle, "clicked"));
+        QVERIFY(!result->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(meshLogsToggle, "clicked"));
+        QVERIFY(result->isVisible());
         QSignalSpy selected(panel, SIGNAL(resultSelected(QString, QString)));
         QVERIFY(selected.isValid());
-        QVERIFY(QMetaObject::invokeMethod(choice, "activated", Q_ARG(int, 0)));
-        auto* field = visual_item(panel, QStringLiteral("analysisResult_fill"));
-        QVERIFY(field != nullptr);
-        QVERIFY(QMetaObject::invokeMethod(field, "clicked"));
+        QVERIFY(QMetaObject::invokeMethod(result, "clicked"));
         QCOMPARE(selected.size(), 1);
-        QCOMPARE(selected.first().at(0).toString(), QStringLiteral("old"));
-        panel->setProperty("logsOpen", true);
-        QCOMPARE(choice->property("currentIndex").toInt(), 0);
-        QVERIFY(QMetaObject::invokeMethod(choice, "activated", Q_ARG(int, 2)));
-        auto* reason = visual_item(panel, QStringLiteral("fillResultHistoryError"));
-        QVERIFY(reason != nullptr);
-        QTRY_COMPARE(reason->property("text").toString(), QStringLiteral("Missing frame"));
-        QTRY_VERIFY(visual_item(panel, QStringLiteral("analysisResult_fill")) == nullptr);
+        QCOMPARE(selected.first().at(0).toString(), QStringLiteral("fill-1"));
+        auto* partToggle = visual_item(panel, QStringLiteral("projectTreePartToggle_part"));
+        QVERIFY(partToggle != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(partToggle, "clicked"));
+        QVERIFY(!result->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(panel, "revealCurrentLogs"));
+        QTRY_VERIFY(result->isVisible());
+        QVERIFY(visual_item(panel, QStringLiteral("meshLogsNode_source:part")) != nullptr);
     }
-    void logs_task_visibility_is_separate_from_completion() {
+    void logs_are_nested_in_project_tree_not_plan_tasks() {
         QQmlEngine engine;
         panta::install_icon_provider(engine);
         QObject owner;
@@ -304,19 +394,42 @@ class AnalysisPanelTest final : public QObject {
         auto* root = qobject_cast<QQuickItem*>(panel);
         panel->setProperty("projectOpen", true);
         panel->setProperty("importedPartNames", QStringList{QStringLiteral("part.stl")});
-        auto* action = visual_item(root, QStringLiteral("planTaskAction_logs"));
-        auto* mark = visual_item(root, QStringLiteral("logsVisibilityIndicator"));
-        QVERIFY(action && mark);
-        QSignalSpy requested(panel, SIGNAL(logsRequested()));
-        QVERIFY(requested.isValid());
-        QVERIFY(QMetaObject::invokeMethod(action, "clicked"));
-        QCOMPARE(requested.count(), 1);
-        panel->setProperty("logsOpen", true);
-        QCOMPARE(mark->property("color").value<QColor>(), QColor(QStringLiteral("#2e7ce0")));
-        QVERIFY(QMetaObject::invokeMethod(action, "clicked"));
-        QCOMPARE(requested.count(), 2);
-        panel->setProperty("logsOpen", false);
-        QCOMPARE(mark->property("color").value<QColor>(), QColor(QStringLiteral("#ffffff")));
+        panel->setProperty("importedPartIds", QStringList{QStringLiteral("part")});
+        panel->setProperty("activeDocumentId", QStringLiteral("part"));
+        const QVariantMap meshA{{QStringLiteral("asset"), QStringLiteral("mesh-a")},
+                                {QStringLiteral("meshKey"), QStringLiteral("mesh-a:3")},
+                                {QStringLiteral("revision"), 3},
+                                {QStringLiteral("name"), QStringLiteral("Mesh A")},
+                                {QStringLiteral("available"), true},
+                                {QStringLiteral("analysis"), false},
+                                {QStringLiteral("reusesSource"), false}};
+        const QVariantMap meshB{{QStringLiteral("asset"), QStringLiteral("mesh-b")},
+                                {QStringLiteral("meshKey"), QStringLiteral("mesh-b:8")},
+                                {QStringLiteral("revision"), 8},
+                                {QStringLiteral("name"), QStringLiteral("Mesh B")},
+                                {QStringLiteral("available"), true},
+                                {QStringLiteral("analysis"), false},
+                                {QStringLiteral("reusesSource"), false}};
+        panel->setProperty("volumeMeshCatalog",
+                           QVariantMap{{QStringLiteral("part"), QVariantList{meshA, meshB}}});
+        panel->setProperty("previewedVolumeMesh", QStringLiteral("mesh-b"));
+        panel->setProperty("viewportAssetKey", QStringLiteral("mesh:mesh-a:3"));
+        auto* meshARow = visual_item(root, QStringLiteral("volumeMeshRevision_mesh-a"));
+        auto* meshBRow = visual_item(root, QStringLiteral("volumeMeshRevision_mesh-b"));
+        QVERIFY(meshARow && meshBRow);
+        QVERIFY(meshARow->property("primaryAction").toBool());
+        QVERIFY(!meshBRow->property("primaryAction").toBool());
+        QCOMPARE(panel->property("previewedVolumeMesh").toString(), QStringLiteral("mesh-b"));
+        QVERIFY(panel->setProperty(
+            "meshLogGroups", QVariantList{QVariantMap{{QStringLiteral("asset"), QString{}},
+                                                      {QStringLiteral("imported"), true},
+                                                      {QStringLiteral("runs"), QVariantList{}}}}));
+        panel->setProperty("viewportAssetKey", QStringLiteral("source-mesh"));
+        auto* sourceMeshRow = visual_item(root, QStringLiteral("sourceMeshLogsAction_part"));
+        QVERIFY(sourceMeshRow);
+        QVERIFY(sourceMeshRow->property("primaryAction").toBool());
+        QVERIFY(visual_item(root, QStringLiteral("planTaskAction_logs")) == nullptr);
+        QVERIFY(visual_item(root, QStringLiteral("meshLogsNodeAction_source:part")) != nullptr);
     }
     void mesh_tool_requires_create_mesh_action() {
         QQmlEngine engine;
@@ -356,52 +469,6 @@ class AnalysisPanelTest final : public QObject {
         tabs->setProperty("currentIndex", 1);
         QVERIFY(information->property("visible").toBool());
         QVERIFY(!mesh_tool->property("visible").toBool());
-    }
-    void imported_result_frame_control_distinguishes_times_and_waits_for_presentation() {
-        QQmlEngine engine;
-        panta::install_icon_provider(engine);
-        QObject owner;
-        auto* panel = qobject_cast<QQuickItem*>(create_component(
-            engine, QStringLiteral("qrc:/qt/qml/Panta/Shell/Panels/SidebarPanel.qml"), owner));
-        QVERIFY(panel);
-        auto* frames = visual_item(panel, QStringLiteral("importedVtuFrame"));
-        auto* mesh = visual_item(panel, QStringLiteral("importedVtuMesh"));
-        QVERIFY(frames && mesh);
-
-        QVERIFY(panel->setProperty("vtuResultTimes", QVariantList{0.0, 0.0001, 0.0002}));
-        QCOMPARE(frames->property("count").toInt(), 3);
-        QString near_first;
-        QString near_second;
-        QVERIFY(QMetaObject::invokeMethod(frames, "textAt", Q_RETURN_ARG(QString, near_first),
-                                          Q_ARG(int, 1)));
-        QVERIFY(QMetaObject::invokeMethod(frames, "textAt", Q_RETURN_ARG(QString, near_second),
-                                          Q_ARG(int, 2)));
-        QVERIFY(!near_first.isEmpty() && !near_second.isEmpty());
-        QVERIFY(near_first != near_second);
-
-        QSignalSpy seek(panel, SIGNAL(vtuFrameSelected(int)));
-        QVERIFY(seek.isValid());
-        QVERIFY(frames->setProperty("currentIndex", 2));
-        QVERIFY(QMetaObject::invokeMethod(frames, "activated", Q_ARG(int, 2)));
-        QCOMPARE(seek.size(), 1);
-        QCOMPARE(seek.at(0).at(0).toInt(), 2);
-        QCOMPARE(frames->property("currentIndex").toInt(), 0);
-        QVERIFY(panel->setProperty("vtuResultFrame", 2));
-        QCOMPARE(frames->property("currentIndex").toInt(), 2);
-        QCOMPARE(frames->property("currentText").toString(), near_second);
-
-        QVERIFY(panel->setProperty("unavailableVtuField", QStringLiteral("pressure")));
-        QVERIFY(mesh->property("text").toString().contains(QStringLiteral("pressure")));
-
-        // 静态导出的历史帧可以有相同时间，标签仍可用于区分帧。
-        QVERIFY(panel->setProperty("vtuResultTimes", QVariantList{0.0, 0.0}));
-        QString duplicate_first;
-        QString duplicate_second;
-        QVERIFY(QMetaObject::invokeMethod(frames, "textAt", Q_RETURN_ARG(QString, duplicate_first),
-                                          Q_ARG(int, 0)));
-        QVERIFY(QMetaObject::invokeMethod(frames, "textAt", Q_RETURN_ARG(QString, duplicate_second),
-                                          Q_ARG(int, 1)));
-        QVERIFY(duplicate_first != duplicate_second);
     }
     void sidebar_tabs_match_empty_and_open_project_states() {
         QQmlEngine engine;
@@ -470,9 +537,11 @@ class AnalysisPanelTest final : public QObject {
         QVERIFY(!shared->property("visible").toBool());
         auto* planTask = visual_item(panel, QStringLiteral("planTaskItem_imported-part"));
         auto* logsTask = visual_item(panel, QStringLiteral("planTaskAction_logs"));
-        QVERIFY(planTask && logsTask);
+        QVERIFY(planTask);
+        QVERIFY(!logsTask);
         QVERIFY(planTask->property("visible").toBool());
-        QVERIFY(logsTask->property("visible").toBool());
+        QVERIFY(visual_item(panel, QStringLiteral("meshLogsNodeAction_source:import-1")) !=
+                nullptr);
     }
     void mesh_tool_scrolls_in_narrow_dock() {
         QQmlEngine engine;

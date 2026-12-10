@@ -29,6 +29,7 @@
 #include <gp_Vec.hxx>
 #include <gtest/gtest.h>
 #include <ios>
+#include <iterator>
 #include <mutex>
 #include <numbers>
 #include <panta/geometry/geometry_import.hpp>
@@ -116,6 +117,105 @@ TEST(StepImport, MetreSourceConvertsToMillimetreCoordinates) {
     ASSERT_EQ(result.status, GeometryImportStatus::kNone) << result.detail;
     expect_summary(result.summary, LengthUnit::kMetre, 1000.0,
                    {{0.0, 0.0, 0.0}, {1000.0, 1000.0, 1000.0}});
+}
+
+TEST(StepImport, NamedLayersRetainFaceMembershipAndUnassignedGeometry) {
+    std::ifstream box(fixture_dir() / "box_mm.step");
+    std::string step(std::istreambuf_iterator<char>{box}, {});
+    const auto end = step.rfind("ENDSEC;");
+    ASSERT_NE(end, std::string::npos);
+    step.insert(end, "#9001 = PRESENTATION_LAYER_ASSIGNMENT('Cavity','',(#17,#137));\n"
+                     "#9002 = PRESENTATION_LAYER_ASSIGNMENT('Reference','',(#9003));\n"
+                     "#9003 = PRESENTATION_REPRESENTATION('',(#17),#345);\n");
+    std::istringstream stream(step);
+    const auto asset = panta::geometry::prepare_step_asset(stream);
+    ASSERT_EQ(asset.status, GeometryImportStatus::kNone) << asset.detail;
+    ASSERT_EQ(asset.triangles.size(), 12U);
+    ASSERT_EQ(asset.layers.size(), 3U);
+    EXPECT_EQ(asset.layers[0].name, "Cavity");
+    EXPECT_EQ(asset.layers[1].name, "Reference");
+    EXPECT_TRUE(asset.layers[2].name.empty());
+
+    std::array<unsigned, 12> memberships{};
+    for (const auto& layer : asset.layers) {
+        for (const auto range : layer.ranges) {
+            ASSERT_LE(range.end, memberships.size());
+            for (auto triangle = range.begin; triangle < range.end; ++triangle)
+                ++memberships[triangle];
+        }
+    }
+    EXPECT_EQ(std::ranges::count(memberships, 1U), 10);
+    EXPECT_EQ(std::ranges::count(memberships, 2U), 2);
+}
+
+TEST(StepImport, UnnamedLayerAssignmentsGetCollisionFreeNamesAndStaySeparate) {
+    std::ifstream box(fixture_dir() / "box_mm.step");
+    ASSERT_TRUE(box.good());
+    std::string step(std::istreambuf_iterator<char>{box}, {});
+    const auto end = step.rfind("ENDSEC;");
+    ASSERT_NE(end, std::string::npos);
+    step.insert(end, "#9001 = PRESENTATION_LAYER_ASSIGNMENT('Layer 1','',(#17));\n"
+                     "#9002 = PRESENTATION_LAYER_ASSIGNMENT('Layer 1','',(#137));\n"
+                     "#9003 = PRESENTATION_LAYER_ASSIGNMENT('','',(#237));\n"
+                     "#9004 = PRESENTATION_LAYER_ASSIGNMENT('','',(#284));\n");
+    std::istringstream stream(step);
+    const auto asset = panta::geometry::prepare_step_asset(stream);
+    ASSERT_EQ(asset.status, GeometryImportStatus::kNone) << asset.detail;
+    ASSERT_EQ(asset.triangles.size(), 12U);
+    ASSERT_EQ(asset.layers.size(), 4U);
+    EXPECT_EQ(asset.layers[0].name, "Layer 1");
+    EXPECT_EQ(asset.layers[1].name, "Layer 2");
+    EXPECT_EQ(asset.layers[2].name, "Layer 3");
+    EXPECT_TRUE(asset.layers[3].name.empty());
+
+    std::array<unsigned, 12> memberships{};
+    std::array<std::size_t, 4> layer_triangle_counts{};
+    for (std::size_t layer_index = 0; layer_index < asset.layers.size(); ++layer_index) {
+        for (const auto range : asset.layers[layer_index].ranges) {
+            ASSERT_LE(range.end, memberships.size());
+            for (auto triangle = range.begin; triangle < range.end; ++triangle) {
+                ++memberships[triangle];
+                ++layer_triangle_counts[layer_index];
+            }
+        }
+    }
+    EXPECT_EQ(layer_triangle_counts, (std::array<std::size_t, 4>{4, 2, 2, 4}));
+    EXPECT_EQ(std::ranges::count(memberships, 1U), 12);
+    EXPECT_EQ(std::ranges::count(memberships, 0U), 0);
+    EXPECT_EQ(std::ranges::count(memberships, 2U), 0);
+}
+
+TEST(StepImport, MultipleSolidBodiesWithoutSourceLayersAreIndependentlyAddressable) {
+    const auto first = BRepPrimAPI_MakeBox(2, 3, 4).Shape();
+    gp_Trsf translation;
+    translation.SetTranslation(gp_Vec(10, 0, 0));
+    BRep_Builder builder;
+    TopoDS_Compound models;
+    builder.MakeCompound(models);
+    builder.Add(models, first);
+    builder.Add(models, first.Moved(TopLoc_Location(translation)));
+
+    std::ostringstream brep;
+    BinTools::Write(models, brep);
+    std::istringstream stream(panta::geometry::write_step_from_brep(brep.str()));
+    const auto asset = panta::geometry::prepare_step_asset(stream);
+    ASSERT_EQ(asset.status, GeometryImportStatus::kNone) << asset.detail;
+    ASSERT_EQ(asset.summary.solids, 2U);
+    ASSERT_EQ(asset.layers.size(), 2U);
+    EXPECT_TRUE(asset.layers[0].name.empty());
+    EXPECT_TRUE(asset.layers[1].name.empty());
+    std::array<unsigned, 2> triangle_counts{};
+    for (std::size_t body = 0; body < asset.layers.size(); ++body) {
+        for (const auto range : asset.layers[body].ranges) {
+            ASSERT_LE(range.end, asset.triangles.size());
+            for (auto triangle = range.begin; triangle < range.end; ++triangle) {
+                ++triangle_counts[body];
+                for (const auto& point : asset.triangles[triangle])
+                    EXPECT_EQ(point[0] > 5, body != 0);
+            }
+        }
+    }
+    EXPECT_EQ(triangle_counts, (std::array<unsigned, 2>{12, 12}));
 }
 
 TEST(StepImport, MissingFileReturnsStructuredError) {

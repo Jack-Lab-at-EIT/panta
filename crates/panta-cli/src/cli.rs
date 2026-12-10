@@ -33,7 +33,7 @@ enum CommandOutput {
     },
     ProjectCreate(ProjectSnapshot),
     StlInspect(panta_core::project::StlImportPreview),
-    StlImport(panta_core::project::ImportRecord),
+    StlImport(Box<panta_core::project::ImportRecord>),
     Solver(SolverResult),
     WrittenPath(PathBuf),
 }
@@ -159,6 +159,7 @@ fn run(arguments: &[OsString]) -> Result<CommandOutput, String> {
                 resolve_project_path(PathBuf::from(project_path), &current_directory);
             let source_path = resolve_project_path(PathBuf::from(source_path), &current_directory);
             stl::import(&mut service, project_path, source_path, options)
+                .map(Box::new)
                 .map(CommandOutput::StlImport)
         }
         [command, operation, project, part, asset]

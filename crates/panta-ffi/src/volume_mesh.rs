@@ -15,6 +15,7 @@ pub struct VolumeMeshPreview {
     revision: u64,
     project_revision: u64,
     geometry_ordinal: u32,
+    reuses_source: bool,
     surface: panta_mesh::IndexedSurface,
 }
 
@@ -155,6 +156,7 @@ pub(super) fn volume_mesh_preview(
     let (asset, revision) = resolve_volume_mesh(&project, part, selected_asset)?;
     let project_revision = project.persisted_revision().unwrap_or_default();
     let (geometry_ordinal, _) = project.volume_mesh_generation(&asset).unwrap_or_default();
+    let reuses_source = project.volume_mesh_reuses_source(&asset);
     let mesh = project
         .read_generated_volume_mesh(&asset)
         .map_err(io::Error::other)?;
@@ -164,6 +166,7 @@ pub(super) fn volume_mesh_preview(
         revision,
         project_revision,
         geometry_ordinal,
+        reuses_source,
         surface,
     }))
 }
@@ -182,6 +185,10 @@ pub(super) fn volume_preview_project_revision(preview: &VolumeMeshPreview) -> u6
 
 pub(super) fn volume_preview_geometry_ordinal(preview: &VolumeMeshPreview) -> u32 {
     preview.geometry_ordinal
+}
+
+pub(super) fn volume_preview_reuses_source(preview: &VolumeMeshPreview) -> bool {
+    preview.reuses_source
 }
 
 pub(super) fn volume_mesh_geometry_ordinal(service: &ProjectService, asset: &str) -> u32 {
@@ -243,6 +250,7 @@ pub(super) fn project_volume_mesh_catalog(
                         .volume_mesh_generation(&mesh.asset)
                         .unwrap_or_default();
                     bridge::VolumeMeshVersion {
+                        reuses_source: project.volume_mesh_reuses_source(&mesh.asset),
                         asset: mesh.asset,
                         revision: mesh.revision,
                         analysis: mesh.analysis,
@@ -299,7 +307,6 @@ fn part_capabilities(part: project::AssetCapabilities) -> bridge::PartAssetCapab
         source_topology: source_topology.to_owned(),
         has_source_region_count: part.source_region_count.is_some(),
         source_region_count: part.source_region_count.unwrap_or_default(),
-        display_available: part.display.available,
         analysis_mesh_type: part.analysis_mesh_type,
         can_select_solid_3d: part.can_select_solid_3d,
         can_generate_volume_mesh: part.can_generate_volume_mesh,

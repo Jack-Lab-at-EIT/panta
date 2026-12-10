@@ -549,6 +549,7 @@ fn step_mesh_changes_select_cli_round_trip() -> Result<(), Box<dyn Error>> {
     for path in [
         "native/app/mesh_commands.cpp",
         "native/geometry/src/occt/step_reader.cpp",
+        "native/geometry/src/occt/step_layers.cpp",
         "native/geometry/src/occt/geometry_asset.cpp",
         "native/geometry/src/occt/iges_reader.cpp",
         "native/geometry/src/occt/shape_repository.cpp",
@@ -710,6 +711,7 @@ fn qml_lint_follows_qml_and_bridge_inputs_only() -> Result<(), Box<dyn Error>> {
         "native/app/theme_view_model.hpp",
         "native/app/edit_command_router.hpp",
         "native/bridge/src/project_view_model.hpp",
+        "qml/Panels/Sidebar/MeshLogsTree.qml",
         "native/bridge/src/settings.hpp",
         "native/bridge/src/import_interaction_controller.hpp",
         "native/bridge/src/vtu_result_controller.hpp",

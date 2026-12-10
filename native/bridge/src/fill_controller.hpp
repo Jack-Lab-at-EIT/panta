@@ -2,6 +2,7 @@
 #pragma once
 
 #include <QHash>
+#include <QObject>
 #include <QSet>
 #include <QString>
 #include <QTimer>
@@ -24,7 +25,7 @@ struct FillGatePoint;
 
 namespace panta::bridge {
 
-class FillController : public visualization::MeshSource {
+class FillController : public QObject {
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
@@ -47,6 +48,8 @@ class FillController : public visualization::MeshSource {
     Q_PROPERTY(bool resultReady READ resultReady NOTIFY changed)
     Q_PROPERTY(bool hasFillResults READ hasFillResults NOTIFY changed)
     Q_PROPERTY(bool showingResult READ showingResult NOTIFY changed)
+    Q_PROPERTY(QString displayedRunId READ displayedRunId NOTIFY meshChanged)
+    Q_PROPERTY(QString displayedField READ displayedField NOTIFY meshChanged)
     Q_PROPERTY(int frameCount READ frameCount NOTIFY changed)
     Q_PROPERTY(int frame READ frame NOTIFY changed)
     Q_PROPERTY(QString frameTime READ frameTime NOTIFY changed)
@@ -83,7 +86,8 @@ class FillController : public visualization::MeshSource {
     Q_INVOKABLE void recordVolumeMeshStart(const QString& project, const QString& part,
                                            double sizeMm);
     Q_INVOKABLE void recordVolumeMeshCancelling();
-    Q_INVOKABLE void recordVolumeMeshFinish(const QString& message);
+    Q_INVOKABLE void recordVolumeMeshFinish(const QString& message, const QString& asset = {},
+                                            quint64 revision = 0);
 
     [[nodiscard]] bool busy() const;
     [[nodiscard]] bool meshChangeAllowed() const;
@@ -102,23 +106,33 @@ class FillController : public visualization::MeshSource {
     [[nodiscard]] QVariantList gateMarkers() const;
     [[nodiscard]] QString reason() const;
     [[nodiscard]] QVariantList logRuns() const;
+    [[nodiscard]] QVariantList meshLogRuns() const;
     [[nodiscard]] bool resultReady() const;
     [[nodiscard]] bool hasFillResults() const;
     [[nodiscard]] bool showingResult() const { return m_resultMesh != nullptr; }
     [[nodiscard]] int frameCount() const;
     [[nodiscard]] int frame() const;
+    [[nodiscard]] int displayedFrame() const { return m_displayedFrame; }
+    [[nodiscard]] QString displayedFrameTime() const;
+    [[nodiscard]] QString displayedRunId() const {
+        return showingResult() ? m_resultId : QString{};
+    }
+    [[nodiscard]] QString displayedField() const { return m_displayedField; }
     [[nodiscard]] QString frameTime() const;
     /// 返回实际显示场量的名称、单位、范围和低到高的颜色。结果帧加载前为空。
     [[nodiscard]] QVariantMap resultScale() const;
     [[nodiscard]] QVariantMap resultColormaps() const { return m_resultColormaps; }
     void setResultColormaps(const QVariantMap& colors);
-    [[nodiscard]] QString result_colormap_id() const override;
+    [[nodiscard]] QString result_colormap_id() const;
+    [[nodiscard]] bool matchesDocument(const QString& project, const QString& part) const;
+    [[nodiscard]] QString displayedMeshAsset() const { return m_displayedMeshAsset; }
+    [[nodiscard]] quint64 displayedMeshRevision() const { return m_displayedMeshRevision; }
+    [[nodiscard]] bool displayedMeshReusesSource() const { return m_displayedMeshReusesSource; }
     [[nodiscard]] QString resultError() const { return m_resultError; }
-    [[nodiscard]] std::shared_ptr<const visualization::SurfaceMeshSnapshot>
-    mesh_snapshot() const override;
-    [[nodiscard]] bool placeholder_visible() const override { return false; }
+    [[nodiscard]] std::shared_ptr<const visualization::SurfaceMeshSnapshot> mesh_snapshot() const;
 
   signals:
+    void meshChanged();
     void changed();
     void logsChanged();
     /// 当前工程和零件的作业终态已归档，可重新读取其资产关联。
@@ -132,6 +146,7 @@ class FillController : public visualization::MeshSource {
   private:
     struct Run;
     struct FfiState;
+    [[nodiscard]] static QVariantMap log_summary(const Run& run);
     struct FrameRead {
         std::shared_ptr<const visualization::SurfaceMeshSnapshot> mesh;
         QString field;
@@ -197,10 +212,14 @@ class FillController : public visualization::MeshSource {
     bool m_meshGenerationBusy = false;
     QString m_resultId;
     QString m_displayedField;
+    QString m_displayedMeshAsset;
+    quint64 m_displayedMeshRevision = 0;
+    bool m_displayedMeshReusesSource = false;
     QVariantMap m_resultColormaps;
     QString m_field;
     QString m_resultError;
     int m_frame = 0;
+    int m_displayedFrame = 0;
     std::uint64_t m_frameRequest = 0;
     std::uint64_t m_startedFrameRequest = 0;
     std::future<FrameRead> m_frameRead;

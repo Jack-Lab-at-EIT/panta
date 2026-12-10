@@ -24,6 +24,7 @@ Rectangle {
     signal fillMeshRequested
     signal injectionLocationsRequested
     property var fillModel: null
+    property var resultPlayback: null
     property var meshTypes: []
     property var meshPlan: ({})
     property bool meshTypeSelectionAvailable: false
@@ -93,7 +94,7 @@ Rectangle {
     Component {
         id: resultsComponent
         ResultsRibbon {
-            fillModel: panel.fillModel
+            resultPlayback: panel.resultPlayback
             projectOpen: panel.projectOpen
             onExportRequested: panel.exportRequested(true)
         }

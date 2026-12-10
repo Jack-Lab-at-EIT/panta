@@ -111,6 +111,17 @@ using SurfaceTriangle = std::array<std::array<double, 3>, 3>;
 using SurfaceNormal = std::array<float, 3>;
 using SurfaceTriangleNormals = std::array<SurfaceNormal, 3>;
 
+struct SurfaceTriangleRange {
+    std::uint64_t begin;
+    std::uint64_t end;
+};
+
+/// 命名图层或按实体派生的分组；区间引用同一个显示表面。
+struct GeometryLayer {
+    std::string name;
+    std::vector<SurfaceTriangleRange> ranges;
+};
+
 /// Maximum triangle count accepted by optional faceted B-rep repair.
 inline constexpr std::size_t kMaxFacetedRepairTriangles = 12'288;
 
@@ -122,6 +133,7 @@ struct GeometryProjectAsset {
     std::vector<SurfaceTriangle> triangles;
     /// 世界坐标中的法线，与三角形角点逐项对应。空数组或零向量使用面片法线。
     std::vector<SurfaceTriangleNormals> corner_normals;
+    std::vector<GeometryLayer> layers;
     std::string brep;
     std::uint64_t embedded_triangle_count = 0;
     bool can_mesh_solid = false;

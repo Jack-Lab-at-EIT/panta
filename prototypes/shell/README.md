@@ -24,6 +24,7 @@
 - [点选入口](imported-project/imported-project.html?pick-gate)直接进入拾取模式。点模型保存，Esc 保留已确认的入口。
 - [Fill 色标与播放](imported-project/imported-project.html?fill-colorbar)预载一项已完成结果。先选择填充率、压力或温度，悬停或聚焦色标时查看中间刻度。选择其他日志时仍可播放当前结果。
 - [General → Preferences](application-menu/settings-dialog.html) 可分别调整压力、温度、填充率的色图。用同一浏览器打开 Fill 色标示例，保存后可查看模型和色标的配色。
+- Task 189 的局部原型展示[工程树中的 Logs](imported-project/workspace-flow/logs.html)和 [Layers 分层显示](imported-project/workspace-flow/layers.html)。结果播放入口见 [ResultsRibbon.qml](../../qml/Panels/Ribbon/ResultsRibbon.qml)。
 - [网格修订](imported-project/imported-project.html?mesh-ready&mesh-revisions)用同一零件展示网格预览和显式分析绑定。
 - [历史结果](imported-project/imported-project.html?result-history)展示新网格日志打开时按原网格修订选择历史结果，并标明缺帧的归档。
 - [文件导出](imported-project/imported-project.html?file-export)演示 Home 的 `File Exchange` 分组、几何和网格导出，以及 Results 的历史帧和导入结果导出。点 `OK` 打开保存预览，输入 `existing.vtu` 可预览覆盖确认。

@@ -71,6 +71,17 @@ ffi::GeometryImportData geometry_import_data(const geometry::GeometryProjectAsse
         for (const auto& normal : triangle)
             for (const float component : normal)
                 input.corner_normals.push_back(component);
+    input.layers.reserve(asset.layers.size());
+    for (const auto& layer : asset.layers) {
+        ffi::GeometryLayer converted;
+        converted.name =
+            QString::fromUtf8(layer.name.data(), static_cast<qsizetype>(layer.name.size()))
+                .toStdString();
+        converted.ranges.reserve(layer.ranges.size());
+        for (const auto range : layer.ranges)
+            converted.ranges.push_back({range.begin, range.end});
+        input.layers.push_back(std::move(converted));
+    }
     input.brep.reserve(asset.brep.size());
     for (const auto byte : asset.brep)
         input.brep.push_back(static_cast<std::uint8_t>(byte));

@@ -10,7 +10,7 @@ PanelSurface {
 
     property var meshSource: null
     property var fillModel: null
-    property var vtuResultScale: ({})
+    property var resultScale: ({})
     property var geometryRepair: ({})
     property bool reducedMotion: false
     property bool logsOpen: false
@@ -19,7 +19,6 @@ PanelSurface {
     property alias camera: viewport
     property alias invertRotationX: viewport.invertRotationX
     property alias invertRotationY: viewport.invertRotationY
-    readonly property int logRunCount: analysisLogs.contextRuns.length
     readonly property var selectedLogRun: analysisLogs.currentRun
     readonly property bool gateEditing: fillModel?.gateEditing ?? false
     signal closeRequested
@@ -27,6 +26,11 @@ PanelSurface {
 
     function selectLatestLogRun() {
         analysisLogs.selectLatestRun();
+    }
+
+    function selectLogRun(runId: string) {
+        analysisLogs.selectedRunId = runId;
+        analysisLogs.selectedCategoryId = "analysis";
     }
 
     PaneCloseButton {
@@ -108,7 +112,7 @@ PanelSurface {
                 objectName: "fillColorbarBackground"
                 Layout.fillHeight: true
                 Layout.preferredWidth: Math.max(Theme.controlHeight * 3, scaleTitle.implicitWidth) + 2 * Theme.spacingMedium
-                visible: !panel.geometryRepair.candidate && (panel.fillModel?.showingResult === true || panel.vtuResultScale.rawName !== undefined) && !panel.gateEditing
+                visible: (panel.resultScale.sourceText !== undefined || panel.resultScale.rawName !== undefined) && !panel.gateEditing
                 color: viewport.backgroundColor
 
                 FocusScope {
@@ -124,7 +128,7 @@ PanelSurface {
                     Accessible.name: scaleTitle.text
                     Accessible.description: constant ? labelAt(0) : qsTranslate("FillWorkflow", "%1 to %2").arg(labelAt(0)).arg(labelAt(1))
 
-                    readonly property var values: panel.fillModel?.showingResult === true ? panel.fillModel.resultScale : panel.vtuResultScale
+                    readonly property var values: panel.resultScale
                     readonly property bool constant: values.minimum === values.maximum
                     readonly property bool detailed: scaleHover.hovered || activeFocus
                     readonly property color foregroundColor: Qt.darker(viewport.backgroundColor, 6)
@@ -208,8 +212,8 @@ PanelSurface {
                 objectName: "caeViewport"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                meshSource: !panel.geometryRepair.candidate && panel.fillModel?.showingResult ? panel.fillModel : panel.meshSource
-                neutralGeometry: panel.fillModel?.hasFillResults === true && !panel.gateEditing && panel.vtuResultScale.rawName === undefined
+                meshSource: panel.meshSource
+                neutralGeometry: panel.fillModel?.hasFillResults === true && !panel.gateEditing && panel.resultScale.rawName === undefined
                 gatePicking: (panel.gateEditing || panel.fillModel?.reviewingGateCandidates === true) && panel.fillModel?.canEditGate === true && !panel.fillModel.showingResult
                 gateMarkers: panel.fillModel?.gateMarkers ?? []
                 onSurfacePicked: (x, y, z) => panel.fillModel?.placeGate(x, y, z)

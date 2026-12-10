@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>工程树中的 Logs</title>
+<link rel="stylesheet" href="flow.css">
+<main aria-label="工程树中的 Logs">
+  <nav aria-label="工作区原型">
+    <a aria-current="page" href="logs.html">工程树</a>
+    <a href="layers.html">Layers</a>
+  </nav>
+  <section class="project-pane" aria-label="工程树">
+    <details class="part-tree" open>
+      <summary>Project '01'</summary>
+      <ul><li>
+        <details class="part-tree" open>
+          <summary>零件模型</summary>
+          <ul>
+            <li>
+              <details open>
+                <summary>导入网格</summary>
+                <ul><li><details open>
+                  <summary>Logs</summary>
+                  <ul>
+                    <li>导入结果 · 压力</li>
+                    <li>Fill 作业 A · 压力</li>
+                    <li>Fill 作业 A · 温度</li>
+                    <li>Fill 作业 A · 填充率</li>
+                  </ul>
+                </details></li></ul>
+              </details>
+            </li>
+            <li>
+              <details open>
+                <summary>网格划分 · 1.50 mm</summary>
+                <ul><li><details open>
+                  <summary>Logs</summary>
+                  <ul>
+                    <li>Fill 作业 B · 压力</li>
+                    <li>Fill 作业 B · 温度</li>
+                    <li>Fill 作业 B · 填充率</li>
+                  </ul>
+                </details></li></ul>
+              </details>
+            </li>
+            <li>
+              <details open>
+                <summary>网格划分 · 1.50 mm · 修复 I</summary>
+                <ul><li><details open>
+                  <summary>Logs</summary>
+                  <ul>
+                    <li>Fill 作业 C · 压力</li>
+                    <li>Fill 作业 C · 温度</li>
+                    <li>Fill 作业 C · 填充率</li>
+                  </ul>
+                </details></li></ul>
+              </details>
+            </li>
+          </ul>
+        </details>
+      </li></ul>
+    </details>
+  </section>
+
+  <section class="plan-pane" aria-labelledby="plan-heading">
+    <h1 id="plan-heading">Plan tasks: 零件模型</h1>
+    <ul>
+      <li>Part (零件模型)</li>
+      <li>Mesh (Solid 3D)</li>
+      <li>Fill</li>
+      <li>Material Data</li>
+      <li>Set Injection Locations...</li>
+      <li>Process Settings (Default)</li>
+      <li>Optimization (None)</li>
+      <li>Analyze</li>
+    </ul>
+  </section>
+</main>
+</html>

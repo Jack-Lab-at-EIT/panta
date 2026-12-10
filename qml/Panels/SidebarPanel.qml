@@ -33,16 +33,15 @@ PanelSurface {
     property alias gateLocationSettingsConfirmed: tasksPage.gateLocationSettingsConfirmed
     property alias meshType: tasksPage.meshType
     property alias meshTypes: tasksPage.meshTypes
-    property alias logsOpen: tasksPage.logsOpen
-    property alias logRunCount: tasksPage.logRunCount
-    property alias resultHistoryContext: tasksPage.resultHistoryContext
+    property alias resultSelectionBlocked: tasksPage.resultSelectionBlocked
+    property alias logsProject: tasksPage.logsProject
+    property alias viewportLogMeshKey: tasksPage.viewportLogMeshKey
+    property alias viewportAssetKey: tasksPage.viewportAssetKey
+    property alias meshLogGroups: tasksPage.meshLogGroups
     property alias gateResultRun: tasksPage.gateResultRun
     property alias vtuResultFields: tasksPage.vtuResultFields
     property alias selectedVtuField: tasksPage.selectedVtuField
     property alias unavailableVtuField: tasksPage.unavailableVtuField
-    property alias vtuResultTimes: tasksPage.vtuResultTimes
-    property alias vtuResultFrame: tasksPage.vtuResultFrame
-    property alias vtuResultPlaying: tasksPage.vtuResultPlaying
     property alias fillModel: tasksPage.fillModel
     property alias volumeMeshCatalog: tasksPage.volumeMeshCatalog
     property alias previewedVolumeMesh: tasksPage.previewedVolumeMesh
@@ -52,12 +51,9 @@ PanelSurface {
     signal openProjectRequested
     signal analysisSequenceRequested
     signal processSettingsRequested
-    signal logsRequested
-    signal resultHistoryChanged
     signal resultSelected(string runId, string resultId)
     signal vtuResultSelected(int field)
-    signal vtuFrameSelected(int frame)
-    signal vtuPlaybackRequested
+    signal logRunSelected(string runId)
     signal analyzeRequested
     signal injectionLocationsRequested
     signal materialRequested
@@ -90,6 +86,11 @@ PanelSurface {
         panel.visible = true;
         panelTabs.currentIndex = 0;
         tasksPage.focusCurrentAsset(geometryOnly);
+    }
+    function revealCurrentLogs() {
+        panel.visible = true;
+        panelTabs.currentIndex = 0;
+        tasksPage.focusCurrentLogs();
     }
     function closeMeshTool() {
         panel.meshToolOpen = false;
@@ -127,12 +128,9 @@ PanelSurface {
                 onOpenProjectRequested: panel.openProjectRequested()
                 onAnalysisSequenceRequested: panel.analysisSequenceRequested()
                 onProcessSettingsRequested: panel.processSettingsRequested()
-                onLogsRequested: panel.logsRequested()
-                onResultHistoryChanged: panel.resultHistoryChanged()
                 onResultSelected: (runId, resultId) => panel.resultSelected(runId, resultId)
                 onVtuResultSelected: field => panel.vtuResultSelected(field)
-                onVtuFrameSelected: frame => panel.vtuFrameSelected(frame)
-                onVtuPlaybackRequested: panel.vtuPlaybackRequested()
+                onLogRunSelected: runId => panel.logRunSelected(runId)
                 onMaterialRequested: panel.materialRequested()
                 onNewProjectRequested: panel.newProjectRequested()
                 onOpenImportRequested: recordId => panel.openImportRequested(recordId)

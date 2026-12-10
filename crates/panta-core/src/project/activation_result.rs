@@ -1,6 +1,9 @@
 //! 激活终态、缓存提交和工作区收尾属于应用服务，语言边界只适配结果。
 
-use super::{ActivationResultKind, DocumentDiagnostic, Outcome, OutcomeKind, ProjectService};
+use super::{
+    ActivationResultKind, DocumentDiagnostic, Outcome, OutcomeKind, ProjectError, ProjectService,
+};
+use panta_file_exchange::parser::geometry::GeometryLayer;
 use panta_mesh::SurfaceMesh;
 use std::sync::Arc;
 
@@ -14,6 +17,14 @@ pub struct CompletedActivation {
     pub category: &'static str,
     pub detail: String,
     pub mesh: Option<Arc<SurfaceMesh>>,
+}
+
+/// 已激活来源的共享几何及显示属性，关联取得快照时的工程修订。
+pub struct ImportSurfaceDisplay {
+    pub mesh: Arc<SurfaceMesh>,
+    pub layers: Arc<[GeometryLayer]>,
+    pub project_revision: u64,
+    pub mesh_edges_available: bool,
 }
 
 impl ProjectService {
@@ -65,6 +76,25 @@ impl ProjectService {
             detail: outcome.detail,
             mesh,
         }
+    }
+
+    /// 捕获当前导入来源的显示输入，继续共享驻留网格与来源图层。
+    pub fn import_surface_display(
+        &self,
+        import_id: &str,
+    ) -> Result<Option<ImportSurfaceDisplay>, ProjectError> {
+        let state = self.current.as_ref().ok_or(ProjectError::NoProject)?;
+        let record = state.import_record(import_id)?;
+        let source = state.import_source(record)?;
+        Ok(self
+            .mesh_snapshot_for_import(import_id)
+            .map(|mesh| ImportSurfaceDisplay {
+                mesh,
+                layers: Arc::clone(&record.geometry_layers),
+                project_revision: state.revision,
+                // 精确 CAD 的显示表面可能混合源面片与曲面剖分，整面边线不能代表来源网格。
+                mesh_edges_available: source.geometry.is_none(),
+            }))
     }
 
     /// 捕获驻留网格的不可变所有权；调用只增加引用，格式转换可在宿主后台执行。

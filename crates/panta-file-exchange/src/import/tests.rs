@@ -258,6 +258,7 @@ fn decoder_dispatch_requires_matching_supported_format() -> Result<(), Box<dyn s
             corner_normals: Vec::new(),
             triangles: vec![points],
         },
+        layers: Vec::new(),
         brep: Vec::new(),
         embedded_triangle_count: 1,
         can_mesh_solid: false,

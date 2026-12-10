@@ -19,6 +19,8 @@ pub struct FillHistoryRun {
     pub started_ms: i64,
     pub finished_ms: i64,
     pub mesh_revision: Option<u64>,
+    pub mesh_asset: Option<String>,
+    pub mesh_reuses_source: bool,
     pub unavailable_reason: Option<String>,
     pub update: FillUpdate,
 }
@@ -81,9 +83,11 @@ impl FillHistoryRun {
         let detail = terminal.map_or_else(String::new, |state| state.detail.clone());
         let mut stage = terminal.map_or(FillStage::Failed, |state| state.stage);
         let mut finished = terminal.map(|state| state.finished_ms);
+        let mut mesh_asset = None;
         let result = (|| {
             let provenance = provenance?;
             validate_archive_provenance(project, part, &provenance)?;
+            mesh_asset = Some(provenance.asset_id.clone());
             let recorded_stage = recorded_archive_terminal(&provenance, &state)?;
             if matches!(
                 recorded_stage,
@@ -154,6 +158,10 @@ impl FillHistoryRun {
             started_ms,
             finished_ms,
             mesh_revision,
+            mesh_reuses_source: mesh_asset
+                .as_deref()
+                .is_some_and(|asset| project.volume_mesh_reuses_source(asset)),
+            mesh_asset,
             unavailable_reason,
             update: FillUpdate {
                 stage,

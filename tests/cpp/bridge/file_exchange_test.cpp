@@ -29,11 +29,13 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <gtest/gtest.h>
 #include <panta/geometry/geometry_import.hpp>
 #include <panta/vtk_io/xml_grid_import.hpp>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 using panta::bridge::ProjectViewModel;
@@ -44,6 +46,28 @@ using panta::test::bridge::select_solid_mesh;
 using panta::test::bridge::write_fixture_file;
 
 namespace {
+
+class DeferredVolumeMeshCatalogViewModel : public HeldBackgroundViewModel {
+  public:
+    bool catalogPending() const { return static_cast<bool>(m_catalog); }
+
+    void releaseCatalog() {
+        m_deferCatalog = false;
+        ProjectViewModel::startVolumeMeshCatalogWork(std::move(m_catalog));
+    }
+
+  protected:
+    void startVolumeMeshCatalogWork(std::function<void()> work) override {
+        if (m_deferCatalog)
+            m_catalog = std::move(work);
+        else
+            ProjectViewModel::startVolumeMeshCatalogWork(std::move(work));
+    }
+
+  private:
+    std::function<void()> m_catalog;
+    bool m_deferCatalog = true;
+};
 
 #define PANTA_BRIDGE_STRINGIFY_IMPL(path) #path
 #define PANTA_BRIDGE_STRINGIFY(path) PANTA_BRIDGE_STRINGIFY_IMPL(path)
@@ -74,6 +98,9 @@ TEST(ProjectViewModelGeometryRepairTest, ClosedStepShellIsPromotedAndMeshed) {
     ASSERT_TRUE(panta::test::commit_stl_import(model, path, QString{}, false));
     const auto part = model.activeDocumentId();
     ASSERT_TRUE(wait_for_active_mesh(model, part));
+    const auto layers = model.viewportLayers();
+    ASSERT_EQ(layers.size(), 1);
+    EXPECT_FALSE(layers.front().toMap().value(QStringLiteral("hasMesh")).toBool());
     const auto busy = QStringLiteral("busy");
     const auto canRepair = QStringLiteral("canRepair");
     const auto candidate = QStringLiteral("candidate");
@@ -97,6 +124,11 @@ TEST(ProjectViewModelGeometryRepairTest, ClosedStepShellIsPromotedAndMeshed) {
         << model.geometryRepair().value(report).toString().toStdString();
     model.selectGeometrySource(0);
     QTRY_COMPARE(model.geometryRepair().value(QStringLiteral("selectedOrdinal")).toInt(), 0);
+    model.selectGeometrySource(1);
+    QVERIFY(model.geometryRepair().value(busy).toBool());
+    model.selectImportedResult(-1);
+    QTRY_VERIFY(!model.geometryRepair().value(busy).toBool());
+    EXPECT_EQ(model.geometryRepair().value(QStringLiteral("selectedOrdinal")).toInt(), 0);
     ASSERT_TRUE(select_solid_mesh(model));
     EXPECT_FALSE(model.planSettings().value(QStringLiteral("canGenerateVolumeMesh")).toBool());
     model.selectGeometrySource(1);
@@ -106,7 +138,7 @@ TEST(ProjectViewModelGeometryRepairTest, ClosedStepShellIsPromotedAndMeshed) {
     ASSERT_FALSE(model.previewedVolumeMesh().isEmpty()) << model.volumeMeshStatus().toStdString();
     ASSERT_TRUE(model.mesh_snapshot());
     EXPECT_TRUE(model.mesh_snapshot()->draw_edges);
-    model.selectGeometrySource(0);
+    model.selectImportedResult(-1);
     QTRY_COMPARE(model.geometryRepair().value(QStringLiteral("selectedOrdinal")).toInt(), 0);
     const QDir projectRoot(QFileInfo(model.currentPath()).absolutePath());
     const QDir geometry(projectRoot.filePath(QStringLiteral("assets/geometry")));
@@ -206,6 +238,51 @@ TEST(ProjectViewModelExternalSyncTest, GmshMeshesAndReusesNarrowStepRing) {
     EXPECT_EQ(reopened.mesh_snapshot()->vertices, original->vertices);
     EXPECT_EQ(reopened.mesh_snapshot()->corner_normals, original->corner_normals);
     EXPECT_FALSE(reopened.mesh_snapshot()->draw_edges);
+}
+
+TEST(ProjectViewModelExternalSyncTest, StepLayersSurviveSourceRemovalAndDocumentSwitch) {
+    QTemporaryDir fixture;
+    ASSERT_TRUE(fixture.isValid());
+    QFile box(geometry_fixture(QStringLiteral("box_mm.step")));
+    ASSERT_TRUE(box.open(QIODevice::ReadOnly));
+    auto step = box.readAll();
+    const auto end = step.lastIndexOf("ENDSEC;");
+    ASSERT_GE(end, 0);
+    step.insert(end, "#9001 = PRESENTATION_LAYER_ASSIGNMENT('Cavity','',(#17,#137));\n");
+    const auto source = fixture.filePath(QStringLiteral("layers.step"));
+    QFile output(source);
+    ASSERT_TRUE(output.open(QIODevice::WriteOnly));
+    ASSERT_EQ(output.write(step), step.size());
+    output.close();
+
+    ProjectViewModel model;
+    ASSERT_TRUE(finish_project_operation(
+        model, model.createProject(QStringLiteral("Layers"), fixture.path())));
+    ASSERT_TRUE(panta::test::prepare_stl_import(model, source));
+    ASSERT_TRUE(panta::test::commit_stl_import(model, source, QString{}, false));
+    const auto part = model.activeDocumentId();
+    ASSERT_TRUE(wait_for_active_mesh(model, part));
+    ASSERT_EQ(model.viewportLayers().size(), 2);
+    EXPECT_EQ(model.viewportLayers().front().toMap().value(QStringLiteral("name")).toString(),
+              QStringLiteral("Cavity"));
+    const auto original = model.mesh_snapshot();
+    model.setViewportLayerVisible(0, false);
+    EXPECT_EQ(model.mesh_snapshot(), original);
+    EXPECT_EQ(model.hidden_mesh_layers(*original), (std::vector<std::size_t>{0}));
+    model.activateDocument(QStringLiteral("welcome"));
+    model.activateDocument(part);
+    ASSERT_TRUE(wait_for_active_mesh(model, part));
+    EXPECT_EQ(model.mesh_snapshot()->layers.size(), 2U);
+    EXPECT_EQ(model.hidden_mesh_layers(*model.mesh_snapshot()), (std::vector<std::size_t>{0}));
+    ASSERT_TRUE(QFile::remove(source));
+
+    ProjectViewModel reopened;
+    ASSERT_TRUE(finish_project_operation(reopened, reopened.openProject(model.currentPath())));
+    reopened.openImportRecord(part);
+    ASSERT_TRUE(wait_for_active_mesh(reopened, part));
+    EXPECT_EQ(reopened.mesh_snapshot()->layers.size(), 2U);
+    EXPECT_EQ(reopened.mesh_snapshot()->layers[0].name, QStringLiteral("Cavity"));
+    EXPECT_TRUE(reopened.hidden_mesh_layers(*reopened.mesh_snapshot()).empty());
 }
 
 TEST(ProjectViewModelExternalSyncTest, StepImportReopensAndUsesSavedGeometryForMeshTool) {
@@ -476,10 +553,35 @@ TEST(ProjectViewModelExternalSyncTest, VtuImportRetainsMeshAndBothScalarAssociat
     ASSERT_TRUE(wait_for_active_mesh(model, QStringLiteral("import-1")));
     ASSERT_TRUE(QFile::remove(source));
 
-    HeldBackgroundViewModel reopened;
+    const auto part = model.activeDocumentId();
+    QTRY_VERIFY(!model.volumeMeshCatalog().value(part).toList().isEmpty());
+    const auto sourceVolume = model.volumeMeshCatalog().value(part).toList().front().toMap();
+    ASSERT_TRUE(sourceVolume.value(QStringLiteral("reusesSource")).toBool());
+    const auto alias = sourceVolume.value(QStringLiteral("asset")).toString();
+    DeferredVolumeMeshCatalogViewModel reopened;
     ASSERT_TRUE(finish_project_operation(reopened, reopened.openProject(model.currentPath())));
-    reopened.openImportRecord(QStringLiteral("import-1"));
-    ASSERT_TRUE(wait_for_active_mesh(reopened, QStringLiteral("import-1")));
+    reopened.openImportRecord(part);
+    ASSERT_TRUE(wait_for_active_mesh(reopened, part));
+    ASSERT_TRUE(reopened.catalogPending());
+    reopened.setViewportLayerMeshVisible(-1, false);
+    reopened.previewVolumeMesh(part, alias);
+    QTRY_COMPARE(reopened.previewedVolumeMesh(), alias);
+    const auto aliasPreview = reopened.mesh_snapshot();
+    ASSERT_TRUE(aliasPreview && aliasPreview->geometry);
+    ASSERT_TRUE(reopened.volumeMeshCatalog().value(part).toList().isEmpty());
+    EXPECT_EQ(reopened.viewportAssetKey(), QStringLiteral("source-mesh"));
+    EXPECT_TRUE(reopened.viewportLogMeshKey().isEmpty());
+    EXPECT_FALSE(reopened.mesh_edges_visible(*aliasPreview));
+    reopened.setViewportLayerVisible(-1, false);
+    reopened.releaseCatalog();
+    QTRY_VERIFY(!reopened.volumeMeshCatalog().value(part).toList().isEmpty());
+    EXPECT_EQ(reopened.mesh_snapshot(), aliasPreview);
+    EXPECT_FALSE(reopened.mesh_visible(*aliasPreview));
+    EXPECT_FALSE(reopened.mesh_edges_visible(*aliasPreview));
+    reopened.showSourceGeometry();
+    ASSERT_TRUE(reopened.mesh_snapshot());
+    EXPECT_FALSE(reopened.mesh_visible(*reopened.mesh_snapshot()));
+    reopened.setViewportLayerVisible(-1, true);
     const QDir assets(
         QFileInfo(reopened.currentPath()).absoluteDir().filePath(QStringLiteral("assets")));
     const QDir meshes(assets.filePath(QStringLiteral("meshes")));
@@ -570,12 +672,16 @@ TEST(ProjectViewModelExternalSyncTest, VtuImportRetainsMeshAndBothScalarAssociat
     ASSERT_EQ(meshVersions.size(), 1);
     const auto originalMesh = meshVersions.constFirst().toMap();
     EXPECT_EQ(originalMesh.value(QStringLiteral("tetrahedra")).toULongLong(), 1U);
+    EXPECT_TRUE(originalMesh.value(QStringLiteral("reusesSource")).toBool());
     EXPECT_FALSE(originalMesh.value(QStringLiteral("analysis")).toBool());
     EXPECT_TRUE(reopened.planSettings().value(QStringLiteral("meshType")).toString().isEmpty());
+    reopened.setViewportLayerMeshVisible(-1, false);
     reopened.toggleVolumeMeshPreview();
     QTRY_VERIFY_WITH_TIMEOUT(!reopened.volumeMeshBusy(), 20000);
     EXPECT_EQ(reopened.previewedVolumeMesh(),
               originalMesh.value(QStringLiteral("asset")).toString());
+    ASSERT_TRUE(reopened.mesh_snapshot()->geometry);
+    EXPECT_FALSE(reopened.mesh_edges_visible(*reopened.mesh_snapshot()));
     reopened.showSourceGeometry();
     const auto cancellation = panta::ffi::export_cancellation_new();
     const auto volumeExport = fixture.filePath(QStringLiteral("imported-volume.vtu"));
@@ -601,9 +707,27 @@ TEST(ProjectViewModelExternalSyncTest, VtuImportRetainsMeshAndBothScalarAssociat
     reopened.generateVolumeMesh(8.0);
     QTRY_VERIFY_WITH_TIMEOUT(!reopened.volumeMeshBusy(), 20000);
     QTRY_COMPARE(reopened.volumeMeshCatalog().value(QStringLiteral("import-1")).toList().size(), 2);
-    reopened.vtuResult()->show(1);
+    const auto generated = reopened.previewedVolumeMesh();
+    ASSERT_FALSE(generated.isEmpty());
+    EXPECT_NE(generated, alias);
+    EXPECT_TRUE(reopened.viewportAssetKey().startsWith(QStringLiteral("mesh:") + generated + u':'));
+    reopened.selectImportedResult(1);
     QTRY_COMPARE(reopened.vtuResult()->selectedField(), 1);
     EXPECT_EQ(reopened.mesh_snapshot()->cell_scalars, std::vector<double>(4, 125.0));
+    EXPECT_EQ(reopened.viewportAssetKey(), QStringLiteral("source-mesh"));
+    EXPECT_EQ(reopened.previewedVolumeMesh(), generated);
+    reopened.previewVolumeMesh(part, alias);
+    QTRY_COMPARE(reopened.previewedVolumeMesh(), alias);
+    EXPECT_EQ(reopened.viewportAssetKey(), QStringLiteral("source-mesh"));
+    reopened.generateVolumeMesh(8.0);
+    QTRY_VERIFY_WITH_TIMEOUT(!reopened.volumeMeshBusy(), 20000);
+    QTRY_VERIFY(
+        !reopened.geometryRepair().value(QStringLiteral("matchingMesh")).toString().isEmpty());
+    reopened.showMatchingVolumeMesh();
+    QTRY_COMPARE(reopened.previewedVolumeMesh(), generated);
+    EXPECT_TRUE(reopened.viewportAssetKey().startsWith(QStringLiteral("mesh:") + generated + u':'));
+    ASSERT_TRUE(reopened.mesh_snapshot());
+    EXPECT_TRUE(reopened.mesh_edges_visible(*reopened.mesh_snapshot()));
 
     const auto exported = fixture.filePath(QStringLiteral("result.vtu"));
     panta::bridge::run_file_export(reopened.currentPath(),
@@ -929,17 +1053,34 @@ TEST(ProjectViewModelExternalSyncTest, PvdPlaysSharedMeshAfterReopenAndExportsSe
     });
     ASSERT_NE(pressure, catalog.end());
     const auto field_index = static_cast<int>(pressure - catalog.begin());
-    result->show(field_index);
+    EXPECT_EQ(reopened.resultFrameCount(), 0);
+    reopened.selectImportedResult(field_index);
     QTRY_COMPARE(result->selectedField(), field_index);
     const auto first_snapshot = reopened.mesh_snapshot();
+    ASSERT_TRUE(first_snapshot->mesh_edges_available);
+    EXPECT_EQ(reopened.resultFrameCount(), 4);
+    EXPECT_EQ(reopened.resultFrame(), 0);
+    EXPECT_TRUE(reopened.mesh_edges_visible(*first_snapshot));
+    reopened.setViewportLayerMeshVisible(-1, false);
+    EXPECT_FALSE(reopened.mesh_edges_visible(*first_snapshot));
+    EXPECT_EQ(reopened.mesh_snapshot(), first_snapshot);
+    reopened.setViewportLayerVisible(-1, false);
+    EXPECT_FALSE(reopened.mesh_visible(*first_snapshot));
+    reopened.setViewportLayerVisible(-1, true);
+    EXPECT_TRUE(reopened.mesh_visible(*first_snapshot));
+    EXPECT_FALSE(reopened.mesh_edges_visible(*first_snapshot));
     const auto geometry = first_snapshot->geometry;
     const auto first_scale = result->scale();
     EXPECT_EQ(first_snapshot->cell_scalars, (std::vector<double>{100, 100, 100, 100}));
 
+    const auto layers = reopened.viewportLayers();
+    QSignalSpy layerChanges(&reopened, &ProjectViewModel::viewportLayersChanged);
+    QSignalSpy resultChanges(&reopened, &ProjectViewModel::viewportResultChanged);
     reopened.holdVtuWork = true;
-    result->selectFrame(1);
+    reopened.seekResult(1);
     ASSERT_EQ(reopened.held.size(), 1U);
     EXPECT_EQ(result->frame(), 0);
+    EXPECT_EQ(reopened.resultFrame(), 0);
     EXPECT_EQ(result->selectedField(), field_index);
     EXPECT_EQ(result->scale(), first_scale);
     EXPECT_EQ(reopened.mesh_snapshot(), first_snapshot);
@@ -952,7 +1093,11 @@ TEST(ProjectViewModelExternalSyncTest, PvdPlaysSharedMeshAfterReopenAndExportsSe
     EXPECT_EQ(result->frame(), 0);
     EXPECT_EQ(reopened.mesh_snapshot(), first_snapshot);
     reopened.releaseFirst();
-    QTRY_COMPARE(result->frame(), 3);
+    QTRY_COMPARE(reopened.resultFrame(), 3);
+    EXPECT_EQ(resultChanges.count(), 1);
+    EXPECT_EQ(layerChanges.count(), 0);
+    EXPECT_EQ(reopened.viewportLayers(), layers);
+    EXPECT_FALSE(reopened.mesh_edges_visible(*reopened.mesh_snapshot()));
     EXPECT_EQ(reopened.mesh_snapshot()->cell_scalars, (std::vector<double>{300, 300, 300, 300}));
     EXPECT_EQ(reopened.mesh_snapshot()->geometry, geometry);
     reopened.holdVtuWork = false;
@@ -966,7 +1111,7 @@ TEST(ProjectViewModelExternalSyncTest, PvdPlaysSharedMeshAfterReopenAndExportsSe
     EXPECT_FALSE(reopened.mesh_snapshot()->has_scalars());
     EXPECT_TRUE(result->scale().isEmpty());
 
-    result->togglePlayback();
+    reopened.playResult();
     QVERIFY(result->playing());
     QTRY_VERIFY(!result->playing());
     EXPECT_EQ(result->frame(), 3);

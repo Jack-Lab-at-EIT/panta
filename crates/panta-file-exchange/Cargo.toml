@@ -10,7 +10,7 @@ publish = false
 [dependencies]
 panta-mesh.workspace = true
 quick-xml.workspace = true
-serde.workspace = true
+serde = { workspace = true, features = ["rc"] }
 sha2.workspace = true
 vtkio = { version = "=0.7.0-rc2", default-features = false }
 yuki-platform.workspace = true

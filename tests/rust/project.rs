@@ -1,12 +1,14 @@
 //! 工程服务和 STL 导入的行为回归。
 use panta_core::project::{
     ExportDestination, ExportKind, ExportSelection, FillSettings, GeometryImportInput,
-    IMPORT_RECORD_VERSION, NativeEncoder, NativeImportSource, PROJECT_SCHEMA_VERSION,
-    ProjectCommand, ProjectError, ProjectService, STL_IMPORT_PARSER_VERSION,
+    GeometryLayer, IMPORT_RECORD_VERSION, NativeEncoder, NativeImportSource,
+    PROJECT_SCHEMA_VERSION, ProjectCommand, ProjectError, ProjectService,
+    STL_IMPORT_PARSER_VERSION, TriangleRange,
 };
 use panta_core::runtime::RuntimeValue;
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 #[path = "../support/rust/temp_directory.rs"]
@@ -29,6 +31,10 @@ fn step_import_rechecks_source_and_reopens_verified_geometry()
             corner_normals: Vec::new(),
             triangles: vec![[[0.0; 3], [10.0, 0.0, 0.0], [0.0, 20.0, 0.0]]],
         },
+        layers: vec![GeometryLayer {
+            name: "body".to_owned(),
+            ranges: vec![TriangleRange { begin: 0, end: 1 }],
+        }],
         brep: brep.to_vec(),
         embedded_triangle_count: 0,
         can_mesh_solid: true,
@@ -70,11 +76,45 @@ fn step_import_rechecks_source_and_reopens_verified_geometry()
     let imported = finish(&mut project, request)?;
     assert_eq!(imported.format, "step");
     assert!(imported.show_import_log);
+    assert!(Arc::ptr_eq(
+        &project.imports()?[0].geometry_layers,
+        &imported.geometry_layers
+    ));
+    let manifest: serde_json::Value = serde_json::from_slice(&fs::read(&created.path)?)?;
+    assert_eq!(
+        manifest["imports"][0]["geometry_layers"],
+        serde_json::json!([{"name": "body", "ranges": [{"begin": 0, "end": 1}]}])
+    );
+    let mut legacy_record = manifest["imports"][0].clone();
+    legacy_record
+        .as_object_mut()
+        .ok_or("import record was not an object")?
+        .remove("geometry_layers");
+    let legacy_record: panta_core::project::ImportRecord = serde_json::from_value(legacy_record)?;
+    assert!(legacy_record.geometry_layers.is_empty());
     fs::remove_file(source)?;
 
     let mut reopened = ProjectService::new();
     reopened.open(&created.path)?;
     assert_eq!(reopened.imports()?, std::slice::from_ref(&imported));
+    reopened.begin_asset_activation(&imported.id)?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let completed = reopened.drain_asset_activations();
+        if let Some(activation) = completed.first() {
+            assert_eq!(activation.kind, panta_core::project::OutcomeKind::Succeeded);
+            break;
+        }
+        assert!(Instant::now() < deadline, "mesh activation timed out");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let display = reopened
+        .import_surface_display(&imported.id)?
+        .ok_or("missing imported surface display")?;
+    assert!(Arc::ptr_eq(
+        &display.layers,
+        &reopened.imports()?[0].geometry_layers
+    ));
     let choices = reopened.export_choices(false)?;
     assert!(
         choices
@@ -117,6 +157,9 @@ fn step_import_rechecks_source_and_reopens_verified_geometry()
     fs::write(geometry, b"corrupted geometry")?;
     assert!(matches!(export(), Err(ProjectError::ManifestInvalid(_))));
     assert!(!output.exists());
+    reopened.release_mesh_document(&imported.id);
+    drop(reopened);
+    assert_eq!(&*display.layers, native_input().layers);
     Ok(())
 }
 
@@ -501,6 +544,8 @@ fn imports_ascii_stl_and_round_trips_record_and_asset() -> Result<(), Box<dyn st
     assert!(!service.current()?.dirty);
 
     let project_path = fixture.root.join("Demo/Demo.panta");
+    let manifest: serde_json::Value = serde_json::from_slice(&fs::read(&project_path)?)?;
+    assert!(manifest["imports"][0].get("geometry_layers").is_none());
     let mut reopened = ProjectService::new();
     reopened.open(&project_path)?;
     assert_eq!(reopened.imports()?, vec![record]);

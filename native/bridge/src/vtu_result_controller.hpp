@@ -41,6 +41,7 @@ class VtuResultController final : public QObject {
     [[nodiscard]] QVariantList fields() const { return m_displayed.fields; }
     [[nodiscard]] QVariantList times() const { return m_times; }
     [[nodiscard]] int frame() const { return m_displayed.index; }
+    [[nodiscard]] bool hasRequestedField() const { return m_preferredField.has_value(); }
     [[nodiscard]] bool playing() const { return m_playback.isActive(); }
     [[nodiscard]] int selectedField() const { return m_displayed.field; }
     [[nodiscard]] QString unavailableField() const { return m_unavailableField; }

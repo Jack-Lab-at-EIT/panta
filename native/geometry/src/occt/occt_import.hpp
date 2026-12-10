@@ -9,14 +9,23 @@
 #include <panta/geometry/geometry_import.hpp>
 #include <string>
 #include <string_view>
+#include <vector>
+
+class STEPControl_Reader;
 
 namespace panta::geometry::detail {
+
+struct DecodedLayer {
+    std::string name;
+    ShapeFaceMap faces;
+};
 
 struct DecodedShape {
     GeometryImportStatus status = GeometryImportStatus::kNone;
     std::string detail;
     GeometrySummary summary;
     TopoDS_Shape shape;
+    std::vector<DecodedLayer> layers;
 };
 
 enum class PreviewNormals : std::uint8_t { kCadSurface, kFaceted };
@@ -48,5 +57,6 @@ bool can_mesh_solid(const TopoDS_Shape& shape);
 GeometryImportResult register_shape(DecodedShape decoded, bool require_solid);
 GeometryProjectAsset build_geometry_asset(DecodedShape decoded, std::string_view source_format,
                                           PreviewNormals normals = PreviewNormals::kCadSurface);
+std::vector<DecodedLayer> step_layers(const STEPControl_Reader& reader, const TopoDS_Shape& shape);
 
 } // namespace panta::geometry::detail

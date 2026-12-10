@@ -7,10 +7,14 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <panta/visualization/result_colormap.hpp>
+#include <span>
+#include <vector>
 #include <vtkActor.h>
 #include <vtkCamera.h>
+#include <vtkCellArray.h>
 #include <vtkCellData.h>
 #include <vtkLookupTable.h>
 #include <vtkMapper.h>
@@ -93,6 +97,54 @@ bool update_primitive_scalars(vtkMapper& mapper, const SurfaceMeshSnapshot& mesh
     return true;
 }
 
+vtkSmartPointer<vtkPolyData> filter_surface_layers(vtkPolyData& base,
+                                                   const SurfaceMeshSnapshot& mesh,
+                                                   std::span<const std::size_t> hidden_layers) {
+    const vtkIdType triangle_count = base.GetNumberOfPolys();
+    if (triangle_count <= 0 || mesh.layers.empty() || hidden_layers.empty() || mesh.has_scalars())
+        return vtkSmartPointer<vtkPolyData>(&base);
+
+    enum class LayerMembership : std::uint8_t { Unassigned, Hidden, Visible };
+    std::vector<LayerMembership> membership(static_cast<std::size_t>(triangle_count));
+    for (std::size_t layer_index = 0; layer_index < mesh.layers.size(); ++layer_index) {
+        const bool layer_visible =
+            std::ranges::find(hidden_layers, layer_index) == hidden_layers.end();
+        for (const auto& range : mesh.layers[layer_index].ranges) {
+            if (range.begin >= range.end ||
+                range.begin >= static_cast<std::uint64_t>(triangle_count))
+                continue;
+            const auto end = std::min(range.end, static_cast<std::uint64_t>(triangle_count));
+            for (auto triangle = range.begin; triangle < end; ++triangle) {
+                auto& state = membership[static_cast<std::size_t>(triangle)];
+                if (layer_visible)
+                    state = LayerMembership::Visible;
+                else if (state == LayerMembership::Unassigned)
+                    state = LayerMembership::Hidden;
+            }
+        }
+    }
+
+    auto filtered = vtkSmartPointer<vtkPolyData>::New();
+    filtered->ShallowCopy(&base);
+    filtered->GetCellData()->Initialize();
+    filtered->GetCellData()->CopyAllocate(base.GetCellData(), triangle_count);
+    vtkNew<vtkCellArray> cells;
+    cells->AllocateEstimate(triangle_count, 3);
+    auto* source_cells = base.GetPolys();
+    vtkIdType output_index = 0;
+    vtkIdType cell_size = 0;
+    const vtkIdType* points = nullptr;
+    for (vtkIdType triangle = 0; triangle < triangle_count; ++triangle) {
+        if (membership[static_cast<std::size_t>(triangle)] == LayerMembership::Hidden)
+            continue;
+        source_cells->GetCellAtId(triangle, cell_size, points);
+        cells->InsertNextCell(cell_size, points);
+        filtered->GetCellData()->CopyData(base.GetCellData(), triangle, output_index++);
+    }
+    filtered->SetPolys(cells);
+    return filtered;
+}
+
 void fit_primitive_camera(vtkWebGPURenderer* renderer, vtkActor* actor, double aspect,
                           double fit_margin, bool reset_orientation) {
     if (actor->GetMapper() == nullptr) {
@@ -145,7 +197,9 @@ void fit_primitive_camera(vtkWebGPURenderer* renderer, vtkActor* actor, double a
 
 void replace_primitive_geometry(vtkActor* actor, vtkRenderWindow* window,
                                 const std::shared_ptr<const SurfaceMeshSnapshot>& mesh,
-                                bool show_welcome, const QString& result_colormap_id) {
+                                bool show_welcome, const QString& result_colormap_id,
+                                vtkSmartPointer<vtkPolyData>* base_mesh,
+                                std::span<const std::size_t> hidden_layers) {
     auto* previous_mapper = actor->GetMapper();
     if (previous_mapper != nullptr && window != nullptr) {
         // 页签切换会替换整条 mapper 管线；先显式释放旧窗口的图形资源，
@@ -153,15 +207,20 @@ void replace_primitive_geometry(vtkActor* actor, vtkRenderWindow* window,
         previous_mapper->ReleaseGraphicsResources(window);
     }
     if (!mesh && !show_welcome) {
+        if (base_mesh != nullptr)
+            *base_mesh = nullptr;
         actor->SetMapper(nullptr);
         return;
     }
 
     const bool imported_mesh = mesh != nullptr;
     const auto geometry = imported_mesh ? make_surface_poly_data(*mesh) : create_welcome_wordmark();
+    if (base_mesh != nullptr)
+        *base_mesh = imported_mesh ? geometry : nullptr;
     vtkNew<vtkPolyDataMapper> mapper;
     if (imported_mesh) {
-        mapper->SetInputData(geometry);
+        const auto visible_geometry = filter_surface_layers(*geometry, *mesh, hidden_layers);
+        mapper->SetInputData(visible_geometry);
         if (configure_surface_scalars(*mapper, *geometry, *mesh)) {
             apply_result_colormap(*mapper, result_colormap_id, nullptr);
         }

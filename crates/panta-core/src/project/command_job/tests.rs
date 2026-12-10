@@ -253,6 +253,7 @@ fn sequence_validates_frozen_identity_and_persists_in_worker()
             show_import_log: false,
             triangle_count: 1,
             dimensions: [1.0, 1.0, 0.0],
+            geometry_layers: Default::default(),
         });
     for (revision, sequence, valid) in [
         (99, "cool", false),

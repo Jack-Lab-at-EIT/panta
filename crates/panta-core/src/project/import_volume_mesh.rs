@@ -456,6 +456,15 @@ impl ProjectService {
         Some((origin.geometry_repair_ordinal, origin.max_size_mm?))
     }
 
+    /// 体网格是否为该零件来源索引网格的分析别名。
+    pub fn volume_mesh_reuses_source(&self, asset: &str) -> bool {
+        self.current
+            .as_ref()
+            .and_then(|state| state.mesh_assets.get(asset))
+            .and_then(|asset| asset.volume_import.as_ref())
+            .is_some_and(VolumeImport::reuses_indexed_source)
+    }
+
     /// 已发布的离散体网格在生成时是否保留了原始表面三角形。
     pub fn volume_mesh_preserves_surface(&self, asset: &str) -> bool {
         self.current

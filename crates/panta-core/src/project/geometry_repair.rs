@@ -552,6 +552,7 @@ mod tests {
         let preview = NativeImportSource::read(service.native_import_scope()?, &source)?
             .prepare_geometry(GeometryImportInput {
                 mesh: surface(),
+                layers: Vec::new(),
                 brep: b"original brep".to_vec(),
                 embedded_triangle_count: 0,
                 can_mesh_solid: true,
@@ -676,6 +677,7 @@ mod tests {
         let preview = NativeImportSource::read(service.native_import_scope()?, &source_path)?
             .prepare_geometry(GeometryImportInput {
                 mesh: surface(),
+                layers: Vec::new(),
                 brep: b"original brep".to_vec(),
                 embedded_triangle_count: 0,
                 can_mesh_solid: false,

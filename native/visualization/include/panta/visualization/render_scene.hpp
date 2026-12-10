@@ -12,6 +12,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <panta/visualization/mesh_source.hpp>
 #include <vector>
 
@@ -39,6 +40,10 @@ struct RenderScene {
     bool primitive_visible = true;
     /// Rust 工程服务已校验的表面网格快照；为空时显示默认欢迎图形。
     std::shared_ptr<const SurfaceMeshSnapshot> mesh;
+    /// 空值时沿用快照 draw_edges，供直接构造 RenderScene 的现有调用方使用。
+    std::optional<bool> mesh_edges_visible;
+    /// 在快照图层里隐藏的下标。边线与模型隐藏状态独立。
+    std::vector<std::size_t> hidden_mesh_layers;
     QString result_colormap_id;
     bool neutral_geometry = false;
     bool gate_picking = false;

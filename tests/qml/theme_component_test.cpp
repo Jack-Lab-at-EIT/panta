@@ -15,6 +15,7 @@ using panta::bridge::ProjectViewModel;
 #include <QImage>
 #include <QImageReader>
 #include <QJSValue>
+#include <QMessageLogContext>
 #include <QMetaType>
 #include <QObject>
 #include <QPointer>
@@ -60,6 +61,36 @@ Q_IMPORT_QML_PLUGIN(Panta_BridgePlugin)
 using namespace panta::test::qml;
 
 namespace {
+QStringList* captured_qml_warnings = nullptr;
+QtMessageHandler previous_message_handler = nullptr;
+
+void capture_qml_warnings(QtMsgType type, const QMessageLogContext& context,
+                          const QString& message) {
+    if (type == QtWarningMsg && captured_qml_warnings != nullptr) {
+        captured_qml_warnings->append(message);
+    }
+    if (previous_message_handler != nullptr) {
+        previous_message_handler(type, context, message);
+    }
+}
+
+class ScopedQmlWarningCapture final {
+  public:
+    explicit ScopedQmlWarningCapture(QStringList& warnings) {
+        captured_qml_warnings = &warnings;
+        previous_message_handler = qInstallMessageHandler(capture_qml_warnings);
+    }
+
+    ~ScopedQmlWarningCapture() {
+        qInstallMessageHandler(previous_message_handler);
+        previous_message_handler = nullptr;
+        captured_qml_warnings = nullptr;
+    }
+
+    ScopedQmlWarningCapture(const ScopedQmlWarningCapture&) = delete;
+    ScopedQmlWarningCapture& operator=(const ScopedQmlWarningCapture&) = delete;
+};
+
 bool contains_icon_source(const QQuickItem& item, const QUrl& source) {
     if (item.property("source").toUrl() == source) {
         return true;
@@ -145,6 +176,78 @@ class ThemeAtomTest final : public QObject {
         QVERIFY(surface != nullptr);
         QCOMPARE(surface->property("surfaceColor").value<QColor>(),
                  QColor(QStringLiteral("#ffffff")));
+    }
+    void layers_panel_centers_checks_without_implicit_width_binding_loop() {
+        QStringList warnings;
+        ScopedQmlWarningCapture warningCapture(warnings);
+        QQmlEngine engine;
+        panta::install_icon_provider(engine);
+        QQuickWindow window;
+        const QVariantList layers{QVariantMap{{"id", 1},
+                                              {"name", QStringLiteral("Imported CAD")},
+                                              {"visible", true},
+                                              {"hasMesh", false},
+                                              {"meshVisible", false}},
+                                  QVariantMap{{"id", 2},
+                                              {"name", QStringLiteral("Generated mesh")},
+                                              {"visible", true},
+                                              {"hasMesh", true},
+                                              {"meshVisible", true}}};
+        QQmlComponent component(
+            &engine, QUrl(QStringLiteral("qrc:/qt/qml/Panta/Shell/Panels/LayersPanel.qml")));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        std::unique_ptr<QObject> root(component.createWithInitialProperties(
+            {{"importedPartNames", QStringList{QStringLiteral("synthetic.step")}},
+             {"partName", QStringLiteral("Synthetic part")},
+             {"layers", layers}}));
+        QVERIFY2(root != nullptr, qPrintable(component.errorString()));
+        auto* panel = qobject_cast<QQuickItem*>(root.get());
+        QVERIFY(panel != nullptr);
+        panel->setParentItem(window.contentItem());
+        panel->setWidth(420);
+        panel->setHeight(260);
+        window.resize(640, 480);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+        auto* cadVisibility = visual_item(panel, QStringLiteral("layersShowLayer_1"));
+        auto* meshVisibility = visual_item(panel, QStringLiteral("layersShowLayer_2"));
+        auto* meshEdges = visual_item(panel, QStringLiteral("layersShowMesh_2"));
+        QVERIFY(cadVisibility && meshVisibility && meshEdges);
+        const auto isCentered = [](QQuickItem* checkbox) {
+            auto* indicator = checkbox->property("indicator").value<QQuickItem*>();
+            return indicator != nullptr &&
+                   qAbs(indicator->x() + indicator->width() / 2.0 - checkbox->width() / 2.0) < 0.5;
+        };
+        QTRY_VERIFY(isCentered(cadVisibility));
+        QTRY_VERIFY(isCentered(meshVisibility));
+        QTRY_VERIFY(isCentered(meshEdges));
+
+        panel->setWidth(520);
+        QTRY_VERIFY(isCentered(cadVisibility));
+        QTRY_VERIFY(isCentered(meshVisibility));
+        QTRY_VERIFY(isCentered(meshEdges));
+
+        QSignalSpy visibilityToggled(panel, SIGNAL(layerVisibilityToggled(int, bool)));
+        QSignalSpy meshToggled(panel, SIGNAL(layerMeshToggled(int, bool)));
+        QVERIFY(visibilityToggled.isValid());
+        QVERIFY(meshToggled.isValid());
+        QVERIFY(QMetaObject::invokeMethod(cadVisibility, "click"));
+        QVERIFY(QMetaObject::invokeMethod(meshEdges, "click"));
+        QCOMPARE(visibilityToggled.count(), 1);
+        const auto visibilityArguments = visibilityToggled.takeFirst();
+        QCOMPARE(visibilityArguments.at(0).toInt(), 1);
+        QVERIFY(!visibilityArguments.at(1).toBool());
+        QCOMPARE(meshToggled.count(), 1);
+        const auto meshArguments = meshToggled.takeFirst();
+        QCOMPARE(meshArguments.at(0).toInt(), 2);
+        QVERIFY(!meshArguments.at(1).toBool());
+
+        const QRegularExpression implicitWidthLoop(
+            QStringLiteral("Binding loop detected for property \\\"implicitWidth\\\""));
+        for (const auto& warning : warnings) {
+            QVERIFY2(!implicitWidthLoop.match(warning).hasMatch(), qPrintable(warning));
+        }
     }
     void theme_switch_updates_live_bindings_and_rejects_invalid_ids() {
         QQmlEngine engine;

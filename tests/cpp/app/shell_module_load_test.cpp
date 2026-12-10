@@ -1545,14 +1545,7 @@ class ShellModuleLoadTest final : public QObject {
                           {QStringLiteral("maximum"), 12.0},
                           { QStringLiteral("colors"),
                             settings->colormapColors(QStringLiteral("viridis")) }};
-        QQmlComponent modelComponent(&engine);
-        modelComponent.setData("import QtQuick\nQtObject { property bool showingResult: true; "
-                               "property string gateError; property var resultScale }",
-                               QUrl{});
-        std::unique_ptr<QObject> model(modelComponent.create());
-        QVERIFY2(model, qPrintable(modelComponent.errorString()));
-        QVERIFY(model->setProperty("resultScale", scale));
-        QVERIFY(pane->setProperty("fillModel", QVariant::fromValue(model.get())));
+        QVERIFY(pane->setProperty("resultScale", scale));
         QTRY_VERIFY(bar->isVisible());
         QCOMPARE(title->property("text").toString(), QStringLiteral("Pressure (MPa)"));
         QCOMPARE(topValue->property("text").toString(), QStringLiteral("12"));
@@ -1605,7 +1598,7 @@ class ShellModuleLoadTest final : public QObject {
         verifyAlignment();
 
         scale[QStringLiteral("minimum")] = 12.0;
-        QVERIFY(model->setProperty("resultScale", scale));
+        QVERIFY(pane->setProperty("resultScale", scale));
         QVERIFY(!topValue->isVisible());
         QVERIFY(!middleValue->isVisible());
         QVERIFY(bottomValue->isVisible());
@@ -1770,13 +1763,25 @@ class ShellModuleLoadTest final : public QObject {
         const auto generatedRow =
             QStringLiteral("volumeMeshRevision_") + project->previewedVolumeMesh();
         QTRY_VERIFY(isSelected(generatedRow));
+        auto* sidebar = control(QStringLiteral("sidebarPanel"));
+        QVERIFY(sidebar);
+        auto* partToggle = control(QStringLiteral("projectTreePartToggle_") + part);
+        QVERIFY(partToggle && partToggle->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(partToggle, "clicked"));
+        auto* collapsedGeneratedRow = control(generatedRow);
+        QVERIFY(collapsedGeneratedRow);
+        QTRY_VERIFY(!collapsedGeneratedRow->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(sidebar, "revealCurrentAsset", Q_ARG(bool, false)));
+        QTRY_VERIFY(isSelected(generatedRow));
         QVERIFY(!isSelected(repairedRow));
+        QVERIFY(click(repairedRow));
+        QTRY_VERIFY(isSelected(repairedRow));
+        QVERIFY(click(generatedRow));
+        QTRY_VERIFY(isSelected(generatedRow));
         const auto versions = project->volumeMeshCatalog().value(part).toList();
         QCOMPARE(versions.size(), 1);
         QVERIFY(!versions.constFirst().toMap().value(QStringLiteral("analysis")).toBool());
 
-        auto* sidebar = control(QStringLiteral("sidebarPanel"));
-        QVERIFY(sidebar);
         QVERIFY(QMetaObject::invokeMethod(sidebar, "revealCurrentAsset", Q_ARG(bool, false)));
         auto* bind = control(QStringLiteral("planTaskAction_bind-volume-mesh"));
         QVERIFY(bind && bind->isVisible());
@@ -1897,7 +1902,8 @@ class ShellModuleLoadTest final : public QObject {
                           original->mapToScene(original->boundingRect().center()).toPoint());
         QTRY_VERIFY(project->previewedVolumeMesh().isEmpty());
         QTRY_COMPARE(project->geometryRepair().value(QStringLiteral("selectedOrdinal")).toInt(), 0);
-        QVERIFY(original->property("showingOriginal").toBool());
+        QTRY_COMPARE(project->viewportAssetKey(), QStringLiteral("source-mesh"));
+        QTRY_VERIFY(isSelected(QStringLiteral("sourceMeshLogsAction_") + part));
     }
 
     void layers_tab_row_tracks_imports_and_reopened_projects() {
@@ -1950,6 +1956,25 @@ class ShellModuleLoadTest final : public QObject {
                                                QStringLiteral("millimeters"), false));
         QTRY_VERIFY(tabRow->isVisible());
         QTRY_VERIFY(sidebarPanel->isVisible());
+        QTRY_COMPARE(project->viewportAssetKey(), QStringLiteral("source-mesh"));
+        const auto firstDocument = project->activeDocumentId();
+        const auto sourceMeshRow = [sidebarPanel, firstDocument] {
+            return visual_item(sidebarPanel,
+                               QStringLiteral("sourceMeshLogsAction_") + firstDocument);
+        };
+        QTRY_VERIFY(sourceMeshRow() && sourceMeshRow()->property("primaryAction").toBool());
+        QVERIFY(QMetaObject::invokeMethod(sourceMeshRow(), "clicked"));
+        QTRY_COMPARE(project->viewportAssetKey(), QStringLiteral("source-mesh"));
+        const auto edgesControl = [layersPanel] {
+            return visual_item(layersPanel, QStringLiteral("layersShowMeshEdges"));
+        };
+        QTRY_VERIFY(edgesControl() && edgesControl()->isVisible());
+        auto* edges = edgesControl();
+        QVERIFY(edges->property("checked").toBool());
+        const auto firstMesh = project->mesh_snapshot();
+        QVERIFY(QMetaObject::invokeMethod(edges, "clicked"));
+        QTRY_VERIFY(!edges->property("checked").toBool());
+        QCOMPARE(project->mesh_snapshot(), firstMesh);
         QTRY_COMPARE(visual_items(sidebarPanel, QStringLiteral("importedPartEntry")).size(), 1);
 
         const QString secondStlPath = fixture.filePath(QStringLiteral("second.stl"));
@@ -1961,6 +1986,11 @@ class ShellModuleLoadTest final : public QObject {
         QTRY_COMPARE(visual_items(sidebarPanel, QStringLiteral("importedPartEntry")).size(), 2);
         QVERIFY(tabRow->isVisible());
         QVERIFY(sidebarPanel->isVisible());
+        QTRY_VERIFY(edgesControl() && edgesControl()->property("checked").toBool());
+        project->activateDocument(firstDocument);
+        QTRY_COMPARE(project->activeDocumentId(), firstDocument);
+        QTRY_VERIFY(edgesControl() && edgesControl()->isVisible());
+        QTRY_VERIFY(!edgesControl()->property("checked").toBool());
         QVERIFY(project->saveProject());
         QTRY_VERIFY(!project->projectOperationPending());
         QVERIFY(project->errorCode().isEmpty());

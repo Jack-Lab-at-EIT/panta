@@ -40,6 +40,34 @@ pub(super) struct ProjectState {
     pub(super) gate_location_settings: BTreeMap<String, GateLocationSettings>,
 }
 
+impl ProjectState {
+    pub(super) fn import_record(&self, import_id: &str) -> Result<&ImportRecord, ProjectError> {
+        self.imports
+            .iter()
+            .find(|record| record.id == import_id)
+            .ok_or_else(|| ProjectError::ImportRecordMissing(import_id.to_owned()))
+    }
+
+    pub(super) fn import_source(
+        &self,
+        record: &ImportRecord,
+    ) -> Result<&MeshAssetRef, ProjectError> {
+        let asset = self.mesh_assets.get(&record.mesh_asset_id).ok_or_else(|| {
+            ProjectError::ManifestInvalid("mesh asset index entry is missing".to_owned())
+        })?;
+        if asset.revision == 0
+            || asset.format_version != panta_mesh::MESH_ASSET_FORMAT_VERSION
+            || !asset.is_part_mesh()
+            || asset.source_revision != record.source_digest
+        {
+            return Err(ProjectError::ManifestInvalid(
+                "mesh asset index entry is unsupported".to_owned(),
+            ));
+        }
+        Ok(asset)
+    }
+}
+
 /// `.panta` 中独立的权威 Mesh 索引项；来源文件元数据仍留在 ImportRecord。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct MeshAssetRef {
@@ -70,6 +98,12 @@ pub(super) struct MeshAssetRef {
 impl MeshAssetRef {
     pub(super) fn is_part_mesh(&self) -> bool {
         matches!(self.kind.as_str(), "surface" | "indexed")
+    }
+
+    pub(super) fn is_display_tessellation(&self) -> bool {
+        self.geometry
+            .as_ref()
+            .is_some_and(|geometry| geometry.embedded_triangle_count == 0)
     }
 }
 

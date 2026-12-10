@@ -138,13 +138,14 @@ QVariantMap ProjectViewModel::geometryRepair() const {
             {QStringLiteral("canGenerate"), m_geometryOrdinal > 0 && bool(m_repairSourceMesh)},
             {QStringLiteral("faceted"), m_geometryFormat == QStringLiteral("stl")},
             {QStringLiteral("busy"), m_geometryRepairWork.valid()},
+            {QStringLiteral("saving"), m_geometryRepairSaving},
             {QStringLiteral("candidate"), bool(m_repairCandidateMesh)},
             {QStringLiteral("candidateShown"), m_geometryCandidateShown},
             {QStringLiteral("diagnosis"), m_geometryDiagnosis},
             {QStringLiteral("report"), m_geometryRepairReport.isEmpty() ? m_geometryInspectionReport
                                                                         : m_geometryRepairReport},
             {QStringLiteral("matchingMesh"),
-             m_matchingVolumeMesh.isEmpty()
+             !m_matchingVolumePreview
                  ? QString{}
                  : generatedMeshName(
                        {static_cast<std::uint32_t>(m_geometryOrdinal), m_matchingVolumeSize})}};
@@ -174,8 +175,7 @@ void ProjectViewModel::resetGeometryRepair(bool inspect) {
     m_repairSourceMesh.reset();
     m_repairCandidateMesh.reset();
     m_repairCandidate.reset();
-    m_matchingVolumeMesh.clear();
-    m_matchingVolumePreview.reset();
+    m_matchingVolumePreview = {};
     m_geometryRefreshQueued = inspect && m_importedPartIds.contains(m_activeDocumentId);
     if (m_geometryRefreshQueued && !m_geometryRepairWork.valid()) {
         m_geometryRefreshQueued = false;
@@ -541,14 +541,13 @@ void ProjectViewModel::showMatchingVolumeMesh() {
         return;
     const auto selection = m_meshSelection;
     const auto part = m_activeDocumentId;
-    const auto asset = m_matchingVolumeMesh;
-    m_volumePreview = std::move(m_matchingVolumePreview);
-    m_previewedVolumeMesh = asset;
+    const auto asset = m_matchingVolumePreview.asset;
+    m_volumePreview = m_matchingVolumePreview;
     cancelMatchingVolumeMesh();
     m_vtuResult->clear();
     emit volumeMeshChanged();
     emit meshChanged();
-    if (m_meshSelection == selection && m_previewedVolumeMesh == asset)
+    if (m_meshSelection == selection && m_volumePreview.asset == asset)
         emit volumeMeshPreviewReady(part, asset);
 }
 
@@ -558,10 +557,9 @@ void ProjectViewModel::cancelMatchingVolumeMesh() {
         m_volumeMeshStatus.clear();
         emit volumeMeshChanged();
     }
-    if (m_matchingVolumeMesh.isEmpty())
+    if (!m_matchingVolumePreview)
         return;
-    m_matchingVolumeMesh.clear();
-    m_matchingVolumePreview.reset();
+    m_matchingVolumePreview = {};
     emit geometryRepairChanged();
 }
 

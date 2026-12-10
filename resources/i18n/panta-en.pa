@@ -1079,6 +1079,43 @@ label:
   src: Layers
   tr: Layers
 
+layer:
+  src: Layer
+  tr: Layer
+
+visible:
+  src: Visible
+  tr: Visible
+
+mesh:
+  src: Mesh
+  tr: Mesh
+
+geometry:
+  src: Geometry
+  tr: Geometry
+
+body:
+  src: Body %1
+  tr: Body %1
+
+unassigned:
+  src: Unassigned
+  tr: Unassigned
+
+show-layer:
+  src: Show %1
+  tr: Show %1
+
+show-layer-mesh:
+  src: Show mesh edges for %1
+  tr: Show mesh edges for %1
+
+[MeshWorkspace]
+imported-mesh:
+  src: Imported mesh
+  tr: Imported mesh
+
 [LayerAction]
 new:
   src: New layer
@@ -2431,6 +2468,10 @@ mesh-info:
   tr: VTU writes the selected grid, its units and available mesh attributes.
 
 [FillHistory]
+fill-job:
+  src: Fill job
+  tr: Fill job
+
 history:
   src: Result history
   tr: Result history

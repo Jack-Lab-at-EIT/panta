@@ -26,29 +26,16 @@ ColumnLayout {
     readonly property bool processSettingsAvailable: analysisSequenceId === "fill" || analysisSequenceId === "gate-location"
     property string meshType: ""
     property var meshTypes: []
-    property bool logsOpen: false
-    property int logRunCount: 0
-    property string resultHistoryContext: ""
+    property bool resultSelectionBlocked: false
+    property string logsProject: ""
+    property string viewportLogMeshKey: ""
+    property string viewportAssetKey: ""
+    property var meshLogGroups: []
     property var gateResultRun: null
-    property string selectedHistoryId: ""
-    readonly property var historyRuns: (fillModel?.logRuns ?? []).filter(run => run.contextId === resultHistoryContext && run.fillHistory)
-    readonly property int historyIndex: {
-        const chosen = historyRuns.findIndex(run => run.id === selectedHistoryId);
-        if (chosen >= 0)
-            return chosen;
-        for (let index = historyRuns.length - 1; index >= 0; --index) {
-            if (!historyRuns[index].historyError)
-                return index;
-        }
-        return historyRuns.length - 1;
-    }
-    readonly property var historyRun: historyIndex >= 0 ? historyRuns[historyIndex] : null
     property var vtuResultFields: []
     property int selectedVtuField: -1
     property string unavailableVtuField: ""
-    property var vtuResultTimes: []
-    property int vtuResultFrame: 0
-    property bool vtuResultPlaying: false
+    property var collapsedLogNodes: ({})
     property var fillModel: null
     property var volumeMeshCatalog: ({})
     // 零件 ID -> 已发布几何修订；ordinal 0 表示原始几何，不单独显示。
@@ -63,12 +50,19 @@ ColumnLayout {
     readonly property real projectTreeRatio: activeVolumeMeshes.length + activeGeometrySources.length > 3 ? Math.max(Theme.projectTreeHeightRatio, 0.58) : Theme.projectTreeHeightRatio
     readonly property var analysisVolumeMesh: activeVolumeMeshes.find(mesh => mesh.analysis)
     readonly property var previewedVersion: activeVolumeMeshes.find(mesh => mesh.asset === previewedVolumeMesh)
+    readonly property var meshLogsByKey: {
+        const groups = new Map();
+        for (const group of meshLogGroups)
+            groups.set(group.asset, group);
+        return groups;
+    }
+    // 来源网格的日志键为空，派生网格使用目录提供的修订键。
+    readonly property var importedMeshLogs: meshLogsByKey.get("")
 
-    onResultHistoryContextChanged: selectedHistoryId = ""
     onActiveDocumentIdChanged: {
-        selectedHistoryId = "";
         pendingRevealMesh = "";
     }
+    onLogsProjectChanged: collapsedLogNodes = ({})
     onPreviewedVolumeMeshChanged: {
         if (pendingRevealMesh !== previewedVolumeMesh)
             pendingRevealMesh = "";
@@ -78,10 +72,68 @@ ColumnLayout {
             focusCurrentAsset(false);
     }
 
-    function historyLabel(run) {
-        const mesh = run.meshRevision ? qsTranslate("FillHistory", "Mesh r%1").arg(run.meshRevision) : qsTranslate("FillHistory", "Unknown mesh");
-        const status = run.historyError ? qsTranslate("FillHistory", "Unavailable (%1)").arg(run.status) : run.status;
-        return [run.startedAt, mesh, status].join(" · ");
+    function logNodeExpanded(kind: string, id: string, documentId): bool {
+        const context = documentId === undefined ? activeDocumentId : documentId;
+        return collapsedLogNodes[JSON.stringify([context, kind, id])] !== true;
+    }
+    function toggleLogNode(kind: string, id: string, documentId) {
+        const context = documentId === undefined ? activeDocumentId : documentId;
+        const key = JSON.stringify([context, kind, id]);
+        const next = Object.assign({}, collapsedLogNodes);
+        if (next[key])
+            delete next[key];
+        else
+            next[key] = true;
+        collapsedLogNodes = next;
+    }
+
+    function expandLogNode(kind: string, id: string, documentId) {
+        const context = documentId === undefined ? activeDocumentId : documentId;
+        const key = JSON.stringify([context, kind, id]);
+        if (collapsedLogNodes[key] !== true)
+            return;
+        const next = Object.assign({}, collapsedLogNodes);
+        delete next[key];
+        collapsedLogNodes = next;
+    }
+
+    function scrollToProjectItem(target: Item) {
+        const top = target.mapToItem(projectTree.contentItem, 0, 0).y;
+        if (top < projectTree.contentY)
+            projectTree.contentY = top;
+        else if (top + target.height > projectTree.contentY + projectTree.height)
+            projectTree.contentY = top + target.height - projectTree.height;
+    }
+
+    function focusCurrentLogs() {
+        if (!panel.visible || panel.activeDocumentId.length === 0)
+            return;
+        const index = panel.importedPartIds.indexOf(panel.activeDocumentId);
+        if (index < 0)
+            return;
+        const recordId = panel.activeDocumentId;
+        const meshKey = viewportLogMeshKey;
+        projectTree.positionViewAtIndex(index, ListView.Contain);
+        Qt.callLater(() => {
+            if (!panel.visible || panel.activeDocumentId !== recordId)
+                return;
+            const row = projectTree.itemAtIndex(index);
+            if (!row || row.recordId !== recordId)
+                return;
+            const tree = row.logsTreeFor(meshKey);
+            if (!tree)
+                return;
+            panel.expandLogNode("part", recordId, recordId);
+            panel.expandLogNode("mesh", tree.nodeId, recordId);
+            panel.expandLogNode("logs", tree.nodeId, recordId);
+            Qt.callLater(() => {
+                if (!panel.visible || panel.activeDocumentId !== recordId || !tree?.actionButton)
+                    return;
+                const target = tree.actionButton;
+                panel.scrollToProjectItem(target);
+                target.forceActiveFocus();
+            });
+        });
     }
 
     signal geometrySourceRequested(string part, int ordinal)
@@ -97,6 +149,8 @@ ColumnLayout {
         const asset = geometryOnly ? "" : panel.previewedVolumeMesh;
         const ordinal = panel.selectedGeometryOrdinal;
         pendingRevealMesh = asset.length > 0 && !activeVolumeMeshes.some(mesh => mesh.asset === asset) ? asset : "";
+        // Expand the part before looking up its nested asset delegate.
+        panel.expandLogNode("part", requestedPart, requestedPart);
         projectTree.positionViewAtIndex(index, ListView.Contain);
         Qt.callLater(() => {
             if (!panel.visible || panel.activeDocumentId !== requestedPart || panel.selectedGeometryOrdinal !== ordinal || (!geometryOnly && panel.previewedVolumeMesh !== asset))
@@ -105,13 +159,8 @@ ColumnLayout {
             if (!row || row.recordId !== requestedPart)
                 return;
             const target = row.assetRow(asset, ordinal);
-            if (target) {
-                const top = target.mapToItem(projectTree.contentItem, 0, 0).y;
-                if (top < projectTree.contentY)
-                    projectTree.contentY = top;
-                else if (top + target.height > projectTree.contentY + projectTree.height)
-                    projectTree.contentY = top + target.height - projectTree.height;
-            }
+            if (target)
+                panel.scrollToProjectItem(target);
         });
     }
 
@@ -216,24 +265,15 @@ ColumnLayout {
             visible: panel.activeDocumentId.length > 0 && !panel.fillModel?.canAnalyze && (panel.fillModel?.reason?.length ?? 0) > 0,
             labelOnly: true
         },
-        {
-            id: "logs",
-            text: panel.logRunCount > 0 ? qsTranslate("AnalysisLogPanel", "Logs (%1)").arg(panel.logRunCount) : qsTranslate("ImportTask", "Logs"),
-            icon: "log",
-            completed: false
-        }
     ]
 
     signal meshToolRequested
     signal openProjectRequested
     signal analysisSequenceRequested
     signal processSettingsRequested
-    signal logsRequested
-    signal resultHistoryChanged
     signal resultSelected(string runId, string resultId)
     signal vtuResultSelected(int field)
-    signal vtuFrameSelected(int frame)
-    signal vtuPlaybackRequested
+    signal logRunSelected(string runId)
     signal analyzeRequested
     signal injectionLocationsRequested
     signal materialRequested
@@ -257,8 +297,6 @@ ColumnLayout {
             injectionLocationsRequested();
         } else if (taskId === "analyze") {
             analyzeRequested();
-        } else if (taskId === "logs") {
-            logsRequested();
         }
     }
 
@@ -271,7 +309,7 @@ ColumnLayout {
         id: versionRow
         required property var version
         required property string recordId
-        readonly property bool showing: panel.activeDocumentId === recordId && panel.previewedVolumeMesh === version?.asset
+        readonly property bool showing: panel.activeDocumentId === recordId && panel.viewportAssetKey === "mesh:" + version?.meshKey
         objectName: "volumeMeshRevision_" + (version?.asset ?? "")
         text: version?.name ?? qsTranslate("VolumeMeshRevision", "Solid 3D mesh")
         dimText: version?.analysis ? qsTranslate("VolumeMeshRevision", "· Analysis") : ""
@@ -377,11 +415,28 @@ ColumnLayout {
             required property int index
             readonly property string recordId: panel.importedPartIds[index] ?? ""
             readonly property bool isActiveDocument: recordId !== "" && recordId === panel.activeDocumentId
-            readonly property var versions: panel.volumeMeshCatalog[recordId] ?? []
+            readonly property var allVersions: panel.volumeMeshCatalog[recordId] ?? []
+            readonly property var versions: allVersions.filter(mesh => !mesh.reusesSource)
+            readonly property var versionIndexesByKey: new Map(versions.map((mesh, index) => [mesh.meshKey, index]))
+            readonly property var unmatchedLogs: isActiveDocument ? panel.meshLogGroups.filter(group => group.imported !== true && !versionIndexesByKey.has(group.asset)) : []
+            readonly property var unmatchedIndexesByKey: new Map(unmatchedLogs.map((group, index) => [group.asset, index]))
             readonly property var repairs: (panel.geometryRepairCatalog[recordId] ?? []).filter(repair => repair.ordinal > 0)
+            readonly property string sourceMeshNodeId: "source:" + recordId
+            function logsTreeFor(meshKey: string): MeshLogsTree {
+                const source = panel.importedMeshLogs ? sourceLogsTree : null;
+                if (meshKey.length === 0 && source)
+                    return source;
+                const version = meshRows.itemAt(versionIndexesByKey.get(meshKey) ?? -1)?.logsTree;
+                const unmatched = unmatchedMeshRows.itemAt(unmatchedIndexesByKey.get(meshKey) ?? -1)?.logsTree;
+                return version ?? unmatched ?? source ?? meshRows.itemAt(0)?.logsTree ?? unmatchedMeshRows.itemAt(0)?.logsTree ?? null;
+            }
             function assetRow(asset: string, ordinal: int): Item {
-                if (asset.length > 0)
+                if (asset.length > 0) {
+                    const version = allVersions.find(mesh => mesh.asset === asset);
+                    if (version?.reusesSource)
+                        return sourceMeshEntry;
                     return meshRows.itemAt(versions.findIndex(mesh => mesh.asset === asset));
+                }
                 if (ordinal > 0)
                     return geometryRows.itemAt(repairs.findIndex(repair => repair.ordinal === ordinal));
                 return importedPartEntry;
@@ -396,7 +451,7 @@ ColumnLayout {
                 width: partDelegate.width
                 height: Theme.controlHeight
                 enabled: !panel.volumeMeshBusy
-                readonly property bool showingOriginal: partDelegate.isActiveDocument && panel.previewedVolumeMesh.length === 0 && panel.selectedGeometryOrdinal === 0
+                readonly property bool showingOriginal: partDelegate.isActiveDocument && panel.viewportAssetKey === "model"
                 color: showingOriginal ? Theme.colorSelected : partHover.hovered ? Theme.colorDocumentHover : Theme.colorTransparent
 
                 HoverHandler {
@@ -406,11 +461,15 @@ ColumnLayout {
                 TapHandler {
                     id: partTap
                     gesturePolicy: TapHandler.ReleaseWithinBounds
-                    onTapped: panel.openImportRequested(partDelegate.recordId)
+                    onTapped: if (point.position.x >= Theme.spacingLarge * 2 + Theme.iconSizeSmall + Theme.spacingMedium)
+                        panel.openImportRequested(partDelegate.recordId)
                 }
 
                 Keys.onEnterPressed: panel.openImportRequested(partDelegate.recordId)
                 Keys.onReturnPressed: panel.openImportRequested(partDelegate.recordId)
+                Keys.onLeftPressed: if (partDelegate.expanded)
+                    panel.toggleLogNode("part", partDelegate.recordId, partDelegate.recordId)
+                Keys.onRightPressed: panel.expandLogNode("part", partDelegate.recordId, partDelegate.recordId)
                 Accessible.role: Accessible.ListItem
                 Accessible.name: panel.importedPartDisplayName(partDelegate.index)
                 Accessible.selected: showingOriginal
@@ -423,6 +482,18 @@ ColumnLayout {
                     anchors.rightMargin: Theme.spacingSmall
                     spacing: Theme.spacingSmall
 
+                    ThemedToolButton {
+                        objectName: "projectTreePartToggle_" + partDelegate.recordId
+                        Layout.preferredWidth: Theme.iconSizeSmall
+                        controlHeight: Theme.iconSizeSmall
+                        iconSize: Theme.iconSizeCompact
+                        contentPadding: 0
+                        text: partDelegate.expanded ? "▾" : "▸"
+                        accessibleName: panel.importedPartDisplayName(partDelegate.index)
+                        Accessible.checkable: true
+                        Accessible.checked: partDelegate.expanded
+                        onClicked: panel.toggleLogNode("part", partDelegate.recordId, partDelegate.recordId)
+                    }
                     ThemedIcon {
                         name: "stl-file"
                         iconSize: Theme.iconSizeSmall
@@ -437,40 +508,194 @@ ColumnLayout {
                 }
             }
 
+            readonly property bool expanded: panel.logNodeExpanded("part", recordId, recordId)
+
             Column {
-                x: Theme.spacingLarge * 3
-                width: partDelegate.width - x
+                width: partDelegate.width
                 spacing: 0
-                visible: partDelegate.versions.length > 0 || partDelegate.repairs.length > 0
-                Repeater {
-                    id: geometryRows
-                    model: partDelegate.repairs
-                    delegate: ThemedToolButton {
-                        required property var modelData
-                        width: parent.width
-                        objectName: "geometryRepair_" + partDelegate.recordId + "_" + modelData.ordinal
-                        text: modelData.name
-                        iconName: "stl-file"
-                        preserveIconColors: true
-                        iconSize: Theme.iconSizeSmall
-                        contentAlignLeft: true
-                        contentPadding: Theme.spacingSmall
-                        contentColor: Theme.colorText
-                        accessibleName: text
-                        primaryAction: partDelegate.isActiveDocument && panel.previewedVolumeMesh.length === 0 && panel.selectedGeometryOrdinal === modelData.ordinal
-                        Accessible.selected: primaryAction
-                        enabled: !panel.geometrySelectionBusy
-                        onClicked: panel.geometrySourceRequested(partDelegate.recordId, modelData.ordinal)
+                visible: partDelegate.expanded
+
+                ColumnLayout {
+                    width: partDelegate.width - x
+                    x: Theme.spacingLarge * 3
+                    spacing: 0
+                    visible: partDelegate.isActiveDocument && panel.importedMeshLogs !== undefined
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Theme.spacingTiny
+                        ThemedToolButton {
+                            objectName: "meshNodeToggle_" + partDelegate.sourceMeshNodeId
+                            text: panel.logNodeExpanded("mesh", partDelegate.sourceMeshNodeId, partDelegate.recordId) ? "▾" : "▸"
+                            iconSize: Theme.iconSizeCompact
+                            accessibleName: qsTranslate("MeshWorkspace", "Imported mesh")
+                            Accessible.checkable: true
+                            Accessible.checked: panel.logNodeExpanded("mesh", partDelegate.sourceMeshNodeId, partDelegate.recordId)
+                            onClicked: panel.toggleLogNode("mesh", partDelegate.sourceMeshNodeId, partDelegate.recordId)
+                        }
+                        ThemedToolButton {
+                            id: sourceMeshEntry
+                            objectName: "sourceMeshLogsAction_" + partDelegate.recordId
+                            Layout.fillWidth: true
+                            text: qsTranslate("MeshWorkspace", "Imported mesh")
+                            iconName: "task-mesh"
+                            preserveIconColors: true
+                            iconSize: Theme.iconSizeSmall
+                            contentAlignLeft: true
+                            contentColor: Theme.colorText
+                            contentPadding: Theme.spacingSmall
+                            primaryAction: partDelegate.isActiveDocument && panel.viewportAssetKey === "source-mesh"
+                            Accessible.selected: primaryAction
+                            Accessible.name: text
+                            onClicked: panel.openImportRequested(partDelegate.recordId)
+                        }
+                    }
+                    MeshLogsTree {
+                        id: sourceLogsTree
+                        logGroup: panel.importedMeshLogs
+                        nodeId: partDelegate.sourceMeshNodeId
+                        expanded: panel.logNodeExpanded("logs", nodeId, partDelegate.recordId)
+                        resultSelectionBlocked: panel.resultSelectionBlocked
+                        volumeMeshBusy: panel.volumeMeshBusy
+                        unavailableVtuField: panel.unavailableVtuField
+                        vtuResultFields: panel.vtuResultFields
+                        selectedVtuField: panel.selectedVtuField
+                        fillModel: panel.fillModel
+                        visible: panel.logNodeExpanded("mesh", nodeId, partDelegate.recordId)
+                        onToggleRequested: panel.toggleLogNode("logs", nodeId, partDelegate.recordId)
+                        onVtuResultSelected: field => panel.vtuResultSelected(field)
+                        onLogRunSelected: runId => panel.logRunSelected(runId)
+                        onResultSelected: (runId, resultId) => panel.resultSelected(runId, resultId)
                     }
                 }
-                Repeater {
-                    id: meshRows
-                    model: partDelegate.versions
-                    delegate: VolumeMeshRow {
-                        required property var modelData
-                        width: parent.width
-                        version: modelData
-                        recordId: partDelegate.recordId
+
+                Column {
+                    x: Theme.spacingLarge * 3
+                    width: partDelegate.width - x
+                    spacing: 0
+                    visible: partDelegate.versions.length > 0 || partDelegate.repairs.length > 0 || partDelegate.unmatchedLogs.length > 0
+                    Repeater {
+                        id: geometryRows
+                        model: partDelegate.repairs
+                        delegate: ThemedToolButton {
+                            required property var modelData
+                            width: parent.width
+                            objectName: "geometryRepair_" + partDelegate.recordId + "_" + modelData.ordinal
+                            text: modelData.name
+                            iconName: "stl-file"
+                            preserveIconColors: true
+                            iconSize: Theme.iconSizeSmall
+                            contentAlignLeft: true
+                            contentPadding: Theme.spacingSmall
+                            contentColor: Theme.colorText
+                            accessibleName: text
+                            primaryAction: partDelegate.isActiveDocument && panel.viewportAssetKey === "repair:" + modelData.ordinal
+                            Accessible.selected: primaryAction
+                            enabled: !panel.geometrySelectionBusy
+                            onClicked: panel.geometrySourceRequested(partDelegate.recordId, modelData.ordinal)
+                        }
+                    }
+                    Repeater {
+                        id: meshRows
+                        model: partDelegate.versions
+                        delegate: ColumnLayout {
+                            id: meshVersionRow
+                            required property var modelData
+                            readonly property alias logsTree: meshLogs
+                            readonly property string meshNodeId: modelData.meshKey
+                            width: parent.width
+                            spacing: 0
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: Theme.spacingTiny
+                                ThemedToolButton {
+                                    objectName: "meshNodeToggle_" + meshVersionRow.meshNodeId
+                                    text: panel.logNodeExpanded("mesh", meshVersionRow.meshNodeId, partDelegate.recordId) ? "▾" : "▸"
+                                    iconSize: Theme.iconSizeCompact
+                                    accessibleName: meshVersionRow.modelData.name
+                                    Accessible.checkable: true
+                                    Accessible.checked: panel.logNodeExpanded("mesh", meshVersionRow.meshNodeId, partDelegate.recordId)
+                                    onClicked: panel.toggleLogNode("mesh", meshVersionRow.meshNodeId, partDelegate.recordId)
+                                }
+                                VolumeMeshRow {
+                                    Layout.fillWidth: true
+                                    version: meshVersionRow.modelData
+                                    recordId: partDelegate.recordId
+                                }
+                            }
+                            MeshLogsTree {
+                                id: meshLogs
+                                logGroup: panel.meshLogsByKey.get(nodeId)
+                                nodeId: meshVersionRow.meshNodeId
+                                expanded: panel.logNodeExpanded("logs", nodeId, partDelegate.recordId)
+                                resultSelectionBlocked: panel.resultSelectionBlocked
+                                volumeMeshBusy: panel.volumeMeshBusy
+                                unavailableVtuField: panel.unavailableVtuField
+                                vtuResultFields: panel.vtuResultFields
+                                selectedVtuField: panel.selectedVtuField
+                                fillModel: panel.fillModel
+                                visible: partDelegate.isActiveDocument && panel.logNodeExpanded("mesh", nodeId, partDelegate.recordId)
+                                onToggleRequested: panel.toggleLogNode("logs", nodeId, partDelegate.recordId)
+                                onVtuResultSelected: field => panel.vtuResultSelected(field)
+                                onLogRunSelected: runId => panel.logRunSelected(runId)
+                                onResultSelected: (runId, resultId) => panel.resultSelected(runId, resultId)
+                            }
+                        }
+                    }
+                    Repeater {
+                        id: unmatchedMeshRows
+                        model: partDelegate.unmatchedLogs
+                        delegate: ColumnLayout {
+                            id: unavailableMeshRow
+                            required property var modelData
+                            readonly property alias logsTree: unmatchedMeshLogsNode
+                            readonly property string meshNodeId: unavailableMeshRow.modelData.asset
+                            width: parent.width
+                            spacing: 0
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: Theme.spacingTiny
+                                ThemedToolButton {
+                                    objectName: "meshNodeToggle_" + unavailableMeshRow.meshNodeId
+                                    text: panel.logNodeExpanded("mesh", unavailableMeshRow.meshNodeId, partDelegate.recordId) ? "▾" : "▸"
+                                    iconSize: Theme.iconSizeCompact
+                                    accessibleName: unavailableMeshRow.modelData.name
+                                    Accessible.checkable: true
+                                    Accessible.checked: panel.logNodeExpanded("mesh", unavailableMeshRow.meshNodeId, partDelegate.recordId)
+                                    onClicked: panel.toggleLogNode("mesh", unavailableMeshRow.meshNodeId, partDelegate.recordId)
+                                }
+                                ThemedToolButton {
+                                    Layout.fillWidth: true
+                                    text: unavailableMeshRow.modelData.name
+                                    iconName: "task-mesh"
+                                    preserveIconColors: true
+                                    iconSize: Theme.iconSizeSmall
+                                    contentAlignLeft: true
+                                    contentPadding: Theme.spacingSmall
+                                    contentColor: Theme.colorTextMuted
+                                    primaryAction: partDelegate.isActiveDocument && panel.viewportAssetKey === "mesh:" + unavailableMeshRow.modelData.asset
+                                    Accessible.selected: primaryAction
+                                    enabled: false
+                                }
+                            }
+                            MeshLogsTree {
+                                id: unmatchedMeshLogsNode
+                                logGroup: unavailableMeshRow.modelData
+                                nodeId: unavailableMeshRow.meshNodeId
+                                expanded: panel.logNodeExpanded("logs", nodeId, partDelegate.recordId)
+                                resultSelectionBlocked: panel.resultSelectionBlocked
+                                volumeMeshBusy: panel.volumeMeshBusy
+                                unavailableVtuField: panel.unavailableVtuField
+                                vtuResultFields: panel.vtuResultFields
+                                selectedVtuField: panel.selectedVtuField
+                                fillModel: panel.fillModel
+                                visible: panel.logNodeExpanded("mesh", nodeId, partDelegate.recordId)
+                                onToggleRequested: panel.toggleLogNode("logs", nodeId, partDelegate.recordId)
+                                onVtuResultSelected: field => panel.vtuResultSelected(field)
+                                onLogRunSelected: runId => panel.logRunSelected(runId)
+                                onResultSelected: (runId, resultId) => panel.resultSelected(runId, resultId)
+                            }
+                        }
                     }
                 }
             }
@@ -493,7 +718,7 @@ ColumnLayout {
         clip: true
         contentWidth: availableWidth
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-        ScrollBar.vertical.policy: ScrollBar.AlwaysOff
+        ScrollBar.vertical.policy: ScrollBar.AsNeeded
 
         ColumnLayout {
             width: planTaskSection.availableWidth
@@ -550,12 +775,6 @@ ColumnLayout {
                             iconSize: Theme.iconSizeSmall
                             preserveSourceColors: true
                         }
-                        CheckIndicator {
-                            anchors.centerIn: parent
-                            objectName: taskRow.modelData.id === "logs" ? "logsVisibilityIndicator" : ""
-                            visible: taskRow.modelData.id === "logs"
-                            checked: panel.logsOpen
-                        }
                     }
 
                     ThemedLabel {
@@ -590,130 +809,14 @@ ColumnLayout {
                     }
                 }
             }
-            ColumnLayout {
-                objectName: "fillResultHistory"
-                Layout.fillWidth: true
-                Layout.leftMargin: Theme.iconSizeSmall + Theme.spacingMedium + Theme.spacingSmall
-                Layout.rightMargin: Theme.spacingSmall
-                visible: panel.historyRuns.length > 0
-                enabled: !(panel.fillModel?.gateEditing ?? false) && !(panel.fillModel?.gateSaving ?? false)
-                spacing: Theme.spacingTiny
-
-                ThemedLabel {
-                    text: qsTranslate("FillHistory", "Result history")
-                    font.weight: Font.DemiBold
-                }
-                ThemedComboBox {
-                    id: historyChoice
-                    objectName: "fillResultRunChoice"
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    font.pixelSize: Theme.fontSmall
-                    Accessible.name: qsTranslate("FillHistory", "Result history")
-                    model: panel.historyRuns.map(run => ({
-                                jobId: run.id,
-                                label: panel.historyLabel(run)
-                            }))
-                    valueRole: "jobId"
-                    textRole: "label"
-                    currentValue: panel.historyRun?.id ?? ""
-                    displayText: panel.historyRun ? panel.historyLabel(panel.historyRun) : ""
-                    ToolTip.visible: hovered && displayText.length > 0
-                    ToolTip.text: displayText
-                    onActivated: index => {
-                        const id = panel.historyRuns[index].id;
-                        if (id !== panel.historyRun?.id)
-                            panel.resultHistoryChanged();
-                        panel.selectedHistoryId = id;
-                    }
-                }
-                ThemedLabel {
-                    objectName: "fillResultHistoryError"
-                    Layout.fillWidth: true
-                    visible: text.length > 0
-                    text: panel.historyRun?.historyError ?? ""
-                    textSize: Theme.fontSmall
-                    textColor: Theme.colorTextMuted
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
-                }
-                AnalysisResultsTree {
-                    Layout.fillWidth: true
-                    visible: (run?.resultGroups.length ?? 0) > 0
-                    run: panel.historyRun
-                    onResultSelected: resultId => {
-                        panel.selectedHistoryId = panel.historyRun.id;
-                        panel.resultSelected(panel.historyRun.id, resultId);
-                    }
-                }
-            }
             AnalysisResultsTree {
                 Layout.fillWidth: true
                 Layout.leftMargin: Theme.iconSizeSmall + Theme.spacingMedium + Theme.spacingSmall
                 Layout.rightMargin: Theme.spacingSmall
                 visible: panel.gateResultRun !== null
-                enabled: !(panel.fillModel?.gateEditing ?? false) && !(panel.fillModel?.gateSaving ?? false)
+                enabled: !panel.resultSelectionBlocked && !(panel.fillModel?.gateEditing ?? false) && !(panel.fillModel?.gateSaving ?? false)
                 run: panel.gateResultRun
                 onResultSelected: resultId => panel.resultSelected(panel.gateResultRun.id, resultId)
-            }
-            ColumnLayout {
-                objectName: "importedVtuResults"
-                Layout.fillWidth: true
-                Layout.leftMargin: Theme.iconSizeSmall + Theme.spacingMedium + Theme.spacingSmall
-                Layout.rightMargin: Theme.spacingSmall
-                visible: panel.vtuResultFields.length > 0 || panel.vtuResultTimes.length > 0
-                enabled: !(panel.fillModel?.gateEditing ?? false) && !(panel.fillModel?.gateSaving ?? false)
-                spacing: Theme.spacingTiny
-
-                ThemedLabel {
-                    text: qsTranslate("ImportedResults", "Imported Results")
-                    font.weight: Font.DemiBold
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    visible: panel.vtuResultTimes.length > 0
-
-                    ResultFrameComboBox {
-                        id: importedFrame
-                        objectName: "importedVtuFrame"
-                        Layout.fillWidth: true
-                        times: panel.vtuResultTimes
-                        currentIndex: panel.vtuResultFrame
-                        onActivated: index => {
-                            panel.vtuFrameSelected(index);
-                            importedFrame.currentIndex = Qt.binding(() => panel.vtuResultFrame);
-                        }
-                    }
-                    ThemedButton {
-                        objectName: "importedVtuPlayback"
-                        visible: panel.vtuResultTimes.length > 1
-                        text: panel.vtuResultPlaying ? qsTranslate("ResultsRibbon", "Pause") : qsTranslate("ResultsRibbon", "Play")
-                        onClicked: panel.vtuPlaybackRequested()
-                    }
-                }
-                ThemedCheckBox {
-                    id: importedMesh
-                    objectName: "importedVtuMesh"
-                    Layout.fillWidth: true
-                    text: panel.unavailableVtuField.length > 0 ? qsTranslate("ImportedResults", "Mesh · %1 unavailable").arg(panel.unavailableVtuField) : qsTranslate("ImportDialogVtu", "Mesh")
-                    checked: panel.selectedVtuField < 0
-                    nextCheckState: () => importedMesh.checkState
-                    onClicked: panel.vtuResultSelected(-1)
-                }
-                Repeater {
-                    model: panel.vtuResultFields
-                    delegate: ThemedCheckBox {
-                        id: importedField
-                        required property int index
-                        required property var modelData
-                        objectName: "importedVtuField" + index
-                        Layout.fillWidth: true
-                        text: modelData.name + " (" + (modelData.pointData ? qsTranslate("ImportDialogVtu", "Point data") : qsTranslate("ImportDialogVtu", "Cell data")) + ")"
-                        checked: panel.selectedVtuField === index
-                        nextCheckState: () => importedField.checkState
-                        onClicked: panel.vtuResultSelected(index)
-                    }
-                }
             }
         }
     }

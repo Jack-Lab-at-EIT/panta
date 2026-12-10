@@ -6,7 +6,7 @@
 use panta_file_exchange::import::stl::StlImportSession;
 mod activation_result;
 mod error;
-pub use activation_result::CompletedActivation;
+pub use activation_result::{CompletedActivation, ImportSurfaceDisplay};
 mod mesh_cache;
 mod model;
 mod repository;
@@ -23,7 +23,9 @@ pub use panta_file_exchange::import::{
     import_dialog_filter_source, import_file_globs, import_file_placeholder_source,
     import_file_suffixes, import_invalid_file_source,
 };
-pub use panta_file_exchange::parser::geometry::GeometryImportInput;
+pub use panta_file_exchange::parser::geometry::{
+    GeometryImportInput, GeometryLayer, TriangleRange,
+};
 pub use panta_file_exchange::parser::grid::{DecodedXmlGrid, GridDataset};
 pub use panta_file_exchange::parser::stl::STL_IMPORT_PARSER_VERSION;
 pub use panta_file_exchange::parser::vtu::{VtuAssociation, VtuCell, VtuField, VtuTopology};
@@ -46,8 +48,8 @@ mod analysis_mesh_type;
 pub use analysis_mesh_type::{MESH_TYPES, SOLID_3D_MESH_TYPE};
 mod asset_capabilities;
 pub use asset_capabilities::{
-    AnalysisMeshRevisionCapability, AssetCapabilities, DisplayCapability, FillJobCapability,
-    ResultFieldCapability, SourceGeometryCapability, SourceMeshCapability,
+    AnalysisMeshRevisionCapability, AssetCapabilities, FillJobCapability, ResultFieldCapability,
+    SourceGeometryCapability, SourceMeshCapability,
 };
 mod plan_settings;
 pub use plan_settings::PlanSettings;

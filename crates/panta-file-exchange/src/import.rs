@@ -1,5 +1,6 @@
 //! 工程导入记录、来源快照与格式分派。STEP 与 VTU 的解码由原生适配器执行。
 
+use crate::parser::geometry::GeometryLayer;
 use crate::parser::{self, grid::GridDataset, stl::StlError, vtu::MAX_SOURCE_BYTES};
 use panta_mesh::{SurfaceMesh, SurfaceSummary};
 use serde::{Deserialize, Serialize};
@@ -8,6 +9,7 @@ use std::fmt::{Display, Formatter};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 pub mod stl;
 
@@ -55,6 +57,9 @@ pub struct ImportRecord {
     pub show_import_log: bool,
     pub triangle_count: u64,
     pub dimensions: [f64; 3],
+    /// STEP 来源图层及显示三角面范围；旧工程和其他格式为空。
+    #[serde(default, skip_serializing_if = "<[GeometryLayer]>::is_empty")]
+    pub geometry_layers: Arc<[GeometryLayer]>,
 }
 
 /// 返回与来源名称分离的默认资产名；只移除该记录所声明格式的扩展名。
