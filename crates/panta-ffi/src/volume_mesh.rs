@@ -468,8 +468,10 @@ mod tests {
             region_count: 1,
             boundary_group_count: 1,
         };
-        let success =
-            project_service_finish_operation(&mut service, volume_mesh_finish(request, Ok(mesh())));
+        let completion = volume_mesh_finish(request, Ok(mesh()));
+        let published_asset = volume_mesh_published_asset(&completion);
+        assert!(!published_asset.is_empty());
+        let success = project_service_finish_operation(&mut service, completion);
         assert!(success.error.code.is_empty(), "{}", success.error.detail);
         let revision = project_service_persisted_revision(&service);
         let active = open_catalog_project(&project.path, revision)?
@@ -489,8 +491,18 @@ mod tests {
         let version = &catalog[0].versions[0];
         assert!(version.analysis && version.available && version.has_tetrahedra);
         assert_eq!(version.tetrahedra, 1);
+        assert_eq!(published_asset, version.asset);
         let preview = volume_mesh_preview(&project.path, &part.id, "")?;
-        assert_eq!(preview.asset, version.asset);
+        let preview_asset = volume_preview_asset(&preview);
+        assert_eq!(preview_asset, version.asset);
+        assert_eq!(volume_preview_revision(&preview), version.revision);
+        assert_eq!(volume_preview_geometry_ordinal(&preview), 0);
+        assert_eq!(
+            volume_preview_reuses_source(&preview),
+            version.reuses_source
+        );
+        assert_eq!(volume_mesh_geometry_ordinal(&service, preview_asset), 0);
+        assert!(!volume_mesh_preserves_surface(&service, preview_asset));
         assert_eq!(volume_preview_coordinates(&preview).len(), 4 * 3);
         assert_eq!(volume_preview_triangles(&preview).len(), 4 * 3);
 

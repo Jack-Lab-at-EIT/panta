@@ -82,7 +82,8 @@ fn wait_for_commit(
     project: &mut ProjectService,
     request: u64,
 ) -> Result<super::super::ImportRecord, ProjectError> {
-    let deadline = Instant::now() + Duration::from_secs(2);
+    // Miri 解释执行多帧预检与文件操作，超时只用于报告后台任务未完成。
+    let deadline = Instant::now() + Duration::from_secs(if cfg!(miri) { 30 } else { 2 });
     loop {
         if let Some(record) = project.finish_import(request)? {
             return Ok(record);
