@@ -38,6 +38,7 @@ fn overwrite_asset_with_large_mesh(
         .ok_or("import record not found")?;
     let path = asset_path(service, record_id)?;
     let mesh = panta_mesh::SurfaceMesh {
+        corner_normals: Vec::new(),
         triangles: vec![[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]; triangles],
     };
     let (bytes, digest) = panta_mesh::encode_mesh_asset(&panta_mesh::MeshAsset::Surface(mesh))?;

@@ -65,6 +65,10 @@ DialogWindow {
             const message = qsTranslate("ImportDialogErrors", "The selected file could not be read.");
             return vtuSelected && projectModel.errorDetail.length > 0 ? message + "\n" + projectModel.errorDetail : message;
         }
+        if (projectModel.errorCode === "project.import_preview_failed") {
+            const message = qsTranslate("ImportDialogErrors", "The CAD geometry was read, but its display preview could not be generated.");
+            return projectModel.errorDetail.length > 0 ? message + "\n" + projectModel.errorDetail : message;
+        }
         if (projectModel.errorCode === "project.import_source_changed")
             return qsTranslate("ImportDialogErrors", "The file changed after preview. Select it again.");
         if (projectModel.errorCode === "project.import_asset_write_failed")
@@ -238,8 +242,11 @@ DialogWindow {
                     textSize: Theme.fontBody
                 }
                 ThemedLabel {
+                    objectName: "importPreviewDimensions"
                     Layout.fillWidth: true
                     text: {
+                        if (dialog.projectModel.importPreviewPending)
+                            return qsTranslate("ImportDialogStatus", "Preparing preview…");
                         if (dialog.vtuSelected)
                             return dialog.projectModel.importPreviewReady && dialog.vtuScale > 0 ? dialog.projectModel.vtuPreviewDimensions(dialog.vtuScale) : "—";
                         return dialog.projectModel.importPreviewReady ? dialog.projectModel.importPreviewDimensions + " " + (dialog.geometrySelected ? "mm" : unitsCombo.currentText.toLowerCase()) : qsTranslate("ImportDialogStatus", "Select a file");

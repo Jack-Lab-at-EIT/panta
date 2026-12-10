@@ -465,7 +465,7 @@ impl IndexedMesh {
                     .map(|triangle| triangle.map(|point| *point))
             })
             .collect::<Result<_, _>>()?;
-        Ok(SurfaceMesh { triangles })
+        Ok(SurfaceMesh::new(triangles))
     }
 
     fn display_triangle(&self, [a, b, c]: [u32; 3]) -> Result<[&[f64; 3]; 3], String> {

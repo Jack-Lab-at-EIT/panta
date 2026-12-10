@@ -385,6 +385,52 @@ class ViewportModuleLoadTest final : public QObject {
         QCOMPARE(ViewportTestAccess::sample_pixel(*backend, bottom_face), unselected_color);
     }
 
+    void native_interpolates_cad_normals_on_the_same_geometry() {
+        if (!qEnvironmentVariableIsSet("PANTA_TEST_NATIVE_VIEWPORT")) {
+            QSKIP("Native CAD shading requires PANTA_TEST_NATIVE_VIEWPORT=1");
+        }
+        using panta::visualization::ViewportTestAccess;
+        using panta::visualization::VtkViewport;
+        QQuickWindow window;
+        window.resize(400, 300);
+        panta::visualization::CaeViewport viewport(window.contentItem());
+        viewport.setSize(QSizeF(400, 300));
+        auto* backend = qobject_cast<VtkViewport*>(viewport.childItems().value(0));
+        QVERIFY(backend);
+        QSignalSpy submitted(backend, &VtkViewport::frameSubmitted);
+        auto flat = std::make_shared<panta::visualization::SurfaceMeshSnapshot>();
+        flat->vertices = {{{-1, -1, 0}}, {{1, -1, 0}}, {{1, 1, 0}},
+                          {{-1, -1, 0}}, {{1, 1, 0}},  {{-1, 1, 0}}};
+        TestMeshSource source;
+        source.snapshot = flat;
+        viewport.setMeshSource(&source);
+        window.show();
+        QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
+
+        const auto camera = ViewportTestAccess::camera_position(*backend);
+        const auto sample = [&backend](double x) {
+            return ViewportTestAccess::sample_pixel(*backend, x);
+        };
+        const auto flat_left = sample(0.33);
+        const auto flat_right = sample(0.67);
+        QVERIFY(flat_left.isValid() && flat_right.isValid());
+        QVERIFY(std::abs(flat_left.redF() - flat_right.redF()) < 0.08);
+
+        // 模拟曲面沿显示面片转向，在共享的对角线上保持相同角点法线。
+        auto curved = std::make_shared<panta::visualization::SurfaceMeshSnapshot>(*flat);
+        curved->corner_normals = {{{0, 0, 1}}, {{1, 0, 0}}, {{1, 0, 0}},
+                                  {{0, 0, 1}}, {{1, 0, 0}}, {{0, 0, 1}}};
+        submitted.clear();
+        source.snapshot = std::move(curved);
+        emit source.meshChanged();
+        QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
+        QCOMPARE(ViewportTestAccess::camera_position(*backend), camera);
+        const auto curved_left = sample(0.33);
+        const auto curved_right = sample(0.67);
+        QVERIFY(curved_left.isValid() && curved_right.isValid());
+        QVERIFY(curved_left.redF() - curved_right.redF() > 0.10);
+    }
+
     void native_zoom_uses_current_cursor_and_fit_recenters() {
         if (!qEnvironmentVariableIsSet("PANTA_TEST_NATIVE_VIEWPORT")) {
             QSKIP("Native cursor zoom requires PANTA_TEST_NATIVE_VIEWPORT=1");

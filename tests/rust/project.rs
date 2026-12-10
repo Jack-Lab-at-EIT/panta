@@ -26,6 +26,7 @@ fn step_import_rechecks_source_and_reopens_verified_geometry()
     let brep = b"opaque geometry from a synthetic native reader";
     let native_input = || GeometryImportInput {
         mesh: panta_mesh::SurfaceMesh {
+            corner_normals: Vec::new(),
             triangles: vec![[[0.0; 3], [10.0, 0.0, 0.0], [0.0, 20.0, 0.0]]],
         },
         brep: brep.to_vec(),

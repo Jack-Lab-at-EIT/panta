@@ -219,6 +219,10 @@ select-file:
   src: Select a file
   tr: Select a file
 
+preparing-preview:
+  src: Preparing preview…
+  tr: Preparing preview…
+
 adding-to-project:
   src: Adding the file to the project…
   tr: Adding the file to the project…
@@ -248,6 +252,10 @@ error-invalid-file:
 error-parse:
   src: The selected file could not be read.
   tr: The selected file could not be read.
+
+error-preview:
+  src: The CAD geometry was read, but its display preview could not be generated.
+  tr: The CAD geometry was read, but its display preview could not be generated.
 
 error-write:
   src: The asset could not be saved into the project.
@@ -777,6 +785,10 @@ diagnosis-failed:
   src: Geometry check failed
   tr: Geometry check failed
 
+preview-failed:
+  src: The repaired geometry is valid, but its display preview could not be generated.
+  tr: The repaired geometry is valid, but its display preview could not be generated.
+
 diagnosis-unavailable:
   src: No geometry diagnosis is available for this source.
   tr: No geometry diagnosis is available for this source.
@@ -1164,6 +1176,10 @@ import-source-changed:
 import-read-failed:
   src: The selected file could not be read.
   tr: The selected file could not be read.
+
+import-preview-failed:
+  src: The CAD geometry was read, but its display preview could not be generated.
+  tr: The CAD geometry was read, but its display preview could not be generated.
 
 import-asset-write-failed:
   src: The asset could not be saved into the project.

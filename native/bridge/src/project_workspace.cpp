@@ -14,12 +14,14 @@
 #include <QtCore/qnamespace.h>
 #include <QtCore/qtmetamacros.h>
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <future>
 #include <memory>
 #include <optional>
 #include <rust/cxx.h>
+#include <stdexcept>
 #include <utility>
 
 namespace panta::bridge {
@@ -89,6 +91,15 @@ void ProjectViewModel::prepareActiveMesh() {
                     auto mesh = std::make_shared<panta::visualization::SurfaceMeshSnapshot>();
                     mesh->project_revision = panta::ffi::mesh_display_revision(*source);
                     mesh->vertices = mesh_points(panta::ffi::mesh_display_coordinates(*source));
+                    const auto normals = panta::ffi::mesh_display_normals(*source);
+                    if (!normals.empty()) {
+                        if (normals.size() % 3 != 0 || normals.size() / 3 != mesh->vertices.size())
+                            throw std::runtime_error("invalid mesh display corner normal buffer");
+                        mesh->corner_normals.reserve(normals.size() / 3);
+                        for (std::size_t i = 0; i < normals.size(); i += 3)
+                            mesh->corner_normals.push_back(
+                                {normals[i], normals[i + 1], normals[i + 2]});
+                    }
                     prepared.mesh = std::move(mesh);
                 } catch (const std::exception& error) {
                     prepared.error = {rust::String("project.mesh_allocation_failed"),

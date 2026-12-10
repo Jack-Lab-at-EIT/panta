@@ -370,6 +370,15 @@ fn import_failures_map_to_stable_project_diagnostics() {
 }
 
 #[test]
+fn import_preview_failure_has_its_own_display_diagnostic() {
+    let error = ProjectError::ImportPreviewFailed("face 3: failed after 2 attempts".into());
+
+    assert_eq!(error.code(), "project.import_preview_failed");
+    assert_eq!(error.category(), "display");
+    assert_eq!(error.detail(), "face 3: failed after 2 attempts");
+}
+
+#[test]
 #[cfg_attr(
     miri,
     ignore = "commits a compressed mesh sidecar through zstd native FFI"

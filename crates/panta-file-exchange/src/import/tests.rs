@@ -255,6 +255,7 @@ fn decoder_dispatch_requires_matching_supported_format() -> Result<(), Box<dyn s
     let points = [[0.0; 3], [2.0, 0.0, 0.0], [0.0, 3.0, 0.0]];
     let mut shape = GeometryImportInput {
         mesh: SurfaceMesh {
+            corner_normals: Vec::new(),
             triangles: vec![points],
         },
         brep: Vec::new(),

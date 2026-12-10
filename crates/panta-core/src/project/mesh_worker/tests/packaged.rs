@@ -66,6 +66,7 @@ fn installed_worker_handles_frozen_geometry() -> Result<(), Box<dyn Error>> {
     assert!(groups.into_iter().all(|present| present));
 
     let closed = SurfaceMesh {
+        corner_normals: Vec::new(),
         triangles: [[1, 2, 3], [0, 3, 2], [0, 1, 3], [0, 2, 1]]
             .map(|triangle| triangle.map(|index| tetrahedron_points()[index]))
             .to_vec(),
@@ -91,6 +92,7 @@ fn installed_worker_handles_frozen_geometry() -> Result<(), Box<dyn Error>> {
     assert_preserved_boundary(&cylinder, &cylinder_mesh.mesh);
 
     let open = SurfaceMesh {
+        corner_normals: Vec::new(),
         triangles: vec![[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]],
     };
     let mut invalid = Stage::create()?;
@@ -183,7 +185,10 @@ fn subdivided_sphere() -> SurfaceMesh {
             })
             .collect();
     }
-    SurfaceMesh { triangles }
+    SurfaceMesh {
+        corner_normals: Vec::new(),
+        triangles,
+    }
 }
 
 fn capped_cylinder() -> SurfaceMesh {
@@ -208,7 +213,10 @@ fn capped_cylinder() -> SurfaceMesh {
             ]
         })
         .collect();
-    SurfaceMesh { triangles }
+    SurfaceMesh {
+        corner_normals: Vec::new(),
+        triangles,
+    }
 }
 
 fn surface_request(stage: &Stage, digest: String, max_size_mm: f64) -> io::Result<Request> {

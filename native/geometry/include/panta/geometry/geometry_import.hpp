@@ -70,6 +70,8 @@ enum class GeometryImportStatus : std::uint8_t {
     kInternalFailure,
     /// 体网格路径要求一个拓扑有效的闭合实体。
     kInvalidSolid,
+    /// 精确面已读取，但无法生成完整的显示面片。detail 记录失败阶段。
+    kPreviewFailed,
 };
 
 /// 一次成功导入的自有摘要：单位、包围盒与去重拓扑计数。
@@ -106,6 +108,8 @@ struct GeometryImportResult {
 };
 
 using SurfaceTriangle = std::array<std::array<double, 3>, 3>;
+using SurfaceNormal = std::array<float, 3>;
+using SurfaceTriangleNormals = std::array<SurfaceNormal, 3>;
 
 /// Maximum triangle count accepted by optional faceted B-rep repair.
 inline constexpr std::size_t kMaxFacetedRepairTriangles = 12'288;
@@ -116,6 +120,8 @@ struct GeometryProjectAsset {
     std::string detail;
     GeometrySummary summary;
     std::vector<SurfaceTriangle> triangles;
+    /// 世界坐标中的法线，与三角形角点逐项对应。空数组或零向量使用面片法线。
+    std::vector<SurfaceTriangleNormals> corner_normals;
     std::string brep;
     std::uint64_t embedded_triangle_count = 0;
     bool can_mesh_solid = false;

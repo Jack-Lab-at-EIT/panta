@@ -22,6 +22,7 @@ pub enum ProjectError {
     ImportInvalidFile(String),
     ImportUnsupportedUnits(String),
     ImportParseFailed(String),
+    ImportPreviewFailed(String),
     ImportSourceChanged(String),
     ImportAssetWriteFailed(String),
     ImportRecordMissing(String),
@@ -51,6 +52,7 @@ impl ProjectError {
             Self::ImportInvalidFile(_) => "project.import_invalid_file",
             Self::ImportUnsupportedUnits(_) => "project.import_unsupported_units",
             Self::ImportParseFailed(_) => "project.import_parse_failed",
+            Self::ImportPreviewFailed(_) => "project.import_preview_failed",
             Self::ImportSourceChanged(_) => "project.import_source_changed",
             Self::ImportAssetWriteFailed(_) => "project.import_asset_write_failed",
             Self::ImportRecordMissing(_) => "project.import_record_missing",
@@ -79,6 +81,7 @@ impl ProjectError {
             | Self::ImportInvalidFile(_)
             | Self::ImportUnsupportedUnits(_)
             | Self::ImportParseFailed(_) => "format",
+            Self::ImportPreviewFailed(_) => "display",
             Self::LocationCreateFailed(_)
             | Self::ImportAssetWriteFailed(_)
             | Self::VolumeMeshWorkerReapFailed(_)
@@ -105,6 +108,7 @@ impl ProjectError {
             | Self::ImportInvalidFile(name)
             | Self::ImportUnsupportedUnits(name)
             | Self::ImportParseFailed(name)
+            | Self::ImportPreviewFailed(name)
             | Self::ImportSourceChanged(name)
             | Self::ImportAssetWriteFailed(name)
             | Self::ImportRecordMissing(name)

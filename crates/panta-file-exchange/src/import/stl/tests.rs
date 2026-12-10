@@ -224,6 +224,7 @@ fn load_asset_scales_units_and_reports_coordinate_overflow()
 
     // 有限坐标本身仍可能让包围盒的 max - min 溢出。
     let mut wide_mesh = SurfaceMesh {
+        corner_normals: Vec::new(),
         triangles: vec![[[-f64::MAX, 0.0, 0.0], [f64::MAX, 0.0, 0.0], [0.0, 1.0, 0.0]]],
     };
     assert!(matches!(

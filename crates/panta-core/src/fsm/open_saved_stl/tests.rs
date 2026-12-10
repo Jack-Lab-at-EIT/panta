@@ -321,6 +321,7 @@ fn success_publishes_snapshot_once_and_consumes_attempt() {
         attempt.attempt,
         Event::ParseSucceeded {
             mesh: SurfaceMesh {
+                corner_normals: Vec::new(),
                 triangles: Vec::new(),
             },
         },
@@ -330,6 +331,7 @@ fn success_publishes_snapshot_once_and_consumes_attempt() {
         attempt.attempt,
         Event::ParseSucceeded {
             mesh: SurfaceMesh {
+                corner_normals: Vec::new(),
                 triangles: Vec::new(),
             },
         },
@@ -397,6 +399,7 @@ fn generation_invalidation_drops_late_snapshot() {
         attempt.attempt,
         Event::ParseSucceeded {
             mesh: SurfaceMesh {
+                corner_normals: Vec::new(),
                 triangles: Vec::new(),
             },
         },
@@ -424,6 +427,7 @@ fn drain_drops_results_queued_for_stale_generations() {
         attempt.attempt,
         Event::ParseSucceeded {
             mesh: SurfaceMesh {
+                corner_normals: Vec::new(),
                 triangles: Vec::new(),
             },
         },

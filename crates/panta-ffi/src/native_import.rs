@@ -59,8 +59,11 @@ fn prepare_geometry(
     source: project::NativeImportSource,
     input: bridge::GeometryImportData,
 ) -> Result<project::PreparedGeometryImport, ProjectError> {
+    if !input.preview_error.is_empty() {
+        return Err(ProjectError::ImportPreviewFailed(input.preview_error));
+    }
     source.prepare_geometry(project::GeometryImportInput {
-        mesh: geometry_surface(&input.coordinates)?,
+        mesh: geometry_surface(&input.coordinates, &input.corner_normals)?,
         brep: input.brep,
         embedded_triangle_count: input.embedded_triangle_count,
         can_mesh_solid: input.can_mesh_solid,
@@ -70,6 +73,7 @@ fn prepare_geometry(
 
 pub(super) fn geometry_surface(
     coordinates: &[f64],
+    corner_normals: &[f32],
 ) -> Result<panta_mesh::SurfaceMesh, ProjectError> {
     let (triangles, remainder) = coordinates.as_chunks::<9>();
     if !remainder.is_empty() {
@@ -77,20 +81,42 @@ pub(super) fn geometry_surface(
             "invalid geometry triangle buffer".to_owned(),
         ));
     }
-    let mut surface = panta_mesh::SurfaceMesh {
-        triangles: Vec::new(),
-    };
-    surface
-        .triangles
+    let mut surface_triangles = Vec::new();
+    surface_triangles
         .try_reserve_exact(triangles.len())
         .map_err(|error| ProjectError::ImportParseFailed(error.to_string()))?;
-    surface.triangles.extend(triangles.iter().map(|triangle| {
+    surface_triangles.extend(triangles.iter().map(|triangle| {
         [
             [triangle[0], triangle[1], triangle[2]],
             [triangle[3], triangle[4], triangle[5]],
             [triangle[6], triangle[7], triangle[8]],
         ]
     }));
+    let mut surface = panta_mesh::SurfaceMesh::new(surface_triangles);
+    if !corner_normals.is_empty() {
+        let (normals, remainder) = corner_normals.as_chunks::<9>();
+        if !remainder.is_empty() || normals.len() != triangles.len() {
+            return Err(ProjectError::ImportParseFailed(
+                "invalid geometry corner normal buffer".to_owned(),
+            ));
+        }
+        surface
+            .corner_normals
+            .try_reserve_exact(normals.len())
+            .map_err(|error| ProjectError::ImportParseFailed(error.to_string()))?;
+        surface.corner_normals.extend(normals.iter().map(|normal| {
+            [
+                [normal[0], normal[1], normal[2]],
+                [normal[3], normal[4], normal[5]],
+                [normal[6], normal[7], normal[8]],
+            ]
+        }));
+    }
+    if !surface.has_valid_corner_normals() {
+        return Err(ProjectError::ImportParseFailed(
+            "invalid geometry corner normal values".to_owned(),
+        ));
+    }
     Ok(surface)
 }
 

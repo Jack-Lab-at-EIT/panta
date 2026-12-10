@@ -219,6 +219,10 @@ select-file:
   src: Select a file
   tr: 请选择文件
 
+preparing-preview:
+  src: Preparing preview…
+  tr: 正在生成预览…
+
 adding-to-project:
   src: Adding the file to the project…
   tr: 正在将文件添加到工程…
@@ -248,6 +252,10 @@ error-invalid-file:
 error-parse:
   src: The selected file could not be read.
   tr: 无法读取所选文件。
+
+error-preview:
+  src: The CAD geometry was read, but its display preview could not be generated.
+  tr: 已读取 CAD 几何，但无法生成显示预览。
 
 error-write:
   src: The asset could not be saved into the project.
@@ -777,6 +785,10 @@ diagnosis-failed:
   src: Geometry check failed
   tr: 几何检查失败
 
+preview-failed:
+  src: The repaired geometry is valid, but its display preview could not be generated.
+  tr: 修复后的几何有效，但无法生成显示预览。
+
 diagnosis-unavailable:
   src: No geometry diagnosis is available for this source.
   tr: 当前来源没有可用的几何诊断信息。
@@ -1164,6 +1176,10 @@ import-source-changed:
 import-read-failed:
   src: The selected file could not be read.
   tr: 无法读取所选文件。
+
+import-preview-failed:
+  src: The CAD geometry was read, but its display preview could not be generated.
+  tr: 已读取 CAD 几何，但无法生成显示预览。
 
 import-asset-write-failed:
   src: The asset could not be saved into the project.

@@ -25,6 +25,9 @@ struct SurfaceMeshSnapshot {
     std::shared_ptr<const SurfaceMeshGeometry> geometry;
     /// 三角面片源按连续的三个顶点提供各面，坐标单位为毫米。使用索引几何时为空。
     std::vector<std::array<double, 3>> vertices;
+    /// 可选的逐角点 CAD 法线；仅用于三角面片源，顺序与 vertices 一致。
+    /// 零向量表示该角点使用对应三角面的几何法线。
+    std::vector<std::array<float, 3>> corner_normals;
     /// 点场按显示顶点顺序排列，单元场按三角面顺序排列。缺失值用 NaN 表示。
     /// 普通网格的两个数组均为空，结果网格只填写与场关联的一个数组。
     std::vector<double> point_scalars;

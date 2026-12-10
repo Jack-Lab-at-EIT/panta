@@ -92,7 +92,7 @@ fn parse_binary(bytes: &[u8], count: usize) -> Result<SurfaceMesh, StlError> {
         }
         triangles.push(points);
     }
-    Ok(SurfaceMesh { triangles })
+    Ok(SurfaceMesh::new(triangles))
 }
 
 fn parse_ascii(bytes: &[u8]) -> Result<SurfaceMesh, StlError> {
@@ -129,7 +129,7 @@ fn parse_ascii(bytes: &[u8]) -> Result<SurfaceMesh, StlError> {
     if triangles.is_empty() || vertex != 0 {
         return Err(StlError::InvalidData);
     }
-    Ok(SurfaceMesh { triangles })
+    Ok(SurfaceMesh::new(triangles))
 }
 
 #[cfg(test)]

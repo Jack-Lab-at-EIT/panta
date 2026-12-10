@@ -27,6 +27,7 @@ if(BUILD_TESTING)
     ../../tests/cpp/geometry/step_import_test.cpp ../../tests/cpp/geometry/iges_import_test.cpp
     ../../tests/cpp/geometry/geometry_repair_test.cpp)
   panta_native_defaults(panta_geometry_import_test)
+  target_include_directories(panta_geometry_import_test PRIVATE src/occt)
   # 几何夹具直接创建 OCCT 实体，由 SDK target 提供各平台的头文件路径与链接库。
   target_link_libraries(panta_geometry_import_test PRIVATE panta::geometry GTest::gtest_main TKBRep
                                                            TKTopAlgo TKPrim)

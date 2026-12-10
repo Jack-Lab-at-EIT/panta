@@ -1630,7 +1630,8 @@ class ShellModuleLoadTest final : public QObject {
         QVERIFY(dialog && model);
         auto* interaction = model->importInteraction();
         auto* accept = dialog->findChild<QObject*>(QStringLiteral("importAccept"));
-        QVERIFY(accept);
+        auto* dimensions = dialog->findChild<QObject*>(QStringLiteral("importPreviewDimensions"));
+        QVERIFY(accept && dimensions);
         QSignalSpy finished(model, &panta::bridge::ProjectViewModel::importPreviewFinished);
         QVERIFY(finished.isValid());
         QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
@@ -1639,6 +1640,7 @@ class ShellModuleLoadTest final : public QObject {
         QVERIFY(interaction->previewFile(path));
         QVERIFY(model->importPreviewPending());
         QVERIFY(!accept->property("enabled").toBool());
+        QCOMPARE(dimensions->property("text").toString(), QStringLiteral("Preparing preview…"));
         QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
         QTRY_COMPARE(interaction->state(),
                      panta::bridge::ImportInteractionController::State::Closed);

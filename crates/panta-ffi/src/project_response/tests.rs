@@ -274,6 +274,7 @@ fn step_snapshot_survives_source_removal_and_exports_through_cxx()
             let source = panta_core::project::NativeImportSource::read(scope, path)?;
             let prepared = source.prepare_geometry(panta_core::project::GeometryImportInput {
                 mesh: panta_mesh::SurfaceMesh {
+                    corner_normals: Vec::new(),
                     triangles: vec![[[0., 0., 0.], [2., 0., 0.], [0., 3., 0.]]],
                 },
                 brep: prepared_brep,

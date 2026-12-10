@@ -538,6 +538,7 @@ mod tests {
 
     fn surface() -> SurfaceMesh {
         SurfaceMesh {
+            corner_normals: Vec::new(),
             triangles: vec![[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]],
         }
     }

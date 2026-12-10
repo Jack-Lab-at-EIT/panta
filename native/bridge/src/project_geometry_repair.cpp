@@ -280,7 +280,11 @@ void ProjectViewModel::startGeometryRepairRead(int ordinal, std::optional<double
                                       .arg(result.before.free_edges)
                                       .arg(result.after.free_edges);
                     } else {
-                        work.report = diagnosis(result.after);
+                        work.report =
+                            result.asset.status == geometry::GeometryImportStatus::kPreviewFailed
+                                ? text("The repaired geometry is valid, but its display preview "
+                                       "could not be generated.")
+                                : diagnosis(result.after);
                         const auto& detail =
                             result.asset.detail.empty() ? result.after.detail : result.asset.detail;
                         if (!detail.empty())

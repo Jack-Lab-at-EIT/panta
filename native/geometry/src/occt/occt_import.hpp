@@ -3,6 +3,7 @@
 
 #include "shape_repository_internal.hpp"
 #include <TopoDS_Shape.hxx>
+#include <cstdint>
 #include <exception>
 #include <mutex>
 #include <panta/geometry/geometry_import.hpp>
@@ -17,6 +18,8 @@ struct DecodedShape {
     GeometrySummary summary;
     TopoDS_Shape shape;
 };
+
+enum class PreviewNormals : std::uint8_t { kCadSurface, kFaceted };
 
 /// 读取器、几何资产和临时形状仓库共用一把锁。IGES 翻译器使用 OCCT 全局状态。
 std::mutex& occt_mutex();
@@ -43,6 +46,7 @@ double unit_to_mm(LengthUnit unit);
 void summarize_geometry(const TopoDS_Shape& shape, GeometrySummary& summary, ShapeFaceMap& faces);
 bool can_mesh_solid(const TopoDS_Shape& shape);
 GeometryImportResult register_shape(DecodedShape decoded, bool require_solid);
-GeometryProjectAsset build_geometry_asset(DecodedShape decoded, std::string_view source_format);
+GeometryProjectAsset build_geometry_asset(DecodedShape decoded, std::string_view source_format,
+                                          PreviewNormals normals = PreviewNormals::kCadSurface);
 
 } // namespace panta::geometry::detail

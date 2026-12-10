@@ -59,7 +59,8 @@ if(PANTA_ENABLE_BRIDGE_MODULE)
   target_link_libraries(panta_project_stl_viewport_gpu_benchmark
                         PRIVATE panta::bridge panta::visualization Qt6::Gui Qt6::Quick)
   panta_performance_target(panta_performance_fixture support/project_fixture.cpp)
-  target_link_libraries(panta_performance_fixture PRIVATE panta::bridge)
+  target_link_libraries(panta_performance_fixture PRIVATE panta::bridge TKPrim TKDESTEP TKMesh
+                                                          TKBRep TKTopAlgo)
   if(WIN32)
     target_link_libraries(panta_bridge_project_stl_activation_cpu_benchmark PRIVATE Psapi)
     target_link_libraries(panta_project_stl_viewport_gpu_benchmark PRIVATE Psapi)

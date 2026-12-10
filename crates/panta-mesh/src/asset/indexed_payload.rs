@@ -1,8 +1,8 @@
 //! v3 索引表面和保序的混合单元载荷。
 
 use super::{
-    INDEXED_KIND, MeshAssetError, SURFACE_KIND, encode_payload, ensure_decompressed_eof,
-    map_codec_error, read_exact, read_u32, read_u64,
+    INDEXED_KIND, MeshAssetError, SHADED_SURFACE_KIND, SURFACE_KIND, encode_payload,
+    ensure_decompressed_eof, map_codec_error, read_exact, read_u32, read_u64,
 };
 use crate::{FieldAssociation, IndexedCell, IndexedMesh, ScalarField, SurfaceMesh};
 use std::collections::HashMap;
@@ -14,7 +14,7 @@ const MISSING_BITS: u64 = 0x7ff8_0000_0000_0000;
 pub(super) fn encode_surface_asset(
     mesh: &SurfaceMesh,
 ) -> Result<(Vec<u8>, String), MeshAssetError> {
-    if mesh.triangles.is_empty() {
+    if mesh.triangles.is_empty() || !mesh.has_valid_corner_normals() {
         return Err(MeshAssetError::InvalidMesh);
     }
     let mut nodes = Vec::new();
@@ -44,25 +44,60 @@ pub(super) fn encode_surface_asset(
         triangles.push(connectivity);
     }
     drop(indices);
-    encode_payload(SURFACE_KIND, |writer| {
-        write_count(writer, nodes.len())?;
-        write_count(writer, triangles.len())?;
-        write_points(writer, &nodes)?;
-        for triangle in &triangles {
-            write_nodes(writer, triangle)?;
-        }
-        Ok(())
-    })
+    encode_payload(
+        if mesh.corner_normals.is_empty() {
+            SURFACE_KIND
+        } else {
+            SHADED_SURFACE_KIND
+        },
+        |writer| {
+            write_count(writer, nodes.len())?;
+            write_count(writer, triangles.len())?;
+            write_points(writer, &nodes)?;
+            for triangle in &triangles {
+                write_nodes(writer, triangle)?;
+            }
+            for normals in &mesh.corner_normals {
+                for normal in normals {
+                    for value in normal {
+                        writer
+                            .write_all(&value.to_le_bytes())
+                            .map_err(map_codec_error)?;
+                    }
+                }
+            }
+            Ok(())
+        },
+    )
 }
 
 pub(super) fn decode_surface(
     reader: &mut dyn Read,
     maximum_decoded: u64,
 ) -> Result<SurfaceMesh, MeshAssetError> {
+    decode_surface_payload(reader, maximum_decoded, false)
+}
+
+pub(super) fn decode_shaded_surface(
+    reader: &mut dyn Read,
+    maximum_decoded: u64,
+) -> Result<SurfaceMesh, MeshAssetError> {
+    decode_surface_payload(reader, maximum_decoded, true)
+}
+
+fn decode_surface_payload(
+    reader: &mut dyn Read,
+    maximum_decoded: u64,
+    shaded: bool,
+) -> Result<SurfaceMesh, MeshAssetError> {
     let node_count = read_node_count(reader)?;
     let triangle_count = read_count(reader)?;
+    let triangle_bytes = if shaded { 48 } else { 12 };
     if triangle_count == 0
-        || !fits_decoded(maximum_decoded, &[(node_count, 24), (triangle_count, 12)])
+        || !fits_decoded(
+            maximum_decoded,
+            &[(node_count, 24), (triangle_count, triangle_bytes)],
+        )
     {
         return Err(MeshAssetError::InvalidLength);
     }
@@ -77,8 +112,31 @@ pub(super) fn decode_surface(
         }
         triangles.push(points);
     }
+    let mut corner_normals = if shaded {
+        reserved(triangle_count)?
+    } else {
+        Vec::new()
+    };
+    for _ in 0..if shaded { triangle_count } else { 0 } {
+        let mut normals = [[0.0f32; 3]; 3];
+        for normal in &mut normals {
+            for value in normal {
+                let mut bytes = [0; 4];
+                read_exact(reader, &mut bytes)?;
+                *value = f32::from_le_bytes(bytes);
+            }
+        }
+        corner_normals.push(normals);
+    }
     ensure_decompressed_eof(reader)?;
-    Ok(SurfaceMesh { triangles })
+    let mesh = SurfaceMesh {
+        triangles,
+        corner_normals,
+    };
+    if !mesh.has_valid_corner_normals() {
+        return Err(MeshAssetError::InvalidMesh);
+    }
+    Ok(mesh)
 }
 
 pub(super) fn encode_indexed_asset(

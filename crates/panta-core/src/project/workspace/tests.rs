@@ -280,6 +280,10 @@ fn project_error_codes_map_to_stable_translation_sources() {
             "The selected file could not be read.",
         ),
         (
+            "project.import_preview_failed",
+            "The CAD geometry was read, but its display preview could not be generated.",
+        ),
+        (
             "project.import_asset_write_failed",
             "The asset could not be saved into the project.",
         ),
