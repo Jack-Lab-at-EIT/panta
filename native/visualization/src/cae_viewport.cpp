@@ -14,10 +14,13 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <memory>
+#include <optional>
 #include <panta/visualization/cae_viewport.hpp>
 #include <panta/visualization/render_scene.hpp>
 #include <panta/visualization/viewport_backend.hpp>
+#include <vector>
 
 namespace panta::visualization {
 
@@ -161,12 +164,20 @@ void CaeViewport::setMeshSource(QObject* source) {
 void CaeViewport::refresh_mesh() {
     const bool had_model = hasModel();
     impl_->scene.mesh = impl_->mesh_source ? impl_->mesh_source->mesh_snapshot() : nullptr;
+    impl_->scene.mesh_edges_visible =
+        impl_->mesh_source && impl_->scene.mesh
+            ? std::optional<bool>(impl_->mesh_source->mesh_edges_visible(*impl_->scene.mesh))
+            : std::nullopt;
+    impl_->scene.hidden_mesh_layers =
+        impl_->mesh_source && impl_->scene.mesh
+            ? impl_->mesh_source->hidden_mesh_layers(*impl_->scene.mesh)
+            : std::vector<std::size_t>{};
     impl_->scene.result_colormap_id =
         impl_->mesh_source ? impl_->mesh_source->result_colormap_id() : QString{};
     // 占位开关只影响无网格场景；导入网格始终显示其 actor。
     impl_->scene.primitive_visible =
-        impl_->scene.mesh != nullptr ||
-        (impl_->mesh_source ? impl_->mesh_source->placeholder_visible() : true);
+        impl_->scene.mesh ? impl_->mesh_source->mesh_visible(*impl_->scene.mesh)
+                          : (impl_->mesh_source ? impl_->mesh_source->placeholder_visible() : true);
     submit_scene();
     if (hasModel() != had_model) {
         emit hasModelChanged();

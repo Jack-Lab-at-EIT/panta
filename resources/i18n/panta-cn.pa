@@ -1079,6 +1079,43 @@ label:
   src: Layers
   tr: 图层
 
+layer:
+  src: Layer
+  tr: 图层
+
+visible:
+  src: Visible
+  tr: 可见
+
+mesh:
+  src: Mesh
+  tr: 网格
+
+geometry:
+  src: Geometry
+  tr: 几何
+
+body:
+  src: Body %1
+  tr: 实体 %1
+
+unassigned:
+  src: Unassigned
+  tr: 未分层
+
+show-layer:
+  src: Show %1
+  tr: 显示 %1
+
+show-layer-mesh:
+  src: Show mesh edges for %1
+  tr: 显示 %1 的网格边线
+
+[MeshWorkspace]
+imported-mesh:
+  src: Imported mesh
+  tr: 导入网格
+
 [LayerAction]
 new:
   src: New layer
@@ -2513,6 +2550,10 @@ mesh-info:
   tr: VTU 写出选定网格、坐标单位和可用的网格属性。
 
 [FillHistory]
+fill-job:
+  src: Fill job
+  tr: Fill 作业
+
 history:
   src: Result history
   tr: 结果历史

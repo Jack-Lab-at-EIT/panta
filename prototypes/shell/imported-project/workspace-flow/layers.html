@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Layers · 图层显示</title>
+<link rel="stylesheet" href="flow.css">
+<main>
+  <nav aria-label="工作区原型">
+    <a href="logs.html">工程树</a>
+    <a aria-current="page" href="layers.html">Layers</a>
+  </nav>
+  <h1>Layers</h1>
+  <details class="layer-tree" open>
+    <summary>零件模型</summary>
+    <table class="layer-table" aria-label="图层显示">
+      <thead>
+        <tr><th scope="col">图层</th><th scope="col">可见</th><th scope="col">网格</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">型腔</th>
+          <td><input type="checkbox" id="cavity-visible" aria-label="显示型腔" checked></td>
+          <td><input type="checkbox" id="cavity-mesh" aria-label="显示型腔的网格边线" checked></td>
+        </tr>
+        <tr>
+          <th scope="row">流道</th>
+          <td><input type="checkbox" id="runner-visible" aria-label="显示流道" checked></td>
+          <td><input type="checkbox" id="runner-mesh" aria-label="显示流道的网格边线"></td>
+        </tr>
+        <tr>
+          <th scope="row">冷却通道</th>
+          <td><input type="checkbox" id="cooling-visible" aria-label="显示冷却通道" checked></td>
+          <td title="无可用网格" aria-label="无可用网格">—</td>
+        </tr>
+      </tbody>
+    </table>
+  </details>
+</main>
+</html>

@@ -8,8 +8,12 @@ target_include_directories(panta_geometry PUBLIC include)
 
 target_sources(
   panta_geometry
-  PRIVATE include/panta/geometry/geometry_import.hpp src/occt/geometry_asset.cpp
-          src/occt/geometry_repair.cpp src/occt/iges_reader.cpp src/occt/shape_repository.cpp
+  PRIVATE include/panta/geometry/geometry_import.hpp
+          src/occt/geometry_asset.cpp
+          src/occt/geometry_repair.cpp
+          src/occt/iges_reader.cpp
+          src/occt/shape_repository.cpp
+          src/occt/step_layers.cpp
           src/occt/step_reader.cpp)
 
 panta_native_defaults(panta_geometry)

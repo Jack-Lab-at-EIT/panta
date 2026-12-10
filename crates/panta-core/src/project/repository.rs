@@ -139,6 +139,11 @@ fn validate_mesh_assets(
                 .source_digest
                 .as_deref()
                 .is_some_and(|digest| !is_sha256_digest(digest))
+            || !panta_file_exchange::parser::geometry::validate_layers(
+                &import.geometry_layers,
+                &import.format,
+                import.triangle_count,
+            )
             || mesh_assets
                 .get(&import.mesh_asset_id)
                 .is_none_or(|asset| !asset.is_part_mesh())

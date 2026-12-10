@@ -64,6 +64,21 @@ fn prepare_geometry(
     }
     source.prepare_geometry(project::GeometryImportInput {
         mesh: geometry_surface(&input.coordinates, &input.corner_normals)?,
+        layers: input
+            .layers
+            .into_iter()
+            .map(|layer| project::GeometryLayer {
+                name: layer.name,
+                ranges: layer
+                    .ranges
+                    .into_iter()
+                    .map(|range| project::TriangleRange {
+                        begin: range.begin,
+                        end: range.end,
+                    })
+                    .collect(),
+            })
+            .collect(),
         brep: input.brep,
         embedded_triangle_count: input.embedded_triangle_count,
         can_mesh_solid: input.can_mesh_solid,

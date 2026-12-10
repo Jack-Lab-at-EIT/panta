@@ -315,6 +315,7 @@ fn equivalent_cad_and_distinct_grid_capabilities_survive_reopen()
                     corner_normals: Vec::new(),
                     triangles: vec![[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]],
                 },
+                layers: Vec::new(),
                 brep: b"native geometry payload".to_vec(),
                 embedded_triangle_count: embedded,
                 can_mesh_solid: true,
@@ -327,7 +328,7 @@ fn equivalent_cad_and_distinct_grid_capabilities_survive_reopen()
             .ok_or("missing CAD capabilities")?;
         assert_eq!(snapshot.source_geometry, expected_geometry);
         assert_eq!(snapshot.source_mesh, expected_mesh);
-        assert!(snapshot.can_generate_volume_mesh && snapshot.display.available);
+        assert!(snapshot.can_generate_volume_mesh);
         assert!(!snapshot.can_reuse_original_tet);
         snapshots.push(snapshot);
     }
@@ -366,7 +367,6 @@ fn equivalent_cad_and_distinct_grid_capabilities_survive_reopen()
             .ok_or("missing grid capabilities")?;
         assert_eq!(snapshot.source_mesh, expected_mesh);
         assert_eq!(snapshot.source_region_count, regions);
-        assert!(snapshot.display.available);
         assert!(!snapshot.can_generate_volume_mesh && !snapshot.can_reuse_original_tet);
         snapshots.push(snapshot);
     }

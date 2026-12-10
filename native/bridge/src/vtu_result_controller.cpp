@@ -117,7 +117,7 @@ void VtuResultController::request_frame(int index) {
             auto neutral = std::make_shared<visualization::SurfaceMeshSnapshot>();
             neutral->geometry = mesh->geometry;
             neutral->project_revision = mesh->project_revision;
-            neutral->draw_edges = mesh->draw_edges;
+            neutral->mesh_edges_available = mesh->mesh_edges_available;
             mesh = std::move(neutral);
         }
         present_frame(std::move(requested), std::move(mesh));
@@ -165,6 +165,7 @@ void VtuResultController::start_work(Request request) {
                     const auto values = ffi::vtu_display_values(*display);
                     mesh->project_revision = info.revision;
                     mesh->scalar_range = info.range;
+                    mesh->mesh_edges_available = true;
                     mesh->geometry =
                         previousGeometry && previousRevision == info.revision
                             ? std::move(previousGeometry)

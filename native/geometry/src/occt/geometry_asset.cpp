@@ -231,7 +231,8 @@ bool append_face_triangles(const TopoDS_Face& face, GeometryProjectAsset& output
 
 std::string tessellate_preview(const TopoDS_Shape& source, const ShapeFaceMap& faces,
                                const std::vector<int>& missing_faces, double span,
-                               PreviewNormals normals, GeometryProjectAsset& output) {
+                               PreviewNormals normals, GeometryProjectAsset& output,
+                               std::vector<SurfaceTriangleRange>& face_ranges) {
     // 边的角挠度限制小圆角的转折。面内采用较疏的目标，避免大件的宽曲面被过度细分。
     const double edge_target = std::max(span * 0.0001, 1e-5);
     const double interior_target = std::max(span * 0.001, edge_target);
@@ -290,6 +291,9 @@ std::string tessellate_preview(const TopoDS_Shape& source, const ShapeFaceMap& f
                 if (failed_count != 0) {
                     output.triangles.resize(before);
                     output.corner_normals.resize(normals_before);
+                } else if (!face_ranges.empty()) {
+                    face_ranges[static_cast<std::size_t>(index - 1)] = {before,
+                                                                        output.triangles.size()};
                 }
             }
             const int status = mesher.GetStatusFlags();
@@ -315,6 +319,35 @@ std::string tessellate_preview(const TopoDS_Shape& source, const ShapeFaceMap& f
     return "after " + std::to_string(scales.size()) + " attempts: " + error;
 }
 
+std::vector<GeometryLayer> build_layers(const std::vector<DecodedLayer>& source,
+                                        const ShapeFaceMap& faces,
+                                        const std::vector<SurfaceTriangleRange>& face_ranges) {
+    std::vector<GeometryLayer> layers;
+    for (const auto& layer : source) {
+        std::vector<SurfaceTriangleRange> ranges;
+        ranges.reserve(static_cast<std::size_t>(layer.faces.Extent()));
+        for (const auto& face : layer.faces) {
+            const int index = faces.FindIndex(face);
+            if (index == 0)
+                continue;
+            const auto range = face_ranges[static_cast<std::size_t>(index - 1)];
+            if (range.begin != range.end)
+                ranges.push_back(range);
+        }
+        std::ranges::sort(ranges, {}, &SurfaceTriangleRange::begin);
+        GeometryLayer preview{layer.name, {}};
+        for (const auto range : ranges) {
+            if (!preview.ranges.empty() && preview.ranges.back().end == range.begin)
+                preview.ranges.back().end = range.end;
+            else
+                preview.ranges.push_back(range);
+        }
+        if (!preview.ranges.empty())
+            layers.push_back(std::move(preview));
+    }
+    return layers;
+}
+
 } // namespace
 
 GeometryProjectAsset build_geometry_asset(DecodedShape decoded, std::string_view source_format,
@@ -331,6 +364,9 @@ GeometryProjectAsset build_geometry_asset(DecodedShape decoded, std::string_view
     summarize_geometry(decoded.shape, result.summary, faces);
     bool exact = false;
     std::vector<int> missing_preview;
+    std::vector<SurfaceTriangleRange> face_ranges;
+    if (!decoded.layers.empty())
+        face_ranges.resize(static_cast<std::size_t>(faces.Extent()));
     for (int index = 1; index <= faces.Extent(); ++index) {
         const TopoDS_Face& face = TopoDS::Face(faces(index));
         const auto before = result.triangles.size();
@@ -348,14 +384,16 @@ GeometryProjectAsset build_geometry_asset(DecodedShape decoded, std::string_view
             result.detail = "a discrete " + format + " face has no usable triangles";
             return result;
         }
+        if (!face_ranges.empty())
+            face_ranges[static_cast<std::size_t>(index - 1)] = {before, result.triangles.size()};
     }
     result.embedded_triangle_count = result.triangles.size();
     if (!missing_preview.empty()) {
         const auto& min = result.summary.bbox_min;
         const auto& max = result.summary.bbox_max;
         const double span = std::hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
-        const auto error =
-            tessellate_preview(decoded.shape, faces, missing_preview, span, normals, result);
+        const auto error = tessellate_preview(decoded.shape, faces, missing_preview, span, normals,
+                                              result, face_ranges);
         if (!error.empty()) {
             result.status = GeometryImportStatus::kPreviewFailed;
             result.detail = "could not build the " + format + " display preview " + error;
@@ -380,6 +418,7 @@ GeometryProjectAsset build_geometry_asset(DecodedShape decoded, std::string_view
         result.status = GeometryImportStatus::kEmptyResult;
         result.detail = format + " contains no displayable faces";
     }
+    result.layers = build_layers(decoded.layers, faces, face_ranges);
     return result;
 }
 

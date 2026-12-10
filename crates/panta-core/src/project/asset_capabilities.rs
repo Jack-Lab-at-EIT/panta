@@ -31,14 +31,6 @@ pub enum SourceMeshCapability {
     Other,
 }
 
-/// 来源表面可用于显示；是否已有可用缓存由查询时的 sidecar 校验决定。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DisplayCapability {
-    pub available: bool,
-    pub asset_id: String,
-    pub revision: u64,
-}
-
 /// 一个分析体网格修订，身份由资产 ID 和资产修订共同确定。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AnalysisMeshRevisionCapability {
@@ -81,7 +73,6 @@ pub struct AssetCapabilities {
     pub source_geometry: SourceGeometryCapability,
     pub source_mesh: SourceMeshCapability,
     pub source_region_count: Option<u32>,
-    pub display: DisplayCapability,
     pub analysis_mesh_type: String,
     pub can_select_solid_3d: bool,
     pub can_generate_volume_mesh: bool,
@@ -117,9 +108,7 @@ fn project_capabilities(
     state: &ProjectState,
     record: &ImportRecord,
 ) -> Result<Option<AssetCapabilities>, ProjectError> {
-    let Some(source) = state.mesh_assets.get(&record.mesh_asset_id) else {
-        return Ok(None);
-    };
+    let source = state.import_source(record)?;
     let root = mesh_assets::project_root(state)?;
     let (source_mesh, source_region_count) = source_mesh(root, source)?;
     let source_geometry = source_geometry(&record.format, source);
@@ -139,10 +128,7 @@ fn project_capabilities(
                 .as_ref()
                 .is_some_and(|origin| origin.import_id == record.id)
     }) {
-        let original_import = asset
-            .volume_import
-            .as_ref()
-            .is_some_and(|origin| origin.reuses_indexed_source());
+        let original_import = service.volume_mesh_reuses_source(&asset.id);
         analysis_meshes.push(AnalysisMeshRevisionCapability {
             asset_id: asset.id.clone(),
             revision: asset.revision,
@@ -193,11 +179,6 @@ fn project_capabilities(
         source_geometry,
         source_mesh,
         source_region_count,
-        display: DisplayCapability {
-            available: source.kind == "surface" || source.kind == "indexed",
-            asset_id: source.id.clone(),
-            revision: source.revision,
-        },
         analysis_mesh_type: service
             .analysis_mesh_type(&record.id)
             .unwrap_or_default()
@@ -307,12 +288,7 @@ fn source_mesh(
 ) -> Result<(SourceMeshCapability, Option<u32>), ProjectError> {
     let path = super::resolve_asset_path(root, &asset.relative_path)?;
     match mesh_assets::read_verified_mesh(&path, &asset.digest)? {
-        MeshAsset::Surface(_)
-            if asset
-                .geometry
-                .as_ref()
-                .is_some_and(|geometry| geometry.embedded_triangle_count == 0) =>
-        {
+        MeshAsset::Surface(_) if asset.is_display_tessellation() => {
             Ok((SourceMeshCapability::None, None))
         }
         MeshAsset::Surface(_) => Ok((SourceMeshCapability::Tri3, None)),

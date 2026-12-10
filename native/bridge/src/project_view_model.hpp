@@ -8,6 +8,8 @@
 #include "project_session_host.hpp"
 #include "vtu_result_controller.hpp"
 #include <QMap>
+#include <QPointer>
+#include <QSet>
 #include <QStringList>
 #include <QTimer>
 #include <QUrl>
@@ -16,13 +18,16 @@
 #include <QtQml/qqmlregistration.h>
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <future>
+#include <memory>
 #include <optional>
 #include <panta/visualization/mesh_source.hpp>
 #include <rust/cxx.h>
 #include <stop_token>
+#include <vector>
 
 namespace panta::ffi {
 struct GeometryRepairSource;
@@ -41,9 +46,12 @@ struct VolumeMeshCancellation;
 
 namespace panta::bridge {
 
+class FillController;
+
 class ProjectViewModel : public panta::visualization::MeshSource, private ProjectSessionHost {
     Q_OBJECT
     QML_ELEMENT
+    Q_MOC_INCLUDE("fill_controller.hpp")
     Q_PROPERTY(QString defaultLocation READ defaultLocation CONSTANT)
     Q_PROPERTY(QUrl defaultLocationUrl READ defaultLocationUrl CONSTANT)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
@@ -125,6 +133,17 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
     Q_PROPERTY(panta::bridge::VtuResultController* vtuResult READ vtuResult CONSTANT)
     Q_PROPERTY(QString volumeMeshCatalogError READ volumeMeshCatalogError NOTIFY
                    volumeMeshCatalogErrorChanged)
+    Q_PROPERTY(panta::bridge::FillController* fillResultController READ fillController WRITE
+                   setFillController NOTIFY fillControllerChanged)
+    Q_PROPERTY(
+        QVariantMap viewportResultScale READ viewportResultScale NOTIFY viewportResultChanged)
+    Q_PROPERTY(int resultFrameCount READ resultFrameCount NOTIFY viewportResultChanged)
+    Q_PROPERTY(int resultFrame READ resultFrame NOTIFY viewportResultChanged)
+    Q_PROPERTY(QString resultFrameTime READ resultFrameTime NOTIFY viewportResultChanged)
+    Q_PROPERTY(QVariantList viewportLayers READ viewportLayers NOTIFY viewportLayersChanged)
+    Q_PROPERTY(QString viewportLogMeshKey READ viewportLogMeshKey NOTIFY viewportLayersChanged)
+    Q_PROPERTY(QString viewportAssetKey READ viewportAssetKey NOTIFY viewportLayersChanged)
+    Q_PROPERTY(QVariantList meshLogGroups READ meshLogGroups NOTIFY meshLogGroupsChanged)
     Q_PROPERTY(QString variableSource READ variableSource NOTIFY variableDocumentChanged)
     Q_PROPERTY(QVariantList variableValues READ variableValues NOTIFY variableDocumentChanged)
     Q_PROPERTY(
@@ -149,6 +168,29 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
     mesh_snapshot() const override;
     [[nodiscard]] QString result_colormap_id() const override;
     [[nodiscard]] VtuResultController* vtuResult() const { return m_vtuResult; }
+
+    [[nodiscard]] FillController* fillController() const;
+    void setFillController(FillController* controller);
+    [[nodiscard]] QVariantMap viewportResultScale() const;
+    [[nodiscard]] int resultFrameCount() const;
+    [[nodiscard]] int resultFrame() const;
+    [[nodiscard]] QString resultFrameTime() const;
+    [[nodiscard]] QVariantList viewportLayers() const;
+    [[nodiscard]] QString viewportLogMeshKey() const;
+    [[nodiscard]] QString viewportAssetKey() const;
+    [[nodiscard]] bool mesh_visible(const visualization::SurfaceMeshSnapshot& mesh) const override;
+    [[nodiscard]] std::vector<std::size_t>
+    hidden_mesh_layers(const visualization::SurfaceMeshSnapshot& mesh) const override;
+    [[nodiscard]] bool
+    mesh_edges_visible(const visualization::SurfaceMeshSnapshot& mesh) const override;
+    [[nodiscard]] const QVariantList& meshLogGroups() const { return m_meshLogGroups; }
+    Q_INVOKABLE void setViewportLayerVisible(int layer, bool visible);
+    Q_INVOKABLE void setViewportLayerMeshVisible(int layer, bool visible);
+    Q_INVOKABLE void selectImportedResult(int field);
+    Q_INVOKABLE bool selectFillResult(const QString& runId, const QString& field);
+    Q_INVOKABLE void seekResult(int frame);
+    Q_INVOKABLE void playResult();
+    Q_INVOKABLE void pauseResult();
 
     /// 默认工程目录为平台 Documents 目录下的 panta 子目录；不会在构造时写盘。
     [[nodiscard]] const QString& defaultLocation() const;
@@ -339,7 +381,7 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
     [[nodiscard]] bool volumeGenerating() const { return m_volumeCancellation.has_value(); }
     [[nodiscard]] bool volumeWriting() const { return volumeGenerating() || m_volumeBinding; }
     [[nodiscard]] QString volumeMeshStatus() const { return m_volumeMeshStatus; }
-    [[nodiscard]] QString previewedVolumeMesh() const { return m_previewedVolumeMesh; }
+    [[nodiscard]] QString previewedVolumeMesh() const { return m_volumePreview.asset; }
     [[nodiscard]] QVariantMap geometryRepair() const;
     [[nodiscard]] QVariantMap geometryRepairCatalog() const { return m_geometryRepairCatalog; }
     [[nodiscard]] const QVariantMap& volumeMeshCatalog() const { return m_volumeCatalog.versions; }
@@ -351,6 +393,10 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
     [[nodiscard]] QString volumeMeshCatalogError() const;
 
   signals:
+    void fillControllerChanged();
+    void viewportResultChanged();
+    void viewportLayersChanged();
+    void meshLogGroupsChanged();
     void volumeMeshChanged();
     void geometryRepairChanged();
     void geometryRepairCatalogChanged();
@@ -364,7 +410,8 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
     /// 网格生成启动时携带原始工程、零件和毫米边长，完成时报告发布结果。
     void volumeMeshGenerationStarted(const QString& project, const QString& part, double sizeMm);
     void volumeMeshGenerationCancelling();
-    void volumeMeshGenerationFinished(const QString& message);
+    void volumeMeshGenerationFinished(const QString& message, const QString& asset,
+                                      quint64 revision);
     void errorChanged();
     void projectOperationPendingChanged();
     /// operation 为
@@ -414,7 +461,9 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
     }
     [[nodiscard]] QString sessionActiveDocumentId() const override { return m_activeDocumentId; }
     [[nodiscard]] quint64 sessionMeshSelection() const override { return m_meshSelection; }
-    [[nodiscard]] QString sessionResultColormapId() const override { return result_colormap_id(); }
+    [[nodiscard]] QString sessionResultColormapId() const override {
+        return QStringLiteral("viridis");
+    }
     void clearSessionError() override { clearError(); }
     void reportSessionError(const QString& code, const QString& category,
                             const QString& detail) override {
@@ -424,9 +473,68 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
     void enqueueVtuResultWork(std::function<void()> work) override {
         startVtuResultWork(std::move(work));
     }
+    enum class SceneKind : std::uint8_t { Model, AnalysisMesh, ImportedResult, FillResult };
+    struct DisplayScene {
+        std::shared_ptr<const visualization::SurfaceMeshSnapshot> mesh;
+        SceneKind kind = SceneKind::Model;
+        QString meshAsset{};
+        quint64 meshRevision = 0;
+        bool meshReusesSource = false;
+
+        [[nodiscard]] QString analysisMeshKey() const;
+    };
+    struct LayerSettings {
+        bool visible = true;
+        bool edgesVisible = true;
+        QSet<std::size_t> hiddenLayers;
+
+        bool operator==(const LayerSettings&) const = default;
+    };
+    struct ViewportLayerInputs {
+        QString project;
+        QString document;
+        QString assetKey;
+        QString settingsKey;
+        bool hasEdges = false;
+        std::vector<QString> bodyNames{};
+        LayerSettings settings{};
+
+        bool operator==(const ViewportLayerInputs&) const = default;
+    };
+    struct ViewportResultInputs {
+        SceneKind kind = SceneKind::Model;
+        int frameCount = 0;
+        int frame = 0;
+        QString time;
+        QString colormap;
+        std::weak_ptr<const visualization::SurfaceMeshSnapshot> mesh;
+    };
+
+    [[nodiscard]] DisplayScene display_scene() const;
+    [[nodiscard]] static QString meshVersionKey(const QString& asset, quint64 revision);
+    [[nodiscard]] QString viewportAssetKey(const DisplayScene& scene) const;
+    [[nodiscard]] QString viewportMeshLabel(const DisplayScene& scene) const;
+    [[nodiscard]] QVariantMap analysisSceneMeshRow(const QString& asset) const;
+    [[nodiscard]] QString layerSettingsKey(const DisplayScene& scene) const;
+    [[nodiscard]] const LayerSettings* layerSettings(const DisplayScene& scene) const;
+    [[nodiscard]] bool fillMatchesDocument() const;
+    [[nodiscard]] bool fillControlsPlayback() const;
+    [[nodiscard]] QVariantList volumeMeshRows() const;
+    void refreshViewportLayers();
+    void refreshViewportResult();
+    void refreshMeshLogGroups();
+    void invalidatePartDisplaySelection();
+
+    struct VolumeMeshDisplay {
+        std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> mesh;
+        QString asset;
+        bool reusesSource = false;
+
+        [[nodiscard]] explicit operator bool() const { return mesh != nullptr; }
+    };
     struct VolumeMeshWork {
         std::optional<rust::Box<panta::ffi::ProjectOperationCompletion>> completion;
-        std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> preview;
+        VolumeMeshDisplay preview;
         std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> geometry;
         std::optional<std::uint32_t> geometryOrdinal;
         std::optional<quint64> workspaceSelectionRequest;
@@ -438,7 +546,6 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
         QString geometryReport;
         bool geometryCanRepair = false;
         QString error;
-        QString asset;
     };
     struct PendingVolumePreview {
         QString part;
@@ -570,7 +677,7 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
     QVariantMap m_planSettings;
     /// 当前活动文档的 C++ 显示 DTO；Rust ProjectService 拥有所有驻留 Mesh 与缓存策略。
     std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> m_activeMesh;
-    std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> m_volumePreview;
+    VolumeMeshDisplay m_volumePreview;
     std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> m_repairSourceMesh;
     std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> m_repairCandidateMesh;
     std::optional<rust::Box<panta::ffi::GeometryRepairCandidate>> m_repairCandidate;
@@ -581,9 +688,8 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
     QString m_geometryDiagnosis;
     QString m_geometryInspectionReport;
     QString m_geometryRepairReport;
-    QString m_matchingVolumeMesh;
     double m_matchingVolumeSize = 0.0;
-    std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> m_matchingVolumePreview;
+    VolumeMeshDisplay m_matchingVolumePreview;
     std::future<GeometryRepairWork> m_geometryRepairWork;
     QTimer m_geometryRepairPoll;
     std::uint64_t m_geometryRepairEpoch = 0;
@@ -594,6 +700,12 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
     bool m_geometryPreviewPending = false;
     bool m_geometrySelectionPending = false;
     bool m_geometryRepairSaving = false;
+    QPointer<FillController> m_fillController;
+    QMap<QString, QMap<QString, LayerSettings>> m_documentLayerSettings;
+    /// 用于合并属性通知，不持有网格，也不参与当前场景选择。
+    ViewportLayerInputs m_viewportLayerInputs;
+    ViewportResultInputs m_viewportResultInputs;
+    QVariantList m_meshLogGroups;
     VtuResultController* m_vtuResult = nullptr;
     std::optional<rust::Box<panta::ffi::VolumeMeshCancellation>> m_volumeCancellation;
     QString m_volumeGenerationPart;
@@ -607,7 +719,6 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
     bool m_volumeDiscard = false;
     bool m_volumeBinding = false;
     QString m_volumeMeshStatus;
-    QString m_previewedVolumeMesh;
     std::optional<PendingVolumePreview> m_pendingVolumePreview;
     std::optional<VolumeMeshWork> m_preparedPartAsset;
     std::optional<PendingGeometrySelection> m_pendingGeometrySelection;

@@ -136,6 +136,14 @@ ProjectViewModel::ProjectViewModel(QObject* parent)
     }
     m_importInteraction = new ImportInteractionController(this, this);
     m_vtuResult = new VtuResultController(this, this);
+    connect(m_vtuResult, &VtuResultController::changed, this,
+            &ProjectViewModel::refreshViewportResult);
+    connect(this, &ProjectViewModel::meshChanged, this, &ProjectViewModel::refreshViewportResult);
+    connect(this, &ProjectViewModel::meshChanged, this, &ProjectViewModel::refreshViewportLayers);
+    connect(this, &ProjectViewModel::volumeMeshCatalogChanged, this,
+            &ProjectViewModel::viewportLayersChanged);
+    connect(this, &ProjectViewModel::volumeMeshCatalogChanged, this,
+            &ProjectViewModel::refreshMeshLogGroups);
     connect(this, &ProjectViewModel::activeDocumentChanged, this,
             &ProjectViewModel::refreshPlanSettings);
     connect(this, &ProjectViewModel::projectChanged, this, &ProjectViewModel::refreshPlanSettings);
@@ -161,26 +169,6 @@ ProjectViewModel::ProjectViewModel(QObject* parent)
     connect(this, &ProjectViewModel::volumeMeshCommitted, this,
             &ProjectViewModel::refreshVolumeMeshCatalog);
     refresh_workspace(true);
-}
-
-std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot>
-ProjectViewModel::mesh_snapshot() const {
-    // 绘制刷新路径只读取这个本地共享快照，不能在这里跨 CXX 调 Rust。
-    // Welcome / 空白 / 加载中返回空，由 placeholder_visible 区分欢迎字样与空白。
-    if (m_geometryCandidateShown && m_repairCandidateMesh)
-        return m_repairCandidateMesh;
-    if (m_repairCandidate)
-        return m_repairSourceMesh ? m_repairSourceMesh : m_activeMesh;
-    if (const auto vtuMesh = m_vtuResult->activeMesh())
-        return vtuMesh;
-    if (m_volumePreview)
-        return m_volumePreview;
-    return m_repairSourceMesh ? m_repairSourceMesh : m_activeMesh;
-}
-
-QString ProjectViewModel::result_colormap_id() const {
-    const auto mesh = m_vtuResult->activeMesh();
-    return mesh && mesh->has_scalars() ? QStringLiteral("viridis") : QString{};
 }
 
 void ProjectViewModel::startVtuResultWork(std::function<void()> work) {
@@ -469,6 +457,7 @@ bool ProjectViewModel::beginProjectOperation(panta::ffi::ProjectOperationInput i
                 cancelImportPreview();
                 succeeded = refreshImports();
                 resetVariableDocument();
+                m_documentLayerSettings.clear();
                 m_pendingVolumePreview.reset();
                 m_preparedPartAsset.reset();
                 refresh_workspace(true);

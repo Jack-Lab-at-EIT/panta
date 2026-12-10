@@ -131,6 +131,7 @@ impl PreparedStl {
             show_import_log: options.show_import_log,
             triangle_count: summary.triangle_count,
             dimensions: summary.dimensions,
+            geometry_layers: Default::default(),
         }
     }
 

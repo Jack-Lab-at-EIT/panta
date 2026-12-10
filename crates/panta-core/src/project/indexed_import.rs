@@ -238,6 +238,7 @@ impl PreparedIndexedImport {
             show_import_log,
             triangle_count: summary.triangle_count,
             dimensions: summary.dimensions,
+            geometry_layers: Default::default(),
         };
         Ok((
             record,
@@ -457,15 +458,7 @@ impl ProjectService {
 
     fn vtu_part(&self, part: &str) -> Result<(&Path, &MeshAssetRef, &IndexedImport), ProjectError> {
         let state = self.current.as_ref().ok_or(ProjectError::NoProject)?;
-        let record = state
-            .imports
-            .iter()
-            .find(|record| record.id == part)
-            .ok_or_else(|| ProjectError::ImportRecordMissing(part.to_owned()))?;
-        let mesh = state
-            .mesh_assets
-            .get(&record.mesh_asset_id)
-            .ok_or_else(|| invalid("missing VTU mesh"))?;
+        let mesh = state.import_source(state.import_record(part)?)?;
         let refs = mesh
             .indexed_import
             .as_ref()

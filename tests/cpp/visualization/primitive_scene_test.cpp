@@ -1,5 +1,6 @@
 // 私有场景构建的 CPU 回归；不创建图形 surface 或提交 GPU 帧。
 #include "primitive_scene.hpp"
+#include "surface_mesh.hpp"
 #include <QByteArray>
 #include <QColor>
 #include <QFile>
@@ -69,6 +70,51 @@ QByteArray fill_frame() {
 class PrimitiveSceneTest final : public QObject {
     Q_OBJECT
   private slots:
+    void filters_layer_triangles_and_preserves_unassigned_faces() {
+        using namespace panta::visualization;
+        SurfaceMeshSnapshot mesh;
+        auto geometry = std::make_shared<SurfaceMeshGeometry>();
+        for (std::uint32_t index = 0; index < 15; ++index) {
+            geometry->points.push_back({static_cast<double>(index), 0.0, 0.0});
+        }
+        for (std::uint32_t face = 0; face < 5; ++face) {
+            const auto first = face * 3;
+            geometry->triangles.push_back({first, first + 1, first + 2});
+        }
+        mesh.geometry = geometry;
+        mesh.layers = {
+            {QStringLiteral("cavity"), {{0, 2}}},
+            {QStringLiteral("runner"), {{1, 3}}},
+            {QStringLiteral("cooling"), {{4, 5}}},
+        };
+
+        const auto base = make_surface_poly_data(mesh);
+        const std::array one_hidden{std::size_t{0}};
+        const std::array two_hidden{std::size_t{0}, std::size_t{1}};
+        const std::array all_hidden{std::size_t{0}, std::size_t{1}, std::size_t{2}};
+        const auto one_layer_hidden = filter_surface_layers(*base, mesh, one_hidden);
+        QVERIFY(one_layer_hidden->GetPoints() == base->GetPoints());
+        QCOMPARE(one_layer_hidden->GetNumberOfPolys(), vtkIdType{4});
+        QCOMPARE(one_layer_hidden->GetCellData()->GetNormals()->GetNumberOfTuples(), vtkIdType{4});
+        vtkIdType size = 0;
+        const vtkIdType* points = nullptr;
+        one_layer_hidden->GetPolys()->GetCellAtId(0, size, points);
+        QCOMPARE(points[0] / 3, vtkIdType{1});
+
+        const auto two_layers_hidden = filter_surface_layers(*base, mesh, two_hidden);
+        QCOMPARE(two_layers_hidden->GetNumberOfPolys(), vtkIdType{2});
+        two_layers_hidden->GetPolys()->GetCellAtId(0, size, points);
+        QCOMPARE(points[0] / 3, vtkIdType{3});
+        two_layers_hidden->GetPolys()->GetCellAtId(1, size, points);
+        QCOMPARE(points[0] / 3, vtkIdType{4});
+
+        const auto all_layers_hidden = filter_surface_layers(*base, mesh, all_hidden);
+        QCOMPARE(all_layers_hidden->GetNumberOfPolys(), vtkIdType{1});
+        all_layers_hidden->GetPolys()->GetCellAtId(0, size, points);
+        QCOMPARE(points[0] / 3, vtkIdType{3});
+        QCOMPARE(base->GetNumberOfPolys(), vtkIdType{5});
+    }
+
     void replaces_geometry_and_preserves_styles() {
         vtkNew<vtkActor> actor;
         panta::visualization::replace_primitive_geometry(actor, nullptr, {}, true, {});

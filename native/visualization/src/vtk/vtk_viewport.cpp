@@ -32,6 +32,7 @@
 #include <QtGlobal>
 #include <QtLogging>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -40,12 +41,16 @@
 #include <panta/visualization/viewport_backend.hpp>
 #include <utility>
 #include <variant>
+#include <vector>
 #include <vtkActor.h>
 #include <vtkCamera.h>
 #include <vtkCommand.h>
 #include <vtkHardwareWindow.h>
 #include <vtkMapper.h>
 #include <vtkObject.h>
+#include <vtkPolyData.h>
+#include <vtkPolyDataMapper.h>
+#include <vtkProperty.h>
 #include <vtkWebGPUConfiguration.h>
 #include <webgpu/webgpu_cpp.h>
 #if defined(Q_OS_MACOS)
@@ -158,6 +163,7 @@ struct VtkViewport::Impl {
     vtkSmartPointer<vtkWebGPURenderer> renderer;
     vtkSmartPointer<vtkRenderWindowInteractor> interactor;
     vtkSmartPointer<vtkActor> primitive_actor;
+    vtkSmartPointer<vtkPolyData> base_mesh_data;
     vtkWeakPointer<vtkObject> previous_mapper;
     vtkWeakPointer<vtkObject> webgpu_configuration;
     vtkWeakPointer<vtkObject> retired_actor;
@@ -187,6 +193,7 @@ struct VtkViewport::Impl {
     std::optional<bool> fit_reset_orientation;
     std::optional<NavigationButton> navigation_press;
     std::shared_ptr<const SurfaceMeshSnapshot> applied_mesh;
+    std::vector<std::size_t> applied_hidden_layers;
     QString applied_colormap;
     std::optional<QPoint> gate_press;
     QElapsedTimer gate_click_clock;
@@ -356,11 +363,17 @@ void VtkViewport::apply_state(const RenderScene& state) {
         impl_->fit_reset_orientation.reset();
     }
     const bool markers_changed = state.gate_markers != impl_->pending.gate_markers;
+    const bool previous_edges_visible =
+        impl_->pending.mesh_edges_visible.value_or(previous_mesh && previous_mesh->draw_edges);
+    const bool next_edges_visible =
+        state.mesh_edges_visible.value_or(state.mesh && state.mesh->draw_edges);
+    const bool layers_changed = state.hidden_mesh_layers != impl_->pending.hidden_mesh_layers;
     impl_->scene_dirty |= state.background != impl_->pending.background ||
                           state.primitive_visible != impl_->pending.primitive_visible ||
                           state.neutral_geometry != impl_->pending.neutral_geometry ||
                           state.result_colormap_id != impl_->pending.result_colormap_id ||
-                          geometry_changed || markers_changed;
+                          geometry_changed || layers_changed || markers_changed ||
+                          previous_edges_visible != next_edges_visible;
     if (!state.gate_picking || geometry_changed || markers_changed) {
         impl_->gate_press.reset();
     }
@@ -570,27 +583,48 @@ bool VtkViewport::update_mesh_actor() {
     vtkMapper* previous_mapper = impl_->primitive_actor->GetMapper();
     const auto& scene = impl_->pending;
     const auto& previous_mesh = impl_->applied_mesh;
+    const bool layers_changed = scene.hidden_mesh_layers != impl_->applied_hidden_layers;
     const bool already_applied =
-        scene.mesh == previous_mesh &&
+        scene.mesh == previous_mesh && !layers_changed &&
         (scene.mesh || scene.primitive_visible == (previous_mapper != nullptr));
     const bool updated_scalars =
-        previous_mapper != nullptr && updates_result_frame(previous_mesh.get(), scene.mesh.get()) &&
+        !layers_changed && previous_mapper != nullptr &&
+        updates_result_frame(previous_mesh.get(), scene.mesh.get()) &&
         scene.mesh->draw_edges == previous_mesh->draw_edges &&
         same_surface_geometry(*previous_mesh, *scene.mesh) &&
         update_primitive_scalars(*previous_mapper, *scene.mesh, scene.result_colormap_id);
     if (already_applied || updated_scalars) {
+        impl_->primitive_actor->GetProperty()->SetEdgeVisibility(
+            scene.mesh && scene.mesh_edges_visible.value_or(scene.mesh->draw_edges));
         if (previous_mapper != nullptr && scene.mesh && scene.mesh->has_scalars() &&
             scene.result_colormap_id != impl_->applied_colormap) {
             apply_result_colormap(*previous_mapper, scene.result_colormap_id, impl_->render_window);
             impl_->applied_colormap = scene.result_colormap_id;
         }
         impl_->applied_mesh = scene.mesh;
+        impl_->applied_hidden_layers = scene.hidden_mesh_layers;
         return false;
+    }
+    if (scene.mesh == previous_mesh && layers_changed && scene.mesh && !scene.mesh->has_scalars() &&
+        impl_->base_mesh_data && previous_mapper != nullptr) {
+        if (auto* mapper = vtkPolyDataMapper::SafeDownCast(previous_mapper)) {
+            const auto visible_geometry = filter_surface_layers(*impl_->base_mesh_data, *scene.mesh,
+                                                                scene.hidden_mesh_layers);
+            mapper->SetInputData(visible_geometry);
+            impl_->primitive_actor->GetProperty()->SetEdgeVisibility(
+                scene.mesh_edges_visible.value_or(scene.mesh->draw_edges));
+            impl_->applied_hidden_layers = scene.hidden_mesh_layers;
+            return false;
+        }
     }
     impl_->previous_mapper = previous_mapper;
     replace_primitive_geometry(impl_->primitive_actor, impl_->render_window, scene.mesh,
-                               scene.primitive_visible, scene.result_colormap_id);
+                               scene.primitive_visible, scene.result_colormap_id,
+                               &impl_->base_mesh_data, scene.hidden_mesh_layers);
+    impl_->primitive_actor->GetProperty()->SetEdgeVisibility(
+        scene.mesh && scene.mesh_edges_visible.value_or(scene.mesh->draw_edges));
     impl_->applied_mesh = scene.mesh;
+    impl_->applied_hidden_layers = scene.hidden_mesh_layers;
     impl_->applied_colormap = scene.result_colormap_id;
     return true;
 }
@@ -941,7 +975,9 @@ void VtkViewport::destroy_render_window() {
     impl_->renderer = nullptr;
     impl_->interactor = nullptr;
     impl_->primitive_actor = nullptr;
+    impl_->base_mesh_data = nullptr;
     impl_->applied_mesh.reset();
+    impl_->applied_hidden_layers.clear();
     impl_->gate_overlay.clear();
     if (impl_->hardware_window != nullptr) {
         impl_->hardware_window->Destroy();

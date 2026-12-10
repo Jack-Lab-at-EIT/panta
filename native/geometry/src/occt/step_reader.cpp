@@ -64,7 +64,7 @@ LengthUnit source_length_unit(const NCollection_Sequence<TCollection_AsciiString
     return unit;
 }
 
-detail::DecodedShape read_step(auto read) {
+detail::DecodedShape read_step(auto read, bool capture_layers = false) {
     detail::DecodedShape result;
     // 读取器逐次新建：失败路径不残留会话状态，重复导入互不影响。
     STEPControl_Reader reader;
@@ -117,6 +117,8 @@ detail::DecodedShape read_step(auto read) {
         return result;
     }
     result.shape = shape;
+    if (capture_layers)
+        result.layers = detail::step_layers(reader, shape);
     return result;
 }
 
@@ -142,11 +144,13 @@ GeometryImportResult import_step_solid(std::istream& source) {
 
 GeometryProjectAsset prepare_step_asset(std::istream& source) {
     return detail::run_import<GeometryProjectAsset>("unknown exception while preparing STEP", [&] {
-        return detail::build_geometry_asset(read_step([&](STEPControl_Reader& reader) {
-                                                const DESTEP_Parameters parameters;
-                                                return reader.ReadStream("source.step", parameters,
-                                                                         source);
-                                            }),
+        return detail::build_geometry_asset(read_step(
+                                                [&](STEPControl_Reader& reader) {
+                                                    const DESTEP_Parameters parameters;
+                                                    return reader.ReadStream("source.step",
+                                                                             parameters, source);
+                                                },
+                                                true),
                                             "STEP");
     });
 }

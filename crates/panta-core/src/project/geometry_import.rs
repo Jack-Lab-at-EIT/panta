@@ -101,6 +101,11 @@ impl PreparedGeometryImport {
             show_import_log,
             triangle_count: self.summary.triangle_count,
             dimensions: self.summary.dimensions,
+            geometry_layers: if self.input.layers.is_empty() {
+                Default::default()
+            } else {
+                self.input.layers.into()
+            },
         };
         let geometry = (!self.input.brep.is_empty()).then_some(GeometryPayload {
             brep: self.input.brep,

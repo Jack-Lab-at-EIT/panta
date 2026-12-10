@@ -277,6 +277,7 @@ fn step_snapshot_survives_source_removal_and_exports_through_cxx()
                     corner_normals: Vec::new(),
                     triangles: vec![[[0., 0., 0.], [2., 0., 0.], [0., 3., 0.]]],
                 },
+                layers: Vec::new(),
                 brep: prepared_brep,
                 embedded_triangle_count: 1,
                 can_mesh_solid: true,

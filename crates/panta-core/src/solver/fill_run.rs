@@ -991,6 +991,38 @@ mod tests {
                 .asset,
             available.asset
         );
+        let plan = FillPlanSnapshot::load(
+            &created.path,
+            &imported.id,
+            &fixture.root.join("solver.json"),
+        )?;
+        assert!(plan.mesh_reuses_source);
+        let (mesh_revision, source_digest) = reopened
+            .generated_volume_provenance(&available.asset)
+            .ok_or("missing source volume provenance")?;
+        let archive = fill_directory(&reopened, &imported.id)?.join("run-0-1000000");
+        fs::create_dir_all(&archive)?;
+        publish_metadata(
+            &archive.join("mesh-provenance.json"),
+            &serde_json::json!({
+                "asset_id": available.asset,
+                "mesh_revision": mesh_revision,
+                "source_digest": source_digest,
+                "requires_terminal_state": true,
+            }),
+        )?;
+        publish_metadata(
+            &archive.join(JOB_STATE),
+            &JobState {
+                stage: FillStage::Cancelled,
+                detail: String::new(),
+                finished_ms: 2,
+            },
+        )?;
+        let archived = FillHistoryRun::load(&created.path, &imported.id)?;
+        assert_eq!(archived.len(), 1);
+        assert_eq!(archived[0].mesh_asset.as_deref(), Some(plan.asset.as_str()));
+        assert!(archived[0].mesh_reuses_source);
         Ok(())
     }
 

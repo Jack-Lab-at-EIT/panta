@@ -1,4 +1,4 @@
-// 播放工具绑定当前充填结果；其它结果工具保留各自的能力状态。
+// 播放工具绑定当前项目结果；其它结果工具保留各自的能力状态。
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -6,7 +6,7 @@ import QtQuick.Controls
 
 Row {
     id: ribbon
-    property var fillModel: null
+    property var resultPlayback: null
     property bool projectOpen: false
     signal exportRequested
     component CompactAction: ThemedToolButton {
@@ -46,24 +46,25 @@ Row {
                 width: Theme.ribbonCompactWidth
                 iconName: modelData.icon
                 accessibleName: modelData.label
-                enabled: actionGrid.animate && (ribbon.fillModel?.resultReady ?? false) && modelData.icon !== "results-loop" && modelData.icon !== "results-ping-pong"
+                objectName: "resultsRibbon-" + modelData.icon
+                enabled: actionGrid.animate && (ribbon.resultPlayback?.resultFrameCount ?? 0) > 1 && modelData.icon !== "results-loop" && modelData.icon !== "results-ping-pong"
                 onClicked: {
-                    const model = ribbon.fillModel;
+                    const playback = ribbon.resultPlayback;
                     switch (modelData.icon) {
                     case "results-first":
                     case "results-stop":
-                        model.pause();
-                        model.seek(0);
+                        playback.pauseResult();
+                        playback.seekResult(0);
                         break;
                     case "results-last":
-                        model.pause();
-                        model.seek(model.frameCount - 1);
+                        playback.pauseResult();
+                        playback.seekResult(playback.resultFrameCount - 1);
                         break;
                     case "results-play":
-                        model.play();
+                        playback.playResult();
                         break;
                     case "results-pause":
-                        model.pause();
+                        playback.pauseResult();
                         break;
                     }
                 }
@@ -173,22 +174,23 @@ Row {
             Row {
                 spacing: Theme.spacingXSmall
                 ResultSlider {
+                    objectName: "resultsRibbon-playback-slider"
                     width: Theme.ribbonResultsControlWidth - timeLabel.width - parent.spacing
                     Accessible.name: qsTr("Animation time")
-                    enabled: ribbon.fillModel?.resultReady ?? false
+                    enabled: (ribbon.resultPlayback?.resultFrameCount ?? 0) > 1
                     from: 0
-                    to: Math.max(0, (ribbon.fillModel?.frameCount ?? 0) - 1)
-                    value: ribbon.fillModel?.frame ?? 0
+                    to: Math.max(0, (ribbon.resultPlayback?.resultFrameCount ?? 0) - 1)
+                    value: ribbon.resultPlayback?.resultFrame ?? 0
                     stepSize: 1
                     onMoved: {
-                        ribbon.fillModel.pause();
-                        ribbon.fillModel.seek(Math.round(value));
+                        ribbon.resultPlayback.pauseResult();
+                        ribbon.resultPlayback.seekResult(Math.round(value));
                     }
                 }
                 ThemedLabel {
                     id: timeLabel
                     width: Theme.ribbonTimeDisplayWidth
-                    text: ribbon.fillModel?.frameTime ?? ""
+                    text: (ribbon.resultPlayback?.resultFrameCount ?? 0) > 0 ? ribbon.resultPlayback.resultFrameTime : ""
                     textSize: Theme.fontRibbon
                     textColor: Theme.colorTextMuted
                     anchors.verticalCenter: parent.verticalCenter

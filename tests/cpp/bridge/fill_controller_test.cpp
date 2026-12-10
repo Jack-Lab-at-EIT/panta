@@ -3,7 +3,6 @@
 #include "bridge_test_helpers.hpp"
 #include "file_export_controller.hpp"
 #include "fill_controller.hpp"
-#include "panta/visualization/mesh_source.hpp"
 #include "panta_export_ffi.h"
 #include "project_operation_helpers.hpp"
 #include "project_view_model.hpp"
@@ -681,7 +680,7 @@ TEST(ProjectViewModelExternalSyncTest, FillResultColormapFollowsTheSelectedField
 
     const auto currentMesh = fill.mesh_snapshot();
     auto selectedColormaps = default_fill_colormaps();
-    QSignalSpy meshChanged(&fill, &panta::visualization::MeshSource::meshChanged);
+    QSignalSpy meshChanged(&fill, &panta::bridge::FillController::meshChanged);
     fill.setResultColormaps(selectedColormaps);
     selectedColormaps[QStringLiteral("fraction")] = QStringLiteral("cividis");
     fill.setResultColormaps(selectedColormaps);
@@ -771,6 +770,7 @@ TEST(ProjectViewModelExternalSyncTest, FillRestoresArchivedHistoryAfterReopen) {
                         workspace.dir.filePath(QStringLiteral("missing-solver.json")).toUtf8()));
     ProjectViewModel reopened;
     panta::bridge::FillController restored;
+    reopened.setFillController(&restored);
     restored.setResultColormaps(default_fill_colormaps());
     QObject::connect(&reopened, &ProjectViewModel::projectOpened, &restored,
                      &panta::bridge::FillController::beginProjectSession);
@@ -813,18 +813,71 @@ TEST(ProjectViewModelExternalSyncTest, FillRestoresArchivedHistoryAfterReopen) {
     const auto restoredLegacyRun = run_at(history.seriesRun);
     EXPECT_TRUE(category_text(restoredLegacyRun, QStringLiteral("analysis"))
                     .startsWith(QStringLiteral("Completed")));
-    ASSERT_TRUE(restored.selectResult(restoredLegacyRun.value(QStringLiteral("id")).toString(),
-                                      QStringLiteral("fill")));
-    QTRY_VERIFY(restored.showingResult());
+    const auto mesh_for_run = [&](const QVariantMap& run) {
+        const auto id = run.value(QStringLiteral("id"));
+        const auto& groups = reopened.meshLogGroups();
+        for (const auto& entry : groups) {
+            const auto group = entry.toMap();
+            const auto runs = group.value(QStringLiteral("runs")).toList();
+            if (std::ranges::any_of(runs, [&](const QVariant& candidate) {
+                    return candidate.toMap().value(QStringLiteral("id")) == id;
+                }))
+                return group.value(QStringLiteral("asset")).toString();
+        }
+        return QString{};
+    };
+    const auto firstMeshGroup =
+        QStringLiteral("%1:%2")
+            .arg(restoredLegacyRun.value(QStringLiteral("meshAsset")).toString())
+            .arg(history.firstRevision);
+    const auto secondMeshGroup = QStringLiteral("%1:%2")
+                                     .arg(restoredRun.value(QStringLiteral("meshAsset")).toString())
+                                     .arg(history.secondRevision);
+    EXPECT_NE(firstMeshGroup, secondMeshGroup);
+    QTRY_COMPARE(mesh_for_run(restoredLegacyRun), firstMeshGroup);
+    QTRY_COMPARE(mesh_for_run(restoredRun), secondMeshGroup);
+    ASSERT_TRUE(reopened.selectFillResult(restoredLegacyRun.value(QStringLiteral("id")).toString(),
+                                          QStringLiteral("fill")));
+    EXPECT_EQ(reopened.resultFrameCount(), 0);
+    QTRY_COMPARE(reopened.resultFrameCount(), 3);
+    ASSERT_TRUE(restored.showingResult());
+    EXPECT_EQ(reopened.viewportAssetKey(), QStringLiteral("mesh:") + firstMeshGroup);
+    EXPECT_EQ(reopened.mesh_snapshot(), restored.mesh_snapshot());
+    EXPECT_EQ(reopened.viewportResultScale(), restored.resultScale());
     EXPECT_EQ(restored.frameCount(), 3);
     EXPECT_EQ(restored.resultScale().value(QStringLiteral("meshRevision")).toULongLong(),
               history.firstRevision);
+
+    const auto catalog_has_revision = [&] {
+        return std::ranges::any_of(
+            reopened.volumeMeshCatalog().value(part).toList(), [&](const QVariant& entry) {
+                return entry.toMap().value(QStringLiteral("meshKey")).toString() == firstMeshGroup;
+            });
+    };
+    QTRY_VERIFY(catalog_has_revision());
+    reopened.setViewportLayerMeshVisible(-1, false);
+    const auto layers = reopened.viewportLayers();
+    ASSERT_FALSE(layers.isEmpty());
+    EXPECT_FALSE(layers.back().toMap().value(QStringLiteral("meshVisible")).toBool());
+    QSignalSpy layerChanges(&reopened, &ProjectViewModel::viewportLayersChanged);
+    QSignalSpy renderedFrames(&reopened, &ProjectViewModel::meshChanged);
+    QSignalSpy resultChanges(&reopened, &ProjectViewModel::viewportResultChanged);
+    reopened.seekResult(1);
+    resultChanges.clear(); // Ignore the seek request and count publication of the loaded frame.
+    QTRY_COMPARE(reopened.resultFrame(), 1);
+    EXPECT_EQ(reopened.resultFrameTime(), QStringLiteral("0.750 s"));
+    EXPECT_EQ(reopened.viewportLayers(), layers);
+    EXPECT_EQ(reopened.viewportLogMeshKey(), firstMeshGroup);
+    EXPECT_EQ(renderedFrames.count(), 1);
+    EXPECT_EQ(resultChanges.count(), 1);
+    EXPECT_EQ(layerChanges.count(), 0);
 
     const auto restoredId = restoredRun.value(QStringLiteral("id")).toString();
     ASSERT_TRUE(restored.selectResult(restoredLegacyRun.value(QStringLiteral("id")).toString(),
                                       QStringLiteral("pressure")));
     ASSERT_TRUE(restored.selectResult(restoredId, QStringLiteral("fill")));
     QTRY_VERIFY(restored.showingResult());
+    EXPECT_EQ(reopened.viewportAssetKey(), QStringLiteral("mesh:") + secondMeshGroup);
     EXPECT_EQ(restored.resultScale().value(QStringLiteral("meshRevision")).toULongLong(),
               history.secondRevision);
     EXPECT_EQ(restored.resultScale().value(QStringLiteral("unit")).toString(), QStringLiteral("%"));

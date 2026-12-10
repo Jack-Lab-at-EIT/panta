@@ -53,6 +53,7 @@ set(PANTA_SHELL_QML_FILES
     Panels/Ribbon/ViewRibbon.qml
     Panels/Ribbon/StartLearnRibbon.qml
     Panels/SidebarPanel.qml
+    Panels/Sidebar/MeshLogsTree.qml
     Panels/Sidebar/ProjectTasksPage.qml
     Panels/Sidebar/ToolsPage.qml
     Panels/Sidebar/SharedViewsPage.qml

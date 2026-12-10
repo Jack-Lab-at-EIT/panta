@@ -14,6 +14,10 @@ ColumnLayout {
     property var selections: ({})
     property string selectedResultId: ""
     property bool expanded: true
+    property bool showHeadings: true
+    property string resultLabelPrefix: ""
+    property bool useCommittedSelection: false
+    property string committedResultId: ""
     signal resultSelected(string resultId)
     spacing: 0
 
@@ -40,6 +44,7 @@ ColumnLayout {
 
     RowLayout {
         Layout.fillWidth: true
+        visible: tree.showHeadings
         spacing: Theme.spacingSmall
         ThemedIcon {
             name: "caret"
@@ -70,7 +75,7 @@ ColumnLayout {
             visible: tree.expanded
             RowLayout {
                 Layout.fillWidth: true
-                visible: group.modelData.sourceText.length > 0
+                visible: tree.showHeadings && group.modelData.sourceText.length > 0
                 spacing: Theme.spacingSmall
                 ThemedIcon {
                     name: "caret"
@@ -98,15 +103,17 @@ ColumnLayout {
                     Layout.leftMargin: Theme.spacingMedium
                     visible: group.expanded || group.modelData.sourceText.length === 0
                     ButtonGroup.group: resultChoices
-                    checked: tree.selectedResultId === modelData.id
-                    text: qsTranslate("AnalysisResult", modelData.sourceText)
+                    checked: (tree.useCommittedSelection ? tree.committedResultId : tree.selectedResultId) === modelData.id
+                    text: tree.resultLabelPrefix.length > 0 ? tree.resultLabelPrefix + " · " + qsTranslate("AnalysisResult", modelData.sourceText) : qsTranslate("AnalysisResult", modelData.sourceText)
                     implicitHeight: Theme.controlHeight
                     padding: Theme.spacingTiny
                     spacing: Theme.spacingSmall
                     hoverEnabled: true
                     onClicked: {
-                        tree.selectedResultId = modelData.id;
-                        tree.selections[tree.selectionKey()] = modelData.id;
+                        if (!tree.useCommittedSelection) {
+                            tree.selectedResultId = modelData.id;
+                            tree.selections[tree.selectionKey()] = modelData.id;
+                        }
                         tree.resultSelected(modelData.id);
                     }
                     indicator: CheckIndicator {

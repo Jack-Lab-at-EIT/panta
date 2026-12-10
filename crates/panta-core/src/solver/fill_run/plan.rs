@@ -115,6 +115,7 @@ impl FillMeshPlan {
 pub struct FillPlanSnapshot {
     pub asset: String,
     pub mesh_revision: Option<u64>,
+    pub mesh_reuses_source: bool,
     pub mesh_available: bool,
     pub gate: Option<GateDefinition>,
     pub gate_ready: bool,
@@ -136,6 +137,7 @@ impl FillPlanSnapshot {
                 .as_ref()
                 .is_some_and(|gate| gate.matches_mesh(&project, part, &asset));
         Ok(Self {
+            mesh_reuses_source: project.volume_mesh_reuses_source(&asset),
             asset,
             mesh_revision,
             mesh_available,

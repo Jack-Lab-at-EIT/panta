@@ -28,7 +28,9 @@ struct FillController::Run {
     QString directory;
     QString log;
     QString historyError;
+    QString meshAsset;
     quint64 meshRevision = 0;
+    bool meshReusesSource = false;
     QList<Frame> frames;
     QString gateAsset;
     QList<ffi::FillGatePoint> candidates;
@@ -44,6 +46,7 @@ struct FillController::FfiState {
     struct MeshPlan {
         QString asset;
         quint64 meshRevision = 0;
+        bool meshReusesSource = false;
         bool meshAvailable = false;
         bool hasGate = false;
         bool gateReady = false;

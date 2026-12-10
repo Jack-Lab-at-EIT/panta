@@ -60,7 +60,9 @@ pub mod bridge {
     struct FillHistory {
         started_ms: i64,
         finished_ms: i64,
+        mesh_asset: String,
         mesh_revision: u64,
+        mesh_reuses_source: bool,
         unavailable_reason: String,
         update: FillPoll,
     }
@@ -68,6 +70,7 @@ pub mod bridge {
     struct FillMeshPlan {
         asset: String,
         mesh_revision: u64,
+        mesh_reuses_source: bool,
         mesh_available: bool,
         has_gate: bool,
         gate_ready: bool,

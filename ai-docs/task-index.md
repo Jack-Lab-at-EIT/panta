@@ -170,7 +170,7 @@
 | 177 | [网格显示数据与 CXX 头文件边界](task/177-mesh-display-bridge-boundaries.md) | 应用平台维护 | 080, 114, 164 | done |
 | 186 | [升级 VTK 9.7.2 SDK 并验证 Panta 接入](task/186-vtk-sdk-upgrade.md) | 交付基础 | 038 | done |
 | 188 | [固定网格 Fill 的 VTKHDF 导入导出](task/188-vtkhdf-fixed-mesh-exchange.md) | CAE 数据交换 | 169, 171, 178, 186；仅导入阶段 190 | deferred |
-| 189 | [统一显示导入零件、网格与结果](task/189-imported-mesh-display-layers.md) | 应用平台扩展 | 068, 161, 172, 177, 190 | planned |
+| 189 | [统一显示导入零件、网格与结果](task/189-imported-mesh-display-layers.md) | 应用平台扩展 | 068, 161, 172, 177, 190 | done |
 | 190 | [统一文件导入生命周期与网格能力](task/190-unified-import-state.md) | CAE 数据交换 | 073, 074, 117, 172, 177, 178 | done |
 | 191 | [导入网格重新划分与结果修订](task/191-remesh-imported-mesh.md) | CAE 网格扩展 | 147, 162, 164, 172, 189, 190 | planned |
 | 192 | [STEP 几何诊断与划分前修复](task/192-geometry-repair-before-meshing.md) | CAE 网格扩展 | 126, 135, 160, 172 | done |

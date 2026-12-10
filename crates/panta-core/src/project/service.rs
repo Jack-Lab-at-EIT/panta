@@ -374,31 +374,9 @@ impl ProjectService {
         import_id: &str,
     ) -> Result<ActivationAttempt, ProjectError> {
         let state = self.current.as_ref().ok_or(ProjectError::NoProject)?;
-        let record = state
-            .imports
-            .iter()
-            .find(|record| record.id == import_id)
-            .ok_or_else(|| ProjectError::ImportRecordMissing(import_id.to_owned()))?;
-        let root = state
-            .path
-            .parent()
-            .ok_or_else(|| ProjectError::Io("project has no package directory".to_owned()))?;
-        let asset_ref = state
-            .mesh_assets
-            .get(&record.mesh_asset_id)
-            .ok_or_else(|| {
-                ProjectError::ManifestInvalid("mesh asset index entry is missing".to_owned())
-            })?;
-        if asset_ref.revision == 0
-            || asset_ref.format_version != panta_mesh::MESH_ASSET_FORMAT_VERSION
-            || !asset_ref.is_part_mesh()
-            || asset_ref.source_revision != record.source_digest
-        {
-            return Err(ProjectError::ManifestInvalid(
-                "mesh asset index entry is unsupported".to_owned(),
-            ));
-        }
-        let project_root = root.to_owned();
+        let record = state.import_record(import_id)?;
+        let asset_ref = state.import_source(record)?;
+        let project_root = super::mesh_assets::project_root(state)?.to_owned();
         let relative_path = asset_ref.relative_path.clone();
         let expected_digest = asset_ref.digest.clone();
         let import_id = record.id.clone();
@@ -422,17 +400,7 @@ impl ProjectService {
     /// 包目录包含关系与符号链接校验由激活 worker 在实际读取前执行。
     pub fn mesh_asset_path_for_import(&self, import_id: &str) -> Result<String, ProjectError> {
         let state = self.current.as_ref().ok_or(ProjectError::NoProject)?;
-        let record = state
-            .imports
-            .iter()
-            .find(|record| record.id == import_id)
-            .ok_or_else(|| ProjectError::ImportRecordMissing(import_id.to_owned()))?;
-        let asset = state
-            .mesh_assets
-            .get(&record.mesh_asset_id)
-            .ok_or_else(|| {
-                ProjectError::ManifestInvalid("mesh asset index entry is missing".to_owned())
-            })?;
+        let asset = state.import_source(state.import_record(import_id)?)?;
         Ok(asset.relative_path.clone())
     }
 

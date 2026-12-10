@@ -160,6 +160,7 @@ ApplicationWindow {
     ProjectViewModel {
         id: projectViewModel
         objectName: "projectModel"
+        fillResultController: fillController
         onPlanSettingsChanged: shellWindow.bindFillPlan()
         onActiveDocumentChanged: shellWindow.bindFillPlan()
         onVolumeMeshCommitted: part => {
@@ -171,7 +172,7 @@ ApplicationWindow {
             viewportPane.logsOpen = true;
             viewportPane.selectLatestLogRun();
         }
-        onVolumeMeshGenerationFinished: message => fillController.recordVolumeMeshFinish(message)
+        onVolumeMeshGenerationFinished: (message, asset, revision) => fillController.recordVolumeMeshFinish(message, asset, revision)
         onVolumeMeshGenerationCancelling: fillController.recordVolumeMeshCancelling()
         onGeometrySourceSelected: (part, ordinal) => {
             if (part === projectViewModel.activeDocumentId)
@@ -340,6 +341,7 @@ ApplicationWindow {
         RibbonPanel {
             Layout.fillWidth: true
             activeRibbonTab: shellWindow.activeRibbonTab
+            resultPlayback: projectViewModel
             fillModel: fillController
             meshTypes: projectViewModel.meshTypes
             meshPlan: projectViewModel.planSettings
@@ -382,7 +384,11 @@ ApplicationWindow {
             onImportRequested: importDialog.open()
             onExportRequested: results => fileExportDialog.open(projectViewModel.currentPath, projectViewModel.activeDocumentId, results)
             onResultsRequested: shellWindow.selectRibbonTab("results")
-            onLogsRequested: viewportPane.logsOpen = !viewportPane.logsOpen
+            onLogsRequested: {
+                sidebarPanel.visible = true;
+                sidebarPanel.revealCurrentLogs();
+                viewportPane.logsOpen = !viewportPane.logsOpen;
+            }
             onFillMeshRequested: sidebarPanel.openMeshTool("generate")
             onAnalyzeRequested: shellWindow.analyzeFill()
             onInjectionLocationsRequested: {
@@ -419,16 +425,15 @@ ApplicationWindow {
                     Layout.preferredHeight: shellWindow.layersDockShown ? leftColumn.panelContentHeight * (1 - Theme.layersPanelRatio) : 0
                     projectOpen: shellWindow.projectOpen
                     projectName: projectViewModel.currentName
-                    logsOpen: viewportPane.logsOpen
-                    logRunCount: viewportPane.logRunCount
-                    resultHistoryContext: projectViewModel.planSettings.importId === projectViewModel.activeDocumentId ? viewportPane.logContextId : ""
-                    gateResultRun: resultHistoryContext && viewportPane.selectedLogRun?.gateHistory ? viewportPane.selectedLogRun : null
+                    logsProject: projectViewModel.currentPath
+                    resultSelectionBlocked: geometryRepair.candidate === true || geometryRepair.saving === true
+                    meshLogGroups: projectViewModel.meshLogGroups
+                    viewportLogMeshKey: projectViewModel.viewportLogMeshKey
+                    viewportAssetKey: projectViewModel.viewportAssetKey
+                    gateResultRun: viewportPane.selectedLogRun?.gateHistory ? viewportPane.selectedLogRun : null
                     vtuResultFields: projectViewModel.vtuResult.fields
                     selectedVtuField: projectViewModel.vtuResult.selectedField
                     unavailableVtuField: projectViewModel.vtuResult.unavailableField
-                    vtuResultTimes: projectViewModel.vtuResult.times
-                    vtuResultFrame: projectViewModel.vtuResult.frame
-                    vtuResultPlaying: projectViewModel.vtuResult.playing
                     fillModel: fillController
                     meshActionsAvailable: fillController.meshChangeAllowed && projectViewModel.planSettings.importId === projectViewModel.activeDocumentId && canGenerateVolumeMesh && !projectViewModel.projectOperationPending
                     geometryRepair: shellWindow.geometryRepairState
@@ -466,30 +471,19 @@ ApplicationWindow {
                         projectViewModel.vtuResult.clear();
                         fillController.openManualGate();
                     }
-                    onResultHistoryChanged: fillController.showGeometry()
+                    onLogRunSelected: runId => {
+                        viewportPane.selectLogRun(runId);
+                        viewportPane.logsOpen = true;
+                    }
                     onResultSelected: (runId, resultId) => {
-                        if (fillController.selectResult(runId, resultId)) {
-                            projectViewModel.vtuResult.clear();
-                            if (resultId !== "gate-candidates")
-                                shellWindow.selectRibbonTab("results");
-                        }
+                        if (projectViewModel.selectFillResult(runId, resultId) && resultId !== "gate-candidates")
+                            shellWindow.selectRibbonTab("results");
                     }
                     onVtuResultSelected: field => {
-                        fillController.showGeometry();
-                        if (field < 0)
-                            projectViewModel.vtuResult.clear();
-                        else
-                            projectViewModel.vtuResult.show(field);
+                        projectViewModel.selectImportedResult(field);
+                        if (field >= 0)
+                            shellWindow.selectRibbonTab("results");
                     }
-                    onVtuFrameSelected: frame => {
-                        fillController.showGeometry();
-                        projectViewModel.vtuResult.selectFrame(frame);
-                    }
-                    onVtuPlaybackRequested: {
-                        fillController.showGeometry();
-                        projectViewModel.vtuResult.togglePlayback();
-                    }
-                    onLogsRequested: viewportPane.logsOpen = !viewportPane.logsOpen
                     importedPartNames: projectViewModel.importedPartNames
                     importedPartIds: projectViewModel.importedPartIds
                     activeDocumentId: projectViewModel.activeDocumentId
@@ -540,6 +534,10 @@ ApplicationWindow {
                     Layout.fillHeight: shellWindow.layersDockShown
                     Layout.preferredHeight: shellWindow.layersDockShown ? leftColumn.panelContentHeight * Theme.layersPanelRatio : 0
                     importedPartNames: projectViewModel.importedPartNames
+                    partName: projectViewModel.importedPartIds.includes(projectViewModel.activeDocumentId) ? projectViewModel.activeDocumentTitle : ""
+                    layers: projectViewModel.viewportLayers
+                    onLayerVisibilityToggled: (layer, visible) => projectViewModel.setViewportLayerVisible(layer, visible)
+                    onLayerMeshToggled: (layer, visible) => projectViewModel.setViewportLayerMeshVisible(layer, visible)
                     onCloseRequested: dockOpen = false
                 }
             }
@@ -560,7 +558,7 @@ ApplicationWindow {
                 meshSource: projectViewModel
                 geometryRepair: shellWindow.geometryRepairState
                 fillModel: fillController
-                vtuResultScale: projectViewModel.vtuResult.scale
+                resultScale: projectViewModel.viewportResultScale
                 logRuns: fillController.logRuns
                 reducedMotion: Settings.reducedMotion
                 invertRotationX: Settings.invertRotationX

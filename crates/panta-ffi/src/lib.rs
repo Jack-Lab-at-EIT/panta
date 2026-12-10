@@ -80,8 +80,9 @@ use project_operation::{
 mod display;
 pub use display::MeshDisplayInput;
 use display::{
-    mesh_display_coordinates, mesh_display_error, mesh_display_normals, mesh_display_revision,
-    project_service_mesh_display_input,
+    mesh_display_coordinates, mesh_display_error, mesh_display_has_edges, mesh_display_layer_count,
+    mesh_display_layer_name, mesh_display_layer_range, mesh_display_layer_range_count,
+    mesh_display_normals, mesh_display_revision, project_service_mesh_display_input,
 };
 mod mesh;
 use mesh::mesh_coordinates;
@@ -114,8 +115,8 @@ use volume_mesh::{
     project_volume_mesh_catalog, volume_mesh_abort, volume_mesh_bind, volume_mesh_cancel,
     volume_mesh_cancellation, volume_mesh_geometry_ordinal, volume_mesh_preserves_surface,
     volume_mesh_preview, volume_mesh_run, volume_preview_asset, volume_preview_coordinates,
-    volume_preview_geometry_ordinal, volume_preview_project_revision, volume_preview_revision,
-    volume_preview_triangles,
+    volume_preview_geometry_ordinal, volume_preview_project_revision, volume_preview_reuses_source,
+    volume_preview_revision, volume_preview_triangles,
 };
 
 const MAX_REPEAT: u32 = 8;
@@ -325,6 +326,17 @@ mod project_bridge {
         pub can_mesh_solid: bool,
         pub source_units: String,
         pub preview_error: String,
+        pub layers: Vec<GeometryLayer>,
+    }
+
+    pub struct TriangleRange {
+        pub begin: u64,
+        pub end: u64,
+    }
+
+    pub struct GeometryLayer {
+        pub name: String,
+        pub ranges: Vec<TriangleRange>,
     }
 
     pub struct GridInputCell {
@@ -409,6 +421,7 @@ mod project_bridge {
     pub struct VolumeMeshVersion {
         pub asset: String,
         pub revision: u64,
+        pub reuses_source: bool,
         pub analysis: bool,
         pub available: bool,
         pub has_tetrahedra: bool,
@@ -426,7 +439,6 @@ mod project_bridge {
         pub source_topology: String,
         pub has_source_region_count: bool,
         pub source_region_count: u32,
-        pub display_available: bool,
         pub analysis_mesh_type: String,
         pub can_select_solid_3d: bool,
         pub can_generate_volume_mesh: bool,
@@ -677,6 +689,17 @@ mod project_bridge {
         fn mesh_display_normals(input: &MeshDisplayInput) -> &[f32];
         fn mesh_display_revision(input: &MeshDisplayInput) -> u64;
         fn mesh_display_error(input: &MeshDisplayInput) -> ProjectDiagnostic;
+        fn mesh_display_has_edges(input: &MeshDisplayInput) -> bool;
+        fn mesh_display_layer_count(input: &MeshDisplayInput) -> usize;
+        /// 图层名称借用输入句柄，索引从零开始。
+        fn mesh_display_layer_name(input: &MeshDisplayInput, layer: usize) -> Result<&str>;
+        fn mesh_display_layer_range_count(input: &MeshDisplayInput, layer: usize) -> usize;
+        /// 读取来源图层的一个半开区间，图层与区间索引均从零开始。
+        fn mesh_display_layer_range(
+            input: &MeshDisplayInput,
+            layer: usize,
+            range: usize,
+        ) -> Result<TriangleRange>;
 
         fn project_service_new() -> Box<ProjectService>;
         fn project_service_variable_document_generation(service: &ProjectService) -> u64;
@@ -944,6 +967,7 @@ mod project_bridge {
         fn volume_preview_revision(preview: &VolumeMeshPreview) -> u64;
         fn volume_preview_project_revision(preview: &VolumeMeshPreview) -> u64;
         fn volume_preview_geometry_ordinal(preview: &VolumeMeshPreview) -> u32;
+        fn volume_preview_reuses_source(preview: &VolumeMeshPreview) -> bool;
         fn volume_mesh_geometry_ordinal(service: &ProjectService, asset: &str) -> u32;
         fn volume_mesh_preserves_surface(service: &ProjectService, asset: &str) -> bool;
         /// 毫米坐标，每个点三个分量。

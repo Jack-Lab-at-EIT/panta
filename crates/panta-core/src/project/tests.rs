@@ -215,6 +215,7 @@ fn activation_admission_failure_is_mapped_without_recording_an_attempt()
         show_import_log: false,
         triangle_count: 1,
         dimensions: [1.0, 1.0, 0.0],
+        geometry_layers: Default::default(),
     });
     state.mesh_assets.insert(
         "mesh-overflow".to_owned(),
@@ -302,6 +303,7 @@ fn workspace_display_ordinals_include_closed_import_records()
             show_import_log: false,
             triangle_count: 0,
             dimensions: [0.0; 3],
+            geometry_layers: Default::default(),
         });
     }
     assert!(service.workspace.open_import("import-2", "model_a"));
@@ -343,6 +345,7 @@ fn opening_saved_import_starts_a_loading_attempt() -> Result<(), Box<dyn std::er
         show_import_log: false,
         triangle_count: 1,
         dimensions: [1.0, 1.0, 0.0],
+        geometry_layers: Default::default(),
     });
     state.mesh_assets.insert(
         "mesh-saved-import".to_owned(),
@@ -410,6 +413,7 @@ fn background_workspace_activation_failure_uses_saved_asset_message()
         show_import_log: false,
         triangle_count: 1,
         dimensions: [1.0, 1.0, 0.0],
+        geometry_layers: Default::default(),
     });
     state.mesh_assets.insert(
         "mesh-invalid-saved-import".to_owned(),
