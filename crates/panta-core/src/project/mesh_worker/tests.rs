@@ -240,6 +240,7 @@ fn accepts_only_the_successful_matching_candidate() -> io::Result<()> {
 fn surface_preparation_failure_writes_a_specific_failure_receipt() -> io::Result<()> {
     let stage = Stage::create()?;
     let surface = SurfaceMesh {
+        corner_normals: Vec::new(),
         triangles: vec![[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]],
     };
     let (bytes, digest) =

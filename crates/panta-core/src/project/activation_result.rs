@@ -87,6 +87,7 @@ mod tests {
             category: "",
             detail: String::new(),
             mesh: Some(SurfaceMesh {
+                corner_normals: Vec::new(),
                 triangles: vec![[[0.0; 3]; 3]],
             }),
         }

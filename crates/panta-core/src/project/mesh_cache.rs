@@ -85,11 +85,17 @@ impl SurfaceMeshCache {
 
     pub(super) fn retained_bytes(&self) -> usize {
         self.meshes.values().fold(0usize, |total, mesh| {
-            total.saturating_add(
-                mesh.triangles
-                    .capacity()
-                    .saturating_mul(std::mem::size_of::<[[f64; 3]; 3]>()),
-            )
+            total
+                .saturating_add(
+                    mesh.triangles
+                        .capacity()
+                        .saturating_mul(std::mem::size_of::<[[f64; 3]; 3]>()),
+                )
+                .saturating_add(
+                    mesh.corner_normals
+                        .capacity()
+                        .saturating_mul(std::mem::size_of::<[[f32; 3]; 3]>()),
+                )
         })
     }
 

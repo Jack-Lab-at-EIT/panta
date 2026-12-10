@@ -77,6 +77,7 @@ fn rejects_invalid_bulk_arrays_and_groups() {
 fn prepares_closed_surface_arrays_with_exact_vertex_merging() -> Result<(), String> {
     let surface = SurfaceMesh {
         triangles: tetra_surface([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]]),
+        corner_normals: Vec::new(),
     };
     let (points, triangles) = prepare_surface(&surface)?;
     assert_eq!(points.len(), 12);
@@ -95,6 +96,7 @@ fn preserves_small_nonzero_coordinates_in_bulk_arrays() -> Result<(), String> {
             [0., scale, 0.],
             [0., 0., scale],
         ]),
+        corner_normals: Vec::new(),
     };
     let (points, _) = prepare_surface(&surface)?;
     assert!(points.contains(&scale));
@@ -105,6 +107,7 @@ fn preserves_small_nonzero_coordinates_in_bulk_arrays() -> Result<(), String> {
 fn rejects_invalid_closed_surfaces() {
     let closed = SurfaceMesh {
         triangles: tetra_surface([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]]),
+        corner_normals: Vec::new(),
     };
     let mut open = closed.clone();
     open.triangles.pop();
@@ -128,7 +131,8 @@ fn rejects_invalid_closed_surfaces() {
     assert!(prepare_surface(&disconnected).is_err());
     assert!(
         prepare_surface(&SurfaceMesh {
-            triangles: Vec::new()
+            triangles: Vec::new(),
+            corner_normals: Vec::new(),
         })
         .is_err()
     );
@@ -140,7 +144,7 @@ fn rejects_shells_that_share_only_a_vertex() {
     let second = tetra_surface([[0., 0., 0.], [-1., 0., 0.], [0., -1., 0.], [0., 0., -1.]]);
     let mut triangles = first;
     triangles.extend(second);
-    assert!(prepare_surface(&SurfaceMesh { triangles }).is_err());
+    assert!(prepare_surface(&SurfaceMesh::new(triangles)).is_err());
 }
 
 #[test]
@@ -157,6 +161,7 @@ fn indexed_and_expanded_surfaces_prepare_identical_gmsh_arrays() -> Result<(), S
         triangles: topology
             .map(|face| face.map(|node| points[node as usize]))
             .to_vec(),
+        corner_normals: Vec::new(),
     };
     let indexed = MeshAsset::Indexed(IndexedMesh {
         points: points.to_vec(),

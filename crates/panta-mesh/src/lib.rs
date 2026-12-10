@@ -34,6 +34,7 @@ pub use tet_quality::{QualityDistribution, TetQuality, tet_quality};
 #[derive(Debug, Clone, PartialEq)]
 pub struct SurfaceMesh {
     pub triangles: Vec<[[f64; 3]; 3]>,
+    pub corner_normals: Vec<[[f32; 3]; 3]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -43,6 +44,26 @@ pub struct SurfaceSummary {
 }
 
 impl SurfaceMesh {
+    pub fn new(triangles: Vec<[[f64; 3]; 3]>) -> Self {
+        Self {
+            triangles,
+            corner_normals: Vec::new(),
+        }
+    }
+
+    /// Checks that normals are absent or contain one finite zero/unit normal per corner.
+    pub fn has_valid_corner_normals(&self) -> bool {
+        self.corner_normals.is_empty()
+            || (self.corner_normals.len() == self.triangles.len()
+                && self.corner_normals.iter().flatten().all(|normal| {
+                    if normal.iter().any(|value| !value.is_finite()) {
+                        return false;
+                    }
+                    let squared = normal.iter().map(|value| value * value).sum::<f32>();
+                    *normal == [0.0; 3] || (squared - 1.0).abs() <= 0.001
+                }))
+    }
+
     pub fn summary(&self) -> SurfaceSummary {
         let mut bounds = SurfaceBounds::new();
         for triangle in &self.triangles {

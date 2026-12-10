@@ -130,10 +130,29 @@ vtkSmartPointer<vtkPolyData> make_surface_poly_data(const SurfaceMeshSnapshot& m
         }
         data->GetCellData()->SetNormals(normals);
     } else {
+        const bool has_corner_normals = mesh.corner_normals.size() == vertices.size();
         for (std::size_t corner = 0; corner < vertices.size(); corner += 3) {
-            const auto value = triangle_normal(vertices, {corner, corner + 1, corner + 2});
+            std::array<float, 3> fallback{};
+            bool has_fallback = false;
+            if (!has_corner_normals) {
+                fallback = triangle_normal(vertices, {corner, corner + 1, corner + 2});
+                has_fallback = true;
+            }
             for (std::size_t offset = 0; offset < 3; ++offset) {
                 coordinate = std::ranges::copy(vertices[corner + offset], coordinate).out;
+                std::array<float, 3> value{};
+                if (has_corner_normals) {
+                    value = mesh.corner_normals[corner + offset];
+                    if (value == std::array<float, 3>{}) {
+                        if (!has_fallback) {
+                            fallback = triangle_normal(vertices, {corner, corner + 1, corner + 2});
+                            has_fallback = true;
+                        }
+                        value = fallback;
+                    }
+                } else {
+                    value = fallback;
+                }
                 normal = std::ranges::copy(value, normal).out;
             }
         }

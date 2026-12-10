@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 fn mesh(triangle_count: usize) -> SurfaceMesh {
     SurfaceMesh {
+        corner_normals: Vec::new(),
         triangles: vec![[[0.0; 3]; 3]; triangle_count],
     }
 }

@@ -85,6 +85,7 @@ fn source_mesh_capability_uses_actual_cells_and_regions() -> Result<(), Box<dyn 
     let fixture = temp_directory::Fixture::new()?;
     let root = &fixture.root;
     let triangle = SurfaceMesh {
+        corner_normals: Vec::new(),
         triangles: vec![[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]],
     };
     let tri3 = stored_asset(root, "tri3", MeshAsset::Surface(triangle), None)?;
@@ -151,6 +152,7 @@ fn source_mesh_capability_uses_actual_cells_and_regions() -> Result<(), Box<dyn 
         root,
         "cad-embedded",
         MeshAsset::Surface(SurfaceMesh {
+            corner_normals: Vec::new(),
             triangles: vec![[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]],
         }),
         Some(geometry_asset(1)),
@@ -165,6 +167,7 @@ fn source_mesh_capability_uses_actual_cells_and_regions() -> Result<(), Box<dyn 
         root,
         "cad-precise",
         MeshAsset::Surface(SurfaceMesh {
+            corner_normals: Vec::new(),
             triangles: vec![[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]],
         }),
         Some(geometry_asset(0)),
@@ -179,6 +182,7 @@ fn source_mesh_capability_uses_actual_cells_and_regions() -> Result<(), Box<dyn 
         root,
         "cad-tessellated",
         MeshAsset::Surface(SurfaceMesh {
+            corner_normals: Vec::new(),
             triangles: vec![[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]],
         }),
         None,
@@ -308,6 +312,7 @@ fn equivalent_cad_and_distinct_grid_capabilities_survive_reopen()
         let prepared =
             NativeImportSource::read(scope, &source)?.prepare_geometry(GeometryImportInput {
                 mesh: SurfaceMesh {
+                    corner_normals: Vec::new(),
                     triangles: vec![[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]],
                 },
                 brep: b"native geometry payload".to_vec(),

@@ -87,3 +87,54 @@ Gmsh 4.15.2 默认启用自身优化并关闭 Netgen 后处理。DLR 电子图�
 155 秒升到 441 秒，质量分布未稳定改善。该案例采用较早版本和不同几何与
 质量指标。[Gmsh 优化选项](https://gmsh.info/doc/texinfo/gmsh.html#Mesh-options) ·
 [DLR 收录案例，第 5.6 节](https://elib.dlr.de/147200/1/Putin_Paul_Bachelor.pdf#page=62)
+
+## 同源 STEP / STL 原模型预览对照
+
+`panta_performance_fixture --cad-pair <新目录>` 在同一 OCCT shape 上生成
+`source.step` 和 `legacy_coarse.stl`，再分别经 Panta 原生工程导入路径创建
+`step-project/Benchmark/Benchmark.panta` 与
+`stl-project/Benchmark/Benchmark.panta`，并创建同时包含两份输入的
+`combined-project/Benchmark/Benchmark.panta` 供同一视口会话切换文档。该 shape 由半径 0.04 mm 的圆环圆角面、
+宽 0.03125 mm 的窄面盒和保留未倒角棱的盒体组成，单位均为毫米。锐边盒和窄面盒
+包围圆环，并使用可精确表示的边界坐标，使两种输入的视口包围盒固定为
+`[-2,-1,-1]` 到 `[2,1,1]` mm。脚本拒绝已存在
+的输出目录，适合重复运行到全新临时路径。
+
+从仓库根目录执行：
+
+```sh
+WORK=$(mktemp -d)
+chmod 700 "$WORK"
+FIXTURE=target/native/debug/performance/panta_performance_fixture
+cmake --build target/native/debug --target panta_performance_fixture
+"$FIXTURE" --cad-pair "$WORK/cad-pair"
+```
+
+生成器在标准输出读取 Panta 原生导入快照，分别报告两个网格的三角形数、13 个
+解析面区域的覆盖计数、两者包围盒和圆环三角面边中点到解析环面的最大径向距离。
+13 个覆盖 ID 为圆环面及两个盒体各自六个有坐标方程的平面。圆环截面半径为
+`r=0.04 mm`，OCCT 默认角度参数为 0.5 rad；输出给出截面半径弦高
+`r(1 - cos(angle / 2)) = 0.0012435 mm` 和外圆周半径 0.49 mm 对应的
+`0.0152329 mm` 弦高。输出同时记录实际导入三角形上的边中点采样误差，不将
+参数值冒充实测误差。二进制 STL 来自同一 OCCT shape 的传统调用
+`BRepMesh_IncrementalMesh(shape, bbox_diagonal * 0.001)`，保留 OCCT 默认角度和
+内部行为。STL 预检三角形数必须与真实 STL 解析后的工程显示快照相符；STEP 显示
+快照由 Panta 原生 STEP 适配器生成。
+
+可将两个单输入工程分别交给现有 CPU 激活 / 峰值 RSS 基准，或用合并工程交给
+GPU 视口基准：
+
+```sh
+CPU=target/native/debug/performance/panta_bridge_project_stl_activation_cpu_benchmark
+GPU=target/native/debug/performance/panta_project_stl_viewport_gpu_benchmark
+"$CPU" "$WORK/cad-pair/step-project/Benchmark/Benchmark.panta" 31
+"$CPU" "$WORK/cad-pair/stl-project/Benchmark/Benchmark.panta" 31
+PANTA_BENCHMARK_PRESENTATION=1 "$GPU" "$WORK/cad-pair/combined-project/Benchmark/Benchmark.panta" 31
+```
+
+CPU 基准各自独立进程运行，避免进程历史峰值 RSS 污染两类输入间的对照。GPU
+合并工程保留两个可切换文档；对照时固定视口窗口尺寸、相机位置与焦点、材质和
+图层状态，并保存完整标准输出。删除 `$WORK` 可清理工程与输入。
+
+查看两张原生窗口画面时，可设置 `PANTA_BENCH_PAUSE_PHASE=document_complete` 和
+`PANTA_BENCH_PAUSE_MS=25000`，在每个文档采样完成后保留 25 秒。

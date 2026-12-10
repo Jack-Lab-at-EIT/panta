@@ -203,7 +203,8 @@ GeometryRepairCandidate run_repair(const char* unknown_error, Operation operatio
 GeometryProjectAsset asset_from_shape(const TopoDS_Shape& shape) {
     detail::DecodedShape decoded;
     decoded.shape = shape;
-    return detail::build_geometry_asset(std::move(decoded), "repaired");
+    return detail::build_geometry_asset(std::move(decoded), "repaired",
+                                        detail::PreviewNormals::kFaceted);
 }
 
 GeometryProjectAsset asset_from_faceted_shape(const TopoDS_Shape& shape,
@@ -604,6 +605,8 @@ GeometryRepairCandidate sew_brep(std::string_view brep, double tolerance_mm) {
         if (after.kind != GeometryRepairKind::kReady)
             return failed_candidate(before, after.detail);
         auto asset = asset_from_shape(solid);
+        if (asset.status == GeometryImportStatus::kPreviewFailed)
+            return GeometryRepairCandidate{std::move(asset), before, std::move(after)};
         if (asset.status != GeometryImportStatus::kNone || !asset.can_mesh_solid)
             return failed_candidate(
                 before, asset.detail.empty() ? "could not serialize repaired solid" : asset.detail);

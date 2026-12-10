@@ -50,17 +50,27 @@ const char* unit_symbol(geometry::LengthUnit unit) {
 }
 
 ffi::GeometryImportData geometry_import_data(const geometry::GeometryProjectAsset& asset) {
+    if (asset.status == geometry::GeometryImportStatus::kPreviewFailed) {
+        ffi::GeometryImportData input;
+        input.preview_error = asset.detail;
+        return input;
+    }
     if (asset.status != geometry::GeometryImportStatus::kNone)
         throw std::runtime_error(asset.detail);
 
     ffi::GeometryImportData input;
     input.coordinates.reserve(asset.triangles.size() * 9);
+    input.corner_normals.reserve(asset.corner_normals.size() * 9);
     for (const auto& triangle : asset.triangles) {
         for (const auto& point : triangle) {
             for (const double coordinate : point)
                 input.coordinates.push_back(coordinate);
         }
     }
+    for (const auto& triangle : asset.corner_normals)
+        for (const auto& normal : triangle)
+            for (const float component : normal)
+                input.corner_normals.push_back(component);
     input.brep.reserve(asset.brep.size());
     for (const auto byte : asset.brep)
         input.brep.push_back(static_cast<std::uint8_t>(byte));

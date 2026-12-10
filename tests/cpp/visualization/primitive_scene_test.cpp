@@ -10,6 +10,7 @@
 #include <QtCore/qtmetamacros.h>
 #include <QtTest/qtest.h>
 #include <QtTest/qtestcase.h>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -28,6 +29,7 @@
 #include <vtkCellArray.h>
 #include <vtkCellData.h>
 #include <vtkCellPicker.h>
+#include <vtkCleanPolyData.h>
 #include <vtkDataArray.h>
 #include <vtkLookupTable.h>
 #include <vtkMapper.h>
@@ -35,6 +37,7 @@
 #include <vtkPointData.h>
 #include <vtkPolyData.h>
 #include <vtkPolyDataMapper.h>
+#include <vtkPolyDataNormals.h>
 #include <vtkProperty.h>
 #include <vtkType.h>
 #include <vtkUnsignedCharArray.h>
@@ -430,6 +433,102 @@ class PrimitiveSceneTest final : public QObject {
         QCOMPARE(camera->GetDirectionOfProjection()[2], -1.0);
         QCOMPARE(camera->GetParallelScale(), 25.0);
         QVERIFY(camera->GetParallelProjection());
+    }
+    void angle_only_preview_smoothing_erases_a_shallow_cad_crease() {
+        // 两个独立平面以 atan(0.1) 相交。CAD 拓扑上的锐边可以小于光顺曲面的离散二面角。
+        const auto mesh = std::make_shared<panta::visualization::SurfaceMeshSnapshot>();
+        mesh->vertices = {{{0, 0, 0}}, {{1, 0, 0}}, {{0, 1, 0}},
+                          {{1, 0, 0}}, {{0, 0, 0}}, {{0, -1, 0.1}}};
+        vtkNew<vtkActor> actor;
+        vtkNew<vtkWebGPURenderer> renderer;
+        panta::visualization::replace_primitive_geometry(actor, nullptr, mesh, false, {});
+        renderer->AddActor(actor);
+        auto* mapper = vtkPolyDataMapper::SafeDownCast(actor->GetMapper());
+        QVERIFY(mapper != nullptr);
+        auto* original = mapper->GetInput();
+        auto* flat = original->GetPointData()->GetNormals();
+        QVERIFY(flat != nullptr);
+        QCOMPARE(flat->GetComponent(0, 1), 0.0);
+        QVERIFY(flat->GetComponent(4, 1) > 0.09);
+
+        vtkNew<vtkCleanPolyData> shared_points;
+        shared_points->SetTolerance(0);
+        shared_points->SetInputData(original);
+        shared_points->Update();
+        shared_points->GetOutput()->GetPointData()->SetNormals(nullptr);
+        vtkNew<vtkPolyDataNormals> smooth;
+        smooth->SetInputData(shared_points->GetOutput());
+        smooth->SetFeatureAngle(15);
+        smooth->SplittingOn();
+        smooth->Update();
+        auto* smoothed = smooth->GetOutput();
+        QCOMPARE(smoothed->GetNumberOfPolys(), vtkIdType{2});
+        QCOMPARE(smoothed->GetNumberOfPoints(), vtkIdType{4});
+        const auto crease_normal = smoothed->GetPointData()->GetNormals()->GetComponent(0, 1);
+        QVERIFY(crease_normal > 0.0 && crease_normal < 0.09);
+        for (vtkIdType cell = 0; cell < 2; ++cell) {
+            vtkIdType count = 0;
+            const vtkIdType* vertices = nullptr;
+            smoothed->GetPolys()->GetCellAtId(cell, count, vertices);
+            QCOMPARE(count, vtkIdType{3});
+            for (vtkIdType corner = 0; corner < count; ++corner) {
+                std::array<double, 3> position{};
+                smoothed->GetPoint(vertices[corner], position.data());
+                QCOMPARE(position, mesh->vertices[static_cast<std::size_t>(cell * 3 + corner)]);
+            }
+        }
+
+        // 给两个已知 CAD 面分别发射射线，比较切换法线后的 VTK 单元顺序及命中点。
+        vtkNew<vtkCellPicker> picker;
+        for (auto* displayed : {original, smoothed}) {
+            mapper->SetInputData(displayed);
+            for (vtkIdType face = 0; face < 2; ++face) {
+                const double y = face == 0 ? 0.25 : -0.25;
+                double start[]{0.25, y, 1.0};
+                double end[]{0.25, y, -1.0};
+                QVERIFY(picker->Pick3DPoint(start, end, renderer));
+                QCOMPARE(picker->GetCellId(), face);
+                QVERIFY(std::abs(picker->GetPickPosition()[2] - std::max(0.0, -y * 0.1)) < 1e-9);
+            }
+        }
+    }
+    void cad_corner_normals_preserve_creases_and_fallback_per_corner() {
+        const auto mesh = std::make_shared<panta::visualization::SurfaceMeshSnapshot>();
+        mesh->vertices = {{{0, 0, 0}}, {{1, 0, 0}}, {{0, 1, 0}},
+                          {{1, 0, 0}}, {{0, 0, 0}}, {{0, -1, 0.1}}};
+        mesh->corner_normals = {{{0, 1, 0}}, {{0, 1, 0}}, {{0, 1, 0}},
+                                {{0, 0, 0}}, {{1, 0, 0}}, {{1, 0, 0}}};
+
+        vtkNew<vtkActor> actor;
+        panta::visualization::replace_primitive_geometry(actor, nullptr, mesh, false, {});
+        auto* mapper = vtkPolyDataMapper::SafeDownCast(actor->GetMapper());
+        QVERIFY(mapper != nullptr);
+        auto* poly_data = mapper->GetInput();
+        auto* normals = poly_data->GetPointData()->GetNormals();
+        QVERIFY(normals != nullptr);
+        QCOMPARE(normals->GetNumberOfTuples(), vtkIdType{6});
+        for (vtkIdType corner = 0; corner < 3; ++corner) {
+            QCOMPARE(normals->GetComponent(corner, 0), 0.0);
+            QCOMPARE(normals->GetComponent(corner, 1), 1.0);
+            QCOMPARE(normals->GetComponent(corner, 2), 0.0);
+        }
+        const double fallback_y = 0.1 / std::hypot(0.1, 1.0);
+        const double fallback_z = 1.0 / std::hypot(0.1, 1.0);
+        QVERIFY(std::abs(normals->GetComponent(3, 1) - fallback_y) < 1e-6);
+        QVERIFY(std::abs(normals->GetComponent(3, 2) - fallback_z) < 1e-6);
+        QCOMPARE(normals->GetComponent(4, 0), 1.0);
+        QCOMPARE(normals->GetComponent(4, 1), 0.0);
+        QCOMPARE(normals->GetComponent(5, 0), 1.0);
+        QCOMPARE(normals->GetComponent(5, 1), 0.0);
+
+        vtkNew<vtkWebGPURenderer> renderer;
+        renderer->AddActor(actor);
+        vtkNew<vtkCellPicker> picker;
+        double start[]{0.25, 0.25, 1.0};
+        double end[]{0.25, 0.25, -1.0};
+        QVERIFY(picker->Pick3DPoint(start, end, renderer));
+        QCOMPARE(picker->GetCellId(), vtkIdType{0});
+        QVERIFY(std::abs(picker->GetPickPosition()[2]) < 1e-9);
     }
 };
 QTEST_GUILESS_MAIN(PrimitiveSceneTest)

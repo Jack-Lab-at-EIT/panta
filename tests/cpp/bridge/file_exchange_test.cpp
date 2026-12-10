@@ -156,13 +156,22 @@ TEST(ProjectViewModelGeometryRepairTest, SaveNotificationCanSwitchToWelcome) {
 TEST(ProjectViewModelExternalSyncTest, GmshMeshesAndReusesNarrowStepRing) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
-    const auto path = geometry_fixture(QStringLiteral("narrow_splitring_mm.step"));
+    const auto path = fixture.filePath(QStringLiteral("narrow_splitring_mm.step"));
+    ASSERT_TRUE(QFile::copy(geometry_fixture(QStringLiteral("narrow_splitring_mm.step")), path));
     ProjectViewModel model;
     ASSERT_TRUE(finish_project_operation(
         model, model.createProject(QStringLiteral("Narrow ring"), fixture.path())));
     ASSERT_TRUE(panta::test::prepare_stl_import(model, path));
+    EXPECT_FALSE(model.importPreviewHasEmbeddedMesh());
     ASSERT_TRUE(panta::test::commit_stl_import(model, path, QString{}, false));
-    ASSERT_TRUE(wait_for_active_mesh(model, model.activeDocumentId()));
+    ASSERT_TRUE(wait_for_active_mesh(model, QStringLiteral("import-1")));
+    const auto original = model.mesh_snapshot();
+    ASSERT_FALSE(original->vertices.empty());
+    ASSERT_EQ(original->corner_normals.size(), original->vertices.size());
+    EXPECT_TRUE(std::ranges::any_of(original->corner_normals, [](const auto& normal) {
+        return normal[0] != 0.0F || normal[1] != 0.0F || normal[2] != 0.0F;
+    }));
+    ASSERT_TRUE(QFile::remove(path));
     ASSERT_TRUE(select_solid_mesh(model));
     model.generateVolumeMesh(0.5);
     QTRY_VERIFY_WITH_TIMEOUT(!model.volumeMeshBusy(), 30000);
@@ -180,6 +189,23 @@ TEST(ProjectViewModelExternalSyncTest, GmshMeshesAndReusesNarrowStepRing) {
     EXPECT_EQ(model.previewedVolumeMesh(), asset);
     ASSERT_TRUE(manifest.open(QIODevice::ReadOnly));
     EXPECT_EQ(manifest.readAll(), before);
+
+    ProjectViewModel reopened;
+    ASSERT_TRUE(finish_project_operation(reopened, reopened.openProject(model.currentPath())));
+    reopened.openImportRecord(QStringLiteral("import-1"));
+    ASSERT_TRUE(wait_for_active_mesh(reopened, QStringLiteral("import-1")));
+    EXPECT_EQ(reopened.mesh_snapshot()->vertices, original->vertices);
+    EXPECT_EQ(reopened.mesh_snapshot()->corner_normals, original->corner_normals);
+    reopened.previewVolumeMesh(QStringLiteral("import-1"), asset);
+    QTRY_COMPARE_WITH_TIMEOUT(reopened.previewedVolumeMesh(), asset, 20000);
+    ASSERT_TRUE(reopened.mesh_snapshot()->geometry);
+    EXPECT_TRUE(reopened.mesh_snapshot()->draw_edges);
+    EXPECT_TRUE(reopened.mesh_snapshot()->corner_normals.empty());
+    reopened.showSourceGeometry();
+    ASSERT_TRUE(wait_for_active_mesh(reopened, QStringLiteral("import-1")));
+    EXPECT_EQ(reopened.mesh_snapshot()->vertices, original->vertices);
+    EXPECT_EQ(reopened.mesh_snapshot()->corner_normals, original->corner_normals);
+    EXPECT_FALSE(reopened.mesh_snapshot()->draw_edges);
 }
 
 TEST(ProjectViewModelExternalSyncTest, StepImportReopensAndUsesSavedGeometryForMeshTool) {

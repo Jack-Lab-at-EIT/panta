@@ -80,7 +80,7 @@ use project_operation::{
 mod display;
 pub use display::MeshDisplayInput;
 use display::{
-    mesh_display_coordinates, mesh_display_error, mesh_display_revision,
+    mesh_display_coordinates, mesh_display_error, mesh_display_normals, mesh_display_revision,
     project_service_mesh_display_input,
 };
 mod mesh;
@@ -319,10 +319,12 @@ mod project_bridge {
 
     pub struct GeometryImportData {
         pub coordinates: Vec<f64>,
+        pub corner_normals: Vec<f32>,
         pub brep: Vec<u8>,
         pub embedded_triangle_count: u64,
         pub can_mesh_solid: bool,
         pub source_units: String,
+        pub preview_error: String,
     }
 
     pub struct GridInputCell {
@@ -672,6 +674,7 @@ mod project_bridge {
         ) -> Box<MeshDisplayInput>;
         /// 毫米坐标按三角面和顶点顺序排列，借用只在输入句柄存活期间有效。
         fn mesh_display_coordinates(input: &MeshDisplayInput) -> &[f64];
+        fn mesh_display_normals(input: &MeshDisplayInput) -> &[f32];
         fn mesh_display_revision(input: &MeshDisplayInput) -> u64;
         fn mesh_display_error(input: &MeshDisplayInput) -> ProjectDiagnostic;
 

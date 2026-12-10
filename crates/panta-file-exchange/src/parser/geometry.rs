@@ -22,6 +22,7 @@ pub(crate) fn validate(
     let summary = input.mesh.summary();
     if summary.triangle_count == 0
         || input.embedded_triangle_count > summary.triangle_count
+        || !input.mesh.has_valid_corner_normals()
         || (input.brep.is_empty()
             && (input.can_mesh_solid || input.embedded_triangle_count != summary.triangle_count))
         || summary.dimensions.iter().any(|value| !value.is_finite())

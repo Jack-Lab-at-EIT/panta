@@ -36,6 +36,12 @@ pub(super) fn mesh_display_coordinates(input: &MeshDisplayInput) -> &[f64] {
     })
 }
 
+pub(super) fn mesh_display_normals(input: &MeshDisplayInput) -> &[f32] {
+    input.mesh.as_ref().map_or(&[], |(mesh, _)| {
+        mesh.corner_normals.as_flattened().as_flattened()
+    })
+}
+
 pub(super) fn mesh_display_revision(input: &MeshDisplayInput) -> u64 {
     input.mesh.as_ref().map_or(0, |(_, revision)| *revision)
 }
@@ -58,6 +64,7 @@ mod tests {
         assert_eq!(mesh_display_error(&missing).code, "project.no_project");
         assert_eq!(mesh_display_error(&missing).category, "state");
         assert!(mesh_display_coordinates(&missing).is_empty());
+        assert!(mesh_display_normals(&missing).is_empty());
         crate::project_response::create_test_project(
             &mut service,
             fixture.root.display().to_string(),
@@ -80,10 +87,12 @@ mod tests {
         assert_eq!(error.category, "state");
         assert_eq!(error.detail, imported.id);
         assert!(mesh_display_coordinates(&unloaded).is_empty());
+        assert!(mesh_display_normals(&unloaded).is_empty());
         drop(service);
         std::thread::spawn(move || {
             assert!(mesh_display_error(&captured).code.is_empty());
             assert_eq!(mesh_display_revision(&captured), revision);
+            assert!(mesh_display_normals(&captured).is_empty());
             assert_eq!(
                 mesh_display_coordinates(&captured),
                 [0., 0., 0., 1., 0., 0., 0., 2., 0.]

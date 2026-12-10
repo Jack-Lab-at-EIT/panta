@@ -1,9 +1,36 @@
 /// 任务 009 的有效/无效 STEP 样例导入冒烟。夹具来源、单位与预期记录在
 /// tests/fixtures/geometry/README.md；断言值与该文件保持同步。
+#include "occt_import.hpp"
+#include <BRepPrimAPI_MakeBox.hxx>
+#include <BRepPrimAPI_MakeCylinder.hxx>
+#include <BRepPrimAPI_MakeSphere.hxx>
+#include <BRep_Builder.hxx>
+#include <BinTools.hxx>
+#include <BinTools_FormatVersion.hxx>
+#include <Geom_Plane.hxx>
+#include <Poly_Triangle.hxx>
+#include <Poly_Triangulation.hxx>
+#include <Standard_Handle.hxx>
+#include <TopLoc_Location.hxx>
+#include <TopoDS_Compound.hxx>
+#include <TopoDS_Face.hxx>
+#include <TopoDS_Shape.hxx>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <gp_Ax1.hxx>
+#include <gp_Dir.hxx>
+#include <gp_Pln.hxx>
+#include <gp_Pnt.hxx>
+#include <gp_Trsf.hxx>
+#include <gp_Vec.hxx>
 #include <gtest/gtest.h>
 #include <ios>
+#include <mutex>
+#include <numbers>
 #include <panta/geometry/geometry_import.hpp>
 #include <sstream>
 #include <string>
@@ -175,6 +202,184 @@ TEST(StepImport, ProjectAssetsUseMillimetrePreviewAndRestoreExactTopology) {
         EXPECT_NEAR(restored.summary.bbox_max[0],
                     imported.summary.source_unit_to_mm == 1.0 ? 10.0 : 1000.0, 1e-6);
     }
+}
+
+TEST(StepImport, PreviewBoundsSmallRoundWithoutTessellatingTheStoredBRep) {
+    constexpr double radius = 0.25;
+    const TopoDS_Shape source =
+        BRepPrimAPI_MakeCylinder(radius, 2.0, std::numbers::pi / 2.0).Shape();
+    std::ostringstream bin(std::ios::binary);
+    BinTools::Write(source, bin, true, false, BinTools_FormatVersion_VERSION_4);
+    std::istringstream step(panta::geometry::write_step_from_brep(bin.str()));
+    const auto preview = panta::geometry::prepare_step_asset(step);
+    ASSERT_EQ(preview.status, GeometryImportStatus::kNone) << preview.detail;
+    ASSERT_EQ(preview.summary.faces, 5U);
+    EXPECT_TRUE(preview.can_mesh_solid);
+    EXPECT_EQ(preview.embedded_triangle_count, 0U);
+    ASSERT_EQ(preview.corner_normals.size(), preview.triangles.size());
+
+    std::size_t curved_triangles = 0;
+    double worst_sagitta = 0.0;
+    for (std::size_t index = 0; index < preview.triangles.size(); ++index) {
+        const auto& triangle = preview.triangles[index];
+        const auto [bottom, top] =
+            std::ranges::minmax_element(triangle, {}, [](const auto& p) { return p[2]; });
+        if ((*top)[2] - (*bottom)[2] > 1e-8 && std::ranges::all_of(triangle, [](const auto& p) {
+                return std::abs(std::hypot(p[0], p[1]) - radius) < 1e-8;
+            })) {
+            ++curved_triangles;
+            for (std::size_t i = 0; i < triangle.size(); ++i) {
+                const auto& a = triangle[i];
+                const auto& b = triangle[(i + 1) % triangle.size()];
+                const auto& normal = preview.corner_normals[index][i];
+                EXPECT_NEAR(normal[0], a[0] / radius, 1e-6);
+                EXPECT_NEAR(normal[1], a[1] / radius, 1e-6);
+                EXPECT_NEAR(normal[2], 0.0, 1e-6);
+                worst_sagitta = std::max(
+                    worst_sagitta, radius - std::hypot((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0));
+            }
+        }
+    }
+    ASSERT_GT(curved_triangles, 2U);
+    // 名义圆柱弦高，容许 OCCT 交换往返的 1e-8 mm 坐标舍入。
+    EXPECT_GT(worst_sagitta, 0.0);
+    EXPECT_LE(worst_sagitta, std::hypot(0.25, 0.25, 2.0) * 0.0001 + 1e-8);
+
+    const std::lock_guard lock(panta::geometry::detail::occt_mutex());
+    std::istringstream saved(preview.brep, std::ios::binary);
+    TopoDS_Shape saved_shape;
+    BinTools::Read(saved_shape, saved);
+    ASSERT_FALSE(saved_shape.IsNull());
+    panta::geometry::detail::DecodedShape decoded;
+    decoded.shape = saved_shape;
+    const auto regenerated =
+        panta::geometry::detail::build_geometry_asset(std::move(decoded), "B-rep");
+    ASSERT_EQ(regenerated.status, GeometryImportStatus::kNone) << regenerated.detail;
+    EXPECT_EQ(regenerated.embedded_triangle_count, 0U);
+    EXPECT_EQ(regenerated.triangles, preview.triangles);
+    EXPECT_EQ(regenerated.corner_normals, preview.corner_normals);
+}
+
+TEST(StepImport, LargePartKeepsSmallRoundOutlineAndReversedNormals) {
+    const std::lock_guard lock(panta::geometry::detail::occt_mutex());
+    constexpr double radius = 3.0;
+    gp_Trsf placement;
+    placement.SetRotation(gp_Ax1(gp_Pnt(), gp_Dir(0, 1, 0)), std::numbers::pi / 2.0);
+    placement.SetTranslationPart(gp_Vec(7, 8, 9));
+    const auto inverse = placement.Inverted();
+    panta::geometry::detail::DecodedShape decoded;
+    decoded.shape = BRepPrimAPI_MakeCylinder(radius, 240.0, std::numbers::pi / 2.0)
+                        .Shape()
+                        .Reversed()
+                        .Moved(TopLoc_Location(placement));
+    const auto preview = panta::geometry::detail::build_geometry_asset(std::move(decoded), "STEP");
+    ASSERT_EQ(preview.status, GeometryImportStatus::kNone) << preview.detail;
+    ASSERT_EQ(preview.corner_normals.size(), preview.triangles.size());
+    std::size_t curved_triangles = 0;
+    std::size_t flat_caps = 0;
+    double worst_sagitta = 0.0;
+    for (std::size_t index = 0; index < preview.triangles.size(); ++index) {
+        const auto& triangle = preview.triangles[index];
+        const auto& normals = preview.corner_normals[index];
+        std::array<gp_Pnt, 3> local;
+        std::ranges::transform(triangle, local.begin(), [&inverse](const auto& p) {
+            return gp_Pnt(p[0], p[1], p[2]).Transformed(inverse);
+        });
+        if (std::abs(local[0].Z() - local[1].Z()) < 1e-6 &&
+            std::abs(local[0].Z() - local[2].Z()) < 1e-6) {
+            EXPECT_EQ(normals, panta::geometry::SurfaceTriangleNormals{});
+            ++flat_caps;
+        } else if (std::ranges::all_of(local, [](const auto& p) {
+                       return std::abs(std::hypot(p.X(), p.Y()) - radius) < 1e-6;
+                   })) {
+            ++curved_triangles;
+            for (std::size_t corner = 0; corner < triangle.size(); ++corner) {
+                const auto& point = local[corner];
+                const auto& normal = normals[corner];
+                const auto expected = gp_Dir(-point.X(), -point.Y(), 0).Transformed(placement);
+                EXPECT_NEAR(normal[0], expected.X(), 1e-6);
+                EXPECT_NEAR(normal[1], expected.Y(), 1e-6);
+                EXPECT_NEAR(normal[2], expected.Z(), 1e-6);
+                const auto& next = local[(corner + 1) % local.size()];
+                worst_sagitta =
+                    std::max(worst_sagitta, radius - std::hypot((point.X() + next.X()) / 2.0,
+                                                                (point.Y() + next.Y()) / 2.0));
+            }
+        }
+    }
+    EXPECT_GT(curved_triangles, 0U);
+    EXPECT_GT(flat_caps, 0U);
+    // 半径 3 mm 时，0.15 rad 圆心角对应约 8.4 μm 弦高。
+    EXPECT_GT(worst_sagitta, 0.0);
+    EXPECT_LE(worst_sagitta, radius * (1.0 - std::cos(0.15 / 2.0)) + 1e-6);
+}
+
+TEST(StepImport, BadPreciseFaceReportsExhaustedPreviewWithoutPublishingPartialTriangles) {
+    const std::lock_guard lock(panta::geometry::detail::occt_mutex());
+    BRep_Builder builder;
+    TopoDS_Compound source;
+    builder.MakeCompound(source);
+    builder.Add(source, BRepPrimAPI_MakeBox(1.0, 1.0, 1.0).Shape());
+    // 保留精确支撑平面，但没有可供三角化的裁剪线框。
+    for (int i = 0; i < 2; ++i) {
+        TopoDS_Face broken;
+        builder.MakeFace(broken, new Geom_Plane(gp_Pln()), 1e-7);
+        builder.Add(source, broken);
+    }
+    panta::geometry::detail::DecodedShape decoded;
+    decoded.shape = source;
+    const auto failed = panta::geometry::detail::build_geometry_asset(std::move(decoded), "STEP");
+    ASSERT_EQ(failed.status, GeometryImportStatus::kPreviewFailed) << failed.detail;
+    EXPECT_NE(failed.detail.find("after 3 attempts: CAD face 6"), std::string::npos)
+        << failed.detail;
+    EXPECT_NE(failed.detail.find("2 failed faces"), std::string::npos) << failed.detail;
+    EXPECT_EQ(failed.summary.faces, 8U);
+    EXPECT_TRUE(failed.triangles.empty());
+    EXPECT_TRUE(failed.brep.empty());
+}
+
+TEST(StepImport, PreviewKeepsDiscreteFaceAlongsideGeneratedExactFaces) {
+    const std::lock_guard lock(panta::geometry::detail::occt_mutex());
+    BRep_Builder builder;
+    TopoDS_Compound source;
+    builder.MakeCompound(source);
+    builder.Add(source, BRepPrimAPI_MakeCylinder(1.0, 1.0).Shape());
+    const occ::handle<Poly_Triangulation> mesh = new Poly_Triangulation(3, 1, false);
+    mesh->SetNode(1, gp_Pnt(2, 0, 0));
+    mesh->SetNode(2, gp_Pnt(3, 0, 0));
+    mesh->SetNode(3, gp_Pnt(2, 1, 0));
+    mesh->SetTriangle(1, Poly_Triangle(1, 2, 3));
+    TopoDS_Face discrete;
+    builder.MakeFace(discrete, mesh);
+    builder.Add(source, discrete);
+
+    panta::geometry::detail::DecodedShape decoded;
+    decoded.shape = source;
+    const auto preview = panta::geometry::detail::build_geometry_asset(std::move(decoded), "STEP");
+    ASSERT_EQ(preview.status, GeometryImportStatus::kNone) << preview.detail;
+    ASSERT_GT(preview.triangles.size(), 13U);
+    ASSERT_EQ(preview.corner_normals.size(), preview.triangles.size());
+    EXPECT_EQ(preview.embedded_triangle_count, 1U);
+    EXPECT_EQ(preview.triangles.front(),
+              (panta::geometry::SurfaceTriangle{{{2, 0, 0}, {3, 0, 0}, {2, 1, 0}}}));
+    EXPECT_EQ(preview.corner_normals.front(), panta::geometry::SurfaceTriangleNormals{});
+    EXPECT_TRUE(std::ranges::any_of(preview.corner_normals, [](const auto& normals) {
+        return normals != panta::geometry::SurfaceTriangleNormals{};
+    }));
+    EXPECT_FALSE(preview.can_mesh_solid);
+}
+
+TEST(StepImport, LargeCurvedFaceKeepsPreviewTriangleDensityBounded) {
+    const std::lock_guard lock(panta::geometry::detail::occt_mutex());
+    panta::geometry::detail::DecodedShape decoded;
+    decoded.shape = BRepPrimAPI_MakeSphere(200.0).Shape();
+    const auto preview = panta::geometry::detail::build_geometry_asset(std::move(decoded), "STEP");
+    ASSERT_EQ(preview.status, GeometryImportStatus::kNone) << preview.detail;
+    EXPECT_EQ(preview.summary.faces, 1U);
+    EXPECT_TRUE(preview.can_mesh_solid);
+    // 激进的面内挠度曾为此球面生成逾 11 万片。留出不同 OCCT 平台离散结果的余量。
+    EXPECT_GT(preview.triangles.size(), 128U);
+    EXPECT_LT(preview.triangles.size(), 20000U);
 }
 
 TEST(StepImport, ProjectAssetsKeepBothAttachedAndDiscreteAp242Triangulations) {

@@ -407,6 +407,9 @@ pub fn project_error_message_key(code: &str) -> Cow<'static, str> {
         "project.import_unsupported_units" => "Choose valid STL import options.",
         "project.import_source_changed" => "The file changed after preview. Select it again.",
         "project.import_parse_failed" => "The selected file could not be read.",
+        "project.import_preview_failed" => {
+            "The CAD geometry was read, but its display preview could not be generated."
+        }
         "project.import_asset_write_failed" => "The asset could not be saved into the project.",
         "project.import_recovery_required" => {
             "The import outcome could not be confirmed. Reopen the project to recover it before making changes."

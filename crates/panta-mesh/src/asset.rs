@@ -8,8 +8,8 @@ use zstd::stream::{Decoder, Encoder};
 
 mod indexed_payload;
 use indexed_payload::{
-    IndexedPayloadCounts, decode_indexed, decode_surface, encode_indexed_asset,
-    encode_surface_asset,
+    IndexedPayloadCounts, decode_indexed, decode_shaded_surface, decode_surface,
+    encode_indexed_asset, encode_surface_asset,
 };
 
 const MAGIC: &[u8; 8] = b"PNTMESH\0";
@@ -18,6 +18,7 @@ const HEADER_SIZE: usize = 56;
 const SURFACE_COUNT_BYTES: usize = size_of::<u64>();
 const SURFACE_TRIANGLE_BYTES: usize = 3 * 3 * size_of::<f64>();
 const SURFACE_KIND: u8 = 1;
+const SHADED_SURFACE_KIND: u8 = 4;
 const TET_KIND: u8 = 2;
 const INDEXED_KIND: u8 = 3;
 const ZSTD_CODEC: u8 = 1;
@@ -190,6 +191,10 @@ pub fn decode_mesh_asset_with_digest(bytes: &[u8]) -> Result<(MeshAsset, String)
             decode_surface(reader, maximum_decoded_size(payload.len() as u64))
         })
         .map(MeshAsset::Surface),
+        SHADED_SURFACE_KIND => decode_payload(payload, |reader| {
+            decode_shaded_surface(reader, maximum_decoded_size(payload.len() as u64))
+        })
+        .map(MeshAsset::Surface),
         TET_KIND => decode_payload(payload, decode_volume).map(MeshAsset::Volume),
         INDEXED_KIND => decode_payload(payload, |reader| {
             decode_indexed(reader, maximum_decoded_size(payload.len() as u64))
@@ -213,7 +218,10 @@ pub fn mesh_asset_encoded_len(header: &[u8]) -> Result<usize, MeshAssetError> {
     if version != MESH_ASSET_FORMAT_VERSION {
         return Err(MeshAssetError::UnsupportedVersion(version));
     }
-    if !matches!(header[12], SURFACE_KIND | TET_KIND | INDEXED_KIND) {
+    if !matches!(
+        header[12],
+        SURFACE_KIND | TET_KIND | INDEXED_KIND | SHADED_SURFACE_KIND
+    ) {
         return Err(MeshAssetError::UnsupportedKind(header[12]));
     }
     if header[13] != 1 {
@@ -600,8 +608,8 @@ fn ensure_decompressed_eof(reader: &mut (impl Read + ?Sized)) -> Result<(), Mesh
 #[cfg(test)]
 mod tests {
     use super::{
-        HEADER_SIZE, MeshAsset, MeshAssetError, VolumeAssetMetadata, decode_mesh_asset,
-        encode_mesh_asset, mesh_asset_encoded_len, read_indexed_mesh_counts,
+        HEADER_SIZE, MeshAsset, MeshAssetError, SHADED_SURFACE_KIND, VolumeAssetMetadata,
+        decode_mesh_asset, encode_mesh_asset, mesh_asset_encoded_len, read_indexed_mesh_counts,
         read_volume_asset_metadata, surface_mesh_expanded_bytes,
     };
     use crate::{
@@ -620,6 +628,7 @@ mod tests {
         let d = [-0.0, 0.0, 0.0];
         let mesh = MeshAsset::Surface(SurfaceMesh {
             triangles: vec![[a, b, c], [d, c, b]],
+            corner_normals: Vec::new(),
         });
         let (bytes, _) = encode_mesh_asset(&mesh)?;
         let raw_payload = zstd::stream::decode_all(&bytes[HEADER_SIZE..])?;
@@ -660,6 +669,7 @@ mod tests {
     {
         let mesh = MeshAsset::Surface(SurfaceMesh {
             triangles: vec![[[1.0, 2.0, 3.0]; 3]],
+            corner_normals: Vec::new(),
         });
         let (mut bytes, digest) = encode_mesh_asset(&mesh)?;
         assert!(digest.starts_with("sha256:"));
@@ -669,6 +679,50 @@ mod tests {
             decode_mesh_asset(&bytes),
             Err(MeshAssetError::ChecksumMismatch)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn shaded_surface_round_trips_corner_normals() -> Result<(), Box<dyn std::error::Error>> {
+        let mesh = MeshAsset::Surface(SurfaceMesh {
+            triangles: vec![[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]],
+            corner_normals: vec![[[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [0.0; 3]]],
+        });
+        let (bytes, _) = encode_mesh_asset(&mesh)?;
+        assert_eq!(bytes[12], SHADED_SURFACE_KIND);
+        assert_eq!(decode_mesh_asset(&bytes)?, mesh);
+        Ok(())
+    }
+
+    #[test]
+    fn shaded_surface_rejects_malformed_normal_payload() -> Result<(), Box<dyn std::error::Error>> {
+        let mesh = MeshAsset::Surface(SurfaceMesh {
+            triangles: vec![[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]],
+            corner_normals: vec![[[0.0, 0.0, 1.0]; 3]],
+        });
+        let (bytes, _) = encode_mesh_asset(&mesh)?;
+        let mut raw = zstd::stream::decode_all(&bytes[HEADER_SIZE..])?;
+        let last_component = raw.len() - size_of::<f32>();
+        let truncated = sidecar_with_repacked_payload(&bytes, &raw[..raw.len() - 1])?;
+        assert_eq!(
+            decode_mesh_asset(&truncated),
+            Err(MeshAssetError::InvalidLength)
+        );
+        raw.push(0);
+        let extended = sidecar_with_repacked_payload(&bytes, &raw)?;
+        assert_eq!(
+            decode_mesh_asset(&extended),
+            Err(MeshAssetError::InvalidLength)
+        );
+        raw.pop();
+        for component in [f32::NAN, 2.0] {
+            raw[last_component..].copy_from_slice(&component.to_le_bytes());
+            let invalid = sidecar_with_repacked_payload(&bytes, &raw)?;
+            assert_eq!(
+                decode_mesh_asset(&invalid),
+                Err(MeshAssetError::InvalidMesh)
+            );
+        }
         Ok(())
     }
 
@@ -741,6 +795,7 @@ mod tests {
     fn zstd_sidecar_compresses_repeated_surface_data() -> Result<(), Box<dyn std::error::Error>> {
         let mesh = MeshAsset::Surface(SurfaceMesh {
             triangles: vec![[[1.0, 2.0, 3.0]; 3]; 1_000],
+            corner_normals: Vec::new(),
         });
         let (bytes, _) = encode_mesh_asset(&mesh)?;
 
@@ -754,6 +809,7 @@ mod tests {
     fn unsupported_version_is_reported() -> Result<(), Box<dyn std::error::Error>> {
         let (mut bytes, _) = encode_mesh_asset(&MeshAsset::Surface(SurfaceMesh {
             triangles: vec![[[0.0; 3]; 3]],
+            corner_normals: Vec::new(),
         }))?;
         for version in [2_u32, 99] {
             bytes[8..12].copy_from_slice(&version.to_le_bytes());
@@ -832,6 +888,7 @@ mod tests {
     fn unsupported_codec_is_reported() -> Result<(), Box<dyn std::error::Error>> {
         let (mut bytes, _) = encode_mesh_asset(&MeshAsset::Surface(SurfaceMesh {
             triangles: vec![[[0.0; 3]; 3]],
+            corner_normals: Vec::new(),
         }))?;
         bytes[14] = 99;
 
@@ -847,6 +904,7 @@ mod tests {
     {
         let (bytes, _) = encode_mesh_asset(&MeshAsset::Surface(SurfaceMesh {
             triangles: vec![[[0.0; 3]; 3]],
+            corner_normals: Vec::new(),
         }))?;
         let mut decoder = zstd::stream::read::Decoder::new(&bytes[56..])?;
         let mut raw_payload = Vec::new();
@@ -865,6 +923,7 @@ mod tests {
     fn truncated_zstd_frame_is_rejected() -> Result<(), Box<dyn std::error::Error>> {
         let (original, _) = encode_mesh_asset(&MeshAsset::Surface(SurfaceMesh {
             triangles: vec![[[0.0; 3]; 3]],
+            corner_normals: Vec::new(),
         }))?;
         let mut truncated_payload = original[56..].to_vec();
         truncated_payload.pop();
@@ -878,6 +937,7 @@ mod tests {
     fn zstd_output_read_ahead_preserves_error_priority() -> Result<(), Box<dyn std::error::Error>> {
         let (original, _) = encode_mesh_asset(&MeshAsset::Surface(SurfaceMesh {
             triangles: vec![[[0.0; 3]; 3]; 3],
+            corner_normals: Vec::new(),
         }))?;
         let mut raw = zstd::stream::decode_all(&original[HEADER_SIZE..])?;
         for (coordinate, expected) in [
@@ -902,6 +962,7 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let (original, _) = encode_mesh_asset(&MeshAsset::Surface(SurfaceMesh {
             triangles: vec![[[0.0; 3]; 3]],
+            corner_normals: Vec::new(),
         }))?;
         let mut decoder = zstd::stream::read::Decoder::new(&original[56..])?;
         let mut raw_payload = Vec::new();
@@ -921,6 +982,7 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let (mut bytes, _) = encode_mesh_asset(&MeshAsset::Surface(SurfaceMesh {
             triangles: vec![[[0.0; 3]; 3]],
+            corner_normals: Vec::new(),
         }))?;
         let payload_size = (2_u64 * 1024 * 1024 * 1024).to_le_bytes();
         bytes[16..24].copy_from_slice(&payload_size);

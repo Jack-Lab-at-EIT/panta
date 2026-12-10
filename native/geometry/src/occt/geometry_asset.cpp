@@ -1,14 +1,26 @@
 /// 共用 B-rep 载荷和显示网格派生，保持显示离散化与保存的形状独立。
 #include "occt_import.hpp"
 #include "shape_repository_internal.hpp"
+#include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepCheck_Analyzer.hxx>
+#include <BRepLProp_SLProps.hxx>
+#include <BRepMesh_Context.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <BRep_Tool.hxx>
 #include <BinTools.hxx>
 #include <BinTools_FormatVersion.hxx>
 #include <Bnd_Box.hxx>
+#include <GeomAbs_SurfaceType.hxx>
+#include <IMeshData_Face.hxx>
+#include <IMeshData_Model.hxx>
+#include <IMeshData_Status.hxx>
+#include <IMeshTools_Parameters.hxx>
+#include <Poly_Triangulation.hxx>
+#include <Precision.hxx>
+#include <Standard_Failure.hxx>
+#include <Standard_Handle.hxx>
 #include <TopAbs_Orientation.hxx>
 #include <TopAbs_ShapeEnum.hxx>
 #include <TopExp.hxx>
@@ -21,6 +33,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <gp_Dir.hxx>
+#include <gp_Pnt2d.hxx>
+#include <gp_Vec.hxx>
 #include <ios>
 #include <panta/geometry/geometry_import.hpp>
 #include <sstream>
@@ -99,18 +114,74 @@ bool can_mesh_solid(const TopoDS_Shape& shape) {
     return solid.ShapeType() == TopAbs_SOLID && BRepCheck_Analyzer(solid).IsValid();
 }
 
-static bool append_face_triangles(const TopoDS_Face& face, std::vector<SurfaceTriangle>& output,
-                                  bool check_geometry_bounds) {
+namespace {
+
+bool has_area(const SurfaceTriangle& triangle) {
+    const auto& [a, b, c] = triangle;
+    const gp_Vec ab(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    const gp_Vec ac(c[0] - a[0], c[1] - a[1], c[2] - a[2]);
+    const auto cross = ab.Crossed(ac);
+    const auto area_twice = std::hypot(cross.X(), cross.Y(), cross.Z());
+    return std::isfinite(area_twice) && area_twice > 0.0;
+}
+
+std::vector<SurfaceNormal> sample_face_normals(const TopoDS_Face& face,
+                                               const Poly_Triangulation& mesh) {
+    if (!mesh.HasUVNodes() || BRep_Tool::Surface(face).IsNull())
+        return {};
+    try {
+        // 适配器包含面的位置变换。逐面采样保留同一顶点在锐边两侧的不同法线。
+        const BRepAdaptor_Surface surface(face, false);
+        if (surface.GetType() == GeomAbs_Plane)
+            return {};
+        BRepLProp_SLProps properties(surface, 1, Precision::Confusion());
+        std::vector<SurfaceNormal> normals(static_cast<std::size_t>(mesh.NbNodes()));
+        const float direction = face.Orientation() == TopAbs_REVERSED ? -1.0F : 1.0F;
+        for (int index = 1; index <= mesh.NbNodes(); ++index) {
+            const auto uv = mesh.UVNode(index);
+            if (!std::isfinite(uv.X()) || !std::isfinite(uv.Y()))
+                continue;
+            try {
+                properties.SetParameters(uv.X(), uv.Y());
+                if (properties.IsNormalDefined()) {
+                    const auto& normal = properties.Normal();
+                    if (std::isfinite(normal.X()) && std::isfinite(normal.Y()) &&
+                        std::isfinite(normal.Z())) {
+                        normals[static_cast<std::size_t>(index - 1)] = {
+                            direction * static_cast<float>(normal.X()),
+                            direction * static_cast<float>(normal.Y()),
+                            direction * static_cast<float>(normal.Z())};
+                    }
+                }
+            } catch (const Standard_Failure&) {
+                // 单个奇点可用面片法线。法线采样不影响已校验的显示几何。
+                continue;
+            }
+        }
+        return normals;
+    } catch (const Standard_Failure&) {
+        return {};
+    }
+}
+
+bool append_face_triangles(const TopoDS_Face& face, GeometryProjectAsset& output, bool embedded,
+                           PreviewNormals preview_normals) {
     TopLoc_Location location;
     const auto& mesh = BRep_Tool::Triangulation(face, location);
     if (mesh.IsNull())
         return true;
     Bnd_Box exact_bounds;
-    if (check_geometry_bounds && !BRep_Tool::Surface(face).IsNull()) {
+    if (embedded && !BRep_Tool::Surface(face).IsNull()) {
         BRepBndLib::AddOptimal(face, exact_bounds, false, true);
         if (std::isfinite(mesh->Deflection()) && mesh->Deflection() > 0.0)
             exact_bounds.Enlarge(mesh->Deflection());
     }
+    const auto normals = preview_normals == PreviewNormals::kCadSurface
+                             ? sample_face_normals(face, *mesh)
+                             : std::vector<SurfaceNormal>{};
+    const bool keep_normals = !normals.empty() || !output.corner_normals.empty();
+    if (keep_normals)
+        output.corner_normals.resize(output.triangles.size());
     bool valid = true;
     for (int index = 1; index <= mesh->NbTriangles(); ++index) {
         std::array<int, 3> nodes{};
@@ -131,9 +202,18 @@ static bool append_face_triangles(const TopoDS_Face& face, std::vector<SurfaceTr
                      std::isfinite(point.Z()) &&
                      (exact_bounds.IsVoid() || !exact_bounds.IsOut(point));
         }
-        if (usable && triangle[0] != triangle[1] && triangle[1] != triangle[2] &&
-            triangle[0] != triangle[2]) {
-            output.push_back(triangle);
+        if (usable && (embedded ? triangle[0] != triangle[1] && triangle[1] != triangle[2] &&
+                                      triangle[0] != triangle[2]
+                                : has_area(triangle))) {
+            output.triangles.push_back(triangle);
+            if (keep_normals) {
+                SurfaceTriangleNormals corners{};
+                if (!normals.empty()) {
+                    for (std::size_t vertex = 0; vertex < nodes.size(); ++vertex)
+                        corners[vertex] = normals[static_cast<std::size_t>(nodes[vertex] - 1)];
+                }
+                output.corner_normals.push_back(corners);
+            }
         } else {
             valid = false;
         }
@@ -141,7 +221,96 @@ static bool append_face_triangles(const TopoDS_Face& face, std::vector<SurfaceTr
     return valid;
 }
 
-GeometryProjectAsset build_geometry_asset(DecodedShape decoded, std::string_view source_format) {
+std::string tessellate_preview(const TopoDS_Shape& source, const ShapeFaceMap& faces,
+                               const std::vector<int>& missing_faces, double span,
+                               PreviewNormals normals, GeometryProjectAsset& output) {
+    // 边的角挠度限制小圆角的转折。面内采用较疏的目标，避免大件的宽曲面被过度细分。
+    const double edge_target = std::max(span * 0.0001, 1e-5);
+    const double interior_target = std::max(span * 0.001, edge_target);
+    constexpr std::array scales{1.0, 0.5, 0.25};
+    const auto embedded_count = output.triangles.size();
+    const auto embedded_normal_count = output.corner_normals.size();
+    std::string error;
+    for (const auto scale : scales) {
+        // 同一尝试内共同三角化共享边。重新复制以清除上一次尝试的边多边形和面片。
+        int index = 0;
+        try {
+            BRepBuilderAPI_Copy copy(source, true, false);
+            IMeshTools_Parameters parameters;
+            parameters.Deflection = edge_target * scale;
+            parameters.DeflectionInterior = interior_target * scale;
+            parameters.Angle = 0.15;
+            parameters.AngleInterior = 1.0;
+            parameters.AdjustMinSize = true;
+            // 保留本次离散模型，以便在混合精确面和内嵌面片时按面核对 OCCT 状态。
+            parameters.CleanModel = false;
+            const occ::handle<BRepMesh_Context> context = new BRepMesh_Context;
+            BRepMesh_IncrementalMesh mesher;
+            mesher.SetShape(copy.Shape());
+            mesher.ChangeParameters() = parameters;
+            mesher.Perform(context);
+            constexpr int mesh_errors = IMeshData_OpenWire | IMeshData_SelfIntersectingWire |
+                                        IMeshData_Failure | IMeshData_UnorientedWire |
+                                        IMeshData_TooFewPoints | IMeshData_UserBreak;
+            ShapeFaceMap rejected;
+            const auto& model = context->GetModel();
+            if (!model.IsNull()) {
+                for (int face_index = 0; face_index < model->FacesNb(); ++face_index) {
+                    const auto& face = model->GetFace(face_index);
+                    if ((face->GetStatusMask() & mesh_errors) != 0)
+                        rejected.Add(face->GetFace());
+                }
+            }
+
+            error.clear();
+            int first_failed = 0;
+            std::size_t failed_count = 0;
+            for (const auto face_index : missing_faces) {
+                index = face_index;
+                const auto before = output.triangles.size();
+                const auto normals_before = output.corner_normals.size();
+                const auto& source_face = faces(index);
+                // ModifiedShape 按拓扑映射返回副本，累积绕向由来源面的遍历顺序决定。
+                const auto mapped =
+                    copy.ModifiedShape(source_face).Oriented(source_face.Orientation());
+                if (mapped.IsNull() || rejected.Contains(mapped) ||
+                    !append_face_triangles(TopoDS::Face(mapped), output, false, normals) ||
+                    output.triangles.size() == before) {
+                    if (failed_count++ == 0)
+                        first_failed = index;
+                }
+                if (failed_count != 0) {
+                    output.triangles.resize(before);
+                    output.corner_normals.resize(normals_before);
+                }
+            }
+            const int status = mesher.GetStatusFlags();
+            if (failed_count != 0) {
+                error = "CAD face " + std::to_string(first_failed - 1) +
+                        " has no complete usable triangulation (" + std::to_string(failed_count) +
+                        " failed faces, OCCT status " + std::to_string(status) + ")";
+            } else if (!mesher.IsDone() || model.IsNull() || (status & IMeshData_UserBreak) != 0) {
+                error =
+                    "OCCT reported a triangulation failure (status " + std::to_string(status) + ")";
+            } else {
+                return {};
+            }
+        } catch (const Standard_Failure& failure) {
+            error =
+                index == 0 ? "OCCT triangulation failed" : "CAD face " + std::to_string(index - 1);
+            error += ": ";
+            error += failure.what();
+        }
+        output.triangles.resize(embedded_count);
+        output.corner_normals.resize(embedded_normal_count);
+    }
+    return "after " + std::to_string(scales.size()) + " attempts: " + error;
+}
+
+} // namespace
+
+GeometryProjectAsset build_geometry_asset(DecodedShape decoded, std::string_view source_format,
+                                          PreviewNormals normals) {
     GeometryProjectAsset result;
     result.status = decoded.status;
     result.detail = std::move(decoded.detail);
@@ -153,11 +322,11 @@ GeometryProjectAsset build_geometry_asset(DecodedShape decoded, std::string_view
     ShapeFaceMap faces;
     summarize_geometry(decoded.shape, result.summary, faces);
     bool exact = false;
-    std::vector<TopoDS_Face> missing_preview;
+    std::vector<int> missing_preview;
     for (int index = 1; index <= faces.Extent(); ++index) {
         const TopoDS_Face& face = TopoDS::Face(faces(index));
         const auto before = result.triangles.size();
-        if (!append_face_triangles(face, result.triangles, true)) {
+        if (!append_face_triangles(face, result, true, normals)) {
             result.status = GeometryImportStatus::kParseFailed;
             result.detail = "invalid triangle in the embedded " + format + " surface mesh";
             return result;
@@ -165,7 +334,7 @@ GeometryProjectAsset build_geometry_asset(DecodedShape decoded, std::string_view
         if (!BRep_Tool::Surface(face).IsNull()) {
             exact = true;
             if (result.triangles.size() == before)
-                missing_preview.push_back(face);
+                missing_preview.push_back(index);
         } else if (result.triangles.size() == before) {
             result.status = GeometryImportStatus::kEmptyResult;
             result.detail = "a discrete " + format + " face has no usable triangles";
@@ -173,6 +342,21 @@ GeometryProjectAsset build_geometry_asset(DecodedShape decoded, std::string_view
         }
     }
     result.embedded_triangle_count = result.triangles.size();
+    if (!missing_preview.empty()) {
+        const auto& min = result.summary.bbox_min;
+        const auto& max = result.summary.bbox_max;
+        const double span = std::hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
+        const auto error =
+            tessellate_preview(decoded.shape, faces, missing_preview, span, normals, result);
+        if (!error.empty()) {
+            result.status = GeometryImportStatus::kPreviewFailed;
+            result.detail = "could not build the " + format + " display preview " + error;
+            result.triangles.clear();
+            result.corner_normals.clear();
+            result.embedded_triangle_count = 0;
+            return result;
+        }
+    }
     if (exact) {
         std::ostringstream archive(std::ios::binary);
         BinTools::Write(decoded.shape, archive, true, false, BinTools_FormatVersion_VERSION_4);
@@ -183,25 +367,6 @@ GeometryProjectAsset build_geometry_asset(DecodedShape decoded, std::string_view
         }
         result.brep = std::move(archive).str();
         result.can_mesh_solid = can_mesh_solid(decoded.shape);
-    }
-    if (!missing_preview.empty()) {
-        // Tessellate a separate shape so display precision cannot change the saved model.
-        BRepBuilderAPI_Copy copy(decoded.shape, true, false);
-        const auto& min = result.summary.bbox_min;
-        const auto& max = result.summary.bbox_max;
-        const double span = std::hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
-        const BRepMesh_IncrementalMesh mesher(copy.Shape(), std::max(span * 0.001, 1e-6));
-        for (const auto& face : missing_preview) {
-            const auto before = result.triangles.size();
-            const auto mapped = copy.ModifiedShape(face);
-            if (!mapped.IsNull())
-                append_face_triangles(TopoDS::Face(mapped), result.triangles, false);
-            if (result.triangles.size() == before) {
-                result.status = GeometryImportStatus::kEmptyResult;
-                result.detail = "could not tessellate a " + format + " geometry face";
-                return result;
-            }
-        }
     }
     if (result.triangles.empty()) {
         result.status = GeometryImportStatus::kEmptyResult;

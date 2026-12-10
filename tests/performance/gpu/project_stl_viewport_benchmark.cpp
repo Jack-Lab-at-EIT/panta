@@ -386,7 +386,9 @@ int main(int argc, char* argv[]) try {
         }
         const auto mesh_payload_estimate_bytes =
             static_cast<std::uint64_t>(snapshot->vertices.capacity()) *
-            static_cast<std::uint64_t>(sizeof(snapshot->vertices[0]));
+                static_cast<std::uint64_t>(sizeof(snapshot->vertices[0])) +
+            static_cast<std::uint64_t>(snapshot->corner_normals.capacity()) *
+                static_cast<std::uint64_t>(sizeof(snapshot->corner_normals[0]));
         loaded.push_back({id, names[index], mesh_payload_estimate_bytes});
         std::cout << "initial_render file=" << names[index].toStdString()
                   << " triangles=" << snapshot->vertices.size() / 3
@@ -466,6 +468,10 @@ int main(int argc, char* argv[]) try {
         std::cout << "memory_after_frame_cycles file=" << document.name.toStdString() << ' ';
         print_memory("document_complete", {resident_bytes(), peak_rss_bytes()},
                      project_mesh_payload_estimate(loaded));
+        if (presentation) {
+            window.setTitle(document.name);
+        }
+        diagnostic_pause.at("document_complete");
     }
     print_memory("after_frame_cycles", {resident_bytes(), peak_rss_bytes()},
                  project_mesh_payload_estimate(loaded));

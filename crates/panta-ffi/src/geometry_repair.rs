@@ -75,7 +75,7 @@ pub(super) fn geometry_repair_candidate(
         tolerance_mm: (source.0.format() == "step").then_some(tolerance_mm),
         source: source.0,
         brep,
-        surface: native_import::geometry_surface(triangles)?,
+        surface: native_import::geometry_surface(triangles, &[])?,
     }))
 }
 
