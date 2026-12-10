@@ -33,6 +33,8 @@ VTU 导入后，单一区域的有效 Tet4 可直接用于 Solid 3D。实施前�
 
 确认 Solid 3D 时复用会话已核验的重划分资格。直接提交且资格尚未核验时，读取目标网格后再确认。
 
+PR 的 Ubuntu 验证覆盖完整 `Qml.ShellModuleLoads`。该测试组含多个后台网格操作，沿用各步骤的等待限制，并为整组配置独立于轻量 QML 用例的执行时间。
+
 ## 验收标准
 
 - [x] 有效单区域 Tet4 VTU 可直接选用，也可在 Mesh Tool 启动重新划分；闭合 Tri3 可生成分析网格。开放表面保留显示。无效边界或生成器不能保留的必要标签给出说明，保留原视图和网格。
@@ -54,6 +56,7 @@ VTU 导入后，单一区域的有效 Tet4 可直接用于 Solid 3D。实施前�
 - 跨会话绑定、修复来源与旧工程按需读取修复后，在 macOS 仓库根目录运行 `cargo build --locked` 和 `cargo verify-changed` 均通过，162 项 native/QML CTest 全部通过。合成工程覆盖跳转后沿用原 Tet4 和浇口执行 Fill、切换修复来源时清除旧匹配、旧清单仅核验当前选中的零件。macOS 实窗打开重划网格后，Plan tasks 仍显示原分析网格的 1 个四面体，并提供显式切换到 `1.50 mm` 网格的入口。
 - 补齐资格复用与冲突提示翻译后，Rust 定向回归通过，覆盖旧工程后台确认 Solid 3D 复用已核验资格，以及无缓存直接确认时按需读取。Rust 与 Qt/CXX 分领域复核及新一轮最终独立评审通过。
 - 最终 `cargo verify-changed` 的格式、lint、分层与 Rust 测试通过。macOS 的 `QtAdapter.UserSettingsStore` 写入偏好目录时受沙箱限制，沙箱外运行 `ctest --test-dir target/native/debug --output-on-failure`，162 项 native/QML CTest 全部通过。文档链接、任务索引与 `git diff HEAD --check` 通过。
+- PR 的首轮 Ubuntu CI 有 160 项通过，`Qml.ShellModuleLoads` 在 20 秒的整组时限内未完成。单独为启用 bridge 的该测试组配置 120 秒后，macOS 上 `cargo format --check --changed`、`cargo build --locked` 和定向 CTest 均通过。CTest 注册属性为 `TIMEOUT=120`。
 
 ## 风险、清理与回退
 
@@ -68,6 +71,7 @@ VTU 导入后，单一区域的有效 Tet4 可直接用于 Solid 3D。实施前�
 - 2026-12-11：修复结构评审的五项发现。查重成功后直接处理匹配结果，需要计算时使用同一已准入请求。匹配名称依据目录实际加载的工程修订，目录刷新期间使用匹配项的完整修订号。旧索引来源通过会话共享资格，计划设置提供界面诊断。写租约复用已读取的清单。
 - 2026-12-11：跨会话跳转保留现有分析绑定，直接导入的 Tet4 继续作为默认分析网格。成功切换修复来源时清除匹配提示。旧工程在激活零件时复用已验证的拓扑核验重划分资格。
 - 2026-12-11：后台确认 Solid 3D 复用会话缓存，补齐匹配目标无法定位和来源已变更的中英文诊断。
+- 2026-12-11：为含多个后台操作的 Shell 集成测试配置整组时限，保留每步的等待限制。
 
 ## 完成摘要
 
