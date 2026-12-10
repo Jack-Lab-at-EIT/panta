@@ -126,7 +126,7 @@ pub(super) fn encode_indexed_asset(
 }
 
 pub(super) struct IndexedPayloadCounts {
-    node_count: usize,
+    pub(super) node_count: usize,
     cell_count: usize,
     pub(super) tet_count: usize,
     label_count: usize,

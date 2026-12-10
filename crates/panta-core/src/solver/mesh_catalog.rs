@@ -52,8 +52,8 @@ pub fn volume_mesh_catalog(
             let is_bound = bound.as_ref() == Some(&asset);
             let available = project.require_generated_volume_mesh_file(&asset).is_ok();
             let tetrahedra = if is_bound && available {
-                match project.generated_volume_tet_count(&asset) {
-                    Ok(count) => Some(count),
+                match project.generated_volume_mesh_counts(&asset) {
+                    Ok(counts) => Some(counts.tet_count),
                     Err(error) => {
                         diagnostic = Some(io::Error::other(error));
                         None

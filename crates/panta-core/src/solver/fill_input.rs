@@ -2,7 +2,8 @@
 
 use super::{at_path, invalid, read_metadata};
 use panta_mesh::{TetMesh, validate_cavity_connectivity, validate_tet_mesh};
-use serde::{Deserialize, Serialize};
+use serde::ser::SerializeStruct;
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
@@ -100,13 +101,49 @@ impl FillRunParameters {
     }
 }
 
-#[derive(Serialize)]
-struct MeshDocument<'a> {
+struct MeshDocument<'a, F> {
     schema: &'a str,
-    length_unit: &'static str,
-    nodes: Vec<[f64; 3]>,
-    tetrahedra: Vec<[u32; 4]>,
-    boundary_faces: Vec<BoundaryFace>,
+    mesh: &'a TetMesh,
+    is_inlet: F,
+}
+
+impl<F: Fn(usize, u32) -> bool> Serialize for MeshDocument<'_, F> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut mesh = serializer.serialize_struct("MeshDocument", 5)?;
+        mesh.serialize_field("schema", self.schema)?;
+        mesh.serialize_field("length_unit", "m")?;
+        let nodes = self
+            .mesh
+            .nodes
+            .iter()
+            .map(|point| point.map(|coordinate| coordinate * 0.001));
+        mesh.serialize_field("nodes", &MeshSequence(nodes))?;
+        let cells = self.mesh.tets.iter().map(|tet| tet.nodes);
+        mesh.serialize_field("tetrahedra", &MeshSequence(cells))?;
+        let faces = self
+            .mesh
+            .boundary
+            .iter()
+            .enumerate()
+            .map(|(index, face)| BoundaryFace {
+                nodes: face.nodes,
+                kind: if (self.is_inlet)(index, face.group) {
+                    "inlet"
+                } else {
+                    "wall"
+                },
+            });
+        mesh.serialize_field("boundary_faces", &MeshSequence(faces))?;
+        mesh.end()
+    }
+}
+
+struct MeshSequence<I>(I);
+
+impl<I: Clone + Iterator<Item: Serialize>> Serialize for MeshSequence<I> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.0.clone())
+    }
 }
 
 #[derive(Serialize)]
@@ -176,39 +213,19 @@ impl FillInputProfile {
         if !validation.is_ok() {
             return Err(invalid(validation.issues.join("; ")));
         }
-        let geometry = MeshDocument {
-            schema: &self.mesh_schema,
-            length_unit: "m",
-            nodes: mesh
-                .nodes
-                .iter()
-                .map(|node| node.map(|coordinate| coordinate * 0.001))
-                .collect(),
-            tetrahedra: mesh.tets.iter().map(|tet| tet.nodes).collect(),
-            boundary_faces: mesh
-                .boundary
-                .iter()
-                .enumerate()
-                .map(|(index, face)| BoundaryFace {
-                    nodes: face.nodes,
-                    kind: if is_inlet(index, face.group) {
-                        "inlet"
-                    } else {
-                        "wall"
-                    },
-                })
-                .collect(),
-        };
-        if mesh.region_count != 1
-            || !geometry
-                .boundary_faces
-                .iter()
-                .any(|face| face.kind == "inlet")
-            || !geometry
-                .boundary_faces
-                .iter()
-                .any(|face| face.kind == "wall")
-        {
+        let mut inlet = false;
+        let mut wall = false;
+        for (index, face) in mesh.boundary.iter().enumerate() {
+            if is_inlet(index, face.group) {
+                inlet = true;
+            } else {
+                wall = true;
+            }
+            if inlet && wall {
+                break;
+            }
+        }
+        if mesh.region_count != 1 || !inlet || !wall {
             return Err(invalid("充填需要单一体区域、有效入口面及其余模壁"));
         }
         validate_cavity_connectivity(mesh).map_err(invalid)?;
@@ -232,6 +249,11 @@ impl FillInputProfile {
             .map_err(|error| at_path("无法创建充填输入目录", &directory, error))?;
         let mesh_path = directory.join(MESH_FILE);
         let case_path = directory.join(CASE_FILE);
+        let geometry = MeshDocument {
+            schema: &self.mesh_schema,
+            mesh,
+            is_inlet,
+        };
         let written =
             write_json(&mesh_path, &geometry).and_then(|()| write_json(&case_path, &case));
         if let Err(error) = written {
@@ -354,10 +376,21 @@ mod tests {
         assert_eq!(input["process"]["volume_flow_rate_m3_s"], 2e-6);
         assert!(input["process"].get("nominal_filling_time_s").is_none());
         assert_eq!(input["process"]["target_fill"], 0.98);
-        assert_eq!(geometry["length_unit"], "m");
-        assert_eq!(geometry["nodes"][1], json!([0.01, 0.0, 0.0]));
-        assert_eq!(geometry["boundary_faces"][0]["kind"], "inlet");
-        assert_eq!(geometry["boundary_faces"][1]["kind"], "wall");
+        assert_eq!(
+            geometry,
+            json!({
+                "schema": "example.mesh.v1",
+                "length_unit": "m",
+                "nodes": [[0.0, 0.0, 0.0], [0.01, 0.0, 0.0], [0.0, 0.01, 0.0], [0.0, 0.0, 0.01]],
+                "tetrahedra": [[0, 1, 2, 3]],
+                "boundary_faces": [
+                    {"nodes": [0, 2, 1], "kind": "inlet"},
+                    {"nodes": [0, 1, 3], "kind": "wall"},
+                    {"nodes": [0, 3, 2], "kind": "wall"},
+                    {"nodes": [1, 2, 3], "kind": "wall"},
+                ],
+            })
+        );
         assert!(
             profile
                 .prepare(&mesh, 2, &fixture.root.join("invalid"))

@@ -44,6 +44,7 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
             let profile = write_solver_profile(&root)?;
             check_cli(&root, &profile)?;
             check_fill_workflow(&root, &profile)?;
+            check_oversized_fill_mesh(&root, &profile)?;
             Ok(ExitCode::SUCCESS)
         }
     }
@@ -53,7 +54,11 @@ fn mock_solver(input: &Path, output: &Path, check: bool) -> Result<ExitCode, Box
     let mode = fs::read_to_string(input)?;
     fs::create_dir(output)?;
     println!("synthetic stdout");
-    if mode == "blocking" {
+    if check && input.file_name().is_some_and(|name| name == "case.json") {
+        return Err("desktop Fill started a separate preflight".into());
+    }
+    if mode == "blocking" || mode.contains("\"mode\":\"wait-for-stop\"") {
+        fs::write(output.join("child-started"), b"")?;
         std::thread::sleep(Duration::from_secs(30));
         return Ok(ExitCode::from(1));
     }
@@ -230,6 +235,90 @@ fn await_fill(run: &FillRun, target: impl Fn(FillStage) -> bool) -> FillUpdate {
     }
 }
 
+fn publish_solver_grid(
+    project: &mut ProjectService,
+    vtu: &Path,
+    dataset: GridDataset,
+) -> Result<String, Box<dyn Error>> {
+    fs::write(vtu, b"synthetic native-reader input")?;
+    let input =
+        NativeImportSource::read(project.native_import_scope()?, vtu)?.prepare_xml_grid(dataset)?;
+    let pending = project.begin_indexed_import(input, false, None)?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(record) = project.finish_import(pending)? {
+            fs::remove_file(vtu)?;
+            return Ok(record.id);
+        }
+        assert!(Instant::now() < deadline, "cavity import timed out");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn check_oversized_fill_mesh(root: &Path, profile: &Path) -> Result<(), Box<dyn Error>> {
+    let mut project = ProjectService::new();
+    let path = project.create(root, "Oversized Fill project")?.path;
+    let mut points = vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    points.resize(1_000_001, [0.0; 3]);
+    let part = publish_solver_grid(
+        &mut project,
+        &root.join("oversized.vtu"),
+        GridDataset {
+            topology: VtuTopology {
+                points,
+                cells: vec![VtuCell::Tetrahedron([0, 1, 2, 3])],
+                labels: Vec::new(),
+            },
+            fields: Vec::new(),
+            skipped_arrays: Vec::new(),
+            time: None,
+            millimetres_per_unit: Some(1.0),
+        },
+    )?;
+    project.set_analysis_mesh_type(
+        &path,
+        project.current()?.revision,
+        &part,
+        SOLID_3D_MESH_TYPE,
+    )?;
+    let asset = FillMeshPlan::for_part(&project, &part)?
+        .ok_or("missing oversized mesh binding")?
+        .asset;
+    save_gate(&project, &part, &asset, [0.25, 0.25, 0.0], None, false)?;
+
+    // 保持计数前缀可读，破坏载荷尾部以区分前置拦截和完整读取后的拒绝。
+    let mesh_path = path
+        .parent()
+        .ok_or("missing project directory")?
+        .join(project.mesh_asset_path_for_import(&part)?);
+    let mut bytes = fs::read(&mesh_path)?;
+    *bytes.last_mut().ok_or("missing mesh payload")? ^= 1;
+    fs::write(mesh_path, bytes)?;
+    assert_eq!(
+        project.generated_volume_mesh_counts(&asset)?.node_count,
+        1_000_001
+    );
+    assert!(project.read_generated_volume_mesh(&asset).is_err());
+
+    let run = FillRun::start(
+        profile.to_path_buf(),
+        path.clone(),
+        part.clone(),
+        asset,
+        None,
+    )?;
+    let rejected = await_fill(&run, FillStage::is_terminal);
+    assert_eq!(rejected.stage, FillStage::Failed);
+    assert!(
+        rejected.detail.contains("节点 1000001，体单元 1"),
+        "{}",
+        rejected.detail
+    );
+    assert!(rejected.directory.is_none());
+    assert!(FillHistoryRun::load(&path, &part)?.is_empty());
+    Ok(())
+}
+
 fn check_fill_workflow(root: &Path, profile: &Path) -> Result<(), Box<dyn Error>> {
     fs::write(
         root.join("fill-input.json"),
@@ -237,9 +326,9 @@ fn check_fill_workflow(root: &Path, profile: &Path) -> Result<(), Box<dyn Error>
     )?;
     let mut project = ProjectService::new();
     let project_path = project.create(root, "Fill project")?.path;
-    let vtu = root.join("cavity.vtu");
-    fs::write(&vtu, b"synthetic native-reader input")?;
-    let input = NativeImportSource::read(project.native_import_scope()?, &vtu)?.prepare_xml_grid(
+    let part = publish_solver_grid(
+        &mut project,
+        &root.join("cavity.vtu"),
         GridDataset {
             topology: VtuTopology {
                 points: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
@@ -257,21 +346,11 @@ fn check_fill_workflow(root: &Path, profile: &Path) -> Result<(), Box<dyn Error>
             millimetres_per_unit: Some(1.0),
         },
     )?;
-    let pending = project.begin_indexed_import(input, false, None)?;
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let part = loop {
-        if let Some(record) = project.finish_import(pending)? {
-            break record.id;
-        }
-        assert!(Instant::now() < deadline, "cavity import timed out");
-        std::thread::sleep(Duration::from_millis(5));
-    };
     let revision = project.current()?.revision;
     project.set_analysis_mesh_type(&project_path, revision, &part, SOLID_3D_MESH_TYPE)?;
     let asset = FillMeshPlan::for_part(&project, &part)?
         .ok_or("missing volume binding")?
         .asset;
-    fs::remove_file(vtu)?;
     check_mesh_exports(root, &project_path, &project, &part, &asset)?;
     assert!(FillHistoryRun::load(&project_path, &part)?.is_empty());
     FillMeshPlan::bind(&project, &part, &asset)?;
@@ -452,6 +531,25 @@ fn check_fill_workflow(root: &Path, profile: &Path) -> Result<(), Box<dyn Error>
             .iter()
             .all(|choice| choice.kind != ExportKind::FillFrame)
     );
+
+    fs::write(
+        root.join("fill-input.json"),
+        br#"{"version":1,"mesh_schema":"example.mesh.v1","case_template":{"mode":"wait-for-stop","process":{}}}"#,
+    )?;
+    let active = start()?;
+    let running = await_fill(&active, |stage| stage == FillStage::Running);
+    assert_eq!(running.stage, FillStage::Running, "{}", running.detail);
+    let directory = running.directory.ok_or("missing running job directory")?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !directory.join("run/results/child-started").is_file() {
+        assert!(Instant::now() < deadline, "solver child did not start");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!directory.join("check").exists());
+    assert!(active.cancel());
+    let stopped = await_fill(&active, FillStage::is_terminal);
+    assert_eq!(stopped.stage, FillStage::Cancelled);
+    assert!(stopped.archived && stopped.frames.is_empty());
     Ok(())
 }
 

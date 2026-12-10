@@ -15,7 +15,7 @@ mod tet_quality;
 pub use asset::{
     MESH_ASSET_FORMAT_VERSION, MeshAsset, MeshAssetError, MeshAssetRef, VolumeAssetMetadata,
     decode_mesh_asset, decode_mesh_asset_with_digest, encode_mesh_asset, encode_mesh_asset_ref,
-    mesh_asset_encoded_len, read_indexed_mesh_tet_count, read_volume_asset_metadata,
+    mesh_asset_encoded_len, read_indexed_mesh_counts, read_volume_asset_metadata,
     surface_mesh_expanded_bytes,
 };
 pub use cavity_boundary::orient_cavity_boundary;
@@ -104,6 +104,13 @@ pub struct TetMesh {
     pub boundary: Vec<SurfaceTriangle>,
     pub region_count: MeshIndex,
     pub boundary_group_count: MeshIndex,
+}
+
+/// Node and tetrahedron counts reported from a volume mesh asset prefix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VolumeMeshCounts {
+    pub node_count: u64,
+    pub tet_count: u64,
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -145,6 +145,10 @@ bool write_subdivided_sphere_stl(const QString& path) {
 
 int simulate_fill_process(const QStringList& arguments) {
     // 求解适配器捕获子进程的 stderr，Qt 日志在无控制台的 Windows 上可能写入调试器。
+    if (arguments.contains(QStringLiteral("--check-input"))) {
+        std::fputs("Desktop Fill must not invoke input prescreening\n", stderr);
+        return 2;
+    }
     const QDir output(arguments.back());
     if (!QDir().mkpath(output.path())) {
         return 1;
@@ -155,16 +159,9 @@ int simulate_fill_process(const QStringList& arguments) {
         return 1;
     }
     const auto testCase = input.readAll();
-    if (arguments.contains(QStringLiteral("--check-input"))) {
-        if (testCase.contains("invalid-input")) {
-            std::fputs("Fixture input diagnostic\n", stderr);
-            return 1;
-        }
-        return write_fixture_file(
-                   summary,
-                   R"({"status":"input_initialized","completed":false,"time_advancement_calls":0})")
-                   ? 0
-                   : 1;
+    if (testCase.contains("invalid-input")) {
+        std::fputs("Fixture input diagnostic\n", stderr);
+        return 1;
     }
     QByteArray vtu =
         R"(<VTKFile type="UnstructuredGrid" version="0.1" byte_order="LittleEndian">
