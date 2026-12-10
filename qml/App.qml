@@ -178,7 +178,6 @@ ApplicationWindow {
         objectName: "fillModel"
         resultColormaps: Settings.resultColormaps
         meshGenerationBusy: projectViewModel.volumeWriting
-        onArchiveChanged: projectViewModel.refreshRequestedAssetCapabilities()
     }
 
     ProjectViewModel {

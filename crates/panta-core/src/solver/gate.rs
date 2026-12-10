@@ -1,14 +1,14 @@
 //! 工程浇口位置与当前体网格入口区域的交接。
 
 use super::{FillMeshPlan, invalid, publish_metadata, read_metadata};
-use crate::project::ProjectService;
+use crate::project::{ProjectService, fill_directory};
 use panta_mesh::{
     GatePatch, TetMesh, local_gate_candidates, map_circular_gate, map_local_gate,
     validate_cavity_connectivity,
 };
 use serde::{Deserialize, Serialize};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const GATE_FILE: &str = "gate.json";
 
@@ -153,17 +153,4 @@ fn source_digest(project: &ProjectService, part: &str) -> io::Result<String> {
         .find(|record| record.id == part)
         .and_then(|record| record.source_digest)
         .ok_or_else(|| invalid("The selected Solid 3D part has no source revision."))
-}
-
-pub(super) fn fill_directory(project: &ProjectService, part: &str) -> io::Result<PathBuf> {
-    if !part.strip_prefix("import-").is_some_and(|suffix| {
-        !suffix.is_empty() && suffix.bytes().all(|value| value.is_ascii_digit())
-    }) {
-        return Err(invalid("Invalid imported part ID."));
-    }
-    let path = project.current().map_err(io::Error::other)?.path;
-    let root = path
-        .parent()
-        .ok_or_else(|| invalid("The project has no package directory."))?;
-    Ok(root.join("runs").join("fill").join(part))
 }

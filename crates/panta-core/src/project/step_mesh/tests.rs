@@ -213,10 +213,15 @@ fn mesh_catalog_keeps_binding_and_count_errors_local_to_the_part() -> TestResult
         .iter()
         .find(|row| row.part == part.id)
         .ok_or("missing part")?;
-    assert!(current.diagnostic.is_none());
+    assert!(
+        current
+            .diagnostic
+            .as_ref()
+            .is_some_and(|error| error.to_string().contains(older))
+    );
     assert_eq!(current.versions[0].tetrahedra, Some(1));
     assert_eq!(current.versions[1].tetrahedra, None);
-    assert!(current.versions[1].available);
+    assert!(!current.versions[1].available && !current.versions[1].analysis);
 
     fs::write(sidecar(bound), b"corrupt analysis mesh")?;
     let catalog = volume_mesh_catalog(&project)?;
@@ -230,7 +235,7 @@ fn mesh_catalog_keeps_binding_and_count_errors_local_to_the_part() -> TestResult
             .as_ref()
             .is_some_and(|error| error.to_string().contains(bound))
     );
-    assert!(current.versions[0].available && current.versions[0].analysis);
+    assert!(!current.versions[0].available && current.versions[0].analysis);
     assert_eq!(current.versions[0].tetrahedra, None);
 
     let directory = root.join("runs/fill").join(&other.id);

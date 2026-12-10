@@ -26,7 +26,6 @@
 #include <optional>
 #include <panta/visualization/mesh_source.hpp>
 #include <rust/cxx.h>
-#include <stop_token>
 #include <vector>
 
 namespace panta::ffi {
@@ -129,9 +128,6 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
     Q_PROPERTY(QVariantMap geometryRepairCatalog READ geometryRepairCatalog NOTIFY
                    geometryRepairCatalogChanged)
     Q_PROPERTY(QVariantMap volumeMeshCatalog READ volumeMeshCatalog NOTIFY volumeMeshCatalogChanged)
-    Q_PROPERTY(QVariantMap assetCapabilities READ assetCapabilities NOTIFY assetCapabilitiesChanged)
-    Q_PROPERTY(
-        QString assetCapabilitiesError READ assetCapabilitiesError NOTIFY assetCapabilitiesChanged)
     Q_PROPERTY(panta::bridge::VtuResultController* vtuResult READ vtuResult CONSTANT)
     Q_PROPERTY(QString volumeMeshCatalogError READ volumeMeshCatalogError NOTIFY
                    volumeMeshCatalogErrorChanged)
@@ -373,10 +369,6 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
     Q_INVOKABLE void cancelMatchingVolumeMesh();
     Q_INVOKABLE void retranslateGeometryLabels();
     Q_INVOKABLE void refreshVolumeMeshCatalog();
-    /// 按需读取活动零件能力，切换零件后由面板重新请求。
-    Q_INVOKABLE void requestAssetCapabilities();
-    /// 归档变化时刷新已有订阅，未请求能力的零件保持空快照。
-    Q_INVOKABLE void refreshRequestedAssetCapabilities();
     [[nodiscard]] bool volumeMeshBusy() const {
         return m_volumeWork.valid() || m_preparedPartAsset.has_value();
     }
@@ -391,11 +383,6 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
     [[nodiscard]] QVariantMap geometryRepair() const;
     [[nodiscard]] QVariantMap geometryRepairCatalog() const { return m_geometryRepairCatalog; }
     [[nodiscard]] const QVariantMap& volumeMeshCatalog() const { return m_volumeCatalog.versions; }
-    /// 活动零件的已提交资产快照，后台查询期间或活动文档没有零件时为空。
-    [[nodiscard]] const QVariantMap& assetCapabilities() const { return m_assetCapabilities.data; }
-    [[nodiscard]] const QString& assetCapabilitiesError() const {
-        return m_assetCapabilities.error;
-    }
     [[nodiscard]] QString volumeMeshCatalogError() const;
 
   signals:
@@ -411,7 +398,6 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
     void volumeMeshPreviewReady(const QString& part, const QString& asset);
     void volumeMeshCommitted(const QString& part);
     void volumeMeshCatalogChanged();
-    void assetCapabilitiesChanged();
     void volumeMeshCatalogErrorChanged();
     /// 网格生成启动时携带原始工程、零件和毫米边长，完成时报告发布结果。
     void volumeMeshGenerationStarted(const QString& project, const QString& part, double sizeMm);
@@ -454,8 +440,6 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
     virtual void startBackgroundWork(std::function<void()> work);
     /// 工程体网格目录查询只持有路径和修订。
     virtual void startVolumeMeshCatalogWork(std::function<void()> work);
-    /// 完整零件能力查询只持有路径、修订和活动零件身份。
-    virtual void startAssetCapabilitiesWork(std::function<void()> work);
     /// 将字段读取加入原生预检工作池。任务持有 Rust 请求的所有权。
     virtual void startVtuResultWork(std::function<void()> work);
     /// 工程导入已提交后同步展示投影。调用方在失败时可用同一记录重试。
@@ -547,7 +531,8 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
         std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> geometry;
         std::optional<std::uint32_t> geometryOrdinal;
         std::optional<quint64> workspaceSelectionRequest;
-        quint64 projectRevision = 0;
+        std::optional<quint64> unreadablePreviewRevision;
+        std::optional<quint64> projectRevision;
         QString part;
         QString geometrySourceName;
         QString geometryFormat;
@@ -578,10 +563,6 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
         std::optional<quint64> projectRevision;
         QVariantMap versions;
         QMap<QString, QString> partErrors;
-        QString error;
-    };
-    struct AssetCapabilitiesRead {
-        QVariantMap data;
         QString error;
     };
     [[nodiscard]] bool hasActiveSolidPart() const;
@@ -624,10 +605,7 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
     static QString generatedMeshName(GeneratedMeshLabel mesh);
     void startVolumeMeshCatalogRead();
     void pollVolumeMeshCatalog();
-    void clearAssetCapabilities();
-    void resetAssetCapabilities();
-    void startAssetCapabilitiesRead();
-    void pollAssetCapabilities();
+    void applyVolumePreviewFailures();
     bool beginProjectOperation(panta::ffi::ProjectOperationInput input);
     void prepareActiveMesh();
     bool fail(const panta::ffi::ProjectDiagnostic& diagnostic);
@@ -740,14 +718,10 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
     quint64 m_geometrySelectionRequest = 0;
     QString m_volumeCatalogPath;
     VolumeMeshCatalog m_volumeCatalog;
+    QMap<QString, QString> m_volumePreviewFailures;
     std::future<VolumeMeshCatalog> m_volumeCatalogRead;
     quint64 m_volumeCatalogRequest = 0;
     quint64 m_volumeCatalogStarted = 0;
-    AssetCapabilitiesRead m_assetCapabilities;
-    std::future<AssetCapabilitiesRead> m_assetCapabilitiesRead;
-    std::stop_source m_assetCapabilitiesStop;
-    quint64 m_assetCapabilitiesRevision = 0;
-    bool m_assetCapabilitiesRequested = false;
     QTimer m_importPreviewPoll;
     QTimer m_importPoll;
     quint64 m_previewRequest = 0;

@@ -441,6 +441,19 @@ class AnalysisPanelTest final : public QObject {
         QCOMPARE(preview.first().at(1).toString(), QStringLiteral("imported-tet"));
         QVERIFY(visual_item(root, QStringLiteral("planTaskAction_logs")) == nullptr);
         QVERIFY(visual_item(root, QStringLiteral("meshLogsNodeAction_source:part")) != nullptr);
+
+        auto unavailable = meshB;
+        unavailable.insert(QStringLiteral("available"), false);
+        panel->setProperty(
+            "volumeMeshCatalog",
+            QVariantMap{{QStringLiteral("part"), QVariantList{meshA, unavailable, original}}});
+        QTRY_VERIFY(visual_item(root, QStringLiteral("volumeMeshRevision_mesh-b")));
+        meshBRow = visual_item(root, QStringLiteral("volumeMeshRevision_mesh-b"));
+        auto* availableRow = visual_item(root, QStringLiteral("volumeMeshRevision_mesh-a"));
+        QVERIFY(availableRow);
+        QVERIFY(availableRow->property("enabled").toBool());
+        QVERIFY(!meshBRow->property("enabled").toBool());
+        QVERIFY(!meshBRow->property("dimText").toString().isEmpty());
     }
     void mesh_tool_requires_create_mesh_action() {
         QQmlEngine engine;

@@ -179,16 +179,11 @@ void ProjectViewModel::startVolumeMeshCatalogWork(std::function<void()> work) {
     detail::volume_mesh_catalog_worker_pool().start(std::move(work));
 }
 
-void ProjectViewModel::startAssetCapabilitiesWork(std::function<void()> work) {
-    detail::asset_capabilities_worker_pool().start(std::move(work));
-}
-
 void ProjectViewModel::finishBackgroundWork() {
     native_preview_pool().waitForDone();
     project_worker_pool().waitForDone();
     detail::geometry_repair_worker_pool().waitForDone();
     detail::volume_mesh_catalog_worker_pool().waitForDone();
-    detail::asset_capabilities_worker_pool().waitForDone();
 }
 
 bool ProjectViewModel::placeholder_visible() const {
@@ -458,6 +453,7 @@ bool ProjectViewModel::beginProjectOperation(panta::ffi::ProjectOperationInput i
                 succeeded = refreshImports();
                 resetVariableDocument();
                 m_documentLayerSettings.clear();
+                m_volumePreviewFailures.clear();
                 m_pendingVolumePreview.reset();
                 m_preparedPartAsset.reset();
                 refresh_workspace(true);

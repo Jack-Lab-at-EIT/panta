@@ -409,6 +409,45 @@ fn jumping_keeps_an_older_generated_default_or_rejects_an_unknown_target()
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "commits compressed mesh sidecars through zstd native FFI"
+)]
+fn corrupt_binding_sidecar_does_not_adopt_an_unknown_mesh_match() -> Result<(), Box<dyn Error>> {
+    let fixture = Fixture::new()?;
+    let (mut first, path, part) = seeded_project(&fixture)?;
+    let initial = first.begin_import_volume_mesh(&part, SIZE_MM)?;
+    first.finish_project_operation(initial.finish_computed(Ok(computed()?)))?;
+    let initial = bound_asset(&first, &part)?;
+    FillMeshPlan::bind(&first, &part, &initial)?;
+
+    let mut second = ProjectService::new();
+    second.open(&path)?;
+    let before = second.current()?;
+    let next = first.begin_import_volume_mesh(&part, 2.0)?;
+    first.finish_project_operation(next.finish_computed(Ok(computed()?)))?;
+    let matched = repeat_match(&mut second, &part, 2.0)?;
+    assert_ne!(matched.asset_id, initial);
+
+    let sidecar = path
+        .parent()
+        .ok_or("missing project package directory")?
+        .join("runs")
+        .join("fill")
+        .join(&part)
+        .join("mesh-plan.json");
+    fs::write(&sidecar, b"corrupt binding")?;
+    let Err(error) = second.synchronize_volume_mesh_match(&matched) else {
+        return Err("an unknown match must not replace an unverifiable local binding".into());
+    };
+    assert!(error.detail().contains("reopening the project"));
+    assert!(error.detail().contains("mesh-plan.json"));
+    assert_eq!(second.current()?, before);
+    assert!(second.read_generated_volume_mesh(&initial).is_ok());
+    Ok(())
+}
+
+#[test]
 fn additive_match_preserves_legacy_capability_and_imported_analysis_gate()
 -> Result<(), Box<dyn Error>> {
     let fixture = Fixture::new()?;

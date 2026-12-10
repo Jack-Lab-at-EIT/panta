@@ -12,7 +12,6 @@ use super::{
     ImportRecord, ProjectError, ProjectOperationCompletion, ProjectService, ProjectState,
     resolve_asset_path,
 };
-use crate::solver::FillMeshPlan;
 use panta_file_exchange::import::ImportFormat;
 use panta_mesh::{MeshAsset, SurfaceMesh, TetMesh, VolumeMeshCounts};
 use serde::{Deserialize, Serialize};
@@ -768,7 +767,16 @@ impl ProjectService {
         if !only_added_volumes || unchanged != *current {
             return Err(cannot_locate());
         }
-        if !self.preserves_analysis_bindings(current, published)? {
+        let preserves_bindings = match self.preserves_analysis_bindings(current, published) {
+            Ok(preserves) => preserves,
+            Err(_error) if locally_known => return Ok(()),
+            Err(error) => {
+                return Err(ProjectError::CommandInvalid(format!(
+                    "jumping to the matching volume mesh requires reopening the project because its current analysis binding could not be verified: {error}"
+                )));
+            }
+        };
+        if !preserves_bindings {
             // 目标已在本地工程树中时，无需采纳会改变分析绑定的清单。
             return if locally_known {
                 Ok(())
@@ -810,7 +818,7 @@ impl ProjectService {
                 && self
                     .require_generated_volume_mesh_file(&previous.id)
                     .is_ok()
-                && FillMeshPlan::manual_for_part(self, &record.id)
+                && super::MeshBindingPlan::manual_for_part(self, &record.id)
                     .map_err(|error| ProjectError::Io(error.to_string()))?
                     .is_none()
             {

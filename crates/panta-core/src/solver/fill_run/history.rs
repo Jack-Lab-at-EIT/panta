@@ -5,7 +5,7 @@ use super::{
     result_frames, run_activity, terminal_stage, unix_millis,
 };
 use crate::project::ProjectService;
-use crate::solver::gate::fill_directory;
+use crate::project::fill_directory;
 use crate::solver::{
     FillRunParameters, SolverResult, SolverStatus, Summary, finalized_result, invalid,
     read_metadata, read_result_summary,

@@ -6,11 +6,12 @@ mod plan;
 pub use history::FillHistoryRun;
 pub use plan::{FillMeshPlan, FillPlanSnapshot};
 
-use super::gate::{fill_directory, load_gate};
+use super::gate::load_gate;
 use super::{
     FillInputProfile, FillProcessOverrides, FillRunParameters, SolverAdapter, SolverJob,
     SolverResult, SolverStatus, at_path, invalid, publish_metadata,
 };
+use crate::project::fill_directory;
 use crate::project::{ProjectError, ProjectService, WriteLeaseError};
 use history::result_progress;
 use panta_mesh::{TetMesh, VolumeMeshCounts};

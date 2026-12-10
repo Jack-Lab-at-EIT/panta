@@ -288,7 +288,7 @@ impl ProjectService {
             if surface.indexed_import.is_some() {
                 choices.push(choice(ExportKind::Grid, String::new(), surface.revision));
             }
-            let analysis = crate::solver::FillMeshPlan::for_part(self, &part.id)
+            let analysis = super::MeshBindingPlan::for_part(self, &part.id)
                 .ok()
                 .flatten()
                 .map(|plan| plan.asset);
