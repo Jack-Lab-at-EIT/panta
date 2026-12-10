@@ -77,6 +77,30 @@ ApplicationWindow {
     readonly property bool repairedGeometrySelected: geometryRepairState.selectedOrdinal > 0
     readonly property bool selectedGeometryMeshable: repairedGeometrySelected ? geometryRepairState.canGenerate === true : (projectViewModel.planSettings.canGenerateVolumeMesh ?? false)
     readonly property bool selectedGeometryMeshTypeReady: repairedGeometrySelected || projectViewModel.planSettings.meshType === "solid-3d"
+    readonly property string selectedMeshSourceDescription: {
+        const plan = projectViewModel.planSettings;
+        if (repairedGeometrySelected || plan.importId !== projectViewModel.activeDocumentId)
+            return "";
+        switch (plan.volumeMeshBlockedReason) {
+        case "indexed-open-surface":
+            return qsTranslate("MeshTool", "Remeshing requires a closed surface.");
+        case "indexed-nonmanifold-surface":
+            return qsTranslate("MeshTool", "This mesh has a non-manifold boundary.");
+        case "indexed-inconsistent-orientation":
+            return qsTranslate("MeshTool", "This mesh has inconsistent boundary orientation.");
+        case "indexed-multiple-shells":
+            return qsTranslate("MeshTool", "Remeshing requires a single closed boundary.");
+        case "indexed-multiple-regions":
+            return qsTranslate("MeshTool", "Remeshing cannot preserve multiple volume regions.");
+        case "indexed-boundary-labels":
+            return qsTranslate("MeshTool", "Remeshing cannot preserve this mesh's boundary labels.");
+        case "indexed-unverified":
+            return qsTranslate("MeshTool", "The source mesh could not be verified for remeshing.");
+        case "indexed-invalid-boundary":
+            return qsTranslate("MeshTool", "The source mesh does not have a valid boundary for remeshing.");
+        }
+        return plan.canSelectSolid3d ? "" : qsTranslate("MeshTool", "3D analysis unavailable for this source");
+    }
     readonly property bool meshTypeSelectionAvailable: fillController.meshChangeAllowed && !projectViewModel.volumeMeshBusy && !geometryRepairState.busy && !geometryRepairState.candidate && projectViewModel.planSettings.importId === projectViewModel.activeDocumentId && (projectViewModel.planSettings.canSelectSolid3d ?? false)
     readonly property var selectedGeometryMeshes: (projectViewModel.volumeMeshCatalog[projectViewModel.activeDocumentId] ?? []).filter(mesh => mesh.asset === projectViewModel.previewedVolumeMesh || (mesh.geometryOrdinal ?? 0) === geometryRepairState.selectedOrdinal)
     readonly property bool meshStatusVisible: projectViewModel.volumeMeshStatus.length > 0
@@ -445,7 +469,7 @@ ApplicationWindow {
                     canGenerateVolumeMesh: shellWindow.selectedGeometryMeshable && shellWindow.selectedGeometryMeshTypeReady
                     meshPlan: projectViewModel.planSettings
                     meshTypeSelectionAvailable: shellWindow.meshTypeSelectionAvailable
-                    meshSourceDescription: projectViewModel.planSettings.importId === projectViewModel.activeDocumentId && !projectViewModel.planSettings.canSelectSolid3d ? qsTranslate("MeshTool", "3D analysis unavailable for this source") : ""
+                    meshSourceDescription: shellWindow.selectedMeshSourceDescription
                     meshBusy: projectViewModel.volumeMeshBusy || projectViewModel.projectOperationPending || !fillController.meshChangeAllowed
                     volumeMeshCatalog: projectViewModel.volumeMeshCatalog
                     previewedVolumeMesh: projectViewModel.previewedVolumeMesh

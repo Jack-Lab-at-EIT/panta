@@ -410,8 +410,13 @@ class AnalysisPanelTest final : public QObject {
                                 {QStringLiteral("available"), true},
                                 {QStringLiteral("analysis"), false},
                                 {QStringLiteral("reusesSource"), false}};
-        panel->setProperty("volumeMeshCatalog",
-                           QVariantMap{{QStringLiteral("part"), QVariantList{meshA, meshB}}});
+        const QVariantMap original{{QStringLiteral("asset"), QStringLiteral("imported-tet")},
+                                   {QStringLiteral("available"), true},
+                                   {QStringLiteral("analysis"), false},
+                                   {QStringLiteral("reusesSource"), true}};
+        panel->setProperty(
+            "volumeMeshCatalog",
+            QVariantMap{{QStringLiteral("part"), QVariantList{meshA, meshB, original}}});
         panel->setProperty("previewedVolumeMesh", QStringLiteral("mesh-b"));
         panel->setProperty("viewportAssetKey", QStringLiteral("mesh:mesh-a:3"));
         auto* meshARow = visual_item(root, QStringLiteral("volumeMeshRevision_mesh-a"));
@@ -428,6 +433,12 @@ class AnalysisPanelTest final : public QObject {
         auto* sourceMeshRow = visual_item(root, QStringLiteral("sourceMeshLogsAction_part"));
         QVERIFY(sourceMeshRow);
         QVERIFY(sourceMeshRow->property("primaryAction").toBool());
+        QSignalSpy preview(panel, SIGNAL(volumeMeshPreviewRequested(QString, QString)));
+        QVERIFY(preview.isValid());
+        QVERIFY(QMetaObject::invokeMethod(sourceMeshRow, "clicked"));
+        QCOMPARE(preview.size(), 1);
+        QCOMPARE(preview.first().at(0).toString(), QStringLiteral("part"));
+        QCOMPARE(preview.first().at(1).toString(), QStringLiteral("imported-tet"));
         QVERIFY(visual_item(root, QStringLiteral("planTaskAction_logs")) == nullptr);
         QVERIFY(visual_item(root, QStringLiteral("meshLogsNodeAction_source:part")) != nullptr);
     }

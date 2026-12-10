@@ -13,7 +13,8 @@ use panta_file_exchange::import::{ImportInput, ParsedImport, source_digest};
 use panta_file_exchange::parser::grid::{GridDataset, validate_surface_summary};
 use panta_file_exchange::parser::vtu::{VtuAssociation, VtuCell};
 use panta_mesh::{
-    IndexedMesh, IndexedSurface, IndexedSurfaceProjection, MeshAsset, SurfaceMesh, SurfaceSummary,
+    IndexedMesh, IndexedRemeshCapability, IndexedSurface, IndexedSurfaceProjection, MeshAsset,
+    SurfaceMesh, SurfaceSummary, indexed_remesh_capability,
 };
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -32,6 +33,7 @@ pub struct PreparedIndexedImport {
 pub(super) struct IndexedPayload {
     data: GridDataset,
     coordinate_scale_mm: f64,
+    remesh: IndexedRemeshCapability,
     series: Option<Vec<SeriesFramePayload>>,
 }
 
@@ -202,7 +204,7 @@ impl PreparedIndexedImport {
                     &source.path,
                     &self.data.topology,
                     requested_scale,
-                    cancelled,
+                    &cancelled,
                 )
             })
             .transpose()?;
@@ -213,6 +215,10 @@ impl PreparedIndexedImport {
             .map_err(ProjectError::ImportParseFailed)?;
         let summary = validate_surface_summary(mesh.summary())
             .map_err(ProjectError::ImportUnsupportedUnits)?;
+        if cancelled() {
+            return Err(super::import::import_cancelled());
+        }
+        let remesh = indexed_remesh_capability(&self.data.topology, Some(&mesh));
         let mesh_type = if volume.as_ref().is_some_and(|mesh| mesh.region_count == 1) {
             "solid-3d"
         } else {
@@ -246,6 +252,7 @@ impl PreparedIndexedImport {
             IndexedPayload {
                 data: self.data,
                 coordinate_scale_mm,
+                remesh,
                 series,
             },
         ))
@@ -319,6 +326,7 @@ impl IndexedPayload {
             results,
             fields,
             coordinate_scale_mm: self.coordinate_scale_mm,
+            remesh: Some(self.remesh),
             series,
         });
         // 导入的分析入口与零件共用索引网格载荷，保留各自的工程身份。
@@ -334,6 +342,21 @@ impl IndexedPayload {
             ..surface.clone()
         });
         Ok((publications, volume))
+    }
+}
+
+/// 使用调用方已核验的载荷，或按清单摘要读取一次旧索引来源。
+pub(super) fn read_indexed_remesh(
+    root: &Path,
+    asset: &MeshAssetRef,
+    verified: Option<&MeshAsset>,
+) -> Option<IndexedRemeshCapability> {
+    match verified {
+        Some(MeshAsset::Indexed(topology)) => Some(indexed_remesh_capability(topology, None)),
+        Some(_) => None,
+        None => read_topology(root, asset)
+            .ok()
+            .map(|topology| indexed_remesh_capability(&topology, None)),
     }
 }
 

@@ -2,8 +2,8 @@ use super::{SourceGeometryCapability, SourceMeshCapability, source_geometry, sou
 use crate::project::model::MeshAssetRef;
 use crate::project::temp_directory;
 use crate::project::{
-    GridDataset, ImportRecord, NativeImportSource, ProjectService, VtuAssociation, VtuCell,
-    VtuField, VtuTopology,
+    GridDataset, ImportRecord, NativeImportSource, OutcomeKind, ProjectOperation, ProjectService,
+    VtuAssociation, VtuCell, VtuField, VtuTopology,
 };
 use panta_file_exchange::parser::geometry::GeometryImportInput;
 use panta_mesh::{
@@ -79,6 +79,35 @@ fn tetra_mesh(second: bool) -> IndexedMesh {
     }
 }
 
+fn closed_triangle_mesh() -> IndexedMesh {
+    let mut mesh = tetra_mesh(false);
+    mesh.cells = vec![
+        IndexedCell::Triangle([1, 2, 3]),
+        IndexedCell::Triangle([0, 3, 2]),
+        IndexedCell::Triangle([0, 1, 3]),
+        IndexedCell::Triangle([0, 2, 1]),
+    ];
+    mesh
+}
+
+fn import_indexed_grid(
+    service: &mut ProjectService,
+    source: &std::path::Path,
+    topology: IndexedMesh,
+) -> Result<ImportRecord, Box<dyn std::error::Error>> {
+    fs::write(source, b"native grid fixture")?;
+    let scope = service.native_import_scope()?;
+    let prepared = NativeImportSource::read(scope, source)?.prepare_xml_grid(GridDataset {
+        topology,
+        fields: Vec::new(),
+        skipped_arrays: Vec::new(),
+        time: None,
+        millimetres_per_unit: Some(1.),
+    })?;
+    let request = service.begin_indexed_import(prepared, false, None)?;
+    finish_import(service, request)
+}
+
 #[test]
 fn source_mesh_capability_uses_actual_cells_and_regions() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -89,7 +118,7 @@ fn source_mesh_capability_uses_actual_cells_and_regions() -> Result<(), Box<dyn 
         triangles: vec![[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]],
     };
     let tri3 = stored_asset(root, "tri3", MeshAsset::Surface(triangle), None)?;
-    assert_eq!(source_mesh(root, &tri3)?.0, SourceMeshCapability::Tri3);
+    assert_eq!(source_mesh(root, &tri3)?.kind, SourceMeshCapability::Tri3);
 
     let indexed_tri3 = stored_asset(
         root,
@@ -101,21 +130,18 @@ fn source_mesh_capability_uses_actual_cells_and_regions() -> Result<(), Box<dyn 
         }),
         None,
     )?;
-    assert_eq!(
-        source_mesh(root, &indexed_tri3)?,
-        (SourceMeshCapability::Tri3, None)
-    );
+    let indexed_tri3 = source_mesh(root, &indexed_tri3)?;
+    assert_eq!(indexed_tri3.kind, SourceMeshCapability::Tri3);
+    assert_eq!(indexed_tri3.region_count, None);
 
     let single = stored_asset(root, "single", MeshAsset::Indexed(tetra_mesh(false)), None)?;
-    assert_eq!(
-        source_mesh(root, &single)?.0,
-        SourceMeshCapability::Tet4SingleRegion
-    );
-    assert_eq!(source_mesh(root, &single)?.1, Some(1));
+    let single = source_mesh(root, &single)?;
+    assert_eq!(single.kind, SourceMeshCapability::Tet4SingleRegion);
+    assert_eq!(single.region_count, Some(1));
 
     let multi = stored_asset(root, "multi", MeshAsset::Indexed(tetra_mesh(true)), None)?;
     assert_eq!(
-        source_mesh(root, &multi)?.0,
+        source_mesh(root, &multi)?.kind,
         SourceMeshCapability::Tet4MultiRegion
     );
     let mut mixed_topology = tetra_mesh(false);
@@ -126,8 +152,9 @@ fn source_mesh_capability_uses_actual_cells_and_regions() -> Result<(), Box<dyn 
         IndexedCell::Triangle([0, 2, 1]),
     ]);
     let mixed = stored_asset(root, "mixed", MeshAsset::Indexed(mixed_topology), None)?;
-    assert_eq!(source_mesh(root, &mixed)?.0, SourceMeshCapability::Mixed);
-    assert_eq!(source_mesh(root, &mixed)?.1, Some(1));
+    let mixed = source_mesh(root, &mixed)?;
+    assert_eq!(mixed.kind, SourceMeshCapability::Mixed);
+    assert_eq!(mixed.region_count, Some(1));
 
     let mut mixed_multi = tetra_mesh(true);
     mixed_multi.labels[0].values.extend([Some(0.); 8]);
@@ -142,11 +169,9 @@ fn source_mesh_capability_uses_actual_cells_and_regions() -> Result<(), Box<dyn 
         IndexedCell::Triangle([4, 6, 5]),
     ]);
     let mixed_multi = stored_asset(root, "mixed-multi", MeshAsset::Indexed(mixed_multi), None)?;
-    assert_eq!(
-        source_mesh(root, &mixed_multi)?.0,
-        SourceMeshCapability::Mixed
-    );
-    assert_eq!(source_mesh(root, &mixed_multi)?.1, Some(2));
+    let mixed_multi = source_mesh(root, &mixed_multi)?;
+    assert_eq!(mixed_multi.kind, SourceMeshCapability::Mixed);
+    assert_eq!(mixed_multi.region_count, Some(2));
 
     let embedded = stored_asset(
         root,
@@ -161,7 +186,10 @@ fn source_mesh_capability_uses_actual_cells_and_regions() -> Result<(), Box<dyn 
         source_geometry("step", &embedded),
         SourceGeometryCapability::PreciseCadWithEmbeddedTriangles
     );
-    assert_eq!(source_mesh(root, &embedded)?.0, SourceMeshCapability::Tri3);
+    assert_eq!(
+        source_mesh(root, &embedded)?.kind,
+        SourceMeshCapability::Tri3
+    );
 
     let precise = stored_asset(
         root,
@@ -176,7 +204,10 @@ fn source_mesh_capability_uses_actual_cells_and_regions() -> Result<(), Box<dyn 
         source_geometry("step", &precise),
         SourceGeometryCapability::PreciseCad
     );
-    assert_eq!(source_mesh(root, &precise)?.0, SourceMeshCapability::None);
+    assert_eq!(
+        source_mesh(root, &precise)?.kind,
+        SourceMeshCapability::None
+    );
 
     let tessellated = stored_asset(
         root,
@@ -242,6 +273,7 @@ fn capability_fields_and_original_tet_binding_survive_reopen()
     assert_eq!(before.source_mesh, SourceMeshCapability::Tet4SingleRegion);
     assert_eq!(before.source_region_count, Some(1));
     assert!(before.can_reuse_original_tet);
+    assert!(before.can_generate_volume_mesh);
     assert_eq!(before.result_fields.len(), 1);
     assert_eq!(
         before.result_fields[0].source_asset_id,
@@ -275,6 +307,175 @@ fn capability_fields_and_original_tet_binding_survive_reopen()
     assert_eq!(before.result_fields, after.result_fields);
     assert_eq!(before.analysis_meshes, after.analysis_meshes);
     assert!(after.can_reuse_original_tet);
+    assert!(after.can_generate_volume_mesh);
+    Ok(())
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "publishes compressed mesh sidecars")]
+fn legacy_indexed_sources_gain_remesh_capability_only_when_read()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = temp_directory::Fixture::new()?;
+    let mut service = ProjectService::new();
+    let project = service.create(&fixture.root, "Legacy indexed remesh")?;
+    let source = fixture.root.join("closed.vtu");
+    let record = import_indexed_grid(&mut service, &source, closed_triangle_mesh())?;
+    let unopened_source = fixture.root.join("unopened.vtu");
+    let unopened = import_indexed_grid(&mut service, &unopened_source, closed_triangle_mesh())?;
+    let mut manifest: serde_json::Value = serde_json::from_slice(&fs::read(&project.path)?)?;
+    for part in [&record, &unopened] {
+        let indexed = manifest["mesh_assets"][&part.mesh_asset_id]["indexed_import"]
+            .as_object_mut()
+            .ok_or("missing indexed import")?;
+        assert_eq!(indexed.remove("remesh"), Some("eligible".into()));
+    }
+    let legacy_manifest = serde_json::to_vec(&manifest)?;
+    fs::write(&project.path, &legacy_manifest)?;
+    fs::remove_file(&source)?;
+    fs::remove_file(&unopened_source)?;
+
+    let opened = service.open(&project.path)?;
+    let blocked_reason = |service: &ProjectService, id: &str| {
+        service
+            .plan_settings(id)
+            .map(|plan| plan.volume_mesh_blocked_reason)
+            .ok_or("missing legacy plan")
+    };
+    assert_eq!(
+        blocked_reason(&service, &record.id)?,
+        Some("indexed-unverified")
+    );
+    assert_eq!(
+        blocked_reason(&service, &unopened.id)?,
+        Some("indexed-unverified")
+    );
+
+    service.open_import_document(&record.id, &record.display_name);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        let outcomes = service.drain_asset_activations();
+        if let Some(outcome) = outcomes
+            .iter()
+            .find(|outcome| outcome.import_id == record.id)
+        {
+            assert!(outcome.kind == OutcomeKind::Succeeded, "{}", outcome.detail);
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "activation timed out");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let plan = service.plan_settings(&record.id).ok_or("missing plan")?;
+    assert!(plan.can_select_solid_3d && plan.can_generate_volume_mesh);
+    assert_eq!(plan.volume_mesh_blocked_reason, None);
+    let capabilities = service
+        .asset_capabilities(&record.id)?
+        .ok_or("missing capability")?;
+    assert_eq!(
+        capabilities.can_generate_volume_mesh,
+        plan.can_generate_volume_mesh
+    );
+    assert!(!capabilities.can_reuse_original_tet);
+    assert_eq!(
+        blocked_reason(&service, &unopened.id)?,
+        Some("indexed-unverified")
+    );
+    assert_eq!(fs::read(&project.path)?, legacy_manifest);
+
+    let mut published = ProjectService::new();
+    published.open_published(&project.path)?;
+    assert_eq!(
+        blocked_reason(&published, &record.id)?,
+        Some("indexed-unverified")
+    );
+    let preview = published
+        .asset_capabilities(&record.id)?
+        .ok_or("missing published capability")?;
+    assert!(preview.can_select_solid_3d && preview.can_generate_volume_mesh);
+    assert_eq!(
+        blocked_reason(&published, &record.id)?,
+        preview.volume_mesh_blocked_reason
+    );
+    assert_eq!(
+        blocked_reason(&published, &unopened.id)?,
+        Some("indexed-unverified")
+    );
+    assert_eq!(fs::read(&project.path)?, legacy_manifest);
+
+    let indexed_path = project.path.parent().ok_or("missing project root")?.join(
+        manifest["mesh_assets"][&record.mesh_asset_id]["relative_path"]
+            .as_str()
+            .ok_or("missing indexed path")?,
+    );
+    let hidden_path = indexed_path.with_extension("hidden");
+    fs::rename(&indexed_path, &hidden_path)?;
+    let selection = service.begin_project_operation(ProjectOperation::SetAnalysisMeshType {
+        expected_path: opened.path,
+        expected_revision: opened.revision,
+        import_id: record.id.clone(),
+        mesh_type: "solid-3d".to_owned(),
+    })?;
+    let confirmation = service.finish_project_operation(selection.wait());
+    fs::rename(&hidden_path, &indexed_path)?;
+    let confirmed = confirmation?;
+    let request = service.begin_import_volume_mesh(&record.id, 1.0)?;
+    let mut expected = unit_tet_mesh();
+    panta_mesh::orient_cavity_boundary(&mut expected)?;
+    service.finish_project_operation(request.finish(Ok(expected.clone())))?;
+    let (mesh, revision) = service
+        .generated_volume_for_import(&record.id)
+        .ok_or("missing generated grid")?;
+    assert!(revision > confirmed.revision);
+    let reopened = service.open(&project.path)?;
+    assert_eq!(service.read_generated_volume_mesh(&mesh)?, expected);
+    assert_eq!(
+        blocked_reason(&service, &unopened.id)?,
+        Some("indexed-unverified")
+    );
+    service.set_analysis_mesh_type(&reopened.path, reopened.revision, &unopened.id, "solid-3d")?;
+    assert_eq!(blocked_reason(&service, &unopened.id)?, None);
+    Ok(())
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "publishes compressed mesh sidecars")]
+fn labeled_indexed_tet_keeps_direct_reuse_when_remeshing_is_blocked()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = temp_directory::Fixture::new()?;
+    let mut service = ProjectService::new();
+    let project = service.create(&fixture.root, "Indexed boundary labels")?;
+    let mut topology = tetra_mesh(false);
+    topology.cells.extend(closed_triangle_mesh().cells);
+    topology.labels.push(panta_mesh::ScalarField {
+        association: FieldAssociation::Cell,
+        name: "boundary_group_id".to_owned(),
+        units: String::new(),
+        values: vec![None, Some(7.), Some(7.), Some(9.), Some(9.)],
+    });
+    let record = import_indexed_grid(&mut service, &fixture.root.join("labeled.vtu"), topology)?;
+    let snapshot = service.open(&project.path)?;
+    let plan = service.plan_settings(&record.id).ok_or("missing plan")?;
+    assert!(plan.can_select_solid_3d && !plan.can_generate_volume_mesh);
+    assert_eq!(
+        plan.volume_mesh_blocked_reason,
+        Some("indexed-boundary-labels")
+    );
+    let capabilities = service
+        .asset_capabilities(&record.id)?
+        .ok_or("missing capability")?;
+    assert!(capabilities.can_reuse_original_tet);
+    let original = &capabilities.analysis_meshes[0];
+    assert!(original.original_import && original.available);
+    assert_eq!(
+        service
+            .read_generated_volume_mesh(&original.asset_id)?
+            .boundary_group_count,
+        2
+    );
+    service.set_analysis_mesh_type(&snapshot.path, snapshot.revision, &record.id, "solid-3d")?;
+    assert!(matches!(
+        service.begin_import_volume_mesh(&record.id, 1.0),
+        Err(error) if error.to_string().contains("boundary labels")
+    ));
     Ok(())
 }
 
@@ -332,7 +533,10 @@ fn equivalent_cad_and_distinct_grid_capabilities_survive_reopen()
         assert!(!snapshot.can_reuse_original_tet);
         snapshots.push(snapshot);
     }
-    for (name, topology, expected_mesh, regions) in [
+    let mut nonmanifold = closed_triangle_mesh();
+    nonmanifold.points.push([1., 1., 0.]);
+    nonmanifold.cells.push(IndexedCell::Triangle([0, 1, 4]));
+    for (name, topology, expected_mesh, regions, blocked_reason) in [
         (
             "surface.vtp",
             IndexedMesh {
@@ -342,32 +546,36 @@ fn equivalent_cad_and_distinct_grid_capabilities_survive_reopen()
             },
             SourceMeshCapability::Tri3,
             None,
+            "indexed-open-surface",
+        ),
+        (
+            "nonmanifold.vtu",
+            nonmanifold,
+            SourceMeshCapability::Tri3,
+            None,
+            "indexed-nonmanifold-surface",
         ),
         (
             "regions.vtu",
             tetra_mesh(true),
             SourceMeshCapability::Tet4MultiRegion,
             Some(2),
+            "indexed-multiple-regions",
         ),
     ] {
         let source = fixture.root.join(name);
-        fs::write(&source, b"native grid fixture")?;
-        let scope = service.native_import_scope()?;
-        let prepared = NativeImportSource::read(scope, &source)?.prepare_xml_grid(GridDataset {
-            topology,
-            fields: Vec::new(),
-            skipped_arrays: Vec::new(),
-            time: None,
-            millimetres_per_unit: Some(1.),
-        })?;
-        let request = service.begin_indexed_import(prepared, false, None)?;
-        let record = finish_import(&mut service, request)?;
+        let record = import_indexed_grid(&mut service, &source, topology)?;
         let snapshot = service
             .asset_capabilities(&record.id)?
             .ok_or("missing grid capabilities")?;
         assert_eq!(snapshot.source_mesh, expected_mesh);
         assert_eq!(snapshot.source_region_count, regions);
         assert!(!snapshot.can_generate_volume_mesh && !snapshot.can_reuse_original_tet);
+        assert_eq!(snapshot.volume_mesh_blocked_reason, Some(blocked_reason));
+        let plan = service
+            .plan_settings(&record.id)
+            .ok_or("missing grid plan")?;
+        assert_eq!(plan.volume_mesh_blocked_reason, Some(blocked_reason));
         snapshots.push(snapshot);
     }
     service.open(&project.path)?;

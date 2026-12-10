@@ -381,6 +381,10 @@ pub(super) fn project_service_plan_settings(
             mesh_type: settings.mesh_type,
             can_select_solid_3d: settings.can_select_solid_3d,
             can_generate_volume_mesh: settings.can_generate_volume_mesh,
+            volume_mesh_blocked_reason: settings
+                .volume_mesh_blocked_reason
+                .unwrap_or_default()
+                .into(),
             sequence_id: settings.sequence_id,
             sequence_source_text: settings.sequence_source_text,
             material_id: settings.material_id,
@@ -398,6 +402,7 @@ pub(super) fn project_service_plan_settings(
             mesh_type: String::new(),
             can_select_solid_3d: false,
             can_generate_volume_mesh: false,
+            volume_mesh_blocked_reason: String::new(),
             sequence_id: String::new(),
             sequence_source_text: String::new(),
             material_id: String::new(),

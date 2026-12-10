@@ -246,6 +246,7 @@ fn coordinator_with_request() -> (Arc<ActivationCoordinator>, ActivationAttempt)
                 project_root: PathBuf::from("unused-project"),
                 relative_path: "unused.pmesh".to_owned(),
                 expected_digest: "sha256:test".to_owned(),
+                check_legacy_remesh: false,
             },
             accept_activation_request,
         )
@@ -262,6 +263,7 @@ fn run_path_request(root: PathBuf, relative_path: &str) -> Outcome {
             project_root: root,
             relative_path: relative_path.to_owned(),
             expected_digest: "sha256:test".to_owned(),
+            check_legacy_remesh: false,
         },
         Arc::new(AtomicBool::new(false)),
     );
@@ -324,6 +326,7 @@ fn success_publishes_snapshot_once_and_consumes_attempt() {
                 corner_normals: Vec::new(),
                 triangles: Vec::new(),
             },
+            legacy_remesh: None,
         },
     );
     // 终态后重复完成是迟到结果：Illegal，不重复发布。
@@ -334,6 +337,7 @@ fn success_publishes_snapshot_once_and_consumes_attempt() {
                 corner_normals: Vec::new(),
                 triangles: Vec::new(),
             },
+            legacy_remesh: None,
         },
     );
     let outcomes = coordinator.drain();
@@ -370,6 +374,7 @@ fn fail_and_cancel_paths_publish_distinct_outcomes() -> Result<(), &'static str>
             project_root: PathBuf::new(),
             relative_path: String::new(),
             expected_digest: String::new(),
+            check_legacy_remesh: false,
         },
         |coordinator, attempt, request, cancelled| {
             queued = Some((coordinator, attempt, request, cancelled));
@@ -402,6 +407,7 @@ fn generation_invalidation_drops_late_snapshot() {
                 corner_normals: Vec::new(),
                 triangles: Vec::new(),
             },
+            legacy_remesh: None,
         },
     );
     assert!(coordinator.drain().is_empty(), "迟到成功不得发布");
@@ -430,6 +436,7 @@ fn drain_drops_results_queued_for_stale_generations() {
                 corner_normals: Vec::new(),
                 triangles: Vec::new(),
             },
+            legacy_remesh: None,
         },
     );
     // 成功结果已入队；随后代次推进（工程切换）：旧代次结果在 drain
@@ -445,6 +452,7 @@ fn duplicate_begin_reuses_in_flight_attempt() {
         project_root: PathBuf::from("unused-project"),
         relative_path: "unused.pmesh".to_owned(),
         expected_digest: "sha256:test".to_owned(),
+        check_legacy_remesh: false,
     };
     let first = coordinator
         .begin_with("import-1", request(), accept_activation_request)
@@ -471,6 +479,7 @@ fn spawn_failure_terminates_with_declared_edge() {
                 project_root: PathBuf::from("unused-project"),
                 relative_path: "unused.pmesh".to_owned(),
                 expected_digest: "sha256:test".to_owned(),
+                check_legacy_remesh: false,
             },
             |_coordinator, _attempt, _request, _cancel| {
                 Err(std::io::Error::other("thread pool exhausted"))
@@ -528,6 +537,7 @@ fn activation_backlog_and_identifiers_are_bounded_and_reclaimed() {
         project_root: PathBuf::from("unused-project"),
         relative_path: "unused.pmesh".to_owned(),
         expected_digest: "sha256:test".into(),
+        check_legacy_remesh: false,
     };
     for id in 0..OUTCOME_CAPACITY {
         let attempt = coordinator
@@ -575,6 +585,7 @@ fn generation_change_cancels_queued_reads_and_releases_old_outcomes() {
                 project_root: PathBuf::from("unused-project"),
                 relative_path: "unused.pmesh".to_owned(),
                 expected_digest: "sha256:test".into(),
+                check_legacy_remesh: false,
             },
             move |_, _, _, token| {
                 *saved

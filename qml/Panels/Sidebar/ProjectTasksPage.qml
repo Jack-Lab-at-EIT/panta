@@ -195,7 +195,7 @@ ColumnLayout {
         },
         {
             id: "bind-volume-mesh",
-            text: qsTranslate("VolumeMeshRevision", "Use %1 for analysis").arg(panel.previewedVersion?.name ?? qsTranslate("VolumeMeshRevision", "Solid 3D mesh")),
+            text: qsTranslate("VolumeMeshRevision", "Use %1 for analysis").arg(panel.previewedVersion?.reusesSource ? qsTranslate("MeshWorkspace", "Imported mesh") : panel.previewedVersion?.name ?? qsTranslate("VolumeMeshRevision", "Solid 3D mesh")),
             icon: "",
             visible: panel.previewedVersion !== undefined && !panel.previewedVersion.analysis && panel.previewedVersion.available,
             enabled: panel.meshType === "solid-3d" && !panel.volumeMeshBusy && (panel.fillModel?.meshChangeAllowed ?? false)
@@ -312,7 +312,7 @@ ColumnLayout {
         readonly property bool showing: panel.activeDocumentId === recordId && panel.viewportAssetKey === "mesh:" + version?.meshKey
         objectName: "volumeMeshRevision_" + (version?.asset ?? "")
         text: version?.name ?? qsTranslate("VolumeMeshRevision", "Solid 3D mesh")
-        dimText: version?.analysis ? qsTranslate("VolumeMeshRevision", "· Analysis") : ""
+        dimText: version?.available === false ? qsTranslate("VolumeMeshRevision", "· Unavailable") : version?.analysis ? qsTranslate("VolumeMeshRevision", "· Analysis") : ""
         accessibleName: dimText.length > 0 ? text + " " + dimText : text
         iconName: "task-mesh"
         iconSize: Theme.iconSizeSmall
@@ -416,6 +416,7 @@ ColumnLayout {
             readonly property string recordId: panel.importedPartIds[index] ?? ""
             readonly property bool isActiveDocument: recordId !== "" && recordId === panel.activeDocumentId
             readonly property var allVersions: panel.volumeMeshCatalog[recordId] ?? []
+            readonly property var sourceVolume: allVersions.find(mesh => mesh.reusesSource && mesh.available)
             readonly property var versions: allVersions.filter(mesh => !mesh.reusesSource)
             readonly property var versionIndexesByKey: new Map(versions.map((mesh, index) => [mesh.meshKey, index]))
             readonly property var unmatchedLogs: isActiveDocument ? panel.meshLogGroups.filter(group => group.imported !== true && !versionIndexesByKey.has(group.asset)) : []
@@ -547,7 +548,13 @@ ColumnLayout {
                             primaryAction: partDelegate.isActiveDocument && panel.viewportAssetKey === "source-mesh"
                             Accessible.selected: primaryAction
                             Accessible.name: text
-                            onClicked: panel.openImportRequested(partDelegate.recordId)
+                            enabled: !panel.volumeMeshBusy && (panel.fillModel?.meshChangeAllowed ?? true)
+                            onClicked: {
+                                if (partDelegate.sourceVolume)
+                                    panel.volumeMeshPreviewRequested(partDelegate.recordId, partDelegate.sourceVolume.asset);
+                                else
+                                    panel.openImportRequested(partDelegate.recordId);
+                            }
                         }
                     }
                     MeshLogsTree {

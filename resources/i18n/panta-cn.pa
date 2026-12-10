@@ -825,6 +825,10 @@ mesh-size-name:
   src: Mesh · %1 mm
   tr: 网格划分 · %1 mm
 
+mesh-size-revision-name:
+  src: %1 · Revision %2
+  tr: %1 · 修订 %2
+
 candidate:
   src: Candidate
   tr: 候选
@@ -969,9 +973,65 @@ source-3d-unavailable:
   src: 3D analysis unavailable for this source
   tr: 该来源不支持 3D 分析
 
+remesh-open-boundary:
+  src: Remeshing requires a closed surface.
+  tr: 重新划分需要闭合表面。
+
+remesh-nonmanifold-boundary:
+  src: This mesh has a non-manifold boundary.
+  tr: 该网格存在非流形边界。
+
+remesh-boundary-orientation:
+  src: This mesh has inconsistent boundary orientation.
+  tr: 该网格的边界方向不一致。
+
+remesh-single-boundary:
+  src: Remeshing requires a single closed boundary.
+  tr: 重新划分需要单一闭合边界。
+
+remesh-multiple-regions:
+  src: Remeshing cannot preserve multiple volume regions.
+  tr: 重新划分无法保留多个体区域。
+
+remesh-boundary-labels:
+  src: Remeshing cannot preserve this mesh's boundary labels.
+  tr: 重新划分无法保留该网格的边界标签。
+
+remesh-unverified:
+  src: The source mesh could not be verified for remeshing.
+  tr: 无法验证来源网格是否适合重新划分。
+
+remesh-invalid-boundary:
+  src: The source mesh does not have a valid boundary for remeshing.
+  tr: 来源网格没有可用于重新划分的有效边界。
+
+checking-existing:
+  src: Checking for an existing mesh…
+  tr: 正在查找已有网格…
+
+reuse-existing-failed:
+  src: Existing mesh could not be reused: %1
+  tr: 无法复用已有网格：%1
+
+equivalent-mesh-published:
+  src: An equivalent mesh was published by another request.
+  tr: 另一请求已发布同参网格。
+
 mesh-preview-project-changed:
   src: Project changed while loading the mesh preview.
   tr: 加载网格预览时工程已更改。
+
+matching-mesh-session-conflict:
+  src: project changed on disk; the matching volume mesh cannot be located in this session
+  tr: 磁盘上的工程已更改，当前会话无法定位匹配的体网格。
+
+volume-mesh-source-changed:
+  src: the volume mesh source changed on disk; reopen the project
+  tr: 磁盘上的网格来源已更改。请重新打开工程。
+
+matching-mesh-binding-conflict:
+  src: jumping to the matching volume mesh would change the current analysis binding; reopen the project
+  tr: 跳转会改变当前分析网格。请重新打开工程。
 
 mesh-preview-part-unavailable:
   src: Could not load the selected part.
@@ -1069,6 +1129,10 @@ mesh-with-count:
 analysis:
   src: · Analysis
   tr: · 用于分析
+
+unavailable-revision:
+  src: · Unavailable
+  tr: · 不可用
 
 bind-mesh:
   src: Use %1 for analysis
@@ -2454,12 +2518,12 @@ surface:
   tr: 表面网格
 
 volume:
-  src: Volume mesh · r%1
-  tr: 体网格 · r%1
+  src: Volume mesh · Revision %1
+  tr: 体网格 · 修订 %1
 
 analysis:
-  src: Volume mesh · r%1 · Analysis
-  tr: 体网格 · r%1 · 分析网格
+  src: Volume mesh · Revision %1 · Analysis
+  tr: 体网格 · 修订 %1 · 分析网格
 
 grid:
   src: Imported grid
@@ -2470,8 +2534,8 @@ results:
   tr: 导入结果
 
 fill:
-  src: Fill · %1 · Mesh r%2
-  tr: 充填 · %1 · 网格 r%2
+  src: Fill · %1 · Mesh revision %2
+  tr: 充填 · %1 · 网格修订 %2
 
 part:
   src: Part
@@ -2559,8 +2623,8 @@ history:
   tr: 结果历史
 
 mesh:
-  src: Mesh r%1
-  tr: 网格 r%1
+  src: Mesh revision %1
+  tr: 网格修订 %1
 
 unknown-mesh:
   src: Unknown mesh

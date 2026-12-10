@@ -825,6 +825,10 @@ mesh-size-name:
   src: Mesh · %1 mm
   tr: Mesh · %1 mm
 
+mesh-size-revision-name:
+  src: %1 · Revision %2
+  tr: %1 · Revision %2
+
 candidate:
   src: Candidate
   tr: Candidate
@@ -969,9 +973,65 @@ source-3d-unavailable:
   src: 3D analysis unavailable for this source
   tr: 3D analysis unavailable for this source
 
+remesh-open-boundary:
+  src: Remeshing requires a closed surface.
+  tr: Remeshing requires a closed surface.
+
+remesh-nonmanifold-boundary:
+  src: This mesh has a non-manifold boundary.
+  tr: This mesh has a non-manifold boundary.
+
+remesh-boundary-orientation:
+  src: This mesh has inconsistent boundary orientation.
+  tr: This mesh has inconsistent boundary orientation.
+
+remesh-single-boundary:
+  src: Remeshing requires a single closed boundary.
+  tr: Remeshing requires a single closed boundary.
+
+remesh-multiple-regions:
+  src: Remeshing cannot preserve multiple volume regions.
+  tr: Remeshing cannot preserve multiple volume regions.
+
+remesh-boundary-labels:
+  src: Remeshing cannot preserve this mesh's boundary labels.
+  tr: Remeshing cannot preserve this mesh's boundary labels.
+
+remesh-unverified:
+  src: The source mesh could not be verified for remeshing.
+  tr: The source mesh could not be verified for remeshing.
+
+remesh-invalid-boundary:
+  src: The source mesh does not have a valid boundary for remeshing.
+  tr: The source mesh does not have a valid boundary for remeshing.
+
+checking-existing:
+  src: Checking for an existing mesh…
+  tr: Checking for an existing mesh…
+
+reuse-existing-failed:
+  src: Existing mesh could not be reused: %1
+  tr: Existing mesh could not be reused: %1
+
+equivalent-mesh-published:
+  src: An equivalent mesh was published by another request.
+  tr: An equivalent mesh was published by another request.
+
 mesh-preview-project-changed:
   src: Project changed while loading the mesh preview.
   tr: Project changed while loading the mesh preview.
+
+matching-mesh-session-conflict:
+  src: project changed on disk; the matching volume mesh cannot be located in this session
+  tr: The project changed on disk. The current session cannot locate the matching volume mesh.
+
+volume-mesh-source-changed:
+  src: the volume mesh source changed on disk; reopen the project
+  tr: The mesh source changed on disk. Reopen the project.
+
+matching-mesh-binding-conflict:
+  src: jumping to the matching volume mesh would change the current analysis binding; reopen the project
+  tr: Jumping would change the current analysis mesh. Reopen the project.
 
 mesh-preview-part-unavailable:
   src: Could not load the selected part.
@@ -1069,6 +1129,10 @@ mesh-with-count:
 analysis:
   src: · Analysis
   tr: · Analysis
+
+unavailable-revision:
+  src: · Unavailable
+  tr: · Unavailable
 
 bind-mesh:
   src: Use %1 for analysis
@@ -2372,12 +2436,12 @@ surface:
   tr: Surface mesh
 
 volume:
-  src: Volume mesh · r%1
-  tr: Volume mesh · r%1
+  src: Volume mesh · Revision %1
+  tr: Volume mesh · Revision %1
 
 analysis:
-  src: Volume mesh · r%1 · Analysis
-  tr: Volume mesh · r%1 · Analysis
+  src: Volume mesh · Revision %1 · Analysis
+  tr: Volume mesh · Revision %1 · Analysis
 
 grid:
   src: Imported grid
@@ -2388,8 +2452,8 @@ results:
   tr: Imported results
 
 fill:
-  src: Fill · %1 · Mesh r%2
-  tr: Fill · %1 · Mesh r%2
+  src: Fill · %1 · Mesh revision %2
+  tr: Fill · %1 · Mesh revision %2
 
 part:
   src: Part
@@ -2477,8 +2541,8 @@ history:
   tr: Result history
 
 mesh:
-  src: Mesh r%1
-  tr: Mesh r%1
+  src: Mesh revision %1
+  tr: Mesh revision %1
 
 unknown-mesh:
   src: Unknown mesh

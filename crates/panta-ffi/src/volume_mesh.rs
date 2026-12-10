@@ -19,8 +19,101 @@ pub struct VolumeMeshPreview {
     surface: panta_mesh::IndexedSurface,
 }
 
-pub struct VolumeMeshRequest(pub(super) project::PreparedImportVolumeMesh);
+pub struct VolumeMeshRequest(project::PreparedImportVolumeMesh);
 pub struct VolumeMeshCancellation(Arc<AtomicBool>);
+pub struct VolumeMeshPreflight(
+    Result<project::CheckedImportVolumeMesh, Box<project::ProjectOperationCompletion>>,
+);
+
+pub struct VolumeMeshMatch {
+    matched: Option<project::VolumeMeshMatch>,
+    warning: String,
+}
+
+pub(super) fn volume_mesh_check_existing(
+    request: Box<VolumeMeshRequest>,
+) -> Box<VolumeMeshPreflight> {
+    Box::new(VolumeMeshPreflight(request.0.check_existing()))
+}
+
+pub(super) fn volume_mesh_preflight_info(
+    preflight: &VolumeMeshPreflight,
+) -> bridge::VolumeMeshPreflightInfo {
+    preflight
+        .0
+        .as_ref()
+        .map(|request| bridge::VolumeMeshPreflightInfo {
+            needs_generation: !request.is_cancelled(),
+            warning: request
+                .reuse_warning()
+                .map_or_else(String::new, ToString::to_string),
+        })
+        .unwrap_or_default()
+}
+
+pub(super) fn volume_mesh_completed_match(
+    completion: &ProjectOperationCompletion,
+) -> Box<VolumeMeshMatch> {
+    let completion = completion.completion.as_ref().ok();
+    Box::new(VolumeMeshMatch {
+        matched: completion
+            .and_then(|item| item.volume_mesh_match())
+            .cloned(),
+        warning: completion
+            .and_then(|item| item.volume_mesh_warning())
+            .map_or_else(String::new, ToString::to_string),
+    })
+}
+
+pub(super) fn volume_mesh_match_info(matched: &VolumeMeshMatch) -> bridge::VolumeMeshMatchInfo {
+    let mut info = bridge::VolumeMeshMatchInfo {
+        warning: matched.warning.clone(),
+        ..bridge::VolumeMeshMatchInfo::default()
+    };
+    if let Some(matched) = &matched.matched {
+        info.asset.clone_from(&matched.asset_id);
+        info.revision = matched.asset_revision;
+        info.project_revision = matched.project_revision;
+        info.size_mm = matched.size_mm;
+        info.preserves_surface = matched.preserves_surface;
+    }
+    info
+}
+
+pub(super) fn volume_mesh_published_asset(completion: &ProjectOperationCompletion) -> String {
+    completion
+        .completion
+        .as_ref()
+        .ok()
+        .and_then(|item| item.volume_mesh_published())
+        .map_or_else(String::new, |(asset, _)| asset.to_owned())
+}
+
+pub(super) fn volume_mesh_synchronize_match(
+    service: &mut ProjectService,
+    matched: &VolumeMeshMatch,
+) -> bridge::ProjectSnapshotResult {
+    matched
+        .matched
+        .as_ref()
+        .ok_or_else(|| ProjectError::CommandInvalid("no matching volume mesh".into()))
+        .and_then(|matched| service.service.synchronize_volume_mesh_match(matched))
+        .and_then(|()| service.service.current())
+        .map(crate::project::project_snapshot)
+        .into()
+}
+
+pub(super) fn volume_mesh_begin_from_geometry(
+    service: &mut ProjectService,
+    part: &str,
+    ordinal: u32,
+    size_mm: f64,
+) -> Result<Box<VolumeMeshRequest>, ProjectError> {
+    service
+        .service
+        .begin_import_volume_mesh_from_geometry(part, ordinal, size_mm)
+        .map(|request| Box::new(VolumeMeshRequest(request)))
+}
 
 #[cfg(test)]
 fn volume_mesh_begin(
@@ -28,10 +121,7 @@ fn volume_mesh_begin(
     part: &str,
     size_mm: f64,
 ) -> Result<Box<VolumeMeshRequest>, ProjectError> {
-    service
-        .service
-        .begin_import_volume_mesh(part, size_mm)
-        .map(|request| Box::new(VolumeMeshRequest(request)))
+    volume_mesh_begin_from_geometry(service, part, 0, size_mm)
 }
 
 pub(super) fn volume_mesh_cancellation(request: &VolumeMeshRequest) -> Box<VolumeMeshCancellation> {
@@ -130,9 +220,26 @@ pub(super) fn mesh_worker_write_failure(
     input.0.write_failure(detail)
 }
 
-pub(super) fn volume_mesh_run(request: Box<VolumeMeshRequest>) -> Box<ProjectOperationCompletion> {
+pub(super) fn volume_mesh_run(
+    preflight: Box<VolumeMeshPreflight>,
+) -> Box<ProjectOperationCompletion> {
     Box::new(ProjectOperationCompletion {
-        completion: Ok(project::mesh_worker::run_import(request.0)),
+        completion: Ok(match preflight.0 {
+            Ok(request) => request.run(),
+            Err(completion) => *completion,
+        }),
+    })
+}
+
+pub(super) fn volume_mesh_abort_preflight(
+    preflight: Box<VolumeMeshPreflight>,
+    error: &str,
+) -> Box<ProjectOperationCompletion> {
+    Box::new(ProjectOperationCompletion {
+        completion: Ok(match preflight.0 {
+            Ok(request) => request.abort(ProjectError::CommandInvalid(error.to_owned())),
+            Err(completion) => *completion,
+        }),
     })
 }
 

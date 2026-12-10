@@ -3,7 +3,7 @@
 use super::mesh_assets::{self, MeshAssetPublication};
 use super::model::MeshAssetRef;
 use super::{ProjectError, resolve_asset_path};
-use panta_mesh::{FieldAssociation, ScalarField};
+use panta_mesh::{FieldAssociation, IndexedRemeshCapability, ScalarField};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
@@ -40,6 +40,8 @@ pub(super) struct IndexedImport {
     pub(super) results: Option<ResultRef>,
     pub(super) fields: Vec<MeshResultField>,
     pub(super) coordinate_scale_mm: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) remesh: Option<IndexedRemeshCapability>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) series: Option<Vec<SeriesResultFrame>>,
 }

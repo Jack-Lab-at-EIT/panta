@@ -1,6 +1,6 @@
 //! 当前导入件的来源、分析和结果能力投影。
 
-use super::analysis_mesh_type::{self, MeshSource};
+use super::analysis_mesh_type;
 use super::mesh_assets;
 use super::mesh_results::MeshResultField;
 use super::model::MeshAssetRef;
@@ -76,6 +76,8 @@ pub struct AssetCapabilities {
     pub analysis_mesh_type: String,
     pub can_select_solid_3d: bool,
     pub can_generate_volume_mesh: bool,
+    /// 无法用离散体网格路径重划索引来源时的诊断代码。
+    pub volume_mesh_blocked_reason: Option<&'static str>,
     pub can_reuse_original_tet: bool,
     pub analysis_meshes: Vec<AnalysisMeshRevisionCapability>,
     pub result_fields: Vec<ResultFieldCapability>,
@@ -110,15 +112,16 @@ fn project_capabilities(
 ) -> Result<Option<AssetCapabilities>, ProjectError> {
     let source = state.import_source(record)?;
     let root = mesh_assets::project_root(state)?;
-    let (source_mesh, source_region_count) = source_mesh(root, source)?;
+    let (source_mesh, source_region_count, eligibility) = {
+        let mesh = source_mesh(root, source)?;
+        (
+            mesh.kind,
+            mesh.region_count,
+            service.resolved_mesh_source(state, record, Some(source), Some(&mesh.verified)),
+        )
+    };
     let source_geometry = source_geometry(&record.format, source);
-    let mut eligibility =
-        analysis_mesh_type::mesh_source(record, Some(source), state.mesh_assets.values());
-    if eligibility == MeshSource::DisplayOnly
-        && analysis_mesh_type::has_repair_geometry(&record.id, &state.geometry_repairs)
-    {
-        eligibility = MeshSource::Generatable;
-    }
+    let has_repair = analysis_mesh_type::has_repair_geometry(&record.id, &state.geometry_repairs);
     let mut analysis_meshes = Vec::new();
     let mut volume_mesh_availability = HashMap::new();
     for asset in state.mesh_assets.values().filter(|asset| {
@@ -183,10 +186,10 @@ fn project_capabilities(
             .analysis_mesh_type(&record.id)
             .unwrap_or_default()
             .to_owned(),
-        can_select_solid_3d: eligibility != MeshSource::DisplayOnly,
-        can_generate_volume_mesh: eligibility == MeshSource::Generatable,
-        can_reuse_original_tet: analysis_meshes.iter().any(|mesh| mesh.original_import)
-            && eligibility == MeshSource::ImportedVolume,
+        can_select_solid_3d: eligibility.can_select_solid_3d() || has_repair,
+        can_generate_volume_mesh: eligibility.can_generate_volume_mesh() || has_repair,
+        volume_mesh_blocked_reason: eligibility.volume_mesh_blocked_reason(),
+        can_reuse_original_tet: eligibility.can_reuse_original_tet(),
         analysis_meshes,
         result_fields,
         fill_jobs: crate::solver::FillHistoryRun::capability_jobs(service, &record.id)
@@ -282,16 +285,20 @@ pub(super) fn result_times_for(source: &MeshAssetRef) -> Vec<f64> {
         })
 }
 
-fn source_mesh(
-    root: &Path,
-    asset: &MeshAssetRef,
-) -> Result<(SourceMeshCapability, Option<u32>), ProjectError> {
+struct SourceMesh {
+    verified: MeshAsset,
+    kind: SourceMeshCapability,
+    region_count: Option<u32>,
+}
+
+fn source_mesh(root: &Path, asset: &MeshAssetRef) -> Result<SourceMesh, ProjectError> {
     let path = super::resolve_asset_path(root, &asset.relative_path)?;
-    match mesh_assets::read_verified_mesh(&path, &asset.digest)? {
+    let verified = mesh_assets::read_verified_mesh(&path, &asset.digest)?;
+    let (kind, region_count) = match &verified {
         MeshAsset::Surface(_) if asset.is_display_tessellation() => {
-            Ok((SourceMeshCapability::None, None))
+            (SourceMeshCapability::None, None)
         }
-        MeshAsset::Surface(_) => Ok((SourceMeshCapability::Tri3, None)),
+        MeshAsset::Surface(_) => (SourceMeshCapability::Tri3, None),
         MeshAsset::Indexed(topology) => {
             let triangles = topology
                 .cells
@@ -313,10 +320,15 @@ fn source_mesh(
                 (n, 0, _) if n > 0 => SourceMeshCapability::Tri3,
                 _ => SourceMeshCapability::Other,
             };
-            Ok((kind, region_count))
+            (kind, region_count)
         }
-        MeshAsset::Volume(_) => Ok((SourceMeshCapability::Other, None)),
-    }
+        MeshAsset::Volume(_) => (SourceMeshCapability::Other, None),
+    };
+    Ok(SourceMesh {
+        verified,
+        kind,
+        region_count,
+    })
 }
 
 #[cfg(test)]

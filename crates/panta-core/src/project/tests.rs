@@ -246,6 +246,7 @@ fn activation_admission_failure_is_mapped_without_recording_an_attempt()
                         project_root: PathBuf::from("unused-project"),
                         relative_path: "unused.pmesh".to_owned(),
                         expected_digest: "sha256:test".to_owned(),
+                        check_legacy_remesh: false,
                     },
                     |_, _, _, _| Ok(()),
                 )

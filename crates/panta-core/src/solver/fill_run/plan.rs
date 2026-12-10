@@ -50,16 +50,33 @@ impl FillMeshPlan {
     }
 
     /// 查询既有体网格，供预览、导出和历史浏览使用。
-    /// 显式绑定保持有效，直到用户再次选择；没有显式绑定时使用最新生成资产。
+    /// 没有显式绑定时优先沿用导入的体网格，否则使用最新生成资产。
     pub fn available_for_part(project: &ProjectService, part: &str) -> io::Result<Option<Self>> {
-        let generated = project.generated_volume_for_import(part);
-        Self::available_with_generated(project, part, generated)
+        Self::available_with_default(
+            project,
+            part,
+            project.default_analysis_volume_for_import(part),
+        )
     }
 
-    pub(crate) fn available_with_generated(
+    pub(crate) fn available_with_default(
         project: &ProjectService,
         part: &str,
-        generated: Option<(String, u64)>,
+        default_analysis: Option<(String, u64)>,
+    ) -> io::Result<Option<Self>> {
+        if let Some(manual) = Self::manual_for_part(project, part)? {
+            return Ok(Some(manual));
+        }
+        Ok(default_analysis.map(|(asset, revision)| Self {
+            version: 2,
+            asset,
+            project_revision: Some(revision),
+        }))
+    }
+
+    pub(crate) fn manual_for_part(
+        project: &ProjectService,
+        part: &str,
     ) -> io::Result<Option<Self>> {
         let directory = fill_directory(project, part)?;
         let manual = Self::load(&directory)?;
@@ -70,17 +87,7 @@ impl FillMeshPlan {
         }) {
             return Err(invalid("The volume mesh belongs to a different part."));
         }
-        if manual.is_some() {
-            return Ok(manual);
-        }
-        let Some((asset, revision)) = generated else {
-            return Ok(None);
-        };
-        Ok(Some(Self {
-            version: 2,
-            asset,
-            project_revision: Some(revision),
-        }))
+        Ok(manual)
     }
 
     pub(crate) fn require_solid_3d(project: &ProjectService, part: &str) -> io::Result<()> {

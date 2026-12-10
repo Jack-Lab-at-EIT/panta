@@ -1,6 +1,55 @@
 //! 闭合离散表面的校验及 Gmsh API 数组转换。
-use crate::MeshAsset;
+use crate::{IndexedCell, IndexedMesh, MeshAsset, SurfaceMesh};
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+
+/// 已验证的索引网格能否通过 Gmsh 离散表面路径生成单区域 Tet4。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum IndexedRemeshCapability {
+    Eligible,
+    OpenSurface,
+    NonmanifoldSurface,
+    InconsistentOrientation,
+    MultipleShells,
+    MultipleRegions,
+    BoundaryLabels,
+    InvalidBoundary,
+}
+
+struct SurfaceIssue {
+    capability: IndexedRemeshCapability,
+    detail: String,
+}
+
+impl SurfaceIssue {
+    fn new(capability: IndexedRemeshCapability, detail: impl Into<String>) -> Self {
+        Self {
+            capability,
+            detail: detail.into(),
+        }
+    }
+
+    fn invalid(detail: impl Into<String>) -> Self {
+        Self::new(IndexedRemeshCapability::InvalidBoundary, detail)
+    }
+}
+
+/// 按实际单元和标签判定离散重划资格。
+/// `surface` 可复用同一索引网格已派生的显示表面，保持源面绕序。
+pub fn indexed_remesh_capability(
+    indexed: &IndexedMesh,
+    surface: Option<&SurfaceMesh>,
+) -> IndexedRemeshCapability {
+    let result = check_indexed_labels(indexed).and_then(|()| match surface {
+        Some(surface) => prepare_triangles(surface_triangles(surface)),
+        None => prepare_indexed_triangles(indexed),
+    });
+    result.map_or_else(
+        |issue| issue.capability,
+        |_| IndexedRemeshCapability::Eligible,
+    )
+}
 
 /// 校验闭合表面并转换为紧密 xyz 坐标和三角面索引。
 ///
@@ -12,25 +61,89 @@ use std::collections::{HashMap, HashSet};
 ///
 /// 输入为空、坐标或面积无效、索引拓扑无效，或表面不满足单一闭合壳条件时返回错误。
 pub fn prepare_gmsh_closed_surface(mesh: &MeshAsset) -> Result<(Vec<f64>, Vec<u32>), String> {
-    match mesh {
-        MeshAsset::Surface(surface) => prepare_triangles(
-            surface
-                .triangles
-                .iter()
-                .map(|triangle| Ok(triangle.each_ref())),
-        ),
-        MeshAsset::Indexed(indexed) => prepare_triangles(indexed.gmsh_display_triangles()?),
+    let (points, triangles) = match mesh {
+        MeshAsset::Surface(surface) => prepare_triangles(surface_triangles(surface)),
+        MeshAsset::Indexed(indexed) => {
+            check_indexed_labels(indexed).and_then(|()| prepare_indexed_triangles(indexed))
+        }
         MeshAsset::Volume(_) => {
-            Err("volume mesh is not supported by the Gmsh surface worker".into())
+            return Err("volume mesh is not supported by the Gmsh surface worker".into());
         }
     }
+    .map_err(|issue| issue.detail)?;
+    let packed_triangles = triangles
+        .into_iter()
+        .flat_map(|triangle| triangle.map(|node| node - 1))
+        .collect();
+    Ok((points, packed_triangles))
+}
+
+fn surface_triangles(
+    surface: &SurfaceMesh,
+) -> impl ExactSizeIterator<Item = Result<[&[f64; 3]; 3], String>> {
+    surface
+        .triangles
+        .iter()
+        .map(|triangle| Ok(triangle.each_ref()))
+}
+
+fn prepare_indexed_triangles(
+    indexed: &IndexedMesh,
+) -> Result<(Vec<f64>, Vec<[u32; 3]>), SurfaceIssue> {
+    prepare_triangles(
+        indexed
+            .gmsh_display_triangles()
+            .map_err(SurfaceIssue::invalid)?,
+    )
+}
+
+fn check_indexed_labels(indexed: &IndexedMesh) -> Result<(), SurfaceIssue> {
+    if indexed
+        .labels
+        .iter()
+        .any(|label| label.values.len() != indexed.cells.len())
+    {
+        return Err(SurfaceIssue::invalid(
+            "indexed mesh label count does not match cell count",
+        ));
+    }
+    if indexed.tetrahedral_region_count() > 1 {
+        return Err(SurfaceIssue::new(
+            IndexedRemeshCapability::MultipleRegions,
+            "indexed mesh contains multiple tetrahedral regions",
+        ));
+    }
+    if indexed
+        .labels
+        .iter()
+        .any(|label| match label.name.as_str() {
+            "boundary_group_id" | "source_face_id" => {
+                label.values.iter().flatten().any(|value| *value >= 0.0)
+            }
+            "region_id" => indexed
+                .cells
+                .iter()
+                .zip(&label.values)
+                .any(|(cell, value)| {
+                    matches!(cell, IndexedCell::Triangle(_))
+                        && value.is_some_and(|value| value >= 0.0)
+                }),
+            _ => false,
+        })
+    {
+        return Err(SurfaceIssue::new(
+            IndexedRemeshCapability::BoundaryLabels,
+            "discrete volume meshing cannot preserve the indexed mesh's boundary labels",
+        ));
+    }
+    Ok(())
 }
 
 fn prepare_triangles<'a>(
     triangles: impl ExactSizeIterator<Item = Result<[&'a [f64; 3]; 3], String>>,
-) -> Result<(Vec<f64>, Vec<u32>), String> {
+) -> Result<(Vec<f64>, Vec<[u32; 3]>), SurfaceIssue> {
     if triangles.len() == 0 {
-        return Err("source surface has no triangles".into());
+        return Err(SurfaceIssue::invalid("source surface has no triangles"));
     }
     let mut points = Vec::<f64>::new();
     let mut point_ids = HashMap::<[u64; 3], u32>::new();
@@ -39,33 +152,35 @@ fn prepare_triangles<'a>(
     let edge_capacity = triangles
         .len()
         .checked_mul(3)
-        .ok_or("source surface has too many edges")?
+        .ok_or_else(|| SurfaceIssue::invalid("source surface has too many edges"))?
         / 2;
     let mut edges = HashMap::<(u32, u32), (u32, i32, usize, usize)>::with_capacity(edge_capacity);
     let mut face_parents = (0..triangles.len()).collect::<Vec<_>>();
     let mut face_ranks = vec![0_u8; triangles.len()];
     for (index, triangle) in triangles.enumerate() {
-        let triangle = triangle?;
+        let triangle = triangle.map_err(SurfaceIssue::invalid)?;
         let mut nodes = [0; 3];
         for (corner, point) in triangle.into_iter().enumerate() {
             if point.iter().any(|value| !value.is_finite()) {
-                return Err(format!(
+                return Err(SurfaceIssue::invalid(format!(
                     "source triangle {index} has a non-finite coordinate"
-                ));
+                )));
             }
             let key = point.map(|value| if value == 0.0 { 0 } else { value.to_bits() });
             nodes[corner] = if let Some(&node) = point_ids.get(&key) {
                 node
             } else {
                 let node = u32::try_from(points.len() / 3 + 1)
-                    .map_err(|_| "source surface has too many points")?;
+                    .map_err(|_| SurfaceIssue::invalid("source surface has too many points"))?;
                 points.extend_from_slice(point);
                 point_ids.insert(key, node);
                 node
             };
         }
         if nodes[0] == nodes[1] || nodes[1] == nodes[2] || nodes[2] == nodes[0] {
-            return Err(format!("source triangle {index} repeats a point"));
+            return Err(SurfaceIssue::invalid(format!(
+                "source triangle {index} repeats a point"
+            )));
         }
         let [a, b, c] = nodes.map(|node| {
             let start = (node as usize - 1) * 3;
@@ -79,13 +194,16 @@ fn prepare_triangles<'a>(
             ab[0] * ac[1] - ab[1] * ac[0],
         ];
         if cross.iter().any(|value| !value.is_finite()) || cross.iter().all(|value| *value == 0.0) {
-            return Err(format!("source triangle {index} has invalid area"));
+            return Err(SurfaceIssue::invalid(format!(
+                "source triangle {index} has invalid area"
+            )));
         }
         let mut triangle_key = nodes;
         triangle_key.sort_unstable();
         if !triangle_ids.insert(triangle_key) {
-            return Err(format!(
-                "source triangle {index} duplicates another triangle"
+            return Err(SurfaceIssue::new(
+                IndexedRemeshCapability::NonmanifoldSurface,
+                format!("source triangle {index} duplicates another triangle"),
             ));
         }
         for (from, to) in [
@@ -120,30 +238,45 @@ fn prepare_triangles<'a>(
         }
         indexed_triangles.push(nodes);
     }
-    if let Some((edge, (incidence, _direction, _, _))) = edges
+    if let Some((_, edge, capability, detail)) = edges
         .iter()
-        .find(|(_, (incidence, direction, _, _))| *incidence != 2 || *direction != 0)
+        .filter_map(|(&edge, &(incidence, direction, _, _))| {
+            let (priority, capability, detail) = match incidence {
+                1 => (1, IndexedRemeshCapability::OpenSurface, "open"),
+                2 if direction == 0 => return None,
+                2 => (
+                    2,
+                    IndexedRemeshCapability::InconsistentOrientation,
+                    "inconsistently oriented",
+                ),
+                _ => (
+                    0,
+                    IndexedRemeshCapability::NonmanifoldSurface,
+                    "nonmanifold",
+                ),
+            };
+            Some((priority, edge, capability, detail))
+        })
+        .min_by_key(|&(priority, edge, _, _)| (priority, edge))
     {
-        let issue = if *incidence != 2 {
-            "not closed manifold"
-        } else {
-            "inconsistent orientation"
-        };
-        return Err(format!(
-            "source surface edge {}-{} is {issue}",
-            edge.0, edge.1
+        return Err(SurfaceIssue::new(
+            capability,
+            format!(
+                "source surface edge {}-{} is {detail}. Remeshing requires a closed, consistently oriented surface",
+                edge.0, edge.1
+            ),
         ));
     }
     let first_face = root(&mut face_parents, 0);
     if (1..indexed_triangles.len()).any(|face| root(&mut face_parents, face) != first_face) {
-        return Err("source surface must contain one edge-connected shell".into());
+        return Err(SurfaceIssue::new(
+            IndexedRemeshCapability::MultipleShells,
+            "source surface must contain one edge-connected shell",
+        ));
     }
-    validate_vertex_links(&indexed_triangles, points.len() / 3, &edges)?;
-    let packed_triangles = indexed_triangles
-        .into_iter()
-        .flat_map(|triangle| triangle.map(|node| node - 1))
-        .collect();
-    Ok((points, packed_triangles))
+    validate_vertex_links(&indexed_triangles, points.len() / 3, &edges)
+        .map_err(|detail| SurfaceIssue::new(IndexedRemeshCapability::NonmanifoldSurface, detail))?;
+    Ok((points, indexed_triangles))
 }
 
 fn root(parents: &mut [usize], mut node: usize) -> usize {

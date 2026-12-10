@@ -28,14 +28,11 @@ pub fn volume_mesh_catalog(
     for entry in project.part_volume_revisions()? {
         let part = entry.part;
         let mut versions = entry.versions;
-        let (bound, mut diagnostic) = match FillMeshPlan::available_with_generated(
-            project,
-            part,
-            project.generated_volume_for_import(part),
-        ) {
-            Ok(plan) => (plan.map(|plan| plan.asset), None),
-            Err(error) => (None, Some(error)),
-        };
+        let (bound, mut diagnostic) =
+            match FillMeshPlan::available_with_default(project, part, entry.default_analysis) {
+                Ok(plan) => (plan.map(|plan| plan.asset), None),
+                Err(error) => (None, Some(error)),
+            };
         if let Some(asset) = &bound
             && !versions.iter().any(|(id, _)| id == asset)
         {

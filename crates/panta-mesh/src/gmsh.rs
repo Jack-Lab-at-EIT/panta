@@ -7,7 +7,9 @@ use std::collections::HashMap;
 mod surface;
 #[cfg(test)]
 mod tests;
-pub use surface::prepare_gmsh_closed_surface;
+pub use surface::{
+    IndexedRemeshCapability, indexed_remesh_capability, prepare_gmsh_closed_surface,
+};
 
 /// 将 Gmsh API 的节点与单元数组转换为领域四面体网格。
 ///

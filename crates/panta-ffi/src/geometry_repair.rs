@@ -1,6 +1,6 @@
 //! 按值传递几何修复工作输入、临时候选和工程写入终态。
 use crate::project_bridge::GeometryRepairCatalogEntry;
-use crate::{ProjectOperationCompletion, ProjectService, mesh, native_import, volume_mesh};
+use crate::{ProjectOperationCompletion, ProjectService, mesh, native_import};
 use panta_core::project::{self, ProjectError};
 use panta_mesh::SurfaceMesh;
 
@@ -100,29 +100,4 @@ pub(super) fn geometry_repair_commit_finish(
     Box::new(ProjectOperationCompletion {
         completion: Ok(write.0.finish()),
     })
-}
-
-pub(super) fn volume_mesh_begin_from_geometry(
-    service: &mut ProjectService,
-    part: &str,
-    ordinal: u32,
-    size_mm: f64,
-) -> Result<Box<volume_mesh::VolumeMeshRequest>, ProjectError> {
-    service
-        .service
-        .begin_import_volume_mesh_from_geometry(part, ordinal, size_mm)
-        .map(|request| Box::new(volume_mesh::VolumeMeshRequest(request)))
-}
-
-pub(super) fn volume_mesh_matching(
-    service: &ProjectService,
-    part: &str,
-    ordinal: u32,
-    size_mm: f64,
-) -> String {
-    service
-        .service
-        .matching_import_volume_mesh(part, ordinal, size_mm)
-        .map(|(asset, _)| asset)
-        .unwrap_or_default()
 }

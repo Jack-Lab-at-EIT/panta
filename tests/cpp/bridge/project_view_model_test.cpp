@@ -25,6 +25,7 @@
 #include <QSignalSpy>
 #include <QString>
 #include <QTemporaryDir>
+#include <QTextStream>
 #include <QTimer>
 #include <QUrl>
 #include <QVariantList>
@@ -143,6 +144,69 @@ bool write_subdivided_sphere_stl(const QString& path) {
     return write_fixture_file(path, QByteArray::fromStdString(contents));
 }
 
+bool simulate_fill_on_input_grid(const QFileInfo& caseFile, const QJsonObject& testCase,
+                                 const QDir& output) {
+    QFile input(caseFile.dir().filePath(testCase.value(QStringLiteral("mesh"))
+                                            .toObject()
+                                            .value(QStringLiteral("file"))
+                                            .toString()));
+    if (!input.open(QIODevice::ReadOnly))
+        return false;
+    const auto mesh = QJsonDocument::fromJson(input.readAll()).object();
+    const auto nodes = mesh.value(QStringLiteral("nodes")).toArray();
+    const auto tets = mesh.value(QStringLiteral("tetrahedra")).toArray();
+    if (nodes.isEmpty() || tets.isEmpty())
+        return false;
+
+    QByteArray frame;
+    QTextStream xml(&frame, QIODevice::WriteOnly);
+    xml.setRealNumberPrecision(17);
+    const auto array = [&](const char* type, const char* name, const auto& write) {
+        xml << "<DataArray type=\"" << type << "\" Name=\"" << name << "\" format=\"ascii\">";
+        write();
+        xml << "</DataArray>";
+    };
+    xml << R"(<VTKFile type="UnstructuredGrid" version="0.1" byte_order="LittleEndian">)"
+        << "<UnstructuredGrid><Piece NumberOfPoints=\"" << nodes.size() << "\" NumberOfCells=\""
+        << tets.size() << "\"><CellData>";
+    const auto pressure = testCase.value(QStringLiteral("pressure_pa")).toDouble();
+    const auto constant_cell_data = [&](const char* type, const char* name, double value) {
+        array(type, name, [&] {
+            for (qsizetype index = 0; index < tets.size(); ++index)
+                xml << value << ' ';
+        });
+    };
+    constant_cell_data("Float64", "fill_fraction", 0.75);
+    constant_cell_data("Float64", "pressure_gauge_Pa", pressure);
+    constant_cell_data("Float64", "temperature_K", 323.15);
+    xml << R"(</CellData><Points><DataArray type="Float64" NumberOfComponents="3" format="ascii">)";
+    for (const auto& point : nodes) {
+        for (const auto& coordinate : point.toArray())
+            xml << coordinate.toDouble() << ' ';
+    }
+    xml << "</DataArray></Points><Cells>";
+    array("Int64", "connectivity", [&] {
+        for (const auto& cell : tets) {
+            for (const auto& index : cell.toArray())
+                xml << index.toInteger() << ' ';
+        }
+    });
+    array("Int64", "offsets", [&] {
+        for (qsizetype index = 1; index <= tets.size(); ++index)
+            xml << 4 * index << ' ';
+    });
+    constant_cell_data("UInt8", "types", 10);
+    xml << "</Cells></Piece></UnstructuredGrid></VTKFile>";
+    xml.flush();
+    const auto summary =
+        QByteArray(R"({"schema":"example.result.v1","status":"completed","completed":true,)") +
+        QByteArray(
+            R"("all_accepted_steps_converged":true,"final":{"geometric_fill_fraction":0.75,"time_s":)") +
+        QByteArray::number(testCase.value(QStringLiteral("final_time_s")).toDouble()) + "}}";
+    return write_fixture_file(output.filePath(QStringLiteral("final.vtu")), frame) &&
+           write_fixture_file(output.filePath(QStringLiteral("run-summary.json")), summary);
+}
+
 int simulate_fill_process(const QStringList& arguments) {
     // 求解适配器捕获子进程的 stderr，Qt 日志在无控制台的 Windows 上可能写入调试器。
     if (arguments.contains(QStringLiteral("--check-input"))) {
@@ -162,6 +226,10 @@ int simulate_fill_process(const QStringList& arguments) {
     if (testCase.contains("invalid-input")) {
         std::fputs("Fixture input diagnostic\n", stderr);
         return 1;
+    }
+    if (testCase.contains("echo-input-grid")) {
+        const auto config = QJsonDocument::fromJson(testCase).object();
+        return simulate_fill_on_input_grid(QFileInfo(input), config, output) ? 0 : 1;
     }
     QByteArray vtu =
         R"(<VTKFile type="UnstructuredGrid" version="0.1" byte_order="LittleEndian">
@@ -550,8 +618,8 @@ TEST(ProjectViewModelExternalSyncTest, VolumeMeshPublishesAndRefreshesTheActiveP
     const auto revisionKey = QStringLiteral("revision");
     const auto before = model.planSettings().value(revisionKey).toULongLong();
     model.generateVolumeMesh(2.0);
-    ASSERT_TRUE(model.volumeGenerating()) << model.volumeMeshStatus().toStdString();
-    ASSERT_EQ(fill.logRuns().size(), 1);
+    ASSERT_TRUE(model.volumeWriting()) << model.volumeMeshStatus().toStdString();
+    QTRY_COMPARE(fill.logRuns().size(), 1);
     EXPECT_EQ(meshLog().value(QStringLiteral("id")).toString(), QStringLiteral("mesh"));
     EXPECT_TRUE(
         meshLog().value(QStringLiteral("text")).toString().contains(QStringLiteral("2 mm")));
@@ -587,7 +655,7 @@ TEST(ProjectViewModelExternalSyncTest, VolumeMeshPublishesAndRefreshesTheActiveP
     ASSERT_EQ(reopened.planSettings().value(QStringLiteral("meshType")).toString(),
               QStringLiteral("solid-3d"));
     reopened.generateVolumeMesh(1.5);
-    ASSERT_TRUE(reopened.volumeGenerating());
+    ASSERT_TRUE(reopened.volumeWriting());
     QTRY_VERIFY_WITH_TIMEOUT(!reopened.volumeMeshBusy(), 20000);
     const auto recent = reopened.previewedVolumeMesh();
     ASSERT_NE(older, recent);
@@ -643,7 +711,20 @@ TEST(ProjectViewModelExternalSyncTest, VolumeMeshPublishesAndRefreshesTheActiveP
     EXPECT_FALSE(bound().contains(countKey));
 
     model.holdWork = true;
-    model.generateVolumeMesh(1.5);
+    const auto beforeCancelledCheck = model.mesh_snapshot();
+    model.generateVolumeMesh(2.25);
+    ASSERT_EQ(model.held.size(), 1U);
+    ASSERT_TRUE(model.cancelVolumeMeshTool());
+    model.releaseFirst();
+    QTRY_VERIFY(!model.volumeMeshBusy());
+    EXPECT_EQ(fill.logRuns().size(), 1);
+    EXPECT_EQ(model.mesh_snapshot(), beforeCancelledCheck);
+
+    model.generateVolumeMesh(2.25);
+    ASSERT_EQ(model.held.size(), 1U);
+    EXPECT_EQ(fill.logRuns().size(), 1);
+    model.releaseFirst();
+    QTRY_COMPARE(fill.logRuns().size(), 2);
     ASSERT_EQ(model.held.size(), 1U);
     const auto activeLog = meshLog().value(QStringLiteral("text")).toString();
     EXPECT_TRUE(activeLog.contains(QStringLiteral("Started ")));
@@ -753,7 +834,7 @@ TEST(ProjectViewModelExternalSyncTest,
                      [&model] { model.generateVolumeMesh(3.0); });
     model.holdWork = true;
     model.generateVolumeMesh(2.0);
-    ASSERT_TRUE(model.volumeGenerating()) << model.volumeMeshStatus().toStdString();
+    ASSERT_TRUE(model.volumeWriting()) << model.volumeMeshStatus().toStdString();
     ASSERT_EQ(model.held.size(), 1U);
 
     model.holdWork = false;
@@ -762,7 +843,7 @@ TEST(ProjectViewModelExternalSyncTest,
     const auto displayed = model.mesh_snapshot();
     ASSERT_NE(displayed, nullptr);
     EXPECT_TRUE(model.previewedVolumeMesh().isEmpty());
-    EXPECT_TRUE(model.volumeGenerating());
+    EXPECT_TRUE(model.volumeWriting());
     EXPECT_FALSE(model.cancelVolumeMeshTool());
     model.releaseFirst();
     QTRY_VERIFY_WITH_TIMEOUT(!model.volumeMeshBusy(), 20000);
@@ -875,6 +956,35 @@ TEST(ProjectViewModelGeometryRepairTest, RepairedSourcesPublishAndMeshIndependen
     reopened.previewVolumeMesh(part, repairedAsset);
     QTRY_VERIFY_WITH_TIMEOUT(!reopened.volumeMeshBusy(), 20000);
     EXPECT_EQ(reopened.geometryRepair().value(selected).toInt(), 1);
+    reopened.generateVolumeMesh(1.50);
+    QTRY_VERIFY(!reopened.geometryRepair().value(matching).toString().isEmpty());
+    const auto matchOnFirstRepair = reopened.geometryRepair().value(matching).toString();
+
+    reopened.selectGeometrySource(99);
+    QTRY_VERIFY(!reopened.geometryRepair().value(busy).toBool());
+    EXPECT_EQ(reopened.geometryRepair().value(matching).toString(), matchOnFirstRepair);
+    EXPECT_EQ(reopened.geometryRepair().value(selected).toInt(), 1);
+
+    reopened.previewVolumeMesh(part, QStringLiteral("missing-repair-mesh"));
+    QTRY_VERIFY(!reopened.volumeMeshBusy());
+    EXPECT_EQ(reopened.geometryRepair().value(matching).toString(), matchOnFirstRepair);
+    EXPECT_EQ(reopened.previewedVolumeMesh(), repairedAsset);
+
+    const auto otherRepairAsset = model.previewedVolumeMesh();
+    reopened.previewVolumeMesh(part, otherRepairAsset);
+    QTRY_COMPARE(reopened.previewedVolumeMesh(), otherRepairAsset);
+    EXPECT_EQ(reopened.geometryRepair().value(selected).toInt(), 2);
+    EXPECT_TRUE(reopened.geometryRepair().value(matching).toString().isEmpty());
+    reopened.showMatchingVolumeMesh();
+    EXPECT_FALSE(reopened.volumeMeshBusy());
+    EXPECT_EQ(reopened.previewedVolumeMesh(), otherRepairAsset);
+
+    reopened.generateVolumeMesh(1.50);
+    QTRY_VERIFY(!reopened.geometryRepair().value(matching).toString().isEmpty());
+    reopened.selectGeometrySource(1);
+    QTRY_COMPARE(reopened.geometryRepair().value(selected).toInt(), 1);
+    EXPECT_TRUE(reopened.geometryRepair().value(matching).toString().isEmpty());
+
     reopened.previewVolumeMesh(part, originalMesh);
     QTRY_VERIFY_WITH_TIMEOUT(!reopened.volumeMeshBusy(), 20000);
     EXPECT_EQ(reopened.geometryRepair().value(selected).toInt(), 0);

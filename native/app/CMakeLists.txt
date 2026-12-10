@@ -171,6 +171,8 @@ if(BUILD_TESTING)
   endif()
   panta_add_qml_test(Qml.ShellModuleLoads panta_qml_shell_module_test app)
   if(PANTA_ENABLE_BRIDGE_MODULE)
+    # Shell 用例连续等待多个后台网格操作，各操作单独等待至多 20 秒。
+    set_property(TEST Qml.ShellModuleLoads PROPERTY TIMEOUT 120)
     set_property(
       TEST Qml.ShellModuleLoads
       APPEND

@@ -52,15 +52,15 @@ QString export_label(const ffi::ExportChoice& row) {
     case ffi::ExportKind::Surface:
         return export_text("Surface mesh");
     case ffi::ExportKind::Volume:
-        return (row.analysis ? export_text("Volume mesh · r%1 · Analysis")
-                             : export_text("Volume mesh · r%1"))
+        return (row.analysis ? export_text("Volume mesh · Revision %1 · Analysis")
+                             : export_text("Volume mesh · Revision %1"))
             .arg(row.revision);
     case ffi::ExportKind::Grid:
         return export_text("Imported grid");
     case ffi::ExportKind::ImportedResult:
         return export_text("Imported results");
     case ffi::ExportKind::FillFrame:
-        return export_text("Fill · %1 · Mesh r%2")
+        return export_text("Fill · %1 · Mesh revision %2")
             .arg(QDateTime::fromMSecsSinceEpoch(row.started_ms)
                      .toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")))
             .arg(row.revision);

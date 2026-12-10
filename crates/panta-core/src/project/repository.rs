@@ -51,6 +51,23 @@ pub(super) fn read_project(path: &Path) -> Result<ProjectState, ProjectError> {
     read_project_bytes(path, &bytes)
 }
 
+/// 读取已提交的清单，保留未决导入收据供显式恢复入口处理。
+pub(super) fn read_published_project(path: &Path) -> Result<ProjectState, ProjectError> {
+    require_no_import_recovery_receipt(path)?;
+    let state = read_project(path);
+    require_no_import_recovery_receipt(path)?;
+    state
+}
+
+fn require_no_import_recovery_receipt(path: &Path) -> Result<(), ProjectError> {
+    if has_import_recovery_receipt(path)? {
+        return Err(ProjectError::ImportRecoveryRequired(
+            import_receipt_path(path).display().to_string(),
+        ));
+    }
+    Ok(())
+}
+
 fn read_project_bytes(path: &Path, bytes: &[u8]) -> Result<ProjectState, ProjectError> {
     // 先只读取版本号，确保旧 schema 不会因其记录形状与当前模型不同而
     // 被误报为当前清单损坏。
@@ -61,12 +78,21 @@ fn read_project_bytes(path: &Path, bytes: &[u8]) -> Result<ProjectState, Project
 
     let envelope: SchemaEnvelope = serde_json::from_slice(bytes)
         .map_err(|error| ProjectError::ManifestInvalid(format!("{}: {error}", path.display())))?;
-    if envelope.schema != PROJECT_SCHEMA_VERSION
-        && envelope.schema != PROJECT_SCHEMA_VERSION_WITH_GEOMETRY_REPAIRS
-    {
-        return Err(ProjectError::UnsupportedSchema(envelope.schema));
+    validate_schema(envelope.schema)?;
+    project_state_from_manifest(path, decode_manifest(path, bytes)?)
+}
+
+fn validate_schema(schema: u32) -> Result<(), ProjectError> {
+    if schema != PROJECT_SCHEMA_VERSION && schema != PROJECT_SCHEMA_VERSION_WITH_GEOMETRY_REPAIRS {
+        return Err(ProjectError::UnsupportedSchema(schema));
     }
-    let manifest = decode_manifest(path, bytes)?;
+    Ok(())
+}
+
+fn project_state_from_manifest(
+    path: &Path,
+    manifest: ProjectManifest,
+) -> Result<ProjectState, ProjectError> {
     validate_mesh_assets(&manifest.imports, &manifest.mesh_assets)?;
     super::geometry_repair::validate_geometry_repairs(
         &manifest.imports,
@@ -272,6 +298,27 @@ impl WriteLease {
     }
 
     fn acquire_mode(state: &ProjectState, allow_receipt: bool) -> Result<Self, WriteLeaseError> {
+        let lease = Self::lock_manifest(state, allow_receipt)?;
+        lease.check_disk_revision()?;
+        Ok(lease)
+    }
+
+    /// 在租约内获取不同修订的已提交状态，调用方只能用它作只读裁决。
+    pub(super) fn try_acquire_or_read_latest(
+        state: &ProjectState,
+    ) -> Result<(Self, Option<ProjectState>), WriteLeaseError> {
+        let lease = Self::lock_manifest(state, false)?;
+        let latest = lease
+            .read_changed_manifest()?
+            .map(|manifest| {
+                validate_schema(manifest.schema)?;
+                project_state_from_manifest(&lease.target, manifest)
+            })
+            .transpose()?;
+        Ok((lease, latest))
+    }
+
+    fn lock_manifest(state: &ProjectState, allow_receipt: bool) -> Result<Self, WriteLeaseError> {
         let path = state.path.with_extension("panta.lock");
         let lock = OpenOptions::new()
             .create(true)
@@ -291,30 +338,30 @@ impl WriteLease {
             expected_revision: state.persisted_revision,
             lock,
         };
-        if !allow_receipt && has_import_recovery_receipt(&lease.target)? {
-            return Err(ProjectError::ImportRecoveryRequired(
-                import_receipt_path(&lease.target).display().to_string(),
-            )
-            .into());
+        if !allow_receipt {
+            require_no_import_recovery_receipt(&lease.target)?;
         }
-        lease.check_disk_revision()?;
         Ok(lease)
     }
 
     fn check_disk_revision(&self) -> Result<(), WriteLeaseError> {
+        if self.read_changed_manifest()?.is_some() {
+            return Err(WriteLeaseError::RevisionChanged);
+        }
+        Ok(())
+    }
+
+    fn read_changed_manifest(&self) -> Result<Option<ProjectManifest>, WriteLeaseError> {
         let Some(expected) = self.expected_revision else {
             return if self.target.exists() {
                 Err(ProjectError::AlreadyExists(self.target.display().to_string()).into())
             } else {
-                Ok(())
+                Ok(None)
             };
         };
         let bytes = read_manifest_bytes(&self.target)?;
         let manifest = decode_manifest(&self.target, &bytes)?;
-        if manifest.revision != expected {
-            return Err(WriteLeaseError::RevisionChanged);
-        }
-        Ok(())
+        Ok((manifest.revision != expected).then_some(manifest))
     }
 
     /// rename 成功就是提交点；其后不再执行会改变提交结果的可失败操作。

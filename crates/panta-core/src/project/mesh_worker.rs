@@ -295,8 +295,8 @@ impl MeshWorkerInput {
     }
 }
 
-/// 执行独立计算，使用原请求完成工程发布并返回同一操作的完成值。
-pub fn run_import(request: PreparedImportVolumeMesh) -> ProjectOperationCompletion {
+/// 执行查重后仍需生成的请求，使用原请求发布结果。
+pub(super) fn run_checked_import(request: PreparedImportVolumeMesh) -> ProjectOperationCompletion {
     let outcome = compute_import(&request);
     request.finish_computed(outcome)
 }

@@ -94,7 +94,7 @@ use geometry_repair::{
     geometry_repair_brep, geometry_repair_candidate, geometry_repair_catalog,
     geometry_repair_commit_begin, geometry_repair_commit_finish, geometry_repair_format,
     geometry_repair_name, geometry_repair_ordinals, geometry_repair_triangle_count,
-    geometry_repair_triangles, volume_mesh_begin_from_geometry, volume_mesh_matching,
+    geometry_repair_triangles,
 };
 mod indexed_import;
 mod native_import;
@@ -107,16 +107,19 @@ use indexed_import::{
 };
 use native_import::file_import_format;
 use volume_mesh::{
-    MeshWorkerInputHandle, VolumeMeshCancellation, VolumeMeshPreview, VolumeMeshRequest,
-    mesh_worker_algorithm_3d, mesh_worker_cad_is_step, mesh_worker_cad_path,
-    mesh_worker_max_size_mm, mesh_worker_open, mesh_worker_prepare_input,
+    MeshWorkerInputHandle, VolumeMeshCancellation, VolumeMeshMatch, VolumeMeshPreflight,
+    VolumeMeshPreview, VolumeMeshRequest, mesh_worker_algorithm_3d, mesh_worker_cad_is_step,
+    mesh_worker_cad_path, mesh_worker_max_size_mm, mesh_worker_open, mesh_worker_prepare_input,
     mesh_worker_take_surface_points, mesh_worker_take_surface_triangles, mesh_worker_write_failure,
     mesh_worker_write_mesh, project_part_asset_capabilities, project_service_persisted_revision,
-    project_volume_mesh_catalog, volume_mesh_abort, volume_mesh_bind, volume_mesh_cancel,
-    volume_mesh_cancellation, volume_mesh_geometry_ordinal, volume_mesh_preserves_surface,
-    volume_mesh_preview, volume_mesh_run, volume_preview_asset, volume_preview_coordinates,
-    volume_preview_geometry_ordinal, volume_preview_project_revision, volume_preview_reuses_source,
-    volume_preview_revision, volume_preview_triangles,
+    project_volume_mesh_catalog, volume_mesh_abort, volume_mesh_abort_preflight,
+    volume_mesh_begin_from_geometry, volume_mesh_bind, volume_mesh_cancel,
+    volume_mesh_cancellation, volume_mesh_check_existing, volume_mesh_completed_match,
+    volume_mesh_geometry_ordinal, volume_mesh_match_info, volume_mesh_preflight_info,
+    volume_mesh_preserves_surface, volume_mesh_preview, volume_mesh_published_asset,
+    volume_mesh_run, volume_mesh_synchronize_match, volume_preview_asset,
+    volume_preview_coordinates, volume_preview_geometry_ordinal, volume_preview_project_revision,
+    volume_preview_reuses_source, volume_preview_revision, volume_preview_triangles,
 };
 
 const MAX_REPEAT: u32 = 8;
@@ -275,6 +278,7 @@ mod project_bridge {
         mesh_type: String,
         can_select_solid_3d: bool,
         can_generate_volume_mesh: bool,
+        volume_mesh_blocked_reason: String,
         sequence_id: String,
         sequence_source_text: String,
         material_id: String,
@@ -428,6 +432,22 @@ mod project_bridge {
         pub tetrahedra: u64,
         pub geometry_ordinal: u32,
         pub size_mm: f64,
+    }
+
+    #[derive(Default)]
+    pub struct VolumeMeshMatchInfo {
+        pub asset: String,
+        pub revision: u64,
+        pub project_revision: u64,
+        pub size_mm: f64,
+        pub preserves_surface: bool,
+        pub warning: String,
+    }
+
+    #[derive(Default)]
+    pub struct VolumeMeshPreflightInfo {
+        pub needs_generation: bool,
+        pub warning: String,
     }
 
     #[derive(Default)]
@@ -917,6 +937,8 @@ mod project_bridge {
             write: Box<GeometryRepairCommit>,
         ) -> Box<ProjectOperationCompletion>;
         type VolumeMeshRequest;
+        type VolumeMeshMatch;
+        type VolumeMeshPreflight;
         type VolumeMeshCancellation;
         type MeshWorkerInputHandle;
         fn volume_mesh_begin_from_geometry(
@@ -925,12 +947,18 @@ mod project_bridge {
             ordinal: u32,
             size_mm: f64,
         ) -> Result<Box<VolumeMeshRequest>>;
-        fn volume_mesh_matching(
-            service: &ProjectService,
-            part: &str,
-            ordinal: u32,
-            size_mm: f64,
-        ) -> String;
+        /// 后台消费已准入请求，返回已查重的生成请求或可直接收尾的结果。
+        fn volume_mesh_check_existing(request: Box<VolumeMeshRequest>) -> Box<VolumeMeshPreflight>;
+        fn volume_mesh_preflight_info(preflight: &VolumeMeshPreflight) -> VolumeMeshPreflightInfo;
+        fn volume_mesh_completed_match(
+            completion: &ProjectOperationCompletion,
+        ) -> Box<VolumeMeshMatch>;
+        fn volume_mesh_match_info(matched: &VolumeMeshMatch) -> VolumeMeshMatchInfo;
+        fn volume_mesh_published_asset(completion: &ProjectOperationCompletion) -> String;
+        fn volume_mesh_synchronize_match(
+            service: &mut ProjectService,
+            matched: &VolumeMeshMatch,
+        ) -> ProjectSnapshotResult;
         fn volume_mesh_cancellation(request: &VolumeMeshRequest) -> Box<VolumeMeshCancellation>;
         fn volume_mesh_cancel(handle: &VolumeMeshCancellation);
         fn mesh_worker_open() -> Result<Box<MeshWorkerInputHandle>>;
@@ -951,7 +979,12 @@ mod project_bridge {
             boundary_group_ends: &[usize],
         ) -> Result<()>;
         fn mesh_worker_write_failure(input: &MeshWorkerInputHandle, detail: &str) -> Result<()>;
-        fn volume_mesh_run(request: Box<VolumeMeshRequest>) -> Box<ProjectOperationCompletion>;
+        /// 仍需生成时在后台运行。已命中、失败或取消时直接返回完成值。
+        fn volume_mesh_run(preflight: Box<VolumeMeshPreflight>) -> Box<ProjectOperationCompletion>;
+        fn volume_mesh_abort_preflight(
+            preflight: Box<VolumeMeshPreflight>,
+            error: &str,
+        ) -> Box<ProjectOperationCompletion>;
         fn volume_mesh_abort(
             request: Box<VolumeMeshRequest>,
             error: &str,

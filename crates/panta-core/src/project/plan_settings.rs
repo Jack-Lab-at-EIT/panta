@@ -1,5 +1,5 @@
 //! 当前零件方案快照及配置命令的目标校验。
-use super::analysis_mesh_type::{self, MeshSource};
+use super::analysis_mesh_type;
 use super::analysis_sequence::{DEFAULT_SEQUENCE_ID, definition};
 use super::{
     FillSettings, GateLocationSettings, ImportRecord, ProjectError, ProjectService, ProjectState,
@@ -7,7 +7,7 @@ use super::{
 };
 use std::path::{Path, PathBuf};
 
-/// 当前任务面板关联零件的轻量快照；不读取或复制网格载荷。
+/// 当前任务面板关联零件的轻量快照，复用会话已核验的来源资格。
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlanSettings {
     pub project_path: PathBuf,
@@ -16,6 +16,8 @@ pub struct PlanSettings {
     pub mesh_type: String,
     pub can_select_solid_3d: bool,
     pub can_generate_volume_mesh: bool,
+    /// 无法用离散体网格路径重划索引来源时的诊断代码。
+    pub volume_mesh_blocked_reason: Option<&'static str>,
     pub sequence_id: String,
     pub sequence_source_text: String,
     pub material_id: String,
@@ -40,10 +42,11 @@ impl ProjectService {
             .get(&record.id)
             .map_or(DEFAULT_SEQUENCE_ID, String::as_str);
         let sequence = definition(sequence_id)?;
-        let source = analysis_mesh_type::mesh_source(
+        let source = self.resolved_mesh_source(
+            state,
             record,
             state.mesh_assets.get(&record.mesh_asset_id),
-            state.mesh_assets.values(),
+            None,
         );
         Some(PlanSettings {
             project_path: state.path.clone(),
@@ -53,9 +56,10 @@ impl ProjectService {
                 .analysis_mesh_type(&record.id)
                 .unwrap_or_default()
                 .to_owned(),
-            can_select_solid_3d: source != MeshSource::DisplayOnly
+            can_select_solid_3d: source.can_select_solid_3d()
                 || analysis_mesh_type::has_repair_geometry(&record.id, &state.geometry_repairs),
-            can_generate_volume_mesh: source == MeshSource::Generatable,
+            can_generate_volume_mesh: source.can_generate_volume_mesh(),
+            volume_mesh_blocked_reason: source.volume_mesh_blocked_reason(),
             sequence_id: sequence.id.to_owned(),
             sequence_source_text: sequence.source_text.to_owned(),
             fill_settings: state

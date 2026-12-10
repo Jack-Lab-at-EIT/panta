@@ -40,6 +40,13 @@ impl ProjectService {
             outcome.detail.clear();
         } else if outcome.kind == OutcomeKind::Succeeded {
             if let Some(value) = outcome.mesh.take() {
+                if let Some(qualification) = outcome.legacy_remesh.take()
+                    && let Some(state) = &self.current
+                    && let Ok(record) = state.import_record(&outcome.import_id)
+                    && let Ok(asset) = state.import_source(record)
+                {
+                    self.legacy_remesh.cache_activation(asset, qualification);
+                }
                 self.cache_activation_result(&outcome.import_id, outcome.attempt, value);
                 mesh = self.mesh_cache.snapshot(&outcome.import_id);
             } else {
@@ -120,6 +127,7 @@ mod tests {
                 corner_normals: Vec::new(),
                 triangles: vec![[[0.0; 3]; 3]],
             }),
+            legacy_remesh: None,
         }
     }
 
