@@ -90,6 +90,10 @@ fn bound_asset(service: &ProjectService, part: &str) -> Result<String, Box<dyn E
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "imports compressed STL sidecars through zstd native FFI"
+)]
 fn verified_repeat_skips_computation_and_uses_the_latest_readable_revision()
 -> Result<(), Box<dyn Error>> {
     let fixture = Fixture::new()?;
@@ -184,6 +188,10 @@ fn verified_repeat_skips_computation_and_uses_the_latest_readable_revision()
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "imports compressed STL sidecars through zstd native FFI"
+)]
 fn waiting_publisher_reuses_the_winner_and_keeps_unsaved_changes() -> Result<(), Box<dyn Error>> {
     for dirty in [false, true] {
         let fixture = Fixture::new()?;
@@ -255,6 +263,10 @@ fn waiting_publisher_reuses_the_winner_and_keeps_unsaved_changes() -> Result<(),
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "imports compressed STL sidecars through zstd native FFI"
+)]
 fn cancelling_while_another_writer_holds_the_lease_leaves_no_candidate()
 -> Result<(), Box<dyn Error>> {
     let fixture = Fixture::new()?;
@@ -285,6 +297,10 @@ fn cancelling_while_another_writer_holds_the_lease_leaves_no_candidate()
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "imports compressed STL sidecars through zstd native FFI"
+)]
 fn revision_conflict_with_different_parameters_rejects_the_candidate() -> Result<(), Box<dyn Error>>
 {
     let fixture = Fixture::new()?;
@@ -314,6 +330,10 @@ fn revision_conflict_with_different_parameters_rejects_the_candidate() -> Result
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "imports compressed STL sidecars through zstd native FFI"
+)]
 fn revision_conflict_with_updated_source_rejects_the_candidate() -> Result<(), Box<dyn Error>> {
     let fixture = Fixture::new()?;
     let (mut first, path, part) = seeded_project(&fixture)?;
@@ -367,6 +387,10 @@ fn revision_conflict_with_updated_source_rejects_the_candidate() -> Result<(), B
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "imports compressed STL sidecars through zstd native FFI"
+)]
 fn jumping_keeps_an_older_generated_default_or_rejects_an_unknown_target()
 -> Result<(), Box<dyn Error>> {
     let fixture = Fixture::new()?;
@@ -448,6 +472,10 @@ fn corrupt_binding_sidecar_does_not_adopt_an_unknown_mesh_match() -> Result<(), 
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "publishes a compressed indexed mesh sidecar through zstd native FFI"
+)]
 fn additive_match_preserves_legacy_capability_and_imported_analysis_gate()
 -> Result<(), Box<dyn Error>> {
     let fixture = Fixture::new()?;

@@ -536,6 +536,20 @@ mod tests {
     use crate::project::{GeometryImportInput, NativeImportSource, temp_directory};
     use std::time::{Duration, Instant};
 
+    #[test]
+    fn repair_queries_report_empty_state_without_an_open_project() {
+        let service = ProjectService::new();
+        assert!(service.geometry_repair_catalog().is_empty());
+        assert!(matches!(
+            service.geometry_repair_source("missing", 0),
+            Err(ProjectError::NoProject)
+        ));
+        assert!(matches!(
+            service.geometry_repair_ordinals("missing"),
+            Err(ProjectError::NoProject)
+        ));
+    }
+
     fn surface() -> SurfaceMesh {
         SurfaceMesh {
             corner_normals: Vec::new(),
@@ -585,6 +599,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "publishes compressed mesh sidecars through zstd native FFI"
+    )]
     fn repair_revisions_reopen_and_same_brep_keeps_distinct_identity()
     -> Result<(), Box<dyn std::error::Error>> {
         let fixture = temp_directory::Fixture::new()?;
@@ -622,6 +640,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "publishes compressed mesh sidecars through zstd native FFI"
+    )]
     fn surface_only_stl_repair_uses_schema_six_and_promotes_trial_schema_five()
     -> Result<(), Box<dyn std::error::Error>> {
         let fixture = temp_directory::Fixture::new()?;
@@ -663,6 +685,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "publishes compressed mesh sidecars through zstd native FFI"
+    )]
     fn repaired_unresolved_step_generates_per_ordinal_and_does_not_replace_original_binding()
     -> Result<(), Box<dyn std::error::Error>> {
         use crate::project::mesh_worker::{
@@ -762,6 +788,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "publishes compressed mesh sidecars through zstd native FFI"
+    )]
     fn stale_source_missing_source_and_bad_tolerance_are_rejected()
     -> Result<(), Box<dyn std::error::Error>> {
         let fixture = temp_directory::Fixture::new()?;
@@ -788,6 +818,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "publishes a compressed surface mesh sidecar through zstd native FFI"
+    )]
     fn cancelled_commit_releases_lease_and_does_not_consume_ordinal()
     -> Result<(), Box<dyn std::error::Error>> {
         let fixture = temp_directory::Fixture::new()?;

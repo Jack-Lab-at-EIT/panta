@@ -109,6 +109,10 @@ fn import_indexed_grid(
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "publishes compressed mesh sidecars through zstd native FFI"
+)]
 fn source_mesh_capability_uses_actual_cells_and_regions() -> Result<(), Box<dyn std::error::Error>>
 {
     let fixture = temp_directory::Fixture::new()?;
@@ -799,12 +803,12 @@ fn generated_mesh_revisions_remain_distinct_and_newest_is_bound()
         job.asset_id == *latest_id
             && job.mesh_revision == *latest_revision
             && job.mesh_available
-            && job.directory.contains("runs/fill")
+            && std::path::Path::new(&job.directory).starts_with(&archive_root)
     }));
     let incomplete = capabilities
         .fill_jobs
         .iter()
-        .find(|job| job.directory.contains("run-incomplete-3"))
+        .find(|job| std::path::Path::new(&job.directory).ends_with("run-incomplete-3"))
         .ok_or("incomplete archive identity was lost")?;
     assert!(incomplete.mesh_available);
     let mut reopened = ProjectService::new();

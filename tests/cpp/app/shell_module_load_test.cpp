@@ -1899,10 +1899,16 @@ class ShellModuleLoadTest final : public QObject {
         QCOMPARE(matchingStarts.count(), 0);
         QCOMPARE(project->previewedVolumeMesh(), previewedBeforeMatchingRead);
 
+        auto* tree = control(QStringLiteral("projectTreeSection"));
+        QVERIFY(tree);
+        // 上次定位可能已将原始零件行滚出工程树的裁剪区域。
+        QVERIFY(QMetaObject::invokeMethod(tree, "positionViewAtBeginning"));
         auto* original = control(QStringLiteral("importedPartEntry"));
-        QVERIFY(original && original->isVisible());
+        QVERIFY(original && original->isVisible() && original->isEnabled());
+        const auto originalCenter = original->boundingRect().center();
+        QTRY_VERIFY(tree->contains(tree->mapFromItem(original, originalCenter)));
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
-                          original->mapToScene(original->boundingRect().center()).toPoint());
+                          original->mapToScene(originalCenter).toPoint());
         QTRY_VERIFY(project->previewedVolumeMesh().isEmpty());
         QTRY_COMPARE(project->geometryRepair().value(QStringLiteral("selectedOrdinal")).toInt(), 0);
         QTRY_COMPARE(project->viewportAssetKey(), QStringLiteral("source-mesh"));

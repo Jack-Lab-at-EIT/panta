@@ -78,7 +78,7 @@ Nightly 在上海时间 02:17 调度。周日和默认手动运行使用完整 M
 
 每天的定时 Nightly 都包含 Windows workspace 和 ASan。需要随时复验这两项时，可在 Actions 手动选 `windows`，或执行 `gh workflow run nightly.yml -f mode=windows`。专用运行可以与全量 Nightly 并行，复用全量运行保存的工具和 SDK 缓存。
 
-依赖未插桩 Rust 或 Qt 同步的桥接用例注册在 `ProjectViewModelExternalSyncTest`，Linux TSan 按测试套件排除。常规 CTest、ASan/UBSan 和 macOS TSan 仍执行该套件。
+依赖未插桩 Rust 或 Qt 同步的工程桥接用例注册在 `ProjectViewModelExternalSyncTest` 和 `ProjectViewModelGeometryRepairTest`。Linux TSan 按测试套件排除，常规 CTest、ASan/UBSan 和 macOS TSan 继续执行。独立的 `GeometryRepair` 测试仍由 Linux TSan 执行。
 
 `cargo test-scope` 默认将工作树与 `origin/main` 的 merge-base 比较；可传 `--base <ref>` 选择其他基线。运行 native 范围时，命令会先准备 launcher/native 构建树，再只构建并执行所选 CTest labels。
 

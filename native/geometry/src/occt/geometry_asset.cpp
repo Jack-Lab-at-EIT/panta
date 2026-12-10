@@ -6,15 +6,13 @@
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepLProp_SLProps.hxx>
-#include <BRepMesh_Context.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
+#include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <BinTools.hxx>
 #include <BinTools_FormatVersion.hxx>
 #include <Bnd_Box.hxx>
 #include <GeomAbs_SurfaceType.hxx>
-#include <IMeshData_Face.hxx>
-#include <IMeshData_Model.hxx>
 #include <IMeshData_Status.hxx>
 #include <IMeshTools_Parameters.hxx>
 #include <Poly_Triangulation.hxx>
@@ -25,6 +23,7 @@
 #include <TopAbs_ShapeEnum.hxx>
 #include <TopExp.hxx>
 #include <TopoDS.hxx>
+#include <TopoDS_Compound.hxx>
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Iterator.hxx>
 #include <TopoDS_Shape.hxx>
@@ -251,38 +250,43 @@ std::string tessellate_preview(const TopoDS_Shape& source, const ShapeFaceMap& f
             parameters.Angle = 0.15;
             parameters.AngleInterior = 1.0;
             parameters.AdjustMinSize = true;
-            // 保留本次离散模型，以便在混合精确面和内嵌面片时按面核对 OCCT 状态。
-            parameters.CleanModel = false;
-            const occ::handle<BRepMesh_Context> context = new BRepMesh_Context;
-            BRepMesh_IncrementalMesh mesher;
-            mesher.SetShape(copy.Shape());
-            mesher.ChangeParameters() = parameters;
-            mesher.Perform(context);
+            // 逐面读取模型状态会在 OCCT 8.0.2 SDK 的 Standard_Handle.hxx 中触发
+            // UBSan alignment。混合输入只网格化待生成的精确面，使聚合状态对应本次
+            // 预览；完整精确形状继续共用一次离散化以保留共享边拓扑。
+            std::vector<TopoDS_Shape> mapped_faces;
+            mapped_faces.reserve(missing_faces.size());
+            for (const auto face_index : missing_faces) {
+                index = face_index;
+                const auto& source_face = faces(index);
+                mapped_faces.push_back(
+                    copy.ModifiedShape(source_face).Oriented(source_face.Orientation()));
+            }
+            TopoDS_Shape mesh_shape = copy.Shape();
+            if (missing_faces.size() != static_cast<std::size_t>(faces.Extent())) {
+                BRep_Builder builder;
+                TopoDS_Compound missing_shape;
+                builder.MakeCompound(missing_shape);
+                for (const auto& mapped : mapped_faces)
+                    if (!mapped.IsNull())
+                        builder.Add(missing_shape, mapped);
+                mesh_shape = missing_shape;
+            }
+            BRepMesh_IncrementalMesh mesher(mesh_shape, parameters);
             constexpr int mesh_errors = IMeshData_OpenWire | IMeshData_SelfIntersectingWire |
                                         IMeshData_Failure | IMeshData_UnorientedWire |
                                         IMeshData_TooFewPoints | IMeshData_UserBreak;
-            ShapeFaceMap rejected;
-            const auto& model = context->GetModel();
-            if (!model.IsNull()) {
-                for (int face_index = 0; face_index < model->FacesNb(); ++face_index) {
-                    const auto& face = model->GetFace(face_index);
-                    if ((face->GetStatusMask() & mesh_errors) != 0)
-                        rejected.Add(face->GetFace());
-                }
-            }
 
             error.clear();
             int first_failed = 0;
             std::size_t failed_count = 0;
-            for (const auto face_index : missing_faces) {
+            for (std::size_t missing_index = 0; missing_index < missing_faces.size();
+                 ++missing_index) {
+                const auto face_index = missing_faces[missing_index];
                 index = face_index;
                 const auto before = output.triangles.size();
                 const auto normals_before = output.corner_normals.size();
-                const auto& source_face = faces(index);
-                // ModifiedShape 按拓扑映射返回副本，累积绕向由来源面的遍历顺序决定。
-                const auto mapped =
-                    copy.ModifiedShape(source_face).Oriented(source_face.Orientation());
-                if (mapped.IsNull() || rejected.Contains(mapped) ||
+                const auto& mapped = mapped_faces[missing_index];
+                if (mapped.IsNull() ||
                     !append_face_triangles(TopoDS::Face(mapped), output, false, normals) ||
                     output.triangles.size() == before) {
                     if (failed_count++ == 0)
@@ -301,7 +305,7 @@ std::string tessellate_preview(const TopoDS_Shape& source, const ShapeFaceMap& f
                 error = "CAD face " + std::to_string(first_failed - 1) +
                         " has no complete usable triangulation (" + std::to_string(failed_count) +
                         " failed faces, OCCT status " + std::to_string(status) + ")";
-            } else if (!mesher.IsDone() || model.IsNull() || (status & IMeshData_UserBreak) != 0) {
+            } else if (!mesher.IsDone() || (status & mesh_errors) != 0) {
                 error =
                     "OCCT reported a triangulation failure (status " + std::to_string(status) + ")";
             } else {
