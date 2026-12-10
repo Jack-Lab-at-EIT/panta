@@ -1,11 +1,11 @@
 # 202 — OCCT SDK 升级
 
-- 状态：in-progress
+- 状态：done
 - 阶段：CAE 接入基础维护
 - 依赖：[038](038-native-sdk-artifact-production.md)、[204](204-remove-netgen-backend.md)
 - 优先级：T0
 - 负责人：待分配
-- 创建 / 更新：2026-12-09 / 2026-12-09
+- 创建 / 更新：2026-12-09 / 2026-12-11
 
 ## 目标与范围
 
@@ -16,8 +16,10 @@
 - [x] 在外部 SDK 仓库退役独立 Netgen 构建与 OCCT/Netgen 配对发布入口，保留旧发布归档供已锁定的版本下载。
 - [x] 从锁定版本的源码构建三平台配对 SDK，验证 CMake 配置重定位与运行库加载，并使用新标签发布。
 - [x] 更新 Panta 的三平台归档校验值和版本检查。以 macOS 正式配对制品验证 STEP、IGES、单位、装配变换、面身份和缝合修复，并由安装包读取旧版 BinTools 夹具划分。
-- [ ] 在 Linux、Windows 的 Panta 安装包中复验历史 `.pbrep` 工程重开及重新划分。
-- [ ] 在支持平台比对预览和重新划分表现。以可分发样例核对面片完整、边界分组及解析体积。验证出现部署回归时可恢复上一版应用和对应 SDK 锁定。
+- [x] 三平台 Panta 安装包的 worker 读取 OCCT 8.0.1 写出的 BinTools V4 夹具，验证六个来源面与对应几何平面。macOS 桌面重开历史 `.pbrep` 工程并重新划分。
+- [x] 确认三平台原 OCCT 8.0.1 / Netgen 6.2.2604 发布制品仍可下载并匹配旧锁。macOS 验证上一版安装包的 CLI 仍可检查升级前工程副本的网格质量。
+
+Linux、Windows 安装包的整套历史工程预览、重划、结果以及回退验证由 [207](207-legacy-project-package-validation.md) 承接。
 
 ## 验证计划与结果
 
@@ -37,4 +39,10 @@
 
 配对发布的 macOS arm64、Linux x86_64、Windows x86_64 重定位自检和发布任务均已通过。六个二进制归档的发布校验文件与 Release API 摘要一致，其中 macOS、Windows 的下载归档独立计算 SHA-256 后也一致。Panta 在同一 SDK 锁中登记三平台的两份归档。[配对发布及对应源码](https://github.com/Jack-Lab-at-EIT/sdk-packaging/releases/tag/sdk-occt-gmsh-8.0.2-4.15.2)
 
-macOS arm64 在仓库根目录用正式配对 SDK 运行 `ctest --test-dir target/native/release -L '^geometry$' -j2 --output-on-failure --no-tests=error`，36 项通过。Release 安装包签名检查和 worker 冒烟通过，worker 读取旧版 BinTools 夹具并保留六个 CAD 边界面。Linux 和 Windows 已通过 SDK 自检，Panta 安装包的历史工程和运行时验收仍待完成。
+macOS arm64 在仓库根目录用正式配对 SDK 运行 `ctest --test-dir target/native/release -L '^geometry$' -j2 --output-on-failure --no-tests=error`，36 项通过。Release 安装包签名检查和 worker 冒烟通过，worker 读取旧版 BinTools 夹具并保留六个 CAD 边界面。Linux 和 Windows 已通过 SDK 自检。
+
+### 交付收尾
+
+- [PR #161](https://github.com/Jack-Lab-at-EIT/panta/pull/161) 锁定了配对的 OCCT 8.0.2 与 Gmsh 4.15.2。[三平台安装包作业](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/48350615976) 从各自安装目录启动 worker。用于验收的盒体 B-rep 来自 OCCT 8.0.1，测试校验六个来源 CAD 面对应 `x=0/10`、`y=0/20`、`z=0/30` mm 的平面，坐标绝对容差为 `1e-6 mm`。
+- 2026-12-11，macOS arm64 当前桌面重开历史工程并从工程内修复 B-rep 重划，原分析绑定仍有效。配对 SDK 的安装包 CLI 对合成盒体重新划分后得到 857 个 Tet4，体积约 6,000 mm³。原 OCCT 8.0.1 / Netgen 6.2.2604 安装包的 CLI 仍能读取升级前工程副本的网格质量，两份应用均通过 `codesign --verify --deep --strict`。
+- 从[旧发布](https://github.com/Jack-Lab-at-EIT/sdk-packaging/releases/tag/sdk-occt-netgen-8.0.1-6.2.2604) 下载的六份二进制归档均匹配 `85cfcba0` 的 SHA-256。部署回退使用上一版完整应用和升级前的工程副本。重新构建上一版应用时使用该版本的 SDK 锁。
