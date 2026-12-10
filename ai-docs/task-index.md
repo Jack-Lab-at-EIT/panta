@@ -183,6 +183,7 @@
 | 202 | [OCCT SDK 升级](task/202-occt-sdk-upgrade.md) | CAE 接入基础维护 | 038、204 | in-progress |
 | 203 | [VTK 原模型显示优化](task/203-vtk-original-model-preview.md) | 应用平台扩展 | 160, 192 | ready |
 | 204 | [移除 Netgen 直接依赖](task/204-remove-netgen-backend.md) | CAE 接入基础维护 | 201 默认后端接入 | in-progress |
+| 205 | [Fill 网格输入与启动性能](task/205-fill-input-performance.md) | CAE 领域维护 | 136, 145, 146 | done |
 
 ## 验证与质量扩展队列
 

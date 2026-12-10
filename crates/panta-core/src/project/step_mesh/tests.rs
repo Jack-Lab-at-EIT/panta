@@ -154,11 +154,23 @@ fn imported_volume_uses_committed_surface_and_preserves_older_revisions() -> Tes
     );
     service.require_generated_volume_mesh_file(&latest_id)?;
     service.require_generated_volume_mesh_file(&first_id)?;
-    assert_eq!(service.generated_volume_tet_count(&latest_id)?, 1);
-    assert_eq!(service.generated_volume_tet_count(&first_id)?, 1);
+    assert_eq!(
+        service.generated_volume_mesh_counts(&latest_id)?,
+        panta_mesh::VolumeMeshCounts {
+            node_count: 4,
+            tet_count: 1,
+        }
+    );
+    assert_eq!(
+        service.generated_volume_mesh_counts(&first_id)?,
+        panta_mesh::VolumeMeshCounts {
+            node_count: 4,
+            tet_count: 1,
+        }
+    );
     assert!(
         service
-            .generated_volume_tet_count(&part.mesh_asset_id)
+            .generated_volume_mesh_counts(&part.mesh_asset_id)
             .is_err()
     );
     assert_eq!(service.read_generated_volume_mesh(&first_id)?.tets.len(), 1);
@@ -410,7 +422,13 @@ fn generated_mesh_reopens_from_frozen_step_and_exports_older_revisions() -> Test
     assert_eq!(service.generated_step_meshes()?, [first.clone(), second]);
     let (record, mesh) = service.read_generated_step_mesh(&first.id)?;
     assert_eq!(record, first);
-    assert_eq!(service.generated_volume_tet_count(&first.id)?, 1);
+    assert_eq!(
+        service.generated_volume_mesh_counts(&first.id)?,
+        panta_mesh::VolumeMeshCounts {
+            node_count: 4,
+            tet_count: 1,
+        }
+    );
     assert_eq!(mesh.boundary[0].nodes, [1, 2, 3]);
     assert_eq!(record.generation.boundary_group_face_ids, [2, 1, 3, 0]);
     let (_, volume, count) = service.generated_step_mesh_quality(&first.id)?;
@@ -442,7 +460,7 @@ fn generated_mesh_reopens_from_frozen_step_and_exports_older_revisions() -> Test
         .join("Cavity/assets/meshes")
         .join(format!("{}.pmesh", first.id));
     fs::write(asset_path, b"corrupt sidecar")?;
-    assert!(service.generated_volume_tet_count(&first.id).is_err());
+    assert!(service.generated_volume_mesh_counts(&first.id).is_err());
     assert!(
         service
             .export_generated_step_mesh_vtu(&first.id, &output, || false)

@@ -329,6 +329,7 @@ TEST(ProjectViewModelExternalSyncTest,
     EXPECT_FALSE(log().contains(QStringLiteral("Fill progress")));
     EXPECT_FALSE(log().contains(QStringLiteral("Run parameters")));
     const auto files = directory();
+    EXPECT_FALSE(QDir(files).exists(QStringLiteral("check")));
     const auto fillRoot = QDir(QFileInfo(model.currentPath()).absolutePath())
                               .absoluteFilePath(QStringLiteral("runs/fill/") + part);
     EXPECT_EQ(QDir(files).absolutePath(),

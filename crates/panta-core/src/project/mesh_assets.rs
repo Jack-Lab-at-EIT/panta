@@ -7,8 +7,8 @@ use super::step_mesh::StepGeneration;
 use super::{ProjectError, ProjectState, resolve_asset_path};
 use panta_mesh::{
     MESH_ASSET_FORMAT_VERSION, MeshAsset, MeshAssetRef, TetMesh, VolumeAssetMetadata,
-    decode_mesh_asset_with_digest, encode_mesh_asset_ref, orient_cavity_boundary,
-    read_indexed_mesh_tet_count, read_volume_asset_metadata,
+    VolumeMeshCounts, decode_mesh_asset_with_digest, encode_mesh_asset_ref, orient_cavity_boundary,
+    read_indexed_mesh_counts, read_volume_asset_metadata,
 };
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -148,14 +148,14 @@ pub(super) fn read_volume_metadata(
     })
 }
 
-pub(super) fn read_imported_tet_count(
+pub(super) fn read_imported_mesh_counts(
     path: &Path,
     expected_digest: &str,
-) -> Result<u64, ProjectError> {
+) -> Result<VolumeMeshCounts, ProjectError> {
     let file_length = volume_file_length(path)?;
     let file = File::open(path)
         .map_err(|error| ProjectError::Io(format!("{}: {error}", path.display())))?;
-    read_indexed_mesh_tet_count(file, file_length, expected_digest).map_err(|error| {
+    read_indexed_mesh_counts(file, file_length, expected_digest).map_err(|error| {
         ProjectError::ManifestInvalid(format!(
             "cannot read indexed mesh metadata {}: {error}",
             path.display()

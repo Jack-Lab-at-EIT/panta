@@ -12,7 +12,7 @@ use super::{
     resolve_asset_path,
 };
 use panta_file_exchange::import::ImportFormat;
-use panta_mesh::{MeshAsset, SurfaceMesh, TetMesh};
+use panta_mesh::{MeshAsset, SurfaceMesh, TetMesh, VolumeMeshCounts};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -537,8 +537,8 @@ impl ProjectService {
         mesh_assets::require_volume_file(&path)
     }
 
-    /// 读取已提交体网格的四面体数量，只核对格式、清单摘要与计数前缀。
-    pub fn generated_volume_tet_count(&self, id: &str) -> Result<u64, ProjectError> {
+    /// 读取已提交体网格的节点和四面体数量，只核对格式、摘要与计数前缀。
+    pub fn generated_volume_mesh_counts(&self, id: &str) -> Result<VolumeMeshCounts, ProjectError> {
         let (state, asset) = self.generated_volume_asset(id)?;
         let path = resolve_asset_path(mesh_assets::project_root(state)?, &asset.relative_path)?;
         if asset
@@ -546,7 +546,7 @@ impl ProjectService {
             .as_ref()
             .is_some_and(VolumeImport::reuses_indexed_source)
         {
-            return mesh_assets::read_imported_tet_count(&path, &asset.digest);
+            return mesh_assets::read_imported_mesh_counts(&path, &asset.digest);
         }
         let counts = mesh_assets::read_volume_metadata(&path, &asset.digest)?;
         if counts.region_count != 1
@@ -559,7 +559,7 @@ impl ProjectService {
                 "volume mesh metadata does not match asset {id}"
             )));
         }
-        Ok(counts.tet_count)
+        Ok(counts.counts)
     }
 
     pub fn read_generated_volume_mesh(&self, id: &str) -> Result<TetMesh, ProjectError> {

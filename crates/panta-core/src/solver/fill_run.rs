@@ -13,6 +13,7 @@ use super::{
 };
 use crate::project::{ProjectError, ProjectService, WriteLeaseError};
 use history::result_progress;
+use panta_mesh::{TetMesh, VolumeMeshCounts};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
@@ -24,6 +25,8 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const INPUT_PROFILE: &str = "fill-input.json";
+// 当前桌面 Solid 3D 运行时对节点和单元分别设限，内部另有一位索引占位。
+const SOLID_3D_RUNTIME_MESH_LIMIT: u64 = 1_000_000;
 const JOB_STATE: &str = "job-state.json";
 const RECENT_STEP_COUNT: usize = 5;
 
@@ -255,6 +258,34 @@ fn create_run_directory(root: &Path) -> io::Result<PathBuf> {
     ))
 }
 
+/// 先从资产前缀检查桌面 Solid 3D 运行时的限额，再完整解码并验证网格。
+fn read_runtime_mesh(project: &ProjectService, mesh_id: &str) -> io::Result<TetMesh> {
+    let counts = project
+        .generated_volume_mesh_counts(mesh_id)
+        .map_err(io::Error::other)?;
+    validate_runtime_mesh_counts(counts)?;
+    let mesh = project
+        .read_generated_volume_mesh(mesh_id)
+        .map_err(io::Error::other)?;
+    validate_runtime_mesh_counts(VolumeMeshCounts {
+        node_count: mesh.nodes.len() as u64,
+        tet_count: mesh.tets.len() as u64,
+    })?;
+    Ok(mesh)
+}
+
+fn validate_runtime_mesh_counts(counts: VolumeMeshCounts) -> io::Result<()> {
+    if counts.node_count > SOLID_3D_RUNTIME_MESH_LIMIT
+        || counts.tet_count > SOLID_3D_RUNTIME_MESH_LIMIT
+    {
+        return Err(invalid(format!(
+            "Solid 3D 网格超出求解器容量（节点 {}，体单元 {}，各最多 {SOLID_3D_RUNTIME_MESH_LIMIT}）",
+            counts.node_count, counts.tet_count,
+        )));
+    }
+    Ok(())
+}
+
 fn run_fill(
     request: FillRequest,
     cancel: &AtomicBool,
@@ -284,9 +315,8 @@ fn run_fill(
         .ok_or_else(|| invalid("A verified gate is required for the current mesh."))?;
     let adapter = SolverAdapter::load(&solver)?;
     let profile = FillInputProfile::load(&solver.with_file_name(INPUT_PROFILE))?;
-    let mesh = project
-        .read_generated_volume_mesh(&mesh_id)
-        .map_err(io::Error::other)?;
+    report(update, FillStage::Checking, "");
+    let mesh = read_runtime_mesh(&project, &mesh_id)?;
     let (mesh_revision, source_digest) = project
         .generated_volume_provenance(&mesh_id)
         .ok_or_else(|| invalid("The volume mesh has no source revision."))?;
@@ -319,20 +349,10 @@ fn run_fill(
     if cancel.load(Ordering::Relaxed) {
         return Ok(FillStage::Cancelled);
     }
-    report(update, FillStage::Checking, "");
-    let check = directory.join("check");
-    let checked = watch(adapter.start_check(&input, &check)?, &check, cancel, update)?;
-    if checked.status == SolverStatus::Cancelled || cancel.load(Ordering::Relaxed) {
-        return Ok(FillStage::Cancelled);
-    }
-    report(update, FillStage::Running, "");
     let directory = directory.join("run");
-    let result = watch(
-        adapter.start(&input, &directory)?,
-        &directory,
-        cancel,
-        update,
-    )?;
+    let job = adapter.start(&input, &directory)?;
+    report(update, FillStage::Running, "");
+    let result = watch(job, &directory, cancel, update)?;
     let state = terminal_stage(&result.status)?;
     let frames = result_frames(&result)?;
     let needs_validation = !frames.is_empty();
@@ -667,6 +687,31 @@ mod tests {
     use crate::project::{GridDataset, NativeImportSource, VtuCell, VtuTopology, temp_directory};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    #[test]
+    fn checks_both_solid_3d_runtime_mesh_limits() -> io::Result<()> {
+        validate_runtime_mesh_counts(VolumeMeshCounts {
+            node_count: 1_000_000,
+            tet_count: 1_000_000,
+        })?;
+        for (node_count, tet_count) in [(1_000_001, 900_000), (900_000, 1_000_001)] {
+            let counts = VolumeMeshCounts {
+                node_count,
+                tet_count,
+            };
+            let Err(error) = validate_runtime_mesh_counts(counts) else {
+                return Err(io::Error::other("oversized mesh was accepted"));
+            };
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "Solid 3D 网格超出求解器容量（节点 {node_count}，体单元 {tet_count}，各最多 1000000）"
+                )
+            );
+        }
+        Ok(())
+    }
 
     fn create_project(
         location: &Path,

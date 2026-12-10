@@ -1,6 +1,6 @@
 //! 面向工程旁置文件的版本化 Mesh 编解码，独立于后端内存布局。
 
-use crate::{IndexedMesh, SurfaceMesh, TetMesh, validate_tet_mesh};
+use crate::{IndexedMesh, SurfaceMesh, TetMesh, VolumeMeshCounts, validate_tet_mesh};
 use sha2::{Digest, Sha256};
 use std::fmt::{Display, Formatter};
 use std::io::{self, BufReader, BufWriter, Read, Write};
@@ -58,7 +58,7 @@ pub enum MeshAssetRef<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VolumeAssetMetadata {
-    pub tet_count: u64,
+    pub counts: VolumeMeshCounts,
     pub region_count: u32,
     pub boundary_group_count: u32,
 }
@@ -259,23 +259,29 @@ pub fn read_volume_asset_metadata(
         return Err(MeshAssetError::InvalidLength);
     }
     Ok(VolumeAssetMetadata {
-        tet_count,
+        counts: VolumeMeshCounts {
+            node_count: counts.node_count as u64,
+            tet_count,
+        },
         region_count: counts.region_count,
         boundary_group_count: counts.boundary_group_count,
     })
 }
 
-/// 从索引网格的有界压缩前缀读取四面体数量，仅检查头与计数。
+/// 从索引网格的有界压缩前缀读取节点和四面体数量，仅检查头与计数。
 /// 完整载荷的摘要和连接关系由正式解码校验。
-pub fn read_indexed_mesh_tet_count(
+pub fn read_indexed_mesh_counts(
     reader: impl Read,
     file_length: u64,
     expected_digest: &str,
-) -> Result<u64, MeshAssetError> {
+) -> Result<VolumeMeshCounts, MeshAssetError> {
     let (mut decoder, maximum_decoded) =
         read_asset_prefix(reader, file_length, expected_digest, INDEXED_KIND)?;
     let counts = IndexedPayloadCounts::read(&mut decoder, maximum_decoded)?;
-    Ok(counts.tet_count as u64)
+    Ok(VolumeMeshCounts {
+        node_count: counts.node_count as u64,
+        tet_count: counts.tet_count as u64,
+    })
 }
 
 fn read_asset_prefix(
@@ -595,7 +601,7 @@ fn ensure_decompressed_eof(reader: &mut (impl Read + ?Sized)) -> Result<(), Mesh
 mod tests {
     use super::{
         HEADER_SIZE, MeshAsset, MeshAssetError, VolumeAssetMetadata, decode_mesh_asset,
-        encode_mesh_asset, mesh_asset_encoded_len, read_indexed_mesh_tet_count,
+        encode_mesh_asset, mesh_asset_encoded_len, read_indexed_mesh_counts,
         read_volume_asset_metadata, surface_mesh_expanded_bytes,
     };
     use crate::{
@@ -692,7 +698,10 @@ mod tests {
         assert_eq!(
             read_volume_asset_metadata(&bytes[..], bytes.len() as u64, &digest)?,
             VolumeAssetMetadata {
-                tet_count: 1,
+                counts: crate::VolumeMeshCounts {
+                    node_count: 4,
+                    tet_count: 1,
+                },
                 region_count: 1,
                 boundary_group_count: 1,
             }
@@ -789,11 +798,14 @@ mod tests {
         let (bytes, digest) = encode_mesh_asset(&mesh)?;
         assert_eq!(decode_mesh_asset(&bytes)?, mesh);
         assert_eq!(
-            read_indexed_mesh_tet_count(&bytes[..], bytes.len() as u64, &digest)?,
-            1
+            read_indexed_mesh_counts(&bytes[..], bytes.len() as u64, &digest)?,
+            crate::VolumeMeshCounts {
+                node_count: 5,
+                tet_count: 1,
+            }
         );
         assert_eq!(
-            read_indexed_mesh_tet_count(&bytes[..], bytes.len() as u64, "unknown"),
+            read_indexed_mesh_counts(&bytes[..], bytes.len() as u64, "unknown"),
             Err(MeshAssetError::ChecksumMismatch)
         );
 

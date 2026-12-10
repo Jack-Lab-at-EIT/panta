@@ -154,6 +154,13 @@ fn reopen_validates_indexed_assets_independently_of_source_format()
         .generated_volume_for_import(&record.id)
         .ok_or("missing volume alias")?;
     assert_eq!(
+        reopened.generated_volume_mesh_counts(&volume)?,
+        panta_mesh::VolumeMeshCounts {
+            node_count: 4,
+            tet_count: 1,
+        }
+    );
+    assert_eq!(
         reopened.read_generated_volume_mesh(&volume)?.tets[0].nodes,
         [0, 1, 2, 3]
     );
