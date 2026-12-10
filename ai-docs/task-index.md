@@ -179,11 +179,12 @@
 | 196 | [查询结果图上的位置数值](task/196-result-value-inspection.md) | 应用平台扩展 | 146, 169, 175, 189 | planned |
 | 199 | [桌面网格生成子进程](task/199-mesh-generation-worker-process.md) | CAE 网格扩展 | 141, 192 | done |
 | 200 | [细长 STEP 面的体网格划分](task/200-netgen-narrow-step-faces.md) | CAE 网格扩展 | 192 | done |
-| 201 | [Gmsh 体网格后端接入](task/201-gmsh-mesh-backend.md) | CAE 网格扩展 | 199、200 的对照验证 | in-progress |
-| 202 | [OCCT SDK 升级](task/202-occt-sdk-upgrade.md) | CAE 接入基础维护 | 038、204 | in-progress |
+| 201 | [Gmsh 体网格后端接入](task/201-gmsh-mesh-backend.md) | CAE 网格扩展 | 199、200 的对照验证 | done |
+| 202 | [OCCT SDK 升级](task/202-occt-sdk-upgrade.md) | CAE 接入基础维护 | 038、204 | done |
 | 203 | [VTK 原模型显示优化](task/203-vtk-original-model-preview.md) | 应用平台扩展 | 160, 192 | done |
-| 204 | [移除 Netgen 直接依赖](task/204-remove-netgen-backend.md) | CAE 接入基础维护 | 201 默认后端接入 | in-progress |
+| 204 | [移除 Netgen 直接依赖](task/204-remove-netgen-backend.md) | CAE 接入基础维护 | 201 默认后端接入 | done |
 | 205 | [Fill 网格输入与启动性能](task/205-fill-input-performance.md) | CAE 领域维护 | 136, 145, 146 | done |
+| 206 | [Gmsh 局部细化与网格质量验证](task/206-gmsh-local-sizing-validation.md) | CAE 网格扩展 | 137, 201 | planned |
 
 ## 验证与质量扩展队列
 
@@ -218,6 +219,7 @@
 | 184 | [架构、结构与性能全面优化](task/184-architecture-performance-remediation.md) | 应用平台与验证维护 | 183 | done |
 | 185 | [Brooks-Health 重复目录与测试断言收口](task/185-brooks-health-duplication-and-tests.md) | 应用平台与验证维护 | 184 | done |
 | 187 | [Rust crate 边界与工程会话职责](task/187-platform-crate-boundaries.md) | Rust 架构整理 | 023, 047, 111, 117, 119, 120, 121, 170 | done |
+| 207 | [Linux 和 Windows 安装包历史工程验收](task/207-legacy-project-package-validation.md) | 验证与质量扩展 | 201, 202, 204 | planned |
 
 ## 仓库与文档维护
 

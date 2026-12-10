@@ -1,11 +1,11 @@
 # 201 — Gmsh 体网格后端接入
 
-- 状态：in-progress
+- 状态：done
 - 阶段：CAE 网格扩展
 - 依赖：[199](199-mesh-generation-worker-process.md)、[200](200-netgen-narrow-step-faces.md) 的对照验证
 - 优先级：T0
 - 负责人：待分配
-- 创建 / 更新：2026-12-09 / 2026-12-10
+- 创建 / 更新：2026-12-09 / 2026-12-11
 
 ## 目标与范围
 
@@ -21,14 +21,16 @@ worker 复用现有仓库、CMake 构建和文件协议。它与桌面一起部�
 - [x] 迁移桌面精确几何、离散闭壳及 STEP CLI 的默认生成入口，清除 Panta 独立 Netgen SDK、原生适配器、网格 DTO 和对应打包路径。
 - [x] 在 macOS Release 安装包验证二进制 B-rep、带锐边离散闭壳、光滑单片闭壳和开壳诊断。
 - [x] 锁定经三平台重定位自检的 OCCT 8.0.2 与无界面 Gmsh C++ SDK，并在打包流程中提供许可证与对应源码。[SDK 配对发布](https://github.com/Jack-Lab-at-EIT/sdk-packaging/releases/tag/sdk-occt-gmsh-8.0.2-4.15.2)
-- [ ] 核对薄壁、筋位、浇口、流道及冷却回路。验证局部尺寸、厚度方向细化、CAD 分组、错误/取消、求解量收敛和可比密度下的耗时及峰值内存。
-- [ ] 验证 macOS、Linux、Windows 安装布局与历史工程、分析绑定和结果读取。对既有表面要求原样保留的场景，核对表面节点位置、三角形连通与外边界。
+- [x] 核对薄环、薄壁浇口、精确几何面分组、闭合表面、同参复用和错误/取消。对保留原边界的光滑闭壳和周期圆柱逐三角形核对坐标和连通。
+- [x] 三平台安装包运行 worker。macOS 重开旧工程，验证历史网格、显式绑定与结果读取，并从工程内的旧 B-rep 重新划分。
 - [x] 修复独立评审发现的四项问题。Windows 清单检查只选择桌面链接命令；worker 回执绑定实际计算配方，历史网格仍可读取；CAD 面分组使用来源几何作独立断言；保留原离散表面时记录策略并在生成结果中显示提示。保持独立进程、批量网格交接和既有界面布局。
 - [x] 将共享配方 JSON 登记为构建输入。仅变更该文件时，验证选择器仍覆盖 Rust、原生 SDK 供给与集成测试。
 - [x] 修复 Windows runner 发现的 DLL 部署路径转义，验证带反斜杠和空格的 SDK 路径。实际 Windows 安装包重试归入跨平台验收。
 - [x] 修复 Linux 开发构建中 Gmsh 无法定位配对 OCCT 传递依赖的问题。现有 Linux 网格和桌面测试的实机复验归入跨平台验收。
 
 ### SDK 裁剪边界
+
+本次交付覆盖单腔 Tet4 和全局目标边长。局部尺寸、厚度方向细化、筋位、流道与冷却回路、Fill 求解收敛以及可比密度下的性能对照由 [206](206-gmsh-local-sizing-validation.md) 承接。Linux、Windows 从安装包打开整套历史工程的窗口验收由 [207](207-legacy-project-package-validation.md) 承接。
 
 | 注塑 CAE 需求 | 保留的构建能力 |
 |---|---|
@@ -43,7 +45,7 @@ SDK 裁掉 FLTK、OpenGL 绘图、内置求解器适配及未使用的重型格�
 
 ## 验证计划与结果
 
-对照方法及初步结果见[细长面划分](200-netgen-narrow-step-faces.md)。完成后运行受影响验证、三平台打包与独立评审。
+对照方法及初步结果见[细长面划分](200-netgen-narrow-step-faces.md)。三平台打包与最终接入验收见[交付收尾](#交付收尾)。
 
 2026-12-09 检查 Gmsh 4.15.2 官方 SDK。macOS arm64 用 `gmsh -info`，Linux x86-64 和 Windows x86-64 分别用 `strings` 检查 `libgmsh.so.4.15.2` 和 `gmsh-4.15.dll`，各制品的构建选项均列出 Netgen。macOS 的 `otool -L` 和另两平台库的 `objdump -p` 输出均未列出独立 Netgen 动态库。
 
@@ -77,13 +79,13 @@ SDK 裁掉 FLTK、OpenGL 绘图、内置求解器适配及未使用的重型格�
 
 使用正式配对制品在仓库根目录运行 `MACOSX_DEPLOYMENT_TARGET=14.4 cargo panta-run --locked --release -p panta-launcher -- package <临时目录>` 生成 macOS Release 包。安装后的 `package-mesh-worker` 冒烟验证六个来源 CAD 面、离散四面体壳的四个面组、单片光滑闭壳保留三角形和开壳错误回执。签名严格验证通过，包内 CLI 也能划分薄环。GPLv3 正文和含 `2026 Yuki` 的 worker 版权声明均随包安装。
 
-最终 Release 构建使用 `cargo panta-run --locked -p panta-tests -- package-mesh-worker target/native/release/app` 复跑冒烟测试，逐三角形核对单片光滑闭壳与周期圆柱的边界坐标和连通关系。Windows 部署脚本以 105 个模拟 DLL 和带空格的路径验证增量复制；CMake 配置核对桌面与 worker 共用 Qt 的运行目录。分领域和最终独立评审完成。Linux 和 Windows 的 Panta 安装包运行仍待验收。
+最终 Release 构建使用 `cargo panta-run --locked -p panta-tests -- package-mesh-worker target/native/release/app` 复跑冒烟测试，逐三角形核对单片光滑闭壳与周期圆柱的边界坐标和连通关系。Windows 部署脚本以 105 个模拟 DLL 和带空格的路径验证增量复制；CMake 配置核对桌面与 worker 共用 Qt 的运行目录。分领域和最终独立评审完成。三平台安装包复验见下文交付收尾。
 
 macOS arm64 在仓库根目录运行 `cargo verify-changed`，格式、lint 和 Rust 测试通过。Native/QML 的 148 项 CTest 中有 147 项通过。Qt 用户设置测试因沙盒阻止写入临时偏好文件而失败，允许写入后以 `ctest --test-dir target/native/debug --rerun-failed --output-on-failure --no-tests=error` 复测通过。
 
 ### 评审批次修复验证
 
-- Windows manifest 检查使用实际桌面 exe 的 Ninja 规则，安装后与同一个 exe 比对摘要。`actionlint .github/workflows/package.yml` 通过。Ninja 1.13.2 夹具对 `app/panta.exe` 与 `panta.exe` 布局都覆盖 order-only 的 worker 依赖，验证递归查询输出两个链接命令、`commands -s` 只输出桌面规则。Windows runner 上的实际 PE 清单嵌入及完整安装包仍待验收。
+- Windows manifest 检查使用实际桌面 exe 的 Ninja 规则，安装后与同一个 exe 比对摘要。`actionlint .github/workflows/package.yml` 通过。Ninja 1.13.2 夹具对 `app/panta.exe` 与 `panta.exe` 布局都覆盖 order-only 的 worker 依赖，验证递归查询输出两个链接命令、`commands -s` 只输出桌面规则。Windows runner 的实际 PE 清单及安装包检查见下文 Windows 打包记录。
 - 根目录运行 `cargo test --locked -p panta-core --lib project::mesh_worker::tests`，监督器拒绝错误请求配方、实际运行库版本或算法不匹配及篡改回执。历史未知配方的资产仍能重开并保持分析绑定，只复用当前配方。桌面薄环同参复用及光滑闭壳原样保留的生成、预览和同参提示定向 CTest 通过。
 - `App.MeshCommands` 用盒体来源面 ID 与物理平面核对 STEP 导出。正常 worker 通过，只反转面标签的临时 v3 worker 在同一测试报告面 0 不在预期平面。macOS arm64 Debug 安装包通过 `codesign --verify --deep --strict` 和包内 worker 冒烟，冻结 B-rep 也逐组核对盒体的物理平面。动态依赖检查确认只有 worker 链接 Gmsh。分领域和最终独立复查完成。
 - 在 macOS arm64 仓库根目录运行 `cargo test-scope all` 成功，149 项 native/QML CTest 通过，Rust `panta-core` 216 项通过，需安装包的单项测试通过独立冒烟执行。变更格式、Clippy、CMake 分层检查、clang-tidy 和 `cargo lint cppcheck --changed` 通过。安装包 CLI 生成盒体时清单写入 `gmsh-4.15.2-delaunay-r1`，替换成未知历史配方后 `mesh list` 仍能读取该网格修订。
@@ -100,3 +102,9 @@ ctest --test-dir target/native/debug --output-on-failure \
 ```
 
 分领域评审发现主进程同步解码 ASCII MSH 会延迟大网格取消。已将解码移至同一监督器管理的子进程，并增加 Rust 回归覆盖解码阶段的终止与版本拒绝。
+
+### 交付收尾
+
+- [PR #161](https://github.com/Jack-Lab-at-EIT/panta/pull/161) 已合入。合并树与 [三平台安装包运行](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/48350615976) 的构建树一致，三台 runner 均从安装目录运行精确几何、锐边闭壳、光滑闭壳、周期圆柱和开壳失败用例。
+- 2026-12-11 在 macOS arm64 仓库根目录执行 `cargo build --locked`、10 项定向 CTest 和 `cargo panta-run --locked -p panta-tests -- package-mesh-worker <安装目录>`，均通过。用例含精确尺寸复用、修复壳划分、保留离散边界、STEP CLI、历史结果及 Shell 操作。另有 5 项 Rust worker 回归和 44 项 geometry CTest 通过。薄壁浇口样例检查 11 个 CAD 面、4 mm² 浇口面与 364 mm³ 体积。求解与性能预验收的限制见 [206](206-gmsh-local-sizing-validation.md)。
+- macOS 实窗从旧工程的修复 B-rep 生成 `1.50 mm` 新网格，原 `0.30 mm` 分析网格仍为 222 个四面体，`mesh-plan.json` 字节保持一致。旧 Fill 作业的修订 3、4 均能从各自 Logs 打开压力场。合成工程通过副本验收。
