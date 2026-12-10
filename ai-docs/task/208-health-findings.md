@@ -31,3 +31,4 @@
 - 2026-12-11 在仓库根目录以 macOS arm64、Rust 1.100.1 和 Qt 6.12.1 验证。`cargo test-plan` 因公共边界和测试支持文件变化选择完整 L2 范围。`cargo build --locked --offline` 和 5 项定向 CTest 通过，覆盖损坏历史网格、阻塞读取析构、恢复收据、目录复用及 QML 网格状态。8 项 Rust 网格修订用例和 1 项 CXX 预览桥接用例通过。3 项求解 CLI 测试全部通过，`--list` 列举 3 项，`--exact` 独立执行超限场景通过。
 - `cargo verify-changed` 的格式、Clippy、分层、Clang-Tidy、Cppcheck、qmllint 和 Rust 测试通过。native/QML CTest 在沙箱内通过 159 项。唯一失败的 `QtAdapter.UserSettingsStore` 需要写入 macOS 偏好目录，使用同一构建产物在沙箱外定向执行通过。未进行 Windows、Linux 或真实 GPU 窗口验收。
 - 分领域检查和最终独立评审完成。复核后保留了后台目录读取不消耗恢复凭据和跨页签复用目录的行为断言，区分了过期回执、临时 I/O 和确认损坏的载荷。任务及架构文档链接和 `git diff --check` 通过。
+- PR #168 首轮 Ubuntu C++ lint 报告 `project_view_model_test.cpp` 仍包含旧析构测试使用的 `qtestsupport_core.h`。删除该头文件后，macOS 的定向 include-cleaner、格式检查、桥接测试目标构建及阻塞读取析构和目录复用两项 CTest 通过。

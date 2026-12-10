@@ -31,7 +31,6 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <QtCore/qcontainerfwd.h>
-#include <QtCore/qtestsupport_core.h>
 #include <QtEndian>
 #include <QtEnvironmentVariables>
 #include <QtTest/qtest.h>
