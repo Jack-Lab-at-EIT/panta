@@ -47,3 +47,5 @@
 - macOS arm64 使用仓库固定 LLVM 22.1.7 完整运行 `CTEST_PARALLEL_LEVEL=3 cargo sanitize asan-ubsan`，160 项通过，包含混合精确与内嵌面、损坏精确面、离散面重建和 Shell 工程树用例。
 - Windows ASan 首次运行有 20 项工程桥接用例出现访问冲突，日志没有 sanitizer 调用栈。针对原提交 `1b16786c` 的[单作业重跑](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/48618970909/job/149426970363)通过 145 项，未复现访问冲突，仍需用修复分支复验。
 - macOS arm64 的 `cargo verify-changed` 通过，包含格式、Clippy、分层、原生静态检查、qmllint、Rust 套件及 160 项 native/QML CTest。分领域和最终独立评审复核了工程树命中区域、共享拓扑与面顺序、原生压缩边界、平台路径及 sanitizer 匹配范围，变更差异检查通过。
+- macOS Rust 覆盖率通过，函数 2561/3004（85.25%），行 23502/26545（88.54%）。删除无工程查询测试中遗留的 `mut`，避免 CI 的 Clippy 将未使用的可变绑定视为错误。
+- macOS arm64 的 `CTEST_PARALLEL_LEVEL=3 cargo sanitize tsan` 通过 160 项，包含 Shell 工程树及完整工程修复桥接套件。

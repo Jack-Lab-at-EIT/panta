@@ -538,7 +538,7 @@ mod tests {
 
     #[test]
     fn repair_queries_report_empty_state_without_an_open_project() {
-        let mut service = ProjectService::new();
+        let service = ProjectService::new();
         assert!(service.geometry_repair_catalog().is_empty());
         assert!(matches!(
             service.geometry_repair_source("missing", 0),
