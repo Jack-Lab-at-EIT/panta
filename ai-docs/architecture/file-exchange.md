@@ -76,6 +76,6 @@ Fill 导出的 VTU 保留作业帧的拓扑、场数据和关联。写出器补�
 
 `.vtkhdf` 是基于 HDF5 的独立 VTK 格式，可在单一文件中保存非结构网格和多个时间步。转换 VTU 时，读取器将 XML 解码为 VTK 数据对象，再由 VTKHDF 写入器按 HDF5 布局保存。[VTKHDF 规范](https://docs.vtk.org/en/v9.7.2/vtk_file_formats/vtkhdf_file_format/index.html)
 
-**Panta 当前通过 VTU/PVD 交付固定网格 Fill。** VTK 9.7.2 SDK 提供 IOHDF，Panta 的导入和导出均未登记 `.vtkhdf`。SDK 写出的 16 帧合成时序在 ParaView 6.2.1 中保留拓扑与场数值，三个字段的单位标签缺失，时间轴存为 Float32。单独的近邻时刻测试中，1.0 s 和 1.00000001 s 回读时都为 1.0 s。小网格测试中，外置分块随组搬移后可读，外置时间步的主索引回读失败。
+**Panta 当前通过 VTU/PVD 交付固定网格 Fill。** VTK 9.7.2 SDK 提供 IOHDF。实际 Fill 作业的单文件探针在 ParaView 6.2.1 中保留拓扑和场数值。SDK 写出的 Float32 时间轴合并 1.0 s 和 1.00000001 s。ParaView 能区分实验文件中以 Float64 保存的这两个时刻。字段单位标签在两种时间精度下都无法回读，因此 `.vtkhdf` 暂未进入 Panta 的导入和导出格式。小网格测试中，外置分块随组搬移后可读，外置时间步的主索引回读失败。[实际作业与发布条件](../task/188-vtkhdf-fixed-mesh-exchange.md) · [分块与外置时间步探针](../task/171-vtkhdf-exchange-evaluation.md)
 
 VTP 限于三角多边形。顶点单元、线、条带和非三角多边形返回诊断。单一 VTU 或 VTP 内含多个 Piece 时返回诊断。
