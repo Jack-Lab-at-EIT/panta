@@ -505,9 +505,6 @@ void FillController::pollRun() {
         if (refreshBinding && run.context == m_context) {
             requestMeshPlan();
         }
-        if (run.archived && run.context == m_context) {
-            emit archiveChanged();
-        }
     }
     emit changed();
 }

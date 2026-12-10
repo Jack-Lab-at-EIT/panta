@@ -1,4 +1,4 @@
-//! 工程树的体网格查询，只读取分析修订的计数前缀，历史载荷在预览时读取。
+//! 工程树只校验体网格头和计数前缀，完整载荷在预览时读取。
 
 use super::FillMeshPlan;
 use crate::project::{ProjectError, ProjectService, SOLID_3D_MESH_TYPE};
@@ -11,7 +11,7 @@ pub struct PartVolumeMeshes {
     pub diagnostic: Option<io::Error>,
 }
 
-/// 可用表示旁置文件存在且非空。未读取或读取失败的单元数量为空。
+/// 可用表示资产通过有界前缀检查。完整载荷及连接关系由预览路径验证。
 pub struct VolumeMeshVersion {
     pub asset: String,
     pub revision: u64,
@@ -47,17 +47,14 @@ pub fn volume_mesh_catalog(
         let mut rows = Vec::with_capacity(versions.len());
         for (asset, revision) in versions {
             let is_bound = bound.as_ref() == Some(&asset);
-            let available = project.require_generated_volume_mesh_file(&asset).is_ok();
-            let tetrahedra = if is_bound && available {
-                match project.generated_volume_mesh_counts(&asset) {
-                    Ok(counts) => Some(counts.tet_count),
-                    Err(error) => {
+            let (available, tetrahedra) = match project.generated_volume_mesh_counts(&asset) {
+                Ok(counts) => (true, is_bound.then_some(counts.tet_count)),
+                Err(error) => {
+                    if is_bound || diagnostic.is_none() {
                         diagnostic = Some(io::Error::other(error));
-                        None
                     }
+                    (false, None)
                 }
-            } else {
-                None
             };
             rows.push(VolumeMeshVersion {
                 asset,

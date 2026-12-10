@@ -111,15 +111,16 @@ use volume_mesh::{
     VolumeMeshPreview, VolumeMeshRequest, mesh_worker_algorithm_3d, mesh_worker_cad_is_step,
     mesh_worker_cad_path, mesh_worker_max_size_mm, mesh_worker_open, mesh_worker_prepare_input,
     mesh_worker_take_surface_points, mesh_worker_take_surface_triangles, mesh_worker_write_failure,
-    mesh_worker_write_mesh, project_part_asset_capabilities, project_service_persisted_revision,
-    project_volume_mesh_catalog, volume_mesh_abort, volume_mesh_abort_preflight,
-    volume_mesh_begin_from_geometry, volume_mesh_bind, volume_mesh_cancel,
-    volume_mesh_cancellation, volume_mesh_check_existing, volume_mesh_completed_match,
-    volume_mesh_geometry_ordinal, volume_mesh_match_info, volume_mesh_preflight_info,
-    volume_mesh_preserves_surface, volume_mesh_preview, volume_mesh_published_asset,
-    volume_mesh_run, volume_mesh_synchronize_match, volume_preview_asset,
-    volume_preview_coordinates, volume_preview_geometry_ordinal, volume_preview_project_revision,
-    volume_preview_reuses_source, volume_preview_revision, volume_preview_triangles,
+    mesh_worker_write_mesh, project_service_persisted_revision, project_volume_mesh_catalog,
+    volume_mesh_abort, volume_mesh_abort_preflight, volume_mesh_begin_from_geometry,
+    volume_mesh_bind, volume_mesh_cancel, volume_mesh_cancellation, volume_mesh_check_existing,
+    volume_mesh_completed_match, volume_mesh_geometry_ordinal, volume_mesh_match_info,
+    volume_mesh_preflight_info, volume_mesh_preserves_surface, volume_mesh_preview,
+    volume_mesh_published_asset, volume_mesh_run, volume_mesh_synchronize_match,
+    volume_preview_asset, volume_preview_coordinates, volume_preview_diagnostic,
+    volume_preview_geometry_ordinal, volume_preview_invalid_payload,
+    volume_preview_project_revision, volume_preview_reuses_source, volume_preview_revision,
+    volume_preview_triangles,
 };
 
 const MAX_REPEAT: u32 = 8;
@@ -450,24 +451,6 @@ mod project_bridge {
         pub warning: String,
     }
 
-    #[derive(Default)]
-    pub struct PartAssetCapabilities {
-        pub part: String,
-        pub source_asset: String,
-        pub source_revision: u64,
-        pub source_geometry: String,
-        pub source_topology: String,
-        pub has_source_region_count: bool,
-        pub source_region_count: u32,
-        pub analysis_mesh_type: String,
-        pub can_select_solid_3d: bool,
-        pub can_generate_volume_mesh: bool,
-        pub can_reuse_original_tet: bool,
-        pub meshes: Vec<AnalysisAssetRevision>,
-        pub result_fields: Vec<AssetResultField>,
-        pub fill_jobs: Vec<AssetFillJob>,
-    }
-
     enum MeshWorkerSurface {
         Cad,
         Remeshed,
@@ -478,32 +461,6 @@ mod project_bridge {
         gmsh_version: String,
         algorithm_3d: f64,
         surface: MeshWorkerSurface,
-    }
-
-    pub struct AnalysisAssetRevision {
-        pub asset: String,
-        pub revision: u64,
-        pub original_import: bool,
-        pub generated: bool,
-        pub bound: bool,
-        pub available: bool,
-    }
-
-    /// 帧索引从零开始，时间使用秒；字段身份只对这份资产修订有效。
-    pub struct AssetResultField {
-        pub asset: String,
-        pub revision: u64,
-        pub frame: usize,
-        pub has_time: bool,
-        pub time_s: f64,
-        pub field: VtuFieldItem,
-    }
-
-    pub struct AssetFillJob {
-        pub asset: String,
-        pub revision: u64,
-        pub directory: String,
-        pub mesh_available: bool,
     }
 
     /// 工程模型命令种类；新增值必须同步 Rust 映射与失败测试。
@@ -1001,6 +958,10 @@ mod project_bridge {
         fn volume_preview_project_revision(preview: &VolumeMeshPreview) -> u64;
         fn volume_preview_geometry_ordinal(preview: &VolumeMeshPreview) -> u32;
         fn volume_preview_reuses_source(preview: &VolumeMeshPreview) -> bool;
+        /// 仅返回已定位资产的载荷校验错误，工程读取与修订定位失败由入口返回。
+        fn volume_preview_diagnostic(preview: &VolumeMeshPreview) -> String;
+        /// 载荷内容确认无效时可在当前工程会话将该修订标为不可用。
+        fn volume_preview_invalid_payload(preview: &VolumeMeshPreview) -> bool;
         fn volume_mesh_geometry_ordinal(service: &ProjectService, asset: &str) -> u32;
         fn volume_mesh_preserves_surface(service: &ProjectService, asset: &str) -> bool;
         /// 毫米坐标，每个点三个分量。
@@ -1012,11 +973,6 @@ mod project_bridge {
             project_path: &str,
             persisted_revision: u64,
         ) -> Result<Vec<PartVolumeMeshes>>;
-        fn project_part_asset_capabilities(
-            project_path: &str,
-            persisted_revision: u64,
-            active_part: &str,
-        ) -> Result<PartAssetCapabilities>;
         fn volume_mesh_bind(project_path: &str, part: &str, asset: &str) -> Result<()>;
 
         /// QML 服务销毁、事件循环退出后等待已接受写入；禁止在写入 worker 调用。

@@ -16,7 +16,7 @@ pub struct VolumeMeshPreview {
     project_revision: u64,
     geometry_ordinal: u32,
     reuses_source: bool,
-    surface: panta_mesh::IndexedSurface,
+    surface: Result<panta_mesh::IndexedSurface, ProjectError>,
 }
 
 pub struct VolumeMeshRequest(project::PreparedImportVolumeMesh);
@@ -264,10 +264,10 @@ pub(super) fn volume_mesh_preview(
     let project_revision = project.persisted_revision().unwrap_or_default();
     let (geometry_ordinal, _) = project.volume_mesh_generation(&asset).unwrap_or_default();
     let reuses_source = project.volume_mesh_reuses_source(&asset);
-    let mesh = project
-        .read_generated_volume_mesh(&asset)
-        .map_err(io::Error::other)?;
-    let surface = mesh.indexed_surface().map_err(io::Error::other)?;
+    let surface = project.read_generated_volume_mesh(&asset).and_then(|mesh| {
+        mesh.indexed_surface()
+            .map_err(ProjectError::ManifestInvalid)
+    });
     Ok(Box::new(VolumeMeshPreview {
         asset,
         revision,
@@ -298,6 +298,21 @@ pub(super) fn volume_preview_reuses_source(preview: &VolumeMeshPreview) -> bool 
     preview.reuses_source
 }
 
+pub(super) fn volume_preview_diagnostic(preview: &VolumeMeshPreview) -> String {
+    preview
+        .surface
+        .as_ref()
+        .err()
+        .map_or_else(String::new, ToString::to_string)
+}
+
+pub(super) fn volume_preview_invalid_payload(preview: &VolumeMeshPreview) -> bool {
+    matches!(
+        &preview.surface,
+        Err(ProjectError::CommandInvalid(_) | ProjectError::ManifestInvalid(_))
+    )
+}
+
 pub(super) fn volume_mesh_geometry_ordinal(service: &ProjectService, asset: &str) -> u32 {
     service
         .service
@@ -311,11 +326,17 @@ pub(super) fn volume_mesh_preserves_surface(service: &ProjectService, asset: &st
 }
 
 pub(super) fn volume_preview_coordinates(preview: &VolumeMeshPreview) -> &[f64] {
-    preview.surface.points.as_flattened()
+    preview
+        .surface
+        .as_ref()
+        .map_or(&[], |surface| surface.points.as_flattened())
 }
 
 pub(super) fn volume_preview_triangles(preview: &VolumeMeshPreview) -> &[u32] {
-    preview.surface.triangles.as_flattened()
+    preview
+        .surface
+        .as_ref()
+        .map_or(&[], |surface| surface.triangles.as_flattened())
 }
 
 pub(super) fn project_service_persisted_revision(service: &ProjectService) -> u64 {
@@ -371,88 +392,6 @@ pub(super) fn project_volume_mesh_catalog(
                 .collect(),
         })
         .collect())
-}
-
-pub(super) fn project_part_asset_capabilities(
-    project_path: &str,
-    persisted_revision: u64,
-    active_part: &str,
-) -> io::Result<bridge::PartAssetCapabilities> {
-    let project = open_catalog_project(project_path, persisted_revision)?;
-    Ok(project
-        .asset_capabilities(active_part)
-        .map_err(io::Error::other)?
-        .map(part_capabilities)
-        .unwrap_or_default())
-}
-
-fn part_capabilities(part: project::AssetCapabilities) -> bridge::PartAssetCapabilities {
-    use project::{SourceGeometryCapability, SourceMeshCapability};
-
-    let source_geometry = match part.source_geometry {
-        SourceGeometryCapability::None => "none",
-        SourceGeometryCapability::PreciseCad => "precise-cad",
-        SourceGeometryCapability::PreciseCadWithEmbeddedTriangles => {
-            "precise-cad-with-embedded-triangles"
-        }
-        SourceGeometryCapability::TessellatedCad => "tessellated-cad",
-        SourceGeometryCapability::TriangleSurface => "triangle-surface",
-    };
-    let source_topology = match part.source_mesh {
-        SourceMeshCapability::None => "none",
-        SourceMeshCapability::Tri3 => "tri3",
-        SourceMeshCapability::Tet4SingleRegion => "tet4-single-region",
-        SourceMeshCapability::Tet4MultiRegion => "tet4-multi-region",
-        SourceMeshCapability::Mixed => "mixed",
-        SourceMeshCapability::Other => "other",
-    };
-    bridge::PartAssetCapabilities {
-        part: part.import_id,
-        source_asset: part.source_asset_id,
-        source_revision: part.source_asset_revision,
-        source_geometry: source_geometry.to_owned(),
-        source_topology: source_topology.to_owned(),
-        has_source_region_count: part.source_region_count.is_some(),
-        source_region_count: part.source_region_count.unwrap_or_default(),
-        analysis_mesh_type: part.analysis_mesh_type,
-        can_select_solid_3d: part.can_select_solid_3d,
-        can_generate_volume_mesh: part.can_generate_volume_mesh,
-        can_reuse_original_tet: part.can_reuse_original_tet,
-        meshes: part
-            .analysis_meshes
-            .into_iter()
-            .map(|mesh| bridge::AnalysisAssetRevision {
-                asset: mesh.asset_id,
-                revision: mesh.revision,
-                original_import: mesh.original_import,
-                generated: mesh.generated,
-                bound: mesh.bound,
-                available: mesh.available,
-            })
-            .collect(),
-        result_fields: part
-            .result_fields
-            .into_iter()
-            .map(|field| bridge::AssetResultField {
-                asset: field.source_asset_id,
-                revision: field.source_asset_revision,
-                frame: field.frame,
-                has_time: field.time_s.is_some(),
-                time_s: field.time_s.unwrap_or_default(),
-                field: crate::indexed_import::field_item(field.field),
-            })
-            .collect(),
-        fill_jobs: part
-            .fill_jobs
-            .into_iter()
-            .map(|job| bridge::AssetFillJob {
-                asset: job.asset_id,
-                revision: job.mesh_revision,
-                directory: job.directory,
-                mesh_available: job.mesh_available,
-            })
-            .collect(),
-    }
 }
 
 pub(super) fn volume_mesh_bind(project_path: &str, part: &str, asset: &str) -> io::Result<()> {
@@ -533,13 +472,15 @@ mod tests {
             project_service_finish_operation(&mut service, volume_mesh_finish(request, Ok(mesh())));
         assert!(success.error.code.is_empty(), "{}", success.error.detail);
         let revision = project_service_persisted_revision(&service);
-        let active = project_part_asset_capabilities(&project.path, revision, &part.id)?;
-        assert_eq!(active.part, part.id);
-        assert_eq!(active.source_topology, "tri3");
+        let active = open_catalog_project(&project.path, revision)?
+            .asset_capabilities(&part.id)?
+            .ok_or("the source part is missing")?;
+        assert_eq!(active.import_id, part.id);
+        assert_eq!(active.source_mesh, project::SourceMeshCapability::Tri3);
         assert!(active.can_generate_volume_mesh);
         assert!(active.result_fields.is_empty());
-        assert_eq!(active.meshes.len(), 1);
-        assert!(active.meshes[0].generated);
+        assert_eq!(active.analysis_meshes.len(), 1);
+        assert!(active.analysis_meshes[0].generated);
         let catalog = project_volume_mesh_catalog(&project.path, revision)?;
         assert_eq!(catalog.len(), 1);
         assert_eq!(catalog[0].part, part.id);
@@ -609,10 +550,17 @@ mod tests {
             .parent()
             .ok_or("missing project directory")?
             .join("assets/meshes");
-        fs::write(
-            mesh_directory.join(format!("{}.pmesh", version.asset)),
-            b"corrupt mesh sidecar",
-        )?;
+        let bound_path = mesh_directory.join(format!("{}.pmesh", version.asset));
+        let backup_path = bound_path.with_extension("saved");
+        fs::rename(&bound_path, &backup_path)?;
+        let missing = volume_mesh_preview(&project.path, &part.id, "")?;
+        assert!(!volume_preview_diagnostic(&missing).is_empty());
+        assert!(!volume_preview_invalid_payload(&missing));
+        fs::rename(&backup_path, &bound_path)?;
+        let restored = volume_mesh_preview(&project.path, &part.id, "")?;
+        assert!(volume_preview_diagnostic(&restored).is_empty());
+
+        fs::write(bound_path, b"corrupt mesh sidecar")?;
         let catalog = project_volume_mesh_catalog(
             &project.path,
             project_service_persisted_revision(&service),
@@ -625,8 +573,13 @@ mod tests {
             .find(|entry| entry.analysis)
             .ok_or("the damaged mesh must still be selected for analysis")?;
         assert_eq!(bound.asset, version.asset);
-        assert!(!bound.has_tetrahedra);
-        assert!(volume_mesh_preview(&project.path, &part.id, "").is_err());
+        assert!(!bound.available && !bound.has_tetrahedra);
+        let unreadable = volume_mesh_preview(&project.path, &part.id, "")?;
+        assert_eq!(unreadable.asset, version.asset);
+        assert!(!volume_preview_diagnostic(&unreadable).is_empty());
+        assert!(volume_preview_invalid_payload(&unreadable));
+        assert!(volume_preview_coordinates(&unreadable).is_empty());
+        assert!(volume_preview_triangles(&unreadable).is_empty());
         assert_eq!(
             volume_mesh_preview(&project.path, &part.id, &latest.asset)?.asset,
             latest.asset

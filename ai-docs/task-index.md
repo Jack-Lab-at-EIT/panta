@@ -251,3 +251,4 @@
 | 132 | [Rust 模块与私有测试文件布局](task/132-rust-module-test-layout.md) | Rust 架构整理 | 107, 112 | done |
 | 197 | [规范去重与实际入口对齐](task/197-standards-alignment.md) | 仓库与文档维护 | 017, 019, 030, 129, 130 | done |
 | 198 | [窗口平台适配与分层回归](task/198-window-platform-and-regressions.md) | 应用平台与验证维护 | 119, 187 | implemented |
+| 208 | [修复网格与测试健康检查发现](task/208-health-findings.md) | 应用平台与验证维护 | 127, 189, 190, 191 | done |

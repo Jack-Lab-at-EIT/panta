@@ -77,15 +77,12 @@ void ProjectViewModel::refresh_workspace(bool forceActiveNotification) {
             m_vtuResult->clear();
         resetVolumeMeshTool(!assetPrepared);
         m_activeDocumentId = nextActiveId;
-        if (!assetPrepared)
-            resetAssetCapabilities();
         ++m_meshSelection;
         m_activeMesh.reset();
         resetGeometryRepair(!assetPrepared);
         if (prepared) {
             applyPartAsset(*prepared);
             m_vtuResult->clear();
-            resetAssetCapabilities();
             emit geometryRepairChanged();
             emit volumeMeshChanged();
         }

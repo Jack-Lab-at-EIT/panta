@@ -22,7 +22,7 @@
 #include <panta/visualization/mesh_source.hpp>
 #include <rust/cxx.h>
 #include <stdexcept>
-#include <stop_token>
+#include <string>
 #include <utility>
 
 namespace panta::bridge {
@@ -38,66 +38,10 @@ QString with_preserved_surface_notice(QString message) {
     return message;
 }
 
-QVariantMap asset_capabilities_map(const ffi::PartAssetCapabilities& part) {
-    if (part.part.empty()) {
-        return {};
-    }
-    QVariantList meshes;
-    meshes.reserve(static_cast<qsizetype>(part.meshes.size()));
-    for (const auto& mesh : part.meshes) {
-        meshes.append(QVariantMap{{QStringLiteral("asset"), QString::fromUtf8(mesh.asset)},
-                                  {QStringLiteral("revision"), QString::number(mesh.revision)},
-                                  {QStringLiteral("originalImport"), mesh.original_import},
-                                  {QStringLiteral("generated"), mesh.generated},
-                                  {QStringLiteral("bound"), mesh.bound},
-                                  {QStringLiteral("available"), mesh.available}});
-    }
-    QVariantList fields;
-    fields.reserve(static_cast<qsizetype>(part.result_fields.size()));
-    for (const auto& field : part.result_fields) {
-        QVariantMap row{{QStringLiteral("asset"), QString::fromUtf8(field.asset)},
-                        {QStringLiteral("revision"), QString::number(field.revision)},
-                        {QStringLiteral("frame"), QVariant::fromValue<qulonglong>(field.frame)},
-                        {QStringLiteral("name"), QString::fromUtf8(field.field.name)},
-                        {QStringLiteral("units"), QString::fromUtf8(field.field.units)},
-                        {QStringLiteral("pointData"), field.field.point_data}};
-        if (field.has_time) {
-            row.insert(QStringLiteral("timeSeconds"), field.time_s);
-        }
-        fields.append(std::move(row));
-    }
-    QVariantList jobs;
-    jobs.reserve(static_cast<qsizetype>(part.fill_jobs.size()));
-    for (const auto& job : part.fill_jobs) {
-        jobs.append(QVariantMap{{QStringLiteral("asset"), QString::fromUtf8(job.asset)},
-                                {QStringLiteral("revision"), QString::number(job.revision)},
-                                {QStringLiteral("directory"), QString::fromUtf8(job.directory)},
-                                {QStringLiteral("meshAvailable"), job.mesh_available}});
-    }
-    QVariantMap view{
-        {QStringLiteral("part"), QString::fromUtf8(part.part)},
-        {QStringLiteral("sourceAsset"), QString::fromUtf8(part.source_asset)},
-        {QStringLiteral("sourceRevision"), QString::number(part.source_revision)},
-        {QStringLiteral("sourceGeometry"), QString::fromUtf8(part.source_geometry)},
-        {QStringLiteral("sourceTopology"), QString::fromUtf8(part.source_topology)},
-        {QStringLiteral("analysisMeshType"), QString::fromUtf8(part.analysis_mesh_type)},
-        {QStringLiteral("canSelectSolid3d"), part.can_select_solid_3d},
-        {QStringLiteral("canGenerateVolumeMesh"), part.can_generate_volume_mesh},
-        {QStringLiteral("canReuseOriginalTet"), part.can_reuse_original_tet},
-        {QStringLiteral("analysisMeshes"), meshes},
-        {QStringLiteral("resultFields"), fields},
-        {QStringLiteral("fillJobs"), jobs}};
-    if (part.has_source_region_count) {
-        view.insert(QStringLiteral("sourceRegionCount"), part.source_region_count);
-    }
-    return view;
-}
-
 } // namespace
 
 ProjectViewModel::~ProjectViewModel() {
     m_vtuResult->cancelPending();
-    m_assetCapabilitiesStop.request_stop();
     if (m_volumeGeneration) {
         ffi::volume_mesh_cancel(*m_volumeGeneration->cancellation);
     }
@@ -288,6 +232,7 @@ void ProjectViewModel::loadPartAsset(const QString& part, std::uint32_t targetOr
             VolumeMeshWork work;
             work.part = part;
             work.workspaceSelectionRequest = request;
+            work.projectRevision = expectedRevision;
             work.matched = matched;
             try {
                 std::shared_ptr<visualization::SurfaceMeshSnapshot> preview;
@@ -302,6 +247,16 @@ void ProjectViewModel::loadPartAsset(const QString& part, std::uint32_t targetOr
                         ffi::volume_preview_geometry_ordinal(*source) != targetOrdinal ||
                         (matched && ffi::volume_preview_revision(*source) != matchInfo.revision))
                         throw std::runtime_error("Project changed while loading the mesh preview.");
+                    const auto id = ffi::volume_preview_asset(*source);
+                    work.preview.asset =
+                        QString::fromUtf8(id.data(), static_cast<qsizetype>(id.size()));
+                    const auto diagnostic = ffi::volume_preview_diagnostic(*source);
+                    if (!diagnostic.empty()) {
+                        if (previewRevision == expectedRevision &&
+                            ffi::volume_preview_invalid_payload(*source))
+                            work.unreadablePreviewRevision = ffi::volume_preview_revision(*source);
+                        throw std::runtime_error(std::string(diagnostic));
+                    }
                     preview = std::make_shared<visualization::SurfaceMeshSnapshot>();
                     preview->project_revision = ffi::volume_preview_revision(*source);
                     preview->geometry =
@@ -309,9 +264,6 @@ void ProjectViewModel::loadPartAsset(const QString& part, std::uint32_t targetOr
                                               ffi::volume_preview_triangles(*source));
                     preview->draw_edges = true;
                     preview->mesh_edges_available = true;
-                    const auto id = ffi::volume_preview_asset(*source);
-                    work.preview.asset =
-                        QString::fromUtf8(id.data(), static_cast<qsizetype>(id.size()));
                     work.preview.reusesSource = ffi::volume_preview_reuses_source(*source);
                 }
                 if (geometrySource) {
@@ -331,7 +283,6 @@ void ProjectViewModel::loadPartAsset(const QString& part, std::uint32_t targetOr
                     work.geometryReport = std::move(geometry.report);
                     work.geometryCanRepair = geometry.canRepair;
                 }
-                work.projectRevision = expectedRevision;
                 work.preview.mesh = std::move(preview);
             } catch (const std::exception& error) {
                 work.error = mesh_text(error.what());
@@ -426,7 +377,6 @@ void ProjectViewModel::refreshVolumeMeshCatalog() {
     if (!m_volumeCatalogRead.valid() && !m_volumeCatalogPath.isEmpty()) {
         startVolumeMeshCatalogRead();
     }
-    refreshRequestedAssetCapabilities();
 }
 
 void ProjectViewModel::startVolumeMeshCatalogRead() {
@@ -493,97 +443,41 @@ void ProjectViewModel::pollVolumeMeshCatalog() {
     }
     if (m_volumeCatalogStarted == m_volumeCatalogRequest) {
         m_volumeCatalog = std::move(catalog);
+        applyVolumePreviewFailures();
         retranslateGeometryLabels();
     } else if (!m_volumeCatalogPath.isEmpty()) {
         startVolumeMeshCatalogRead();
     }
 }
 
-void ProjectViewModel::requestAssetCapabilities() {
-    if (!m_assetCapabilitiesRequested && !m_currentPath.isEmpty() &&
-        m_importedPartIds.contains(m_activeDocumentId)) {
-        m_assetCapabilitiesRequested = true;
-        refreshRequestedAssetCapabilities();
-    }
-}
-
-void ProjectViewModel::clearAssetCapabilities() {
-    m_assetCapabilitiesStop.request_stop();
-    if (!m_assetCapabilities.data.isEmpty() || !m_assetCapabilities.error.isEmpty()) {
-        m_assetCapabilities = {};
-        emit assetCapabilitiesChanged();
-    }
-}
-
-void ProjectViewModel::resetAssetCapabilities() {
-    m_assetCapabilitiesRequested = false;
-    clearAssetCapabilities();
-}
-
-void ProjectViewModel::refreshRequestedAssetCapabilities() {
-    if (!m_assetCapabilitiesRequested) {
+void ProjectViewModel::applyVolumePreviewFailures() {
+    if (m_volumePreviewFailures.isEmpty())
         return;
+    for (auto part = m_volumeCatalog.versions.begin(); part != m_volumeCatalog.versions.end();
+         ++part) {
+        auto meshes = part.value().toList();
+        for (auto& item : meshes) {
+            auto mesh = item.toMap();
+            const auto key = meshVersionKey(mesh.value(QStringLiteral("asset")).toString(),
+                                            mesh.value(QStringLiteral("revision")).toULongLong());
+            const auto error = m_volumePreviewFailures.value(key);
+            if (error.isEmpty())
+                continue;
+            mesh.insert(QStringLiteral("available"), false);
+            mesh.remove(QStringLiteral("tetrahedra"));
+            item = std::move(mesh);
+            if (!m_volumeCatalog.partErrors.contains(part.key()))
+                m_volumeCatalog.partErrors.insert(part.key(), error);
+        }
+        part.value() = std::move(meshes);
     }
-    clearAssetCapabilities();
-    if (m_assetCapabilitiesRequested && !m_assetCapabilitiesRead.valid()) {
-        startAssetCapabilitiesRead();
-    }
-}
-
-void ProjectViewModel::startAssetCapabilitiesRead() {
-    auto result = std::make_shared<std::promise<AssetCapabilitiesRead>>();
-    m_assetCapabilitiesStop = std::stop_source{};
-    m_assetCapabilitiesRevision = ffi::project_service_persisted_revision(*m_service);
-    try {
-        startAssetCapabilitiesWork([path = m_currentPath, part = m_activeDocumentId,
-                                    revision = m_assetCapabilitiesRevision,
-                                    stop = m_assetCapabilitiesStop.get_token(), result] {
-            AssetCapabilitiesRead output;
-            try {
-                if (!stop.stop_requested()) {
-                    const auto snapshot = ffi::project_part_asset_capabilities(
-                        path.toStdString(), revision, part.toStdString());
-                    if (!stop.stop_requested()) {
-                        output.data = asset_capabilities_map(snapshot);
-                    }
-                }
-            } catch (const std::exception& error) {
-                output.error = QString::fromUtf8(error.what());
-            }
-            result->set_value(std::move(output));
-        });
-        m_assetCapabilitiesRead = result->get_future();
-        m_volumePoll.start();
-    } catch (const std::exception& error) {
-        m_assetCapabilities.error = QString::fromUtf8(error.what());
-        emit assetCapabilitiesChanged();
-    }
-}
-
-void ProjectViewModel::pollAssetCapabilities() {
-    if (!m_assetCapabilitiesRead.valid() ||
-        m_assetCapabilitiesRead.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
-        return;
-    }
-    auto output = m_assetCapabilitiesRead.get();
-    if (!m_assetCapabilitiesRequested) {
-        return;
-    }
-    if (m_assetCapabilitiesStop.stop_requested() ||
-        m_assetCapabilitiesRevision != ffi::project_service_persisted_revision(*m_service)) {
-        startAssetCapabilitiesRead();
-        return;
-    }
-    m_assetCapabilities = std::move(output);
-    emit assetCapabilitiesChanged();
 }
 
 void ProjectViewModel::pollVolumeMesh() {
     if (m_volumeGenerationTransition)
         return;
     pollVolumeMeshCatalog();
-    pollAssetCapabilities();
-    if (!m_volumeWork.valid() && !m_volumeCatalogRead.valid() && !m_assetCapabilitiesRead.valid()) {
+    if (!m_volumeWork.valid() && !m_volumeCatalogRead.valid()) {
         m_volumePoll.stop();
     }
     if (!m_volumeWork.valid() ||
@@ -624,7 +518,7 @@ void ProjectViewModel::pollVolumeMesh() {
         emit volumeMeshChanged();
         return;
     }
-    if (current() && (work.preview || work.geometryOrdinal) &&
+    if (current() && work.projectRevision &&
         work.projectRevision != ffi::project_service_persisted_revision(*m_service)) {
         m_volumeMeshStatus = mesh_text("Project changed while loading the mesh preview.");
         emit volumeMeshChanged();
@@ -703,6 +597,14 @@ void ProjectViewModel::pollVolumeMesh() {
             m_volumeMeshStatus = std::move(work.error);
         }
     } else if (current()) {
+        if (work.unreadablePreviewRevision) {
+            m_volumePreviewFailures.insert(
+                meshVersionKey(work.preview.asset, *work.unreadablePreviewRevision), work.error);
+            applyVolumePreviewFailures();
+            emit volumeMeshCatalogChanged();
+            if (!current())
+                return;
+        }
         if ((work.preview || work.geometryOrdinal) && work.part != m_activeDocumentId) {
             const auto target = work.part;
             m_preparedPartAsset.emplace(std::move(work));

@@ -32,6 +32,7 @@
 #include <QVariantMap>
 #include <QtCore/qcontainerfwd.h>
 #include <QtCore/qtestsupport_core.h>
+#include <QtEndian>
 #include <QtEnvironmentVariables>
 #include <QtTest/qtest.h>
 #include <algorithm>
@@ -53,7 +54,13 @@
 #include <utility>
 #include <vector>
 #ifdef Q_OS_UNIX
+#ifdef Q_OS_MACOS
+#include <sys/fcntl.h>
+#else
+#include <fcntl.h>
+#endif
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 #include "bridge_test_helpers.hpp"
 #include <qtestcase.h>
@@ -698,16 +705,55 @@ TEST(ProjectViewModelExternalSyncTest, VolumeMeshPublishesAndRefreshesTheActiveP
     ASSERT_TRUE(wait_for_active_mesh(reopened, part));
     EXPECT_FALSE(reopened.mesh_snapshot()->draw_edges);
 
-    const auto assetPath =
-        QFileInfo(reopened.currentPath())
+    const auto assetPath = [&](const QString& id) {
+        return QFileInfo(reopened.currentPath())
             .dir()
-            .filePath(QStringLiteral("assets/meshes/") + older + QStringLiteral(".pmesh"));
-    ASSERT_TRUE(write_fixture_file(assetPath, "corrupt sidecar"));
+            .filePath(QStringLiteral("assets/meshes/") + id + QStringLiteral(".pmesh"));
+    };
+    // 留下完整 Zstd 帧，只追加字节并更新 PMESH 长度。前缀校验仍通过，完整摘要会失败。
+    QFile historicalFile(assetPath(recent));
+    ASSERT_TRUE(historicalFile.open(QIODevice::ReadOnly));
+    auto historicalBytes = historicalFile.readAll();
+    historicalFile.close();
+    ASSERT_GT(historicalBytes.size(), 56);
+    constexpr qsizetype payloadLengthOffset = 16;
+    const auto payloadLength =
+        qFromLittleEndian<quint64>(historicalBytes.constData() + payloadLengthOffset);
+    qToLittleEndian(payloadLength + 1, historicalBytes.data() + payloadLengthOffset);
+    historicalBytes.append('\0');
+    ASSERT_TRUE(write_fixture_file(assetPath(recent), historicalBytes));
+    const auto historical = [&] {
+        for (const auto& entry : versions()) {
+            const auto mesh = entry.toMap();
+            if (mesh.value(assetKey).toString() == recent)
+                return mesh;
+        }
+        return QVariantMap{};
+    };
+    const auto available = QStringLiteral("available");
+    const auto beforePreview = reopened.mesh_snapshot();
+    catalogUpdated.clear();
+    reopened.refreshVolumeMeshCatalog();
+    QTRY_COMPARE(catalogUpdated.count(), 1);
+    ASSERT_TRUE(historical().value(available).toBool());
+    EXPECT_TRUE(reopened.volumeMeshCatalogError().isEmpty());
+    reopened.previewVolumeMesh(part, recent);
+    QTRY_VERIFY_WITH_TIMEOUT(!reopened.volumeMeshBusy(), 20000);
+    EXPECT_EQ(reopened.mesh_snapshot(), beforePreview);
+    QTRY_VERIFY(!historical().value(available).toBool());
+    EXPECT_TRUE(reopened.volumeMeshCatalogError().contains(recent));
+    catalogUpdated.clear();
+    reopened.refreshVolumeMeshCatalog();
+    QTRY_COMPARE(catalogUpdated.count(), 1);
+    EXPECT_FALSE(historical().value(available).toBool());
+    EXPECT_TRUE(bound().value(available).toBool());
+
+    ASSERT_TRUE(write_fixture_file(assetPath(older), "corrupt sidecar"));
     reopened.refreshVolumeMeshCatalog();
     QTRY_VERIFY(reopened.volumeMeshCatalogError().contains(older));
     EXPECT_EQ(versions().size(), 2);
     EXPECT_EQ(bound().value(assetKey).toString(), older);
-    EXPECT_TRUE(bound().value(QStringLiteral("available")).toBool());
+    EXPECT_FALSE(bound().value(available).toBool());
     EXPECT_FALSE(bound().contains(countKey));
 
     model.holdWork = true;
@@ -1451,18 +1497,57 @@ TEST(ProjectViewModelExternalSyncTest, VariableReadKeepsGuiResponsiveWhileFilesy
 }
 #endif
 
-TEST(ProjectViewModelExternalSyncTest, DestroyingVariableRequestOwnerDoesNotWaitForQtCompletion) {
+#ifdef Q_OS_UNIX
+TEST(ProjectViewModelExternalSyncTest, DestroyingVariableRequestOwnerDoesNotWaitForBlockedRead) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
     auto model = std::make_unique<ProjectViewModel>();
     ASSERT_TRUE(finish_project_operation(
         *model, model->createProject(QStringLiteral("Dropped"), fixture.path())));
+    const auto variablePath = fixture.filePath(QStringLiteral("Dropped/variables.pa"));
+    const auto nativePath = QFile::encodeName(variablePath);
+    ASSERT_EQ(::mkfifo(nativePath.constData(), 0600), 0);
     ASSERT_TRUE(model->beginLoadVariableDocument(model->variableGeneration(), 0));
+
+    // FIFO 写端仅在后台 reader 已打开后才能非阻塞打开；保持写端存活会让
+    // read_to_end 稳定阻塞，从而在销毁 owner 时覆盖真实文件读取路径。
+    const auto openDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    int writer = -1;
+    while (std::chrono::steady_clock::now() < openDeadline) {
+        writer = ::open(nativePath.constData(), O_WRONLY | O_NONBLOCK);
+        if (writer >= 0)
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    if (writer < 0) {
+        // 解除已进入 open 的读取，并让尚未打开的请求直接得到缺文件结果。
+        const int fallback = ::open(nativePath.constData(), O_RDWR | O_NONBLOCK);
+        EXPECT_EQ(::unlink(nativePath.constData()), 0);
+        if (fallback >= 0)
+            ::close(fallback);
+        model.reset();
+        ProjectViewModel::finishBackgroundWork();
+        FAIL() << "variable reader did not open the FIFO within five seconds";
+        return;
+    }
+
+    std::promise<void> destructionReturned;
+    const auto returned = destructionReturned.get_future().share();
+    bool releasedBeforeDestruction = false;
+    std::thread releaseWriter([writer, returned, &releasedBeforeDestruction] {
+        if (returned.wait_for(std::chrono::seconds(2)) != std::future_status::ready) {
+            releasedBeforeDestruction = true;
+        }
+        ::close(writer);
+    });
     model.reset();
-    // worker 不拥有 Qt 对象；销毁后排队的完成通知由连接的 context 自动撤销。
-    QTest::qWait(20);
-    QCoreApplication::processEvents();
+    destructionReturned.set_value();
+    releaseWriter.join();
+    EXPECT_FALSE(releasedBeforeDestruction)
+        << "ViewModel destruction waited for blocked variable I/O";
+    ProjectViewModel::finishBackgroundWork();
 }
+#endif
 
 TEST(ProjectViewModelExternalSyncTest, MapsRustErrorsWithoutCreatingInvalidTargets) {
     QTemporaryDir fixture;
@@ -1933,8 +2018,8 @@ TEST(ProjectViewModelExternalSyncTest, ReopeningRecoveredImportRestoresDocumentO
         {QStringLiteral("candidate_created"), QJsonArray{}},
     });
     ASSERT_TRUE(write_fixture_file(receipt, pending.toJson()));
-    model.requestAssetCapabilities();
-    QTRY_VERIFY(!model.assetCapabilitiesError().isEmpty());
+    model.refreshVolumeMeshCatalog();
+    QTRY_VERIFY(model.volumeMeshCatalogError().contains(QStringLiteral(".import-recovery.json")));
     EXPECT_TRUE(QFile::exists(receipt));
 
     ProjectViewModel recovered;
@@ -1948,79 +2033,15 @@ TEST(ProjectViewModelExternalSyncTest, ReopeningRecoveredImportRestoresDocumentO
     EXPECT_EQ(recovered.importedPartIds(), QStringList{QStringLiteral("import-1")});
 }
 
-TEST(ProjectViewModelExternalSyncTest, AssetCapabilitiesDiscardReadAcrossSave) {
-    class DeferredCapabilitiesViewModel final : public ProjectViewModel {
-      public:
-        bool deferNext = false;
-        std::function<void()> deferred;
-
-        void release() { ProjectViewModel::startAssetCapabilitiesWork(std::move(deferred)); }
-
-      protected:
-        void startAssetCapabilitiesWork(std::function<void()> work) override {
-            if (std::exchange(deferNext, false)) {
-                deferred = std::move(work);
-                return;
-            }
-            ProjectViewModel::startAssetCapabilitiesWork(std::move(work));
-        }
-    };
-
-    QTemporaryDir fixture;
-    ASSERT_TRUE(fixture.isValid());
-    const auto source = fixture.filePath(QStringLiteral("part.stl"));
-    ASSERT_TRUE(write_fixture_file(source, "vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n"));
-    DeferredCapabilitiesViewModel model;
-    ASSERT_TRUE(finish_project_operation(
-        model, model.createProject(QStringLiteral("CatalogRevision"), fixture.path())));
-    ASSERT_TRUE(import_stl(model, source, QStringLiteral("millimeters"), false));
-    ASSERT_TRUE(wait_for_active_mesh(model, QStringLiteral("import-1")));
-    const auto partKey = QStringLiteral("part");
-    QTRY_VERIFY(!model.volumeMeshCatalog().isEmpty());
-    model.requestAssetCapabilities();
-    QTRY_COMPARE(model.assetCapabilities().value(partKey).toString(), QStringLiteral("import-1"));
-
-    model.deferNext = true;
-    model.refreshRequestedAssetCapabilities();
-    ASSERT_TRUE(model.deferred);
-    EXPECT_TRUE(model.assetCapabilities().isEmpty());
-    bool displayedStaleError = false;
-    QObject::connect(&model, &ProjectViewModel::assetCapabilitiesChanged, &model,
-                     [&] { displayedStaleError |= !model.assetCapabilitiesError().isEmpty(); });
-    ASSERT_TRUE(model.renameProject(QStringLiteral("Saved revision")));
-    ASSERT_TRUE(finish_project_operation(model, model.saveProject()));
-    model.release();
-    QTRY_COMPARE(model.assetCapabilities().value(partKey).toString(), QStringLiteral("import-1"));
-    EXPECT_FALSE(displayedStaleError);
-
-    model.deferNext = true;
-    model.refreshRequestedAssetCapabilities();
-    ASSERT_TRUE(model.deferred);
-    ASSERT_TRUE(finish_project_operation(
-        model, model.createProject(QStringLiteral("Another project"), fixture.path())));
-    model.release();
-    ASSERT_TRUE(import_stl(model, source, QStringLiteral("millimeters"), false));
-    ASSERT_TRUE(wait_for_active_mesh(model, QStringLiteral("import-1")));
-    EXPECT_TRUE(model.assetCapabilities().isEmpty());
-    model.requestAssetCapabilities();
-    QTRY_COMPARE(model.assetCapabilities().value(partKey).toString(), QStringLiteral("import-1"));
-    EXPECT_FALSE(displayedStaleError);
-}
-
-TEST(ProjectViewModelExternalSyncTest, DocumentSwitchReusesVolumeCatalogAndDefersCapabilities) {
+TEST(ProjectViewModelExternalSyncTest, DocumentSwitchReusesVolumeCatalog) {
     class CountingCatalogViewModel final : public ProjectViewModel {
       public:
         int reads = 0;
-        int capabilityReads = 0;
 
       protected:
         void startVolumeMeshCatalogWork(std::function<void()> work) override {
             ++reads;
             ProjectViewModel::startVolumeMeshCatalogWork(std::move(work));
-        }
-        void startAssetCapabilitiesWork(std::function<void()> work) override {
-            ++capabilityReads;
-            ProjectViewModel::startAssetCapabilitiesWork(std::move(work));
         }
     };
 
@@ -2043,92 +2064,8 @@ TEST(ProjectViewModelExternalSyncTest, DocumentSwitchReusesVolumeCatalogAndDefer
     QTRY_COMPARE(model.activeDocumentId(), first);
     model.activateDocument(second);
     QTRY_COMPARE(model.activeDocumentId(), second);
-    model.refreshRequestedAssetCapabilities();
     EXPECT_EQ(model.reads, initialReads);
     EXPECT_EQ(model.volumeMeshCatalog(), catalog);
-    EXPECT_TRUE(model.assetCapabilities().isEmpty());
-
-    model.requestAssetCapabilities();
-    QTRY_COMPARE(model.assetCapabilities().value(QStringLiteral("part")).toString(), second);
-    EXPECT_EQ(model.capabilityReads, 1);
-    model.requestAssetCapabilities();
-    EXPECT_EQ(model.reads, initialReads);
-    EXPECT_EQ(model.capabilityReads, 1);
-    model.activateDocument(first);
-    QTRY_COMPARE(model.activeDocumentId(), first);
-    EXPECT_TRUE(model.assetCapabilities().isEmpty());
-    EXPECT_EQ(model.reads, initialReads);
-    EXPECT_EQ(model.capabilityReads, 1);
-    EXPECT_EQ(model.volumeMeshCatalog(), catalog);
-}
-
-TEST(ProjectViewModelExternalSyncTest, CatalogPublishesWhileCapabilitiesWorkerIsOccupied) {
-    struct Gate {
-        std::promise<void> entered;
-        std::promise<void> release;
-        std::shared_future<void> released = release.get_future().share();
-        std::atomic_bool opened = false;
-
-        void open() {
-            if (!opened.exchange(true)) {
-                release.set_value();
-            }
-        }
-    };
-    class GatedCapabilitiesViewModel final : public ProjectViewModel {
-      public:
-        bool gateNextCapabilitiesRead = false;
-        std::shared_ptr<Gate> gate;
-
-      protected:
-        void startAssetCapabilitiesWork(std::function<void()> work) override {
-            if (std::exchange(gateNextCapabilitiesRead, false)) {
-                gate = std::make_shared<Gate>();
-                const auto activeGate = gate;
-                ProjectViewModel::startAssetCapabilitiesWork([work = std::move(work), activeGate] {
-                    activeGate->entered.set_value();
-                    activeGate->released.wait();
-                    work();
-                });
-                return;
-            }
-            ProjectViewModel::startAssetCapabilitiesWork(std::move(work));
-        }
-    };
-
-    QTemporaryDir fixture;
-    ASSERT_TRUE(fixture.isValid());
-    const auto source = fixture.filePath(QStringLiteral("part.stl"));
-    ASSERT_TRUE(write_fixture_file(source, "vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n"));
-    GatedCapabilitiesViewModel model;
-    ASSERT_TRUE(finish_project_operation(
-        model, model.createProject(QStringLiteral("OccupiedCapabilities"), fixture.path())));
-    ASSERT_TRUE(import_stl(model, source, QStringLiteral("millimeters"), false));
-    ASSERT_TRUE(wait_for_active_mesh(model, QStringLiteral("import-1")));
-    QTRY_VERIFY(!model.volumeMeshCatalog().isEmpty());
-    model.requestAssetCapabilities();
-    QTRY_VERIFY(!model.assetCapabilities().isEmpty());
-
-    model.gateNextCapabilitiesRead = true;
-    model.refreshRequestedAssetCapabilities();
-    const auto gate = model.gate;
-    ASSERT_NE(gate, nullptr);
-    const auto releaseGate = qScopeGuard([gate] { gate->open(); });
-    ASSERT_EQ(gate->entered.get_future().wait_for(std::chrono::seconds(10)),
-              std::future_status::ready);
-    ASSERT_TRUE(model.assetCapabilities().isEmpty());
-
-    QSignalSpy catalogChanged(&model, &ProjectViewModel::volumeMeshCatalogChanged);
-    ASSERT_TRUE(finish_project_operation(
-        model, model.createProject(QStringLiteral("CatalogWhileBusy"), fixture.path())));
-    // 工程切换会先清空目录，再由独立 worker 发布成功读取结果。
-    QTRY_VERIFY(catalogChanged.count() >= 2);
-    EXPECT_TRUE(model.volumeMeshCatalog().isEmpty());
-    EXPECT_TRUE(model.volumeMeshCatalogError().isEmpty());
-
-    gate->open();
-    ProjectViewModel::finishBackgroundWork();
-    EXPECT_TRUE(model.assetCapabilities().isEmpty());
 }
 
 TEST(ProjectViewModelExternalSyncTest, SameFormatMismatchedConfirmationKeepsThePreviewReady) {

@@ -141,7 +141,7 @@ fn project_capabilities(
             available: volume_mesh_available(service, &asset.id, &mut volume_mesh_availability),
         });
     }
-    let bound_asset = crate::solver::FillMeshPlan::available_for_part(service, &record.id)
+    let bound_asset = super::MeshBindingPlan::available_for_part(service, &record.id)
         .ok()
         .flatten()
         .map(|plan| plan.asset);

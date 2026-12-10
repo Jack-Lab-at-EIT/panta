@@ -1,10 +1,8 @@
 //! 本地求解器进程适配。调用方只交接文件路径和有限的结果元数据。
 
 use serde::Deserialize;
-use serde::Serialize;
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
-use std::io::{self, Read};
+use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 
@@ -12,6 +10,8 @@ mod fill_input;
 mod fill_run;
 mod gate;
 mod mesh_catalog;
+
+pub(crate) use crate::metadata::{at_path, invalid, publish_metadata, read_metadata, require_file};
 
 pub use fill_input::{FillInputProfile, FillProcessOverrides, FillRunParameters};
 pub use fill_run::{
@@ -22,27 +22,6 @@ pub use gate::{GateDefinition, find_gate_candidates, save_gate};
 pub use mesh_catalog::{
     PartVolumeMeshes, VolumeMeshVersion, resolve_volume_mesh, volume_mesh_catalog,
 };
-
-fn publish_metadata(path: &Path, value: &impl Serialize) -> io::Result<()> {
-    let directory = path
-        .parent()
-        .ok_or_else(|| invalid("Missing metadata directory."))?;
-    fs::create_dir_all(directory)?;
-    let bytes = serde_json::to_vec(value)?;
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(io::Error::other)?
-        .as_nanos();
-    let pending = directory.join(format!("metadata-{}-{stamp}.pending", std::process::id()));
-    let mut file = File::create_new(&pending)?;
-    let prepared = file.write_all(&bytes).and_then(|()| file.sync_all());
-    drop(file);
-    let result = prepared.and_then(|()| fs::rename(&pending, path));
-    if result.is_err() {
-        let _ = fs::remove_file(pending);
-    }
-    result
-}
 
 /// 已加载的本地求解器描述。可供多个独占作业目录共用。
 pub struct SolverAdapter {
@@ -380,48 +359,12 @@ impl Drop for SolverJob {
     }
 }
 
-fn require_file(path: &Path) -> io::Result<()> {
-    let metadata =
-        fs::symlink_metadata(path).map_err(|error| at_path("无法读取文件", path, error))?;
-    if !metadata.is_file() || metadata.len() == 0 {
-        return Err(invalid(format!("需要非空的普通文件：{}", path.display())));
-    }
-    Ok(())
-}
-
 fn create_log(path: &Path) -> io::Result<File> {
     OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(path)
         .map_err(|error| at_path("无法创建求解日志", path, error))
-}
-
-fn read_metadata<T: serde::de::DeserializeOwned>(path: &Path, limit: u64) -> io::Result<T> {
-    require_file(path)?;
-    let mut bytes = Vec::new();
-    File::open(path)
-        .and_then(|file| file.take(limit + 1).read_to_end(&mut bytes))
-        .map_err(|error| at_path("无法读取求解元数据", path, error))?;
-    if bytes.len() as u64 > limit {
-        return Err(invalid(format!(
-            "求解元数据超出大小限制：{}",
-            path.display()
-        )));
-    }
-    serde_json::from_slice(&bytes)
-        .map_err(|error| invalid(format!("求解元数据无效：{}：{error}", path.display())))
-}
-
-fn invalid(message: impl Into<String>) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, message.into())
-}
-
-fn at_path(operation: &str, path: &Path, error: io::Error) -> io::Error {
-    io::Error::new(
-        error.kind(),
-        format!("{operation}：{}：{error}", path.display()),
-    )
 }
 
 fn process_failed(status: ExitStatus, job_directory: &Path) -> io::Error {

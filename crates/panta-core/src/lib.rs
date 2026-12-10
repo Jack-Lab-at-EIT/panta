@@ -4,6 +4,7 @@
 mod execution;
 mod fsm;
 pub mod language;
+mod metadata;
 pub mod path;
 pub mod project;
 pub mod runtime;
