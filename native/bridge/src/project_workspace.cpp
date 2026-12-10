@@ -5,7 +5,6 @@
 #include <QString>
 #include <QTimer>
 #include <QtCore/qcontainerfwd.h>
-#include <QtCore/qnamespace.h>
 #include <QtCore/qtmetamacros.h>
 #include <algorithm>
 #include <cstdint>
