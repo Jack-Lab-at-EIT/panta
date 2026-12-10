@@ -3,12 +3,15 @@
 #include "bridge_test_helpers.hpp"
 #include "file_export_controller.hpp"
 #include "fill_controller.hpp"
+#include "import_interaction_controller.hpp"
 #include "panta_export_ffi.h"
 #include "project_operation_helpers.hpp"
 #include "project_view_model.hpp"
+#include "vtu_result_controller.hpp"
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QIODevice>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -132,11 +135,41 @@ struct FillSolverEnvGuard {
     FillSolverEnvGuard& operator=(const FillSolverEnvGuard&) = delete;
 };
 
+std::unique_ptr<FillSolverEnvGuard> install_fill_solver(const QTemporaryDir& dir) {
+    const auto executable = QFileInfo(QCoreApplication::applicationFilePath()).fileName();
+    const auto runtime = dir.filePath(QStringLiteral("solver.json"));
+    if (!QFile::copy(QCoreApplication::applicationFilePath(), dir.filePath(executable)) ||
+        !write_fixture_file(
+            runtime, QStringLiteral(
+                         R"({"version":1,"executable":"%1","summary_schema":"example.result.v1"})")
+                         .arg(executable)
+                         .toUtf8())) {
+        return {};
+    }
+    return std::make_unique<FillSolverEnvGuard>(runtime);
+}
+
+void connect_fill_plan(ProjectViewModel& model, panta::bridge::FillController& fill) {
+    model.setFillController(&fill);
+    fill.setResultColormaps(default_fill_colormaps());
+    const auto bind = [&model, &fill] {
+        fill.bindPlan(model.currentPath(), model.planSettings(), model.activeDocumentId());
+    };
+    QObject::connect(&model, &ProjectViewModel::projectOpened, &fill,
+                     &panta::bridge::FillController::beginProjectSession);
+    QObject::connect(&model, &ProjectViewModel::planSettingsChanged, &fill, bind);
+    QObject::connect(&model, &ProjectViewModel::activeDocumentChanged, &fill, bind);
+    QObject::connect(&model, &ProjectViewModel::volumeMeshCommitted, &fill,
+                     [&model, &fill](const QString& part) {
+                         if (part == model.activeDocumentId())
+                             fill.refreshMeshBinding();
+                     });
+}
+
 struct FillWorkspaceFixture {
     QTemporaryDir dir;
     ProjectViewModel model;
     QString part;
-    QString runtime;
     QString input;
     std::unique_ptr<FillSolverEnvGuard> env;
 
@@ -167,22 +200,9 @@ struct FillWorkspaceFixture {
         if (!QTest::qWaitFor([this] { return !model.volumeMeshBusy(); }, 20000)) {
             return false;
         }
-        const auto executable = QFileInfo(QCoreApplication::applicationFilePath()).fileName();
-        if (!QFile::copy(QCoreApplication::applicationFilePath(), dir.filePath(executable))) {
-            return false;
-        }
-        runtime = dir.filePath(QStringLiteral("solver.json"));
-        if (!write_fixture_file(
-                runtime,
-                QStringLiteral(
-                    R"({"version":1,"executable":"%1","summary_schema":"example.result.v1"})")
-                    .arg(executable)
-                    .toUtf8())) {
-            return false;
-        }
-        env = std::make_unique<FillSolverEnvGuard>(runtime);
+        env = install_fill_solver(dir);
         input = dir.filePath(QStringLiteral("fill-input.json"));
-        return write_fixture_file(input, initialInputJson);
+        return env && write_fixture_file(input, initialInputJson);
     }
 
     bool bindAndPlaceGate(panta::bridge::FillController& fill) {
@@ -752,6 +772,242 @@ TEST(ProjectViewModelExternalSyncTest, FillCorruptMiddleFrameMarksOnlyThatRunUnr
     QTRY_VERIFY(fill.showingResult());
 }
 
+TEST(ProjectViewModelExternalSyncTest, FillKeepsImportedAndRemeshedResultsAfterMovingProject) {
+    QTemporaryDir fixture;
+    ASSERT_TRUE(fixture.isValid());
+    const auto env = install_fill_solver(fixture);
+    ASSERT_TRUE(env);
+    const auto source = fixture.filePath(QStringLiteral("cavity.vtu"));
+    ASSERT_TRUE(write_fixture_file(source, R"xml(
+<VTKFile type="UnstructuredGrid" version="0.1" byte_order="LittleEndian">
+<UnstructuredGrid><Piece NumberOfPoints="4" NumberOfCells="1">
+<CellData><DataArray type="Float64" Name="pressure" format="ascii">125
+<InformationKey name="UNITS_LABEL" location="vtkDataArray">Pa</InformationKey></DataArray></CellData>
+<Points><DataArray type="Float64" NumberOfComponents="3" format="ascii">0 0 0 10 0 0 0 10 0 0 0 10</DataArray></Points>
+<Cells>
+<DataArray type="Int32" Name="connectivity" format="ascii">0 1 2 3</DataArray>
+<DataArray type="Int32" Name="offsets" format="ascii">4</DataArray>
+<DataArray type="UInt8" Name="types" format="ascii">10</DataArray>
+</Cells></Piece></UnstructuredGrid></VTKFile>)xml"));
+
+    const auto part = QStringLiteral("import-1");
+    const auto assetKey = QStringLiteral("asset");
+    const auto revisionKey = QStringLiteral("revision");
+    const auto meshKey = QStringLiteral("meshKey");
+    struct FillRevision {
+        double pressurePa;
+        double time;
+        QVariantMap mesh;
+        QString archive;
+        std::size_t surfaceFaces = 0;
+    };
+    FillRevision original{3000000.0, 0.5, {}, {}};
+    FillRevision remeshed{8000000.0, 1.5, {}, {}};
+    const auto configureInput = [&fixture](const FillRevision& revision) {
+        const QJsonObject profile{
+            {QStringLiteral("version"), 1},
+            {QStringLiteral("mesh_schema"), QStringLiteral("example.mesh.v1")},
+            {QStringLiteral("case_template"),
+             QJsonObject{{QStringLiteral("mode"), QStringLiteral("echo-input-grid")},
+                         {QStringLiteral("pressure_pa"), revision.pressurePa},
+                         {QStringLiteral("final_time_s"), revision.time}}}};
+        return write_fixture_file(fixture.filePath(QStringLiteral("fill-input.json")),
+                                  QJsonDocument(profile).toJson());
+    };
+    ASSERT_TRUE(configureInput(original));
+    QString manifestPath;
+    {
+        ProjectViewModel model;
+        panta::bridge::FillController fill;
+        connect_fill_plan(model, fill);
+        ASSERT_TRUE(finish_project_operation(
+            model, model.createProject(QStringLiteral("Imported Tet4 Fill"), fixture.path())));
+        auto* interaction = model.importInteraction();
+        ASSERT_TRUE(interaction->open());
+        QTRY_VERIFY(interaction->canEdit());
+        ASSERT_TRUE(interaction->previewFile(source));
+        QTRY_VERIFY(model.importPreviewReady());
+        interaction->setCoordinateScale(1.0);
+        ASSERT_TRUE(interaction->submit());
+        ASSERT_TRUE(wait_for_active_mesh(model, part));
+        ASSERT_TRUE(select_solid_mesh(model));
+
+        const auto analysisMesh = [&part](const ProjectViewModel& session) {
+            for (const auto& row : session.volumeMeshCatalog().value(part).toList()) {
+                const auto mesh = row.toMap();
+                if (mesh.value(QStringLiteral("analysis")).toBool())
+                    return mesh;
+            }
+            return QVariantMap{};
+        };
+        QTRY_VERIFY(analysisMesh(model).value(QStringLiteral("reusesSource")).toBool());
+        original.mesh = analysisMesh(model);
+        const auto originalAsset = original.mesh.value(assetKey).toString();
+        model.previewVolumeMesh(part, originalAsset);
+        QTRY_COMPARE(model.previewedVolumeMesh(), originalAsset);
+        ASSERT_TRUE(model.mesh_snapshot() && model.mesh_snapshot()->geometry);
+        original.surfaceFaces = model.mesh_snapshot()->geometry->triangles.size();
+        ASSERT_EQ(original.surfaceFaces, 4U);
+        const auto prepareGate = [](panta::bridge::FillController& controller) {
+            ASSERT_TRUE(QTest::qWaitFor(
+                [&] { return controller.hasVolumeMesh() && controller.canEditGate(); }));
+            controller.openManualGate();
+            controller.placeGate(0.12, 3.0, 0.0);
+            ASSERT_TRUE(QTest::qWaitFor([&] { return controller.gateConfirmed(); }))
+                << controller.gateError().toStdString();
+        };
+        const auto run = [&](panta::bridge::FillController& controller, FillRevision& revision) {
+            ASSERT_TRUE(controller.analyze()) << controller.reason().toStdString();
+            ASSERT_TRUE(QTest::qWaitFor([&] { return !controller.busy(); }));
+            ASSERT_FALSE(controller.logRuns().isEmpty());
+            const auto log = controller.logRuns().back().toMap();
+            const auto outcome = category_text(log, QStringLiteral("analysis"));
+            ASSERT_TRUE(outcome.startsWith(QStringLiteral("Completed"))) << outcome.toStdString();
+            const QFileInfo files(category_text(log, QStringLiteral("files")));
+            revision.archive = files.fileName();
+            QFile provenance(
+                QDir(files.filePath()).filePath(QStringLiteral("mesh-provenance.json")));
+            ASSERT_TRUE(provenance.open(QIODevice::ReadOnly));
+            const auto recorded = QJsonDocument::fromJson(provenance.readAll()).object();
+            EXPECT_EQ(recorded.value(QStringLiteral("asset_id")).toString(),
+                      revision.mesh.value(assetKey).toString());
+            EXPECT_EQ(recorded.value(QStringLiteral("mesh_revision")).toInteger(),
+                      revision.mesh.value(revisionKey).toLongLong());
+        };
+        ASSERT_NO_FATAL_FAILURE(prepareGate(fill));
+
+        ProjectViewModel peer;
+        panta::bridge::FillController peerFill;
+        connect_fill_plan(peer, peerFill);
+        ASSERT_TRUE(finish_project_operation(peer, peer.openProject(model.currentPath())));
+        peer.openImportRecord(part);
+        ASSERT_TRUE(wait_for_active_mesh(peer, part));
+        QTRY_VERIFY(peerFill.gateConfirmed());
+        QTRY_COMPARE(analysisMesh(peer).value(assetKey).toString(), originalAsset);
+
+        QSignalSpy generated(&model, &ProjectViewModel::volumeMeshGenerationStarted);
+        model.generateVolumeMesh(1.5);
+        QTRY_COMPARE(generated.count(), 1);
+        QTRY_VERIFY_WITH_TIMEOUT(!model.volumeMeshBusy(), 20000);
+        const auto asset = model.previewedVolumeMesh();
+        ASSERT_FALSE(asset.isEmpty()) << model.volumeMeshStatus().toStdString();
+        ASSERT_NE(asset, originalAsset);
+        ASSERT_TRUE(model.mesh_snapshot() && model.mesh_snapshot()->geometry);
+        remeshed.surfaceFaces = model.mesh_snapshot()->geometry->triangles.size();
+        ASSERT_GT(remeshed.surfaceFaces, original.surfaceFaces);
+
+        QSignalSpy peerStarts(&peer, &ProjectViewModel::volumeMeshGenerationStarted);
+        peer.generateVolumeMesh(1.5);
+        QTRY_VERIFY(
+            !peer.geometryRepair().value(QStringLiteral("matchingMesh")).toString().isEmpty());
+        peer.showMatchingVolumeMesh();
+        QTRY_COMPARE(peer.previewedVolumeMesh(), asset);
+        QTRY_COMPARE(peer.volumeMeshCatalog().value(part).toList().size(), 2);
+        EXPECT_EQ(analysisMesh(peer).value(assetKey).toString(), originalAsset);
+        EXPECT_EQ(peerStarts.count(), 0);
+        ASSERT_TRUE(peerFill.gateConfirmed());
+        ASSERT_NO_FATAL_FAILURE(run(peerFill, original));
+
+        model.bindPreviewedVolumeMesh();
+        QTRY_VERIFY_WITH_TIMEOUT(!model.volumeMeshBusy(), 20000);
+        QTRY_COMPARE(analysisMesh(model).value(assetKey).toString(), asset);
+        remeshed.mesh = analysisMesh(model);
+        EXPECT_GT(remeshed.mesh.value(revisionKey).toULongLong(),
+                  original.mesh.value(revisionKey).toULongLong());
+        QTRY_VERIFY(!fill.gateConfirmed());
+        ASSERT_TRUE(configureInput(remeshed));
+        ASSERT_NO_FATAL_FAILURE(prepareGate(fill));
+        ASSERT_NO_FATAL_FAILURE(run(fill, remeshed));
+        manifestPath = model.currentPath();
+    }
+
+    ASSERT_TRUE(QFile::remove(source));
+    const QFileInfo oldManifest(manifestPath);
+    const QDir moved(fixture.filePath(QStringLiteral("Relocated Fill")));
+    ASSERT_TRUE(QDir().rename(oldManifest.absolutePath(), moved.absolutePath()));
+    const auto movedManifest = moved.filePath(oldManifest.fileName());
+    ASSERT_TRUE(qputenv("PANTA_SOLID_3D_SOLVER_PROFILE",
+                        fixture.filePath(QStringLiteral("missing-solver.json")).toUtf8()));
+    ProjectViewModel reopened;
+    panta::bridge::FillController archived;
+    connect_fill_plan(reopened, archived);
+    ASSERT_TRUE(finish_project_operation(reopened, reopened.openProject(movedManifest)));
+    reopened.openImportRecord(part);
+    ASSERT_TRUE(wait_for_active_mesh(reopened, part));
+    QTRY_COMPARE(archived.logRuns().size(), 2);
+    QTRY_COMPARE(reopened.volumeMeshCatalog().value(part).toList().size(), 2);
+    ASSERT_EQ(reopened.meshLogGroups().size(), 2);
+    const auto checkResult = [&](const FillRevision& expected, bool imported) {
+        const auto key = expected.mesh.value(meshKey).toString();
+        const auto groups = reopened.meshLogGroups();
+        const auto group = std::ranges::find_if(groups, [&](const auto& entry) {
+            return entry.toMap().value(assetKey).toString() == key &&
+                   entry.toMap().value(QStringLiteral("imported")).toBool() == imported;
+        });
+        ASSERT_NE(group, groups.end());
+        const auto runs = group->toMap().value(QStringLiteral("runs")).toList();
+        ASSERT_EQ(runs.size(), 1);
+        const auto run = runs.front().toMap();
+        const auto archive =
+            QDir(QFileInfo(movedManifest).absolutePath())
+                .filePath(QStringLiteral("runs/fill/") + part + u'/' + expected.archive);
+        const auto archivedRun = find_logged_run(archived, archive);
+        ASSERT_FALSE(archivedRun.isEmpty());
+        EXPECT_EQ(run.value(QStringLiteral("id")), archivedRun.value(QStringLiteral("id")));
+        EXPECT_EQ(run.value(QStringLiteral("meshAsset")), expected.mesh.value(assetKey));
+        const auto revision = expected.mesh.value(revisionKey).toULongLong();
+        EXPECT_EQ(run.value(QStringLiteral("meshRevision")).toULongLong(), revision);
+        ASSERT_TRUE(reopened.selectFillResult(run.value(QStringLiteral("id")).toString(),
+                                              QStringLiteral("pressure")));
+        ASSERT_TRUE(QTest::qWaitFor(
+            [&] { return archived.showingResult() && reopened.viewportLogMeshKey() == key; }));
+        const auto snapshot = reopened.mesh_snapshot();
+        ASSERT_TRUE(snapshot && snapshot->geometry);
+        EXPECT_EQ(snapshot->geometry->triangles.size(), expected.surfaceFaces);
+        const auto pressureMPa = expected.pressurePa / 1000000.0;
+        EXPECT_EQ(snapshot->scalar_range, (std::array<double, 2>{pressureMPa, pressureMPa}));
+        EXPECT_EQ(reopened.resultFrameCount(), 1);
+        EXPECT_EQ(reopened.resultFrame(), 0);
+        EXPECT_EQ(reopened.resultFrameTime(), QStringLiteral("%1 s").arg(expected.time, 0, 'f', 3));
+        const auto scale = reopened.viewportResultScale();
+        EXPECT_EQ(scale.value(QStringLiteral("meshRevision")).toULongLong(), revision);
+        EXPECT_EQ(scale.value(QStringLiteral("unit")).toString(), QStringLiteral("MPa"));
+        EXPECT_DOUBLE_EQ(scale.value(QStringLiteral("minimum")).toDouble(), pressureMPa);
+        EXPECT_DOUBLE_EQ(scale.value(QStringLiteral("maximum")).toDouble(), pressureMPa);
+        EXPECT_FALSE(scale.value(QStringLiteral("colors")).toList().isEmpty());
+    };
+    ASSERT_NO_FATAL_FAILURE(checkResult(original, true));
+    ASSERT_NO_FATAL_FAILURE(checkResult(remeshed, false));
+
+    ASSERT_EQ(reopened.vtuResult()->fields().size(), 1);
+    reopened.selectImportedResult(0);
+    QTRY_COMPARE(reopened.vtuResult()->selectedField(), 0);
+    EXPECT_EQ(reopened.viewportAssetKey(), QStringLiteral("source-mesh"));
+    EXPECT_EQ(reopened.mesh_snapshot()->cell_scalars, std::vector<double>(4, 125.0));
+
+    const auto output = fixture.filePath(QStringLiteral("old-fill.vtu"));
+    const auto cancellation = panta::ffi::export_cancellation_new();
+    panta::bridge::run_file_export(
+        reopened.currentPath(),
+        {panta::ffi::ExportKind::FillFrame, part.toStdString(), original.archive.toStdString(), 0},
+        output, false, *cancellation);
+    QFile exported(output);
+    ASSERT_TRUE(exported.open(QIODevice::ReadOnly));
+    const auto grid = panta::vtk_io::read_vtu(exported.readAll().toStdString(),
+                                              panta::ffi::vtu_source_byte_limit());
+    ASSERT_EQ(grid.points.size(), 4U);
+    ASSERT_EQ(grid.cells.size(), 1U);
+    EXPECT_TRUE(grid.cells.front().tetrahedron);
+    EXPECT_DOUBLE_EQ(grid.points[1][0], 0.01);
+    EXPECT_EQ(grid.millimetres_per_unit, 1000.0);
+    EXPECT_EQ(grid.time, original.time);
+    const auto pressure =
+        std::ranges::find(grid.fields, "pressure_gauge_Pa", &panta::vtk_io::GridScalar::name);
+    ASSERT_NE(pressure, grid.fields.end());
+    EXPECT_EQ(pressure->units, "Pa");
+    EXPECT_EQ(pressure->values, std::vector<double>{original.pressurePa});
+}
+
 TEST(ProjectViewModelExternalSyncTest, FillRestoresArchivedHistoryAfterReopen) {
     FillWorkspaceFixture workspace;
     ASSERT_TRUE(workspace.init(
@@ -770,16 +1026,7 @@ TEST(ProjectViewModelExternalSyncTest, FillRestoresArchivedHistoryAfterReopen) {
                         workspace.dir.filePath(QStringLiteral("missing-solver.json")).toUtf8()));
     ProjectViewModel reopened;
     panta::bridge::FillController restored;
-    reopened.setFillController(&restored);
-    restored.setResultColormaps(default_fill_colormaps());
-    QObject::connect(&reopened, &ProjectViewModel::projectOpened, &restored,
-                     &panta::bridge::FillController::beginProjectSession);
-    const auto bind = [&] {
-        restored.bindPlan(reopened.currentPath(), reopened.planSettings(),
-                          reopened.activeDocumentId());
-    };
-    QObject::connect(&reopened, &ProjectViewModel::planSettingsChanged, &restored, bind);
-    QObject::connect(&reopened, &ProjectViewModel::activeDocumentChanged, &restored, bind);
+    connect_fill_plan(reopened, restored);
     ASSERT_TRUE(finish_project_operation(reopened, reopened.openProject(model.currentPath())));
     reopened.openImportRecord(part);
     QTRY_VERIFY(restored.canEditGate());

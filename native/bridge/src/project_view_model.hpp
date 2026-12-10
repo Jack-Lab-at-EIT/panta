@@ -36,6 +36,8 @@ struct ImportRequestResult;
 struct ProjectDiagnostic;
 struct ProjectImport;
 struct ProjectOperationCompletion;
+struct VolumeMeshMatch;
+struct VolumeMeshPreflight;
 struct ProjectOperationInput;
 struct ProjectService;
 struct ProjectSnapshot;
@@ -378,8 +380,12 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
     [[nodiscard]] bool volumeMeshBusy() const {
         return m_volumeWork.valid() || m_preparedPartAsset.has_value();
     }
-    [[nodiscard]] bool volumeGenerating() const { return m_volumeCancellation.has_value(); }
-    [[nodiscard]] bool volumeWriting() const { return volumeGenerating() || m_volumeBinding; }
+    [[nodiscard]] bool volumeGenerating() const {
+        return m_volumeGeneration && m_volumeGeneration->started;
+    }
+    [[nodiscard]] bool volumeWriting() const {
+        return m_volumeGeneration.has_value() || m_volumeBinding;
+    }
     [[nodiscard]] QString volumeMeshStatus() const { return m_volumeMeshStatus; }
     [[nodiscard]] QString previewedVolumeMesh() const { return m_volumePreview.asset; }
     [[nodiscard]] QVariantMap geometryRepair() const;
@@ -532,8 +538,11 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
 
         [[nodiscard]] explicit operator bool() const { return mesh != nullptr; }
     };
+    using VolumeMeshMatchHandle = std::shared_ptr<const rust::Box<panta::ffi::VolumeMeshMatch>>;
     struct VolumeMeshWork {
+        std::optional<rust::Box<panta::ffi::VolumeMeshPreflight>> preflight;
         std::optional<rust::Box<panta::ffi::ProjectOperationCompletion>> completion;
+        VolumeMeshMatchHandle matched;
         VolumeMeshDisplay preview;
         std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> geometry;
         std::optional<std::uint32_t> geometryOrdinal;
@@ -547,6 +556,14 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
         bool geometryCanRepair = false;
         QString error;
     };
+    struct VolumeMeshGeneration {
+        rust::Box<panta::ffi::VolumeMeshCancellation> cancellation;
+        QString project;
+        QString part;
+        std::uint32_t ordinal;
+        double sizeMm;
+        bool started = false;
+    };
     struct PendingVolumePreview {
         QString part;
         QString asset;
@@ -558,6 +575,7 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
         std::uint64_t epoch = 0;
     };
     struct VolumeMeshCatalog {
+        std::optional<quint64> projectRevision;
         QVariantMap versions;
         QMap<QString, QString> partErrors;
         QString error;
@@ -567,12 +585,14 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
         QString error;
     };
     [[nodiscard]] bool hasActiveSolidPart() const;
-    void loadVolumeMeshPreview(const QString& asset, std::optional<double> reuseSize = {});
+    void loadVolumeMeshPreview(const QString& asset);
     void loadPartAsset(const QString& part, std::uint32_t geometryOrdinal,
-                       const QString& meshAsset = {}, std::optional<double> reuseSize = {});
+                       const QString& meshAsset = {}, VolumeMeshMatchHandle matched = {});
     void applyPartAsset(VolumeMeshWork& work);
     void cancelPartAssetActivation();
-    void startVolumeMeshGeneration(double sizeMm);
+    [[nodiscard]] std::optional<rust::Box<panta::ffi::ProjectOperationCompletion>>
+    startVolumeMeshGeneration(rust::Box<panta::ffi::VolumeMeshPreflight> preflight,
+                              VolumeMeshGeneration& generation, const QString& warning);
     void resumeVolumeMeshPreview();
     void pollVolumeMesh();
     void resetVolumeMeshTool(bool notify = true);
@@ -688,8 +708,7 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
     QString m_geometryDiagnosis;
     QString m_geometryInspectionReport;
     QString m_geometryRepairReport;
-    double m_matchingVolumeSize = 0.0;
-    VolumeMeshDisplay m_matchingVolumePreview;
+    VolumeMeshMatchHandle m_matchingVolume;
     std::future<GeometryRepairWork> m_geometryRepairWork;
     QTimer m_geometryRepairPoll;
     std::uint64_t m_geometryRepairEpoch = 0;
@@ -707,14 +726,10 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
     ViewportResultInputs m_viewportResultInputs;
     QVariantList m_meshLogGroups;
     VtuResultController* m_vtuResult = nullptr;
-    std::optional<rust::Box<panta::ffi::VolumeMeshCancellation>> m_volumeCancellation;
-    QString m_volumeGenerationPart;
+    std::optional<VolumeMeshGeneration> m_volumeGeneration;
     std::future<VolumeMeshWork> m_volumeWork;
     QTimer m_volumePoll;
     quint64 m_volumeSelection = 0;
-    std::uint32_t m_volumeGeometryOrdinal = 0;
-    double m_volumeRequestedSize = 0.0;
-    std::optional<double> m_volumeReuseSize;
     bool m_volumeGenerationTransition = false;
     bool m_volumeDiscard = false;
     bool m_volumeBinding = false;
@@ -728,7 +743,6 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
     std::future<VolumeMeshCatalog> m_volumeCatalogRead;
     quint64 m_volumeCatalogRequest = 0;
     quint64 m_volumeCatalogStarted = 0;
-    quint64 m_volumeCatalogRevision = 0;
     AssetCapabilitiesRead m_assetCapabilities;
     std::future<AssetCapabilitiesRead> m_assetCapabilitiesRead;
     std::stop_source m_assetCapabilitiesStop;

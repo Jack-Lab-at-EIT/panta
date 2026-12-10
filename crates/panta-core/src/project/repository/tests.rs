@@ -253,6 +253,37 @@ fn lease_acquisition_rejects_a_corrupted_project_manifest() -> Result<(), Box<dy
 }
 
 #[test]
+fn conflicting_lease_validates_the_observed_schema_and_manifest()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = temp_directory::Fixture::new()?;
+    let mut service = ProjectService::new();
+    let project = service.create(&fixture.root, "Conflicting manifest")?;
+    let state = service.current.as_ref().ok_or("missing project")?;
+    let mut manifest = super::decode_manifest(&project.path, &fs::read(&project.path)?)?;
+    let supported_schema = manifest.schema;
+    manifest.revision += 1;
+    manifest.schema = 3;
+    fs::write(&project.path, serde_json::to_vec(&manifest)?)?;
+
+    assert!(matches!(
+        super::WriteLease::try_acquire_or_read_latest(state),
+        Err(super::WriteLeaseError::Project(
+            ProjectError::UnsupportedSchema(3)
+        ))
+    ));
+
+    manifest.schema = supported_schema;
+    manifest.name.clear();
+    fs::write(&project.path, serde_json::to_vec(&manifest)?)?;
+
+    assert!(matches!(
+        super::WriteLease::try_acquire_or_read_latest(state),
+        Err(super::WriteLeaseError::Project(ProjectError::EmptyName))
+    ));
+    Ok(())
+}
+
+#[test]
 fn lease_acquisition_reports_an_unopenable_lock_path() -> Result<(), Box<dyn std::error::Error>> {
     let fixture = temp_directory::Fixture::new()?;
     let mut service = ProjectService::new();

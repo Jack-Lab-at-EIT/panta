@@ -30,11 +30,22 @@ pub(super) enum VolumeOrigin {
 
 /// 校验体单元及外边界，再在同一个写租约中发布不可变资产和来源记录。
 pub(super) fn publish_generated_volume(
-    mut candidate: ProjectState,
-    mut mesh: TetMesh,
+    candidate: ProjectState,
+    mesh: TetMesh,
     origin: VolumeOrigin,
     before_replace: impl FnOnce() -> Result<(), ProjectError>,
 ) -> Result<(ProjectState, String), ProjectError> {
+    let encoded = encode_generated_volume(mesh)?;
+    let lease = WriteLease::acquire(&candidate)?;
+    publish_encoded_volume(candidate, encoded, origin, &lease, before_replace)
+}
+
+pub(super) struct EncodedVolume {
+    bytes: Vec<u8>,
+    digest: String,
+}
+
+pub(super) fn encode_generated_volume(mut mesh: TetMesh) -> Result<EncodedVolume, ProjectError> {
     if mesh.region_count != 1 || mesh.boundary_group_count == 0 {
         return Err(ProjectError::CommandInvalid(
             "expected one volume region with an external boundary".to_owned(),
@@ -44,11 +55,19 @@ pub(super) fn publish_generated_volume(
     let (bytes, digest) = encode_mesh_asset_ref(MeshAssetRef::Volume(&mesh)).map_err(|error| {
         ProjectError::CommandInvalid(format!("invalid generated mesh: {error}"))
     })?;
-    drop(mesh);
+    Ok(EncodedVolume { bytes, digest })
+}
 
+pub(super) fn publish_encoded_volume(
+    mut candidate: ProjectState,
+    encoded: EncodedVolume,
+    origin: VolumeOrigin,
+    lease: &WriteLease,
+    before_replace: impl FnOnce() -> Result<(), ProjectError>,
+) -> Result<(ProjectState, String), ProjectError> {
+    let EncodedVolume { bytes, digest } = encoded;
     candidate.revision = next_revision(candidate.revision)?;
     candidate.dirty = false;
-    let lease = WriteLease::acquire(&candidate)?;
     let (kind, source_revision, step_generation, volume_import) = match origin {
         VolumeOrigin::Step { digest, generation } => ("step", digest, Some(generation), None),
         VolumeOrigin::Import { digest, generation } => ("stl", digest, None, Some(generation)),

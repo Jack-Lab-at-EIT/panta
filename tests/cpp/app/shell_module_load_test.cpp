@@ -1840,7 +1840,7 @@ class ShellModuleLoadTest final : public QObject {
         QVERIFY(edgeLength && edgeLength->setProperty("text", QStringLiteral("3")));
         const auto previewedBeforeGenerationCancel = project->previewedVolumeMesh();
         QVERIFY(QMetaObject::invokeMethod(generate, "clicked"));
-        QVERIFY(project->volumeGenerating());
+        QVERIFY(project->volumeWriting());
         auto* generationCancel = control(QStringLiteral("meshCancelAction"));
         QVERIFY(generationCancel && generationCancel->isVisible() && generationCancel->isEnabled());
         QVERIFY(QMetaObject::invokeMethod(generationCancel, "clicked"));
@@ -1862,7 +1862,7 @@ class ShellModuleLoadTest final : public QObject {
         QTRY_VERIFY(isSelected(generatedRow));
 
         project->generateVolumeMesh(2.0);
-        QVERIFY(project->volumeGenerating());
+        QVERIFY(project->volumeWriting());
         QVERIFY(click(QStringLiteral("ribbon-geometry-check")));
         QVERIFY(sidebar->property("meshToolOpen").toBool());
         QCOMPARE(sidebar->property("meshToolMode").toString(), QStringLiteral("diagnosis"));
@@ -1885,6 +1885,8 @@ class ShellModuleLoadTest final : public QObject {
         QVERIFY(edgeLength && generate && edgeLength->isVisible() && generate->isVisible());
         QVERIFY(edgeLength->setProperty("text", QStringLiteral("2")));
         const auto previewedBeforeMatchingRead = project->previewedVolumeMesh();
+        QSignalSpy matchingStarts(project,
+                                  &panta::bridge::ProjectViewModel::volumeMeshGenerationStarted);
         QVERIFY(QMetaObject::invokeMethod(generate, "clicked"));
         QVERIFY(project->volumeMeshBusy());
         QVERIFY(!project->volumeGenerating());
@@ -1894,6 +1896,7 @@ class ShellModuleLoadTest final : public QObject {
         QTRY_VERIFY_WITH_TIMEOUT(!project->volumeMeshBusy(), 20000);
         QVERIFY(
             !project->geometryRepair().value(QStringLiteral("matchingMesh")).toString().isEmpty());
+        QCOMPARE(matchingStarts.count(), 0);
         QCOMPARE(project->previewedVolumeMesh(), previewedBeforeMatchingRead);
 
         auto* original = control(QStringLiteral("importedPartEntry"));

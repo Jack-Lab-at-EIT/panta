@@ -15,7 +15,8 @@ use std::sync::{Arc, PoisonError};
 
 use panta_file_exchange::import::ImportError;
 use panta_mesh::{
-    MeshAssetError, SurfaceMesh, decode_mesh_asset_with_digest, mesh_asset_encoded_len,
+    IndexedRemeshCapability, MeshAsset, MeshAssetError, SurfaceMesh, decode_mesh_asset_with_digest,
+    indexed_remesh_capability, mesh_asset_encoded_len,
 };
 
 use super::generated as fsm;
@@ -34,6 +35,13 @@ pub(crate) struct ActivationRequest {
     pub project_root: PathBuf,
     pub relative_path: String,
     pub expected_digest: String,
+    pub check_legacy_remesh: bool,
+}
+
+pub(crate) struct ActivatedRemesh {
+    pub relative_path: String,
+    pub digest: String,
+    pub capability: IndexedRemeshCapability,
 }
 
 /// 每个进程内 attempt 至多发布一次的终态结果；`Expired` 无网格负载。
@@ -56,6 +64,7 @@ pub struct Outcome {
     pub category: &'static str,
     pub detail: String,
     pub mesh: Option<SurfaceMesh>,
+    pub(crate) legacy_remesh: Option<ActivatedRemesh>,
 }
 
 /// 手写事件：携带 payload，穷尽映射到生成的 `EventKind`。
@@ -64,6 +73,7 @@ pub(crate) enum Event {
     AssetRead,
     ParseSucceeded {
         mesh: SurfaceMesh,
+        legacy_remesh: Option<ActivatedRemesh>,
     },
     Fail {
         code: &'static str,
@@ -405,11 +415,19 @@ fn outcome_for(entry: &AttemptEntry, state: fsm::State, attempt: u64, event: Eve
         category: "",
         detail: String::new(),
         mesh: None,
+        legacy_remesh: None,
     };
     match (state, event) {
-        (fsm::State::Ready, Event::ParseSucceeded { mesh }) => {
+        (
+            fsm::State::Ready,
+            Event::ParseSucceeded {
+                mesh,
+                legacy_remesh,
+            },
+        ) => {
             outcome.kind = OutcomeKind::Succeeded;
             outcome.mesh = Some(mesh);
+            outcome.legacy_remesh = legacy_remesh;
         }
         (
             fsm::State::Failed,
@@ -488,14 +506,32 @@ fn run_attempt(
         if digest != request.expected_digest {
             return Err(MeshAssetError::ChecksumMismatch);
         }
-        asset.into_surface()
+        match asset {
+            MeshAsset::Indexed(indexed) if request.check_legacy_remesh => {
+                let mesh = indexed.surface().map_err(|_| MeshAssetError::InvalidMesh)?;
+                let capability = indexed_remesh_capability(&indexed, Some(&mesh));
+                let qualification = ActivatedRemesh {
+                    relative_path: request.relative_path,
+                    digest,
+                    capability,
+                };
+                Ok((mesh, Some(qualification)))
+            }
+            asset => asset.into_surface().map(|mesh| (mesh, None)),
+        }
     });
     match mesh {
-        Ok(mesh) => {
+        Ok((mesh, legacy_remesh)) => {
             if cancelled() {
                 coordinator.complete(attempt, Event::CancelAcknowledged);
             } else {
-                coordinator.complete(attempt, Event::ParseSucceeded { mesh });
+                coordinator.complete(
+                    attempt,
+                    Event::ParseSucceeded {
+                        mesh,
+                        legacy_remesh,
+                    },
+                );
             }
         }
         Err(MeshAssetError::UnsupportedKind(_)) => {

@@ -75,7 +75,7 @@ pub use file_export::{ExportChoice, ExportDestination, ExportJob, ExportKind, Ex
 pub use panta_file_exchange::export::NativeEncoder;
 pub use panta_file_exchange::parser::vtu::MAX_SOURCE_BYTES as MAX_VTU_SOURCE_BYTES;
 mod import_volume_mesh;
-pub use import_volume_mesh::PreparedImportVolumeMesh;
+pub use import_volume_mesh::{CheckedImportVolumeMesh, PreparedImportVolumeMesh, VolumeMeshMatch};
 mod mesh_assets;
 pub mod mesh_worker;
 mod native_import;

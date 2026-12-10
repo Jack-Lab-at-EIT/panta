@@ -25,6 +25,7 @@ pub struct ProjectService {
     pub(super) import_session: StlImportSession,
     pub(super) mesh_cache: SurfaceMeshCache,
     pub(super) vtu_display_cache: Arc<super::indexed_import::VtuDisplayCache>,
+    pub(super) legacy_remesh: Arc<super::analysis_mesh_type::LegacyRemeshCache>,
     pub(super) activation_attempts: HashMap<String, u64>,
     pub(super) activation: Arc<crate::fsm::open_saved_stl::ActivationCoordinator>,
     // 候选提交期间锁住工程元数据；Mesh 驻留和只读显示操作仍可继续。
@@ -128,7 +129,7 @@ impl ProjectService {
         self.publish_project_replacement(prepared)
     }
 
-    /// 打开并显式协调未决导入收据，不加载 Mesh sidecar；GUI 使用后台工程操作。
+    /// 打开工程并协调未决导入收据。GUI 通过后台工程操作打开。
     pub fn open(&mut self, path: &Path) -> Result<ProjectSnapshot, ProjectError> {
         self.ensure_project_openable()?;
         let prepared = super::command_job::prepare_open(path)?;
@@ -164,6 +165,7 @@ impl ProjectService {
         self.release_generated_step_mesh_section();
         self.mesh_cache.clear();
         self.vtu_display_cache = Arc::default();
+        self.legacy_remesh = Default::default();
         self.activation_attempts.clear();
         let generation = self.activation.advance_generation();
         self.replace_runtime_context(Some(crate::runtime::RuntimeContext::new(generation, paths)));
@@ -379,6 +381,7 @@ impl ProjectService {
         let project_root = super::mesh_assets::project_root(state)?.to_owned();
         let relative_path = asset_ref.relative_path.clone();
         let expected_digest = asset_ref.digest.clone();
+        let check_legacy_remesh = self.legacy_remesh.needs_activation_check(asset_ref);
         let import_id = record.id.clone();
         let attempt = self
             .activation
@@ -388,6 +391,7 @@ impl ProjectService {
                     project_root,
                     relative_path,
                     expected_digest,
+                    check_legacy_remesh,
                 },
                 Arc::clone(&self.execution.reads),
             )

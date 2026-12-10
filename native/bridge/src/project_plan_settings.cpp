@@ -86,6 +86,8 @@ void ProjectViewModel::refreshPlanSettings() {
         {QStringLiteral("meshType"), QString::fromUtf8(settings.mesh_type)},
         {QStringLiteral("canSelectSolid3d"), settings.can_select_solid_3d},
         {QStringLiteral("canGenerateVolumeMesh"), settings.can_generate_volume_mesh},
+        {QStringLiteral("volumeMeshBlockedReason"),
+         QString::fromUtf8(settings.volume_mesh_blocked_reason)},
         {QStringLiteral("sequenceId"), QString::fromUtf8(settings.sequence_id)},
         {QStringLiteral("sequenceSourceText"), QString::fromUtf8(settings.sequence_source_text)},
         {QStringLiteral("fillSettings"), fillSettings},

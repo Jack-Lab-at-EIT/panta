@@ -6,6 +6,7 @@
 #include "vtu_result_controller.hpp"
 #include <QCoreApplication>
 #include <QLocale>
+#include <QMap>
 #include <QString>
 #include <QStringView>
 #include <QVariant>
@@ -35,6 +36,10 @@ namespace {
 
 QString text(const char* message) {
     return QCoreApplication::translate("MeshGeometryRepair", message);
+}
+
+QString mesh_revision_name(const QString& name, std::uint64_t revision) {
+    return text("%1 · Revision %2").arg(name, QString::number(revision));
 }
 
 QString repair_name(int number) {
@@ -130,6 +135,20 @@ rust::Vec<double> candidate_coordinates(const geometry::GeometryProjectAsset& as
 } // namespace
 
 QVariantMap ProjectViewModel::geometryRepair() const {
+    QString matchingName;
+    if (m_matchingVolume) {
+        const auto info = ffi::volume_mesh_match_info(**m_matchingVolume);
+        if (m_volumeCatalog.projectRevision == info.project_revision) {
+            matchingName = analysisSceneMeshRow(QString::fromUtf8(info.asset))
+                               .value(QStringLiteral("name"))
+                               .toString();
+        }
+        if (matchingName.isEmpty()) {
+            const auto name =
+                generatedMeshName({static_cast<std::uint32_t>(m_geometryOrdinal), info.size_mm});
+            matchingName = mesh_revision_name(name, info.revision);
+        }
+    }
     return {{QStringLiteral("sourceName"), m_geometrySourceName},
             {QStringLiteral("displayName"), source_name(m_geometryOrdinal)},
             {QStringLiteral("sources"), m_geometrySources},
@@ -144,11 +163,7 @@ QVariantMap ProjectViewModel::geometryRepair() const {
             {QStringLiteral("diagnosis"), m_geometryDiagnosis},
             {QStringLiteral("report"), m_geometryRepairReport.isEmpty() ? m_geometryInspectionReport
                                                                         : m_geometryRepairReport},
-            {QStringLiteral("matchingMesh"),
-             !m_matchingVolumePreview
-                 ? QString{}
-                 : generatedMeshName(
-                       {static_cast<std::uint32_t>(m_geometryOrdinal), m_matchingVolumeSize})}};
+            {QStringLiteral("matchingMesh"), matchingName}};
 }
 
 void ProjectViewModel::refreshGeometryRepairCatalog() {
@@ -175,7 +190,7 @@ void ProjectViewModel::resetGeometryRepair(bool inspect) {
     m_repairSourceMesh.reset();
     m_repairCandidateMesh.reset();
     m_repairCandidate.reset();
-    m_matchingVolumePreview = {};
+    m_matchingVolume.reset();
     m_geometryRefreshQueued = inspect && m_importedPartIds.contains(m_activeDocumentId);
     if (m_geometryRefreshQueued && !m_geometryRepairWork.valid()) {
         m_geometryRefreshQueued = false;
@@ -213,7 +228,6 @@ void ProjectViewModel::selectPartGeometry(const QString& part, int ordinal) {
     }
     ++m_geometrySelectionRequest;
     m_pendingGeometrySelection.reset();
-    cancelMatchingVolumeMesh();
     ++m_geometryRepairEpoch;
     startGeometryRepairRead(ordinal, {}, true);
 }
@@ -466,6 +480,8 @@ void ProjectViewModel::pollGeometryRepair() {
     } else if (current()) {
         if (inspectedSuccessfully) {
             resetPreviews = work.explicitSelection;
+            if (work.ordinal != m_geometryOrdinal)
+                m_matchingVolume.reset();
             m_geometryOrdinal = work.ordinal;
             m_geometryDiagnosis = std::move(work.diagnosis);
             m_geometryInspectionReport = std::move(work.report);
@@ -537,29 +553,25 @@ QString ProjectViewModel::selectedGeometryVolumeMesh() const {
 }
 
 void ProjectViewModel::showMatchingVolumeMesh() {
-    if (!m_matchingVolumePreview || m_volumeWork.valid())
+    if (!m_matchingVolume || m_volumeWork.valid() || m_geometrySelectionPending)
         return;
     const auto selection = m_meshSelection;
     const auto part = m_activeDocumentId;
-    const auto asset = m_matchingVolumePreview.asset;
-    m_volumePreview = m_matchingVolumePreview;
+    const auto ordinal = static_cast<std::uint32_t>(m_geometryOrdinal);
+    const auto matched = m_matchingVolume;
+    const auto info = ffi::volume_mesh_match_info(**matched);
     cancelMatchingVolumeMesh();
-    m_vtuResult->clear();
-    emit volumeMeshChanged();
-    emit meshChanged();
-    if (m_meshSelection == selection && m_volumePreview.asset == asset)
-        emit volumeMeshPreviewReady(part, asset);
+    if (m_meshSelection == selection && !m_volumeWork.valid() && !m_geometrySelectionPending &&
+        static_cast<std::uint32_t>(m_geometryOrdinal) == ordinal)
+        loadPartAsset(part, ordinal, QString::fromUtf8(info.asset), matched);
 }
 
 void ProjectViewModel::cancelMatchingVolumeMesh() {
-    if (m_volumeReuseSize) {
-        m_volumeDiscard = true;
-        m_volumeMeshStatus.clear();
-        emit volumeMeshChanged();
-    }
-    if (!m_matchingVolumePreview)
+    if (m_volumeGeneration && !m_volumeGeneration->started)
+        cancelVolumeMeshTool();
+    if (!m_matchingVolume)
         return;
-    m_matchingVolumePreview = {};
+    m_matchingVolume.reset();
     emit geometryRepairChanged();
 }
 
@@ -573,12 +585,25 @@ void ProjectViewModel::retranslateGeometryLabels() {
     }
     for (auto& part : m_volumeCatalog.versions) {
         auto meshes = part.toList();
+        QMap<QString, int> nameCounts;
         for (auto& item : meshes) {
             auto mesh = item.toMap();
             const auto size = mesh.value(QStringLiteral("sizeMm")).toDouble();
             if (size > 0.0) {
                 const auto ordinal = mesh.value(QStringLiteral("geometryOrdinal")).toUInt();
-                mesh.insert(QStringLiteral("name"), generatedMeshName({ordinal, size}));
+                const auto name = generatedMeshName({ordinal, size});
+                ++nameCounts[name];
+                mesh.insert(QStringLiteral("name"), name);
+                item = std::move(mesh);
+            }
+        }
+        for (auto& item : meshes) {
+            auto mesh = item.toMap();
+            const auto name = mesh.value(QStringLiteral("name")).toString();
+            if (nameCounts.value(name) > 1) {
+                mesh.insert(
+                    QStringLiteral("name"),
+                    mesh_revision_name(name, mesh.value(QStringLiteral("revision")).toULongLong()));
                 item = std::move(mesh);
             }
         }

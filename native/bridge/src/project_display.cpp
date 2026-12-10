@@ -384,7 +384,8 @@ void ProjectViewModel::refreshMeshLogGroups() {
             }
             const auto name =
                 mesh.value(QStringLiteral("name"),
-                           QCoreApplication::translate("FillHistory", "Mesh r%1").arg(revision))
+                           QCoreApplication::translate("FillHistory", "Mesh revision %1")
+                               .arg(revision))
                     .toString();
             groups.push_back(
                 group(mesh.value(QStringLiteral("meshKey")).toString(), name, false, jobs));
@@ -397,8 +398,9 @@ void ProjectViewModel::refreshMeshLogGroups() {
         for (auto job = jobsByMesh.cbegin(); job != jobsByMesh.cend(); ++job) {
             const auto& [asset, revision] = job.key();
             const auto name =
-                revision > 0 ? QCoreApplication::translate("FillHistory", "Mesh r%1").arg(revision)
-                             : QCoreApplication::translate("FillHistory", "Unknown mesh");
+                revision > 0
+                    ? QCoreApplication::translate("FillHistory", "Mesh revision %1").arg(revision)
+                    : QCoreApplication::translate("FillHistory", "Unknown mesh");
             groups.push_back(group(meshVersionKey(asset, revision), name, false, job.value()));
         }
     }

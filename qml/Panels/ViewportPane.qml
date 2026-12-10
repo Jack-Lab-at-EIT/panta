@@ -149,7 +149,7 @@ PanelSurface {
                         text: {
                             const name = colorbar.values.rawName ?? (colorbar.values.sourceText ? qsTranslate("AnalysisResult", colorbar.values.sourceText) : "");
                             const fieldTitle = name && colorbar.values.unit ? `${name} (${colorbar.values.unit})` : name;
-                            return colorbar.values.meshRevision ? fieldTitle + "\n" + qsTranslate("FillHistory", "Mesh r%1").arg(colorbar.values.meshRevision) : fieldTitle;
+                            return colorbar.values.meshRevision ? fieldTitle + "\n" + qsTranslate("FillHistory", "Mesh revision %1").arg(colorbar.values.meshRevision) : fieldTitle;
                         }
                         font.weight: Font.DemiBold
                         textSize: Theme.fontSmall

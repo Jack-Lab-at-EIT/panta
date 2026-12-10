@@ -4,7 +4,7 @@ use super::model::validate_name;
 use super::storage::write_manifest;
 use super::{
     PROJECT_FILE_EXTENSION, ProjectError, ProjectService, ProjectSnapshot, ProjectState,
-    analysis_mesh_type, analysis_sequence,
+    VolumeMeshMatch, analysis_mesh_type, analysis_sequence,
 };
 use crate::path::{PathService, RootCategory};
 use std::collections::BTreeMap;
@@ -49,6 +49,7 @@ pub struct ProjectOperationRequest {
 pub struct ProjectOperationCompletion {
     identity: Arc<()>,
     result: Result<PreparedOperation, ProjectError>,
+    volume_mesh_warning: Option<ProjectError>,
 }
 
 impl ProjectOperationCompletion {
@@ -56,7 +57,53 @@ impl ProjectOperationCompletion {
         Self {
             identity,
             result: result.map(PreparedOperation::Update),
+            volume_mesh_warning: None,
         }
+    }
+
+    pub(super) fn matched_volume(identity: Arc<()>, matched: VolumeMeshMatch) -> Self {
+        Self {
+            identity,
+            result: Ok(PreparedOperation::MatchedVolume(matched)),
+            volume_mesh_warning: None,
+        }
+    }
+
+    pub(super) fn published_volume(
+        identity: Arc<()>,
+        state: ProjectState,
+        asset_id: String,
+    ) -> Self {
+        Self {
+            identity,
+            result: Ok(PreparedOperation::PublishedVolume { state, asset_id }),
+            volume_mesh_warning: None,
+        }
+    }
+
+    pub(super) fn with_volume_mesh_warning(mut self, warning: Option<ProjectError>) -> Self {
+        self.volume_mesh_warning = warning;
+        self
+    }
+
+    pub fn volume_mesh_match(&self) -> Option<&VolumeMeshMatch> {
+        match self.result.as_ref().ok()? {
+            PreparedOperation::MatchedVolume(matched) => Some(matched),
+            _ => None,
+        }
+    }
+
+    pub fn volume_mesh_published(&self) -> Option<(&str, u64)> {
+        match self.result.as_ref().ok()? {
+            PreparedOperation::PublishedVolume { state, asset_id } => {
+                Some((asset_id, state.revision))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn volume_mesh_warning(&self) -> Option<&ProjectError> {
+        self.volume_mesh_warning.as_ref()
     }
 }
 
@@ -69,6 +116,7 @@ impl ProjectOperationRequest {
                     "project operation worker disconnected".to_owned(),
                 ))
             }),
+            volume_mesh_warning: None,
         }
     }
 }
@@ -90,6 +138,11 @@ pub(super) struct PreparedReplacement {
 enum PreparedOperation {
     Replace(PreparedReplacement),
     Update(ProjectState),
+    PublishedVolume {
+        state: ProjectState,
+        asset_id: String,
+    },
+    MatchedVolume(VolumeMeshMatch),
 }
 
 impl ProjectService {
@@ -123,11 +176,12 @@ impl ProjectService {
             &self.execution.writes
         };
         let expected = self.current().ok();
+        let legacy_remesh = Arc::clone(&self.legacy_remesh);
         let identity = Arc::new(());
         let (sender, receiver) = mpsc::channel();
         executor
             .submit(move || {
-                let result = prepare_operation(operation, state);
+                let result = prepare_operation(operation, state, &legacy_remesh);
                 if let Err(mpsc::SendError(Err(error))) = sender.send(result) {
                     eprintln!("panta: project operation failed after service teardown: {error}");
                 }
@@ -159,10 +213,11 @@ impl ProjectService {
         }
         match completion.result? {
             PreparedOperation::Replace(prepared) => self.publish_project_replacement(prepared),
-            PreparedOperation::Update(state) => {
+            PreparedOperation::Update(state) | PreparedOperation::PublishedVolume { state, .. } => {
                 self.current = Some(state);
                 self.snapshot()
             }
+            PreparedOperation::MatchedVolume(_) => self.snapshot(),
         }
     }
 }
@@ -170,6 +225,7 @@ impl ProjectService {
 fn prepare_operation(
     operation: ProjectOperation,
     state: Option<ProjectState>,
+    legacy_remesh: &analysis_mesh_type::LegacyRemeshCache,
 ) -> Result<PreparedOperation, ProjectError> {
     match operation {
         ProjectOperation::Create { location, name } => {
@@ -205,6 +261,7 @@ fn prepare_operation(
             mesh_type,
         } => analysis_mesh_type::prepare_mesh_type(
             &state.ok_or(ProjectError::NoProject)?,
+            legacy_remesh,
             &expected_path,
             expected_revision,
             &import_id,
@@ -324,19 +381,7 @@ fn prepare_open_inner(path: &Path, reconcile: bool) -> Result<PreparedReplacemen
         let (state, recovered) = super::repository::recover_import_for_open(path)?;
         (state, recovered.map(Box::new))
     } else {
-        if super::repository::has_import_recovery_receipt(path)? {
-            return Err(ProjectError::ImportRecoveryRequired(
-                path.display().to_string(),
-            ));
-        }
-        let state = super::repository::read_project(path);
-        // 清单读取失败时也检查凭据，替换结果未决时由调用方等待显式恢复。
-        if super::repository::has_import_recovery_receipt(path)? {
-            return Err(ProjectError::ImportRecoveryRequired(
-                path.display().to_string(),
-            ));
-        }
-        (state?, None)
+        (super::repository::read_published_project(path)?, None)
     };
     let project_root = path
         .parent()

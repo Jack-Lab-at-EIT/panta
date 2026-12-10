@@ -23,7 +23,10 @@ pub use gate::{
     GatePatch, gate_candidates, local_gate_candidates, map_circular_gate, map_local_gate,
     validate_cavity_connectivity,
 };
-pub use gmsh::{decode_gmsh_api_tet4, prepare_gmsh_closed_surface};
+pub use gmsh::{
+    IndexedRemeshCapability, decode_gmsh_api_tet4, indexed_remesh_capability,
+    prepare_gmsh_closed_surface,
+};
 pub use indexed::{
     FieldAssociation, IndexedCell, IndexedMesh, IndexedSurface, IndexedSurfaceProjection,
     ScalarField,
