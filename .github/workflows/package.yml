@@ -48,7 +48,7 @@ jobs:
         run: echo "MACOSX_DEPLOYMENT_TARGET=14.4" >> "$GITHUB_ENV"
 
       - name: Build release application
-        run: cargo run --quiet --locked -p panta-tests -- with-cargo build --locked --release
+        run: cargo run --quiet --locked -p panta-xtask -- with-cargo build --locked --release
 
       - name: Verify Windows manifest embedding setup
         if: runner.os == 'Windows'
@@ -238,7 +238,7 @@ jobs:
 
       - name: Run mesh worker from the installed package
         shell: pwsh
-        run: cargo panta-run --locked --release -p panta-tests -- package-mesh-worker $env:PACKAGE_DIR
+        run: cargo panta-run --locked --release -p panta-xtask -- package-mesh-worker $env:PACKAGE_DIR
 
       - name: Prepare archive directory
         shell: bash

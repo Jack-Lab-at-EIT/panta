@@ -30,7 +30,7 @@ const RERUN_PATHS: &[&str] = &[
     "../panta-core",
     "../panta-file-exchange",
     "../panta-mesh",
-    "../yuki-platform",
+    "../../Cargo.lock",
     "../../qml",
     "../../prototypes/shell",
     "../../resources/i18n",

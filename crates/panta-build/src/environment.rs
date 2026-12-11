@@ -154,6 +154,46 @@ fn output_root(out: &Path, host: &str, target: &str) -> Result<PathBuf, String> 
     Ok(root.to_path_buf())
 }
 
+/// 将 Cargo 的目标、配置和构建路径提供给工程工具及集成测试。
+///
+/// # Errors
+/// 缺少 Cargo 环境输入、路径推导失败或构建配置不支持时返回错误。
+pub fn emit_validation_environment() -> Result<(), String> {
+    println!("cargo:rerun-if-changed=build.rs");
+    let out_dir = PathBuf::from(
+        std::env::var_os("OUT_DIR").ok_or_else(|| "Cargo 未设置 OUT_DIR".to_string())?,
+    );
+    let target_root = target_root(&out_dir)?;
+    let target = std::env::var("TARGET").map_err(|e| e.to_string())?;
+    // 格式工具由 runner 通过显式 --target 构建，因此路径总带宿主 triple。
+    let cargo_target_dir = target_root.join(&target);
+    let profile =
+        std::env::var("PROFILE").map_err(|error| format!("Cargo 未设置 PROFILE：{error}"))?;
+    let build_type = match profile.as_str() {
+        "debug" => "Debug",
+        "release" => "Release",
+        other => return Err(format!("未知 PROFILE '{other}'，无法映射 CMAKE_BUILD_TYPE")),
+    };
+
+    let native_dir = target_root.join("native").join(&profile);
+
+    println!(
+        "cargo:rustc-env=PANTA_TEST_TARGET_DIR={}",
+        target_root.display()
+    );
+    println!(
+        "cargo:rustc-env=PANTA_TEST_CARGO_TARGET_DIR={}",
+        cargo_target_dir.display()
+    );
+    println!(
+        "cargo:rustc-env=PANTA_TEST_NATIVE_DIR={}",
+        native_dir.display()
+    );
+    println!("cargo:rustc-env=PANTA_TEST_BUILD_TYPE={build_type}");
+    println!("cargo:rustc-env=PANTA_TEST_HOST={target}");
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -26,7 +26,7 @@
 
 路径校验拒绝空引用、NUL、绝对路径、越界 `..`、Windows 保留设备名、尾随点或空格组件及逻辑引用中的反斜杠。文件系统检查覆盖符号链接/junction 越界；这不构成对恶意并发文件系统修改的安全隔离。拒绝矩阵和平台验收见[任务 023](../task/023-cross-platform-paths.md)。
 
-`yuki-platform` 提供共用的 Windows 设备名判断、现存路径规范化后的目录包含检查、可用的原生文件身份，以及无覆盖发布。`panta-core` 决定内部资源引用的语法与错误码，`panta-file-exchange` 决定 PVD 和并行 VTK 索引允许的组件与扩展名。内部路径允许折叠未越根的 `..`，VTK 索引拒绝 `..`。各调用入口分别报告无法解析与解析后越界。工程资产事务拥有临时文件、同步和回滚策略，通过 `file-publication` feature 使用平台发布原语。[任务 187](../task/187-platform-crate-boundaries.md)
+来自 yuki-kit 的 `yuki-platform` 提供共用的 Windows 设备名判断、现存路径规范化后的目录包含检查、可用的原生文件身份，以及无覆盖发布。`panta-core` 决定内部资源引用的语法与错误码，`panta-file-exchange` 决定 PVD 和并行 VTK 索引允许的组件与扩展名。内部路径允许折叠未越根的 `..`，VTK 索引拒绝 `..`。各调用入口分别报告无法解析与解析后越界。工程资产事务拥有临时文件、同步和回滚策略，通过 `file-publication` feature 使用平台发布原语。[任务 187](../task/187-platform-crate-boundaries.md)
 
 Qt `PathHost` 将 user-config 映射到 `AppConfigLocation`、app-data 映射到 `AppDataLocation`、cache 映射到 `CacheLocation`、session 映射到 `TempLocation`。它在 `native/qt-adapter` 获取标准目录，检查绝对路径、创建缺失目录并用临时文件验证可写性。`QString` 转 UTF-8 必须往返一致；file URL 只通过 `QUrl::toLocalFile` 解码一次。`PathService`/`PathRef` 经 `panta-ffi` 传递；逻辑引用不是 QML URL handler，不能直接交给 QML 或操作系统打开。大文件通过资产 ID 或句柄传递，不放进路径 DTO。
 

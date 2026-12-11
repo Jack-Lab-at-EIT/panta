@@ -46,7 +46,7 @@ jobs:
       - name: Verify Windows Cargo dependency compilers
         if: runner.os == 'Windows'
         shell: bash
-        run: cargo run --quiet --locked -p panta-tests -- toolchain windows-check
+        run: cargo run --quiet --locked -p panta-xtask -- toolchain windows-check
 
       - name: Run complete Rust, native and QML test suites
         shell: bash
@@ -54,14 +54,14 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then
             # Windows 锁定正在运行的 EXE，外层与内层使用不同的 profile。
             export CTEST_PARALLEL_LEVEL=3
-            cargo run --quiet --locked --release -p panta-tests -- with-cargo test --locked --workspace
+            cargo run --quiet --locked --release -p panta-xtask -- with-cargo test --locked --workspace
           else
             cargo test --locked --workspace
           fi
 
       - name: Verify resolved platform toolchain paths
         shell: bash
-        run: cargo run --locked --package panta-tests -- toolchain
+        run: cargo run --locked --package panta-xtask -- toolchain
 
       - name: Check all handwritten Objective-C++ translation units
         if: runner.os == 'macOS'
@@ -188,12 +188,12 @@ jobs:
           PANTA_NATIVE_COVERAGE: "1"
         run: |
           cargo test --locked -p panta-build -p panta-launcher
-          cargo test --locked -p panta-tests --bin panta-tests
-          cargo test --locked --doc --workspace --exclude panta-build --exclude panta-launcher --exclude panta-tests
+          cargo test --locked -p panta-xtask --bin panta-xtask
+          cargo test --locked --doc --workspace --exclude panta-build --exclude panta-launcher --exclude panta-xtask
 
       - name: Verify resolved platform toolchain paths
         shell: bash
-        run: cargo run --locked --package panta-tests -- toolchain --coverage
+        run: cargo run --locked --package panta-xtask -- toolchain --coverage
 
       - uses: ./.github/actions/panta-cache-save
         with:
@@ -261,7 +261,7 @@ jobs:
         shell: bash
         env:
           SANITIZER_PROFILE: ${{ matrix.profile }}
-        run: cargo run --quiet --locked -p panta-tests -- with-cargo sanitize "$SANITIZER_PROFILE"
+        run: cargo run --quiet --locked -p panta-xtask -- with-cargo sanitize "$SANITIZER_PROFILE"
 
   cpu-performance:
     if: inputs.mode != 'windows'

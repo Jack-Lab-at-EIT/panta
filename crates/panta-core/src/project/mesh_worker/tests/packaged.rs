@@ -11,7 +11,7 @@ const WORKER_FIXTURE: &[u8] =
 const PACKAGE_TEST_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[test]
-#[ignore = "requires a Panta installation; run panta-tests package-mesh-worker"]
+#[ignore = "requires a Panta installation; run panta-xtask package-mesh-worker"]
 fn installed_worker_handles_frozen_geometry() -> Result<(), Box<dyn Error>> {
     let package = PathBuf::from(
         std::env::var_os("PANTA_PACKAGE_MESH_TEST_DIR").ok_or("missing Panta installation path")?,

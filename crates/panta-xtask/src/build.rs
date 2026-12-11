@@ -30,7 +30,7 @@ pub(super) fn verify_packaged_mesh_worker(
     mut arguments: impl Iterator<Item = std::ffi::OsString>,
 ) -> Result<(), Box<dyn Error>> {
     let Some(package_directory) = arguments.next().filter(|_| arguments.next().is_none()) else {
-        return Err("用法：panta-tests package-mesh-worker <安装目录>".into());
+        return Err("用法：panta-xtask package-mesh-worker <安装目录>".into());
     };
     let package_directory = std::path::absolute(package_directory)?;
     let (_, mut command) = cargo_command(

@@ -14,7 +14,7 @@
 ## 范围
 
 - 当前范围：Rust/Cargo、C++/CMake/GTest、QML/Qt 与 CMake 脚本。Python/Node 工具仅在仓库实际引入对应工具链后纳入，不预建空配置。
-- Rust 保留函数 / 行各 85% 的全局下限；取消 100% 目标、逐文件阈值和差异覆盖率门禁。当前 Rust 统计保留内联测试，排除 `panta-launcher`、`panta-tests`、`panta-build`；排除理由和口径记录在 [质量工具链](../modules/quality-tooling.md)。
+- Rust 保留函数 / 行各 85% 的全局下限；取消 100% 目标、逐文件阈值和差异覆盖率门禁。当前 Rust 统计保留内联测试，排除 `panta-launcher`、`panta-tests`、`panta-build`、`panta-xtask`；排除理由和口径记录在 [质量工具链](../modules/quality-tooling.md)。
 - C++ 与 QML 后续评估函数 / 行 85% 全局下限；先确认产品源码统计范围、工具支持和结果稳定性，不把现有 native 报告或 QML 行为测试写成源码覆盖率门禁。
 - nightly 对 `panta-core`、`panta-dsl-core` 运行 `cargo-mutants` 并归档报告，仅用于诊断，不阻断常规 CI。
 - 对 DSL parse/format 往返与路径规范化使用 `proptest` 验证公开行为和不变量。

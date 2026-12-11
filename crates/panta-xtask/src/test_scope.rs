@@ -1,12 +1,14 @@
 //! PR 与本地共用的受影响测试规划和分层执行。
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::io::{self, Read};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::Value;
+use yuki_xtask::metadata::{WorkspaceMetadata, load_resolved_locked, parse_workspace_metadata};
+use yuki_xtask::paths::Project as CargoProject;
 
 const NATIVE_LABELS: &[(&str, &[&str])] = &[
     ("foundation", &["foundation", "ffi", "bridge", "app", "qml"]),
@@ -63,16 +65,6 @@ const RUST_NATIVE_LABELS: &[(&str, &[&str])] = &[
     ),
 ];
 
-const YUKI_PLATFORM_TEST_FEATURES: &str =
-    "yuki-platform/crash-reporting,yuki-platform/file-publication,yuki-platform/sdk-discovery";
-const YUKI_PLATFORM_SHARED_BUILD_INPUTS: &[&str] = &[
-    "crates/yuki-platform/Cargo.toml",
-    "crates/yuki-platform/src/lib.rs",
-    "crates/yuki-platform/src/host.rs",
-    "crates/yuki-platform/src/sdk.rs",
-    "crates/yuki-platform/src/filesystem.rs",
-];
-
 #[derive(Debug, Default)]
 struct Plan {
     code: bool,
@@ -109,12 +101,6 @@ impl Plan {
         let packages_l1 = json_array(&self.packages_l1)?;
         let packages_l2 = json_array(&self.packages_l2)?;
         let native_labels = json_array(&self.native_labels)?;
-        let test_features_l1 =
-            test_features_for_package_names(self.packages_l1.iter().map(String::as_str))
-                .unwrap_or_default();
-        let test_features_l2 =
-            test_features_for_package_names(self.packages_l2.iter().map(String::as_str))
-                .unwrap_or_default();
         println!("code={}", self.code);
         println!("cargo_deps={}", self.cargo_deps);
         println!("rust={}", self.rust);
@@ -142,8 +128,6 @@ impl Plan {
         println!("test_packages={packages}");
         println!("test_packages_l1={packages_l1}");
         println!("test_packages_l2={packages_l2}");
-        println!("test_features_l1={test_features_l1}");
-        println!("test_features_l2={test_features_l2}");
         println!("native_labels={native_labels}");
         println!("full_tests={}", self.full);
         Ok(())
@@ -151,13 +135,11 @@ impl Plan {
 }
 
 #[derive(Debug)]
-struct Package {
-    manifest: PathBuf,
-    targets: Vec<PathBuf>,
-    dependencies: Vec<String>,
+struct CargoGraph {
+    root: PathBuf,
+    workspace: WorkspaceMetadata,
+    resolved: Value,
 }
-
-type Packages = BTreeMap<String, Package>;
 
 /// 共享头、构建或生成输入改变时扫描全部消费者；纯源文件只扫描自身。
 #[derive(Debug, PartialEq, Eq)]
@@ -191,7 +173,6 @@ fn native_scope_for_paths(paths: &[String]) -> NativeLintScope {
             || is_workspace_build_input(path)
             || panta_build::database::is_header(source)
             || path.starts_with("crates/panta-build/")
-            || is_yuki_platform_shared_build_input(path)
             || path.starts_with("crates/launcher/")
             || (path.starts_with("crates/panta-ffi/")
                 && (path.ends_with(".rs") || path.ends_with("/Cargo.toml")))
@@ -318,7 +299,7 @@ pub(super) fn changed_lint_packages() -> Result<BTreeSet<String>, Box<dyn Error>
     let root = repository_root()?;
     let paths = changed_paths()?;
     if force_full_scope() {
-        return Ok(cargo_packages(&root)?.keys().cloned().collect());
+        return Ok(cargo_graph(&root)?.package_names());
     }
     Ok(make_plan(&paths, &root)?.rust_lint_packages)
 }
@@ -328,7 +309,7 @@ pub(super) fn changed_format_packages() -> Result<BTreeSet<String>, Box<dyn Erro
     let root = repository_root()?;
     let paths = changed_paths()?;
     if force_full_scope() {
-        return Ok(cargo_packages(&root)?.keys().cloned().collect());
+        return Ok(cargo_graph(&root)?.package_names());
     }
     Ok(make_plan(&paths, &root)?.rust_format_packages)
 }
@@ -337,7 +318,6 @@ pub(super) fn changed_format_packages() -> Result<BTreeSet<String>, Box<dyn Erro
 fn is_rust_package_path(path: &str) -> bool {
     path.starts_with("crates/")
         || path.starts_with("tests/rust/")
-        || path.starts_with("tests/src/")
         || path.starts_with("tests/integration/")
         || (path.starts_with("tests/performance/cpu/") && path.ends_with(".rs"))
         || matches!(
@@ -361,31 +341,18 @@ pub(super) fn run_scope(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
     plan.print_github_outputs()?;
 
     let selected = selected_packages(&scope, &plan)?;
-    let mut tested_runner = false;
+    let mut tested_xtask = false;
     for package in selected {
         if package == "panta-tests" {
-            run_cargo([
-                "test",
-                "--locked",
-                "--package",
-                "panta-tests",
-                "--bin",
-                "panta-tests",
-            ])?;
-            tested_runner = true;
+            // panta-tests 只含 native 集成测试，由下方按 CTest 标签选择。
+            continue;
         } else {
+            tested_xtask |= package == "panta-xtask";
             run_package_test(&package)?;
         }
     }
-    if !tested_runner && plan.runner_tests {
-        run_cargo([
-            "test",
-            "--locked",
-            "--package",
-            "panta-tests",
-            "--bin",
-            "panta-tests",
-        ])?;
+    if !tested_xtask && plan.runner_tests {
+        run_package_test("panta-xtask")?;
     }
 
     let run_native = scope_runs_native(&scope, &plan);
@@ -438,21 +405,8 @@ fn selected_packages(scope: &str, plan: &Plan) -> Result<BTreeSet<String>, Box<d
     }
 }
 
-fn test_features_for_package_names<'a>(
-    packages: impl IntoIterator<Item = &'a str>,
-) -> Option<String> {
-    packages
-        .into_iter()
-        .any(|package| package == "yuki-platform")
-        .then(|| YUKI_PLATFORM_TEST_FEATURES.to_owned())
-}
-
 fn run_package_test(package: &str) -> Result<(), Box<dyn Error>> {
-    let mut command = cargo_command(["test", "--locked", "--package", package])?;
-    if let Some(features) = test_features_for_package_names([package]) {
-        command.args(["--features", &features]);
-    }
-    command.status_checked("Cargo 测试")
+    cargo_command(["test", "--locked", "--package", package])?.status_checked("Cargo 测试")
 }
 
 fn scope_runs_native(scope: &str, plan: &Plan) -> bool {
@@ -491,9 +445,8 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
         return Ok(plan);
     }
 
-    let packages = cargo_packages(root)?;
-    let all_packages = packages.keys().cloned().collect::<BTreeSet<_>>();
-    let reverse = reverse_dependencies(&packages);
+    let graph = cargo_graph(root)?;
+    let all_packages = graph.package_names();
     let mut changed_packages = BTreeSet::new();
     let mut rust_source_packages = BTreeSet::new();
     let mut native_dependency_changed = false;
@@ -526,9 +479,6 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
         plan.cpp |= cpp_input;
         plan.cpp_lint |= cpp_input;
         plan.windows_cargo_compilers |= windows_cargo_compiler_input(path);
-        if is_yuki_platform_shared_build_input(path) {
-            expand_yuki_platform_native_scope(&mut plan, &all_native_labels);
-        }
         match Path::new(path).file_name().and_then(|name| name.to_str()) {
             Some(".clang-format") => {
                 plan.cpp = true;
@@ -576,7 +526,9 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
             plan.cargo_deps = true;
             plan.rust = true;
             plan.layering = true;
-            if let Some(package) = package_for_path(path, &packages, root) {
+            plan.native = true;
+            plan.native_labels.extend(all_native_labels.iter().cloned());
+            if let Some(package) = package_for_path(path, &graph) {
                 rust_source_packages.insert(package.clone());
                 changed_packages.insert(package);
             } else {
@@ -590,7 +542,7 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
             plan.cargo_deps = true;
             plan.rust = true;
             plan.layering = true;
-            if let Some(package) = package_for_path(path, &packages, root) {
+            if let Some(package) = package_for_path(path, &graph) {
                 plan.qml_lint |= package_path_affects_qml_bridge(&package, path);
                 plan.cpp |= package == "panta-ffi"
                     || package == "panta-build"
@@ -601,6 +553,7 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
                 plan.cmake |= package == "panta-build"
                     || (package == "panta-launcher" && path.ends_with("/build.rs"));
                 native_dependency_changed |= package_requires_native_tests(&package);
+                plan.runner_tests |= package == "panta-xtask";
                 rust_source_packages.insert(package.clone());
                 changed_packages.insert(package);
             } else {
@@ -614,8 +567,9 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
         }
         if path.starts_with("crates/") || path.starts_with("tests/rust/") {
             plan.rust = true;
-            plan.layering = true;
-            if let Some(package) = package_for_path(path, &packages, root) {
+            if let Some(package) = package_for_path(path, &graph) {
+                plan.layering |=
+                    package != "panta-xtask" || path == "crates/panta-xtask/src/layering.rs";
                 plan.qml_lint |= package_path_affects_qml_bridge(&package, path);
                 plan.cpp |= package == "panta-ffi"
                     || package == "panta-build"
@@ -626,6 +580,11 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
                 plan.cmake |= package == "panta-build"
                     || (package == "panta-launcher" && path.ends_with("/build.rs"));
                 native_dependency_changed |= package_requires_native_tests(&package);
+                plan.runner_tests |= package == "panta-xtask";
+                if path == "crates/panta-xtask/src/build.rs" {
+                    plan.native = true;
+                    plan.native_labels.extend(all_native_labels.iter().cloned());
+                }
                 rust_source_packages.insert(package.clone());
                 changed_packages.insert(package);
             } else {
@@ -640,7 +599,7 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
         if path.starts_with("tests/performance/cpu/") && path.ends_with(".rs") {
             plan.rust = true;
             plan.layering = true;
-            if let Some(package) = package_for_path(path, &packages, root) {
+            if let Some(package) = package_for_path(path, &graph) {
                 plan.qml_lint |= package_path_affects_qml_bridge(&package, path);
                 plan.cpp |= package == "panta-ffi"
                     || package == "panta-build"
@@ -662,24 +621,10 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
             }
             continue;
         }
-        if path.starts_with("tests/src/") {
-            plan.rust = true;
-            plan.runner_tests = true;
-            changed_packages.insert("panta-tests".into());
-            rust_source_packages.insert("panta-tests".into());
-            if path == "tests/src/layering.rs" {
-                plan.layering = true;
-            }
-            if path == "tests/src/build.rs" {
-                plan.native = true;
-                plan.native_labels.extend(all_native_labels.iter().cloned());
-            }
-            continue;
-        }
         if path.starts_with("tests/integration/") {
             plan.rust = true;
             plan.native = true;
-            if let Some(package) = package_for_path(path, &packages, root) {
+            if let Some(package) = package_for_path(path, &graph) {
                 rust_source_packages.insert(package.clone());
                 changed_packages.insert(package);
             } else {
@@ -837,7 +782,7 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
         plan.native_labels = all_native_labels;
     } else {
         plan.packages_l1 = changed_packages.clone();
-        let affected = dependency_closure(changed_packages.clone(), &reverse);
+        let affected = graph.consumer_closure(&changed_packages)?;
         if !affected.is_empty() {
             plan.rust = true;
         }
@@ -892,7 +837,7 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
     if paths.is_empty() {
         rust_source_packages.extend(all_packages);
     }
-    plan.rust_lint_packages = dependency_closure(rust_source_packages.clone(), &reverse);
+    plan.rust_lint_packages = graph.consumer_closure(&rust_source_packages)?;
     plan.rust_format_packages = rust_source_packages;
     plan.code = plan.rust || plan.cpp || plan.cmake || plan.native || plan.qml;
     Ok(plan)
@@ -900,7 +845,6 @@ fn make_plan(paths: &[String], root: &Path) -> Result<Plan, Box<dyn Error>> {
 
 fn windows_cargo_compiler_input(path: &str) -> bool {
     path.starts_with("crates/panta-build/")
-        || is_yuki_platform_shared_build_input(path)
         || matches!(
             path,
             ".cargo/config.toml"
@@ -915,26 +859,12 @@ fn windows_cargo_compiler_input(path: &str) -> bool {
                 | "rust-toolchain.toml"
                 | "tests/build.rs"
                 | "tests/Cargo.toml"
-                | "tests/src/main.rs"
-                | "tests/src/test_scope.rs"
-                | "tests/src/toolchain.rs"
+                | "crates/panta-xtask/Cargo.toml"
+                | "crates/panta-xtask/build.rs"
+                | "crates/panta-xtask/src/main.rs"
+                | "crates/panta-xtask/src/test_scope.rs"
+                | "crates/panta-xtask/src/toolchain.rs"
         )
-}
-
-fn is_yuki_platform_shared_build_input(path: &str) -> bool {
-    YUKI_PLATFORM_SHARED_BUILD_INPUTS.contains(&path)
-}
-
-fn expand_yuki_platform_native_scope(plan: &mut Plan, all_native_labels: &BTreeSet<String>) {
-    plan.cpp = true;
-    plan.cpp_lint = true;
-    plan.cpp_lint_all = true;
-    plan.cmake = true;
-    plan.layering = true;
-    plan.native = true;
-    plan.qml = true;
-    plan.qml_lint = true;
-    plan.native_labels.extend(all_native_labels.iter().cloned());
 }
 
 fn package_path_affects_qml_bridge(package: &str, path: &str) -> bool {
@@ -971,7 +901,6 @@ fn package_requires_native_tests(package: &str) -> bool {
     matches!(
         package,
         "panta-dsl-core"
-            | "yuki-platform"
             | "panta-mesh"
             | "panta-ffi"
             | "panta-file-exchange"
@@ -981,131 +910,51 @@ fn package_requires_native_tests(package: &str) -> bool {
     )
 }
 
-fn cargo_packages(root: &Path) -> Result<Packages, Box<dyn Error>> {
-    let output = Command::new("cargo")
-        .args(["metadata", "--locked", "--format-version", "1", "--no-deps"])
-        .current_dir(root)
-        .output()?;
-    if !output.status.success() {
-        return Err(format!(
-            "cargo metadata 失败：{}",
-            String::from_utf8_lossy(&output.stderr)
-        )
-        .into());
+impl CargoGraph {
+    fn package_names(&self) -> BTreeSet<String> {
+        self.workspace
+            .packages
+            .iter()
+            .map(|package| package.name.clone())
+            .collect()
     }
-    let metadata: Value = serde_json::from_slice(&output.stdout)?;
-    let mut packages = Packages::new();
-    for package in metadata["packages"]
-        .as_array()
-        .ok_or("Cargo metadata 缺少 packages")?
-    {
-        let name = package["name"]
-            .as_str()
-            .ok_or("Cargo package 缺少 name")?
-            .to_owned();
-        let manifest = PathBuf::from(
-            package["manifest_path"]
-                .as_str()
-                .ok_or("Cargo package 缺少 manifest_path")?,
-        );
-        let targets = package["targets"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|target| target["src_path"].as_str().map(PathBuf::from))
-            .collect();
-        let dependencies = package["dependencies"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|dependency| dependency["name"].as_str().map(str::to_owned))
-            .collect();
-        packages.insert(
-            name,
-            Package {
-                manifest,
-                targets,
-                dependencies,
-            },
-        );
+
+    fn consumer_closure(
+        &self,
+        changed: &BTreeSet<String>,
+    ) -> Result<BTreeSet<String>, Box<dyn Error>> {
+        self.workspace
+            .consumer_closure_with_resolved(changed.iter().map(String::as_str), &self.resolved)
+            .map_err(io::Error::other)
+            .map_err(Into::into)
     }
-    Ok(packages)
 }
 
-fn reverse_dependencies(packages: &Packages) -> BTreeMap<String, BTreeSet<String>> {
-    let mut reverse = BTreeMap::<String, BTreeSet<String>>::new();
-    for (consumer, package) in packages {
-        for dependency in &package.dependencies {
-            if packages.contains_key(dependency) {
-                reverse
-                    .entry(dependency.clone())
-                    .or_default()
-                    .insert(consumer.clone());
-            }
-        }
-    }
-    reverse
+fn cargo_graph(root: &Path) -> Result<CargoGraph, Box<dyn Error>> {
+    let project = CargoProject::from_root(root.to_path_buf())?;
+    let resolved = load_resolved_locked(&project)?;
+    let workspace = parse_workspace_metadata(&resolved).map_err(io::Error::other)?;
+    Ok(CargoGraph {
+        root: root.to_path_buf(),
+        workspace,
+        resolved,
+    })
 }
 
-fn dependency_closure(
-    changed: BTreeSet<String>,
-    reverse: &BTreeMap<String, BTreeSet<String>>,
-) -> BTreeSet<String> {
-    let mut result = changed.clone();
-    let mut queue = VecDeque::from_iter(changed);
-    while let Some(package) = queue.pop_front() {
-        if let Some(consumers) = reverse.get(&package) {
-            for consumer in consumers {
-                if result.insert(consumer.clone()) {
-                    queue.push_back(consumer.clone());
-                }
-            }
-        }
+fn package_for_path(path: &str, graph: &CargoGraph) -> Option<String> {
+    let resolved = yuki_xtask::paths::normalize_path(&graph.root.join(path));
+    if let Some(owner) = graph.workspace.packages.iter().find(|package| {
+        package
+            .targets
+            .iter()
+            .any(|target| yuki_xtask::paths::normalize_path(target) == resolved)
+    }) {
+        return Some(owner.name.clone());
     }
-    result
-}
-
-fn package_for_path(path: &str, packages: &Packages, root: &Path) -> Option<String> {
-    let resolved = normalize_path(&root.join(path));
-    packages
-        .iter()
-        .filter_map(|(name, package)| {
-            let manifest = normalize_path(&package.manifest);
-            let package_root = normalize_path(package.manifest.parent()?);
-            let manifest_match = resolved == manifest || resolved.starts_with(&package_root);
-            let target_depth = package
-                .targets
-                .iter()
-                .filter(|source| resolved == normalize_path(source))
-                .map(|source| normalize_path(source).components().count())
-                .max()
-                .unwrap_or(0);
-            let root_depth = if manifest_match {
-                package_root.components().count()
-            } else {
-                0
-            };
-            let depth = root_depth.max(target_depth);
-            (depth > 0).then_some((depth, name.clone()))
-        })
-        .max_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)))
-        .map(|(_, name)| name)
-}
-
-fn normalize_path(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if !normalized.pop() && !path.is_absolute() {
-                    normalized.push(component.as_os_str());
-                }
-            }
-            component => normalized.push(component.as_os_str()),
-        }
-    }
-    normalized
+    graph
+        .workspace
+        .package_for_path(&resolved)
+        .map(|package| package.name.clone())
 }
 
 fn is_document_path(path: &str) -> bool {
@@ -1128,9 +977,10 @@ fn all_native_labels() -> BTreeSet<String> {
 
 fn repository_root() -> Result<PathBuf, Box<dyn Error>> {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
+        .ancestors()
+        .nth(2)
         .map(Path::to_path_buf)
-        .ok_or_else(|| "tests package 必须位于仓库根目录".into())
+        .ok_or_else(|| "panta-xtask 必须位于仓库的 crates/ 目录下".into())
 }
 
 fn git_output<const N: usize>(root: &Path, arguments: [&str; N]) -> Result<String, Box<dyn Error>> {

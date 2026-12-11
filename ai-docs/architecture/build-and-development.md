@@ -42,7 +42,7 @@ Qt 入口为 `native/app`；`Panta.App` 包装可复用的 `Panta.Shell`，使�
 cargo panta-run
 ```
 
-`panta-tests` 用纯 Rust 引导。在 Windows 上，它为每次运行解析当前托管 clang-cl，再把目标专用的 `CC` 和 `CXX` 传给子 Cargo 进程。Cargo 依赖的 cc-rs 构建脚本因此能在 Panta 自身的 CXX 和 CMake 构建之前找到 clang-cl。直接运行 `cargo run` 时，依赖构建遵循 cc-rs 的普通编译器选择规则。Rust 链接和 Windows SDK、CRT 与 STL 继续使用 MSVC 工具链提供的能力。
+`panta-xtask` 用纯 Rust 引导。在 Windows 上，它为每次运行解析当前托管 clang-cl，再把目标专用的 `CC` 和 `CXX` 传给子 Cargo 进程。Cargo 依赖的 cc-rs 构建脚本因此能在 Panta 自身的 CXX 和 CMake 构建之前找到 clang-cl。直接运行 `cargo run` 时，依赖构建遵循 cc-rs 的普通编译器选择规则。Rust 链接和 Windows SDK、CRT 与 STL 继续使用 MSVC 工具链提供的能力。
 
 | 命令 | 行为 |
 |---|---|

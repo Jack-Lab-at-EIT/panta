@@ -79,8 +79,6 @@ jobs:
       test_packages: ${{ steps.filter.outputs.test_packages }}
       test_packages_l1: ${{ steps.filter.outputs.test_packages_l1 }}
       test_packages_l2: ${{ steps.filter.outputs.test_packages_l2 }}
-      test_features_l1: ${{ steps.filter.outputs.test_features_l1 }}
-      test_features_l2: ${{ steps.filter.outputs.test_features_l2 }}
       native_labels: ${{ steps.filter.outputs.native_labels }}
       full_tests: ${{ steps.filter.outputs.full_tests }}
       changed_paths: ${{ steps.filter.outputs.changed_paths }}
@@ -139,8 +137,7 @@ jobs:
     needs: [changes]
     if: >-
       needs.changes.outputs.reused != 'true' &&
-      (needs.changes.outputs.windows_cargo_compilers == 'true' ||
-      contains(fromJSON(needs.changes.outputs.test_packages_l1 || '[]'), 'yuki-platform'))
+      needs.changes.outputs.windows_cargo_compilers == 'true'
     runs-on: windows-2022
     timeout-minutes: 65
     steps:
@@ -153,12 +150,7 @@ jobs:
       - name: Compile Cargo C and C++ dependencies with managed LLVM
         if: needs.changes.outputs.windows_cargo_compilers == 'true'
         shell: bash
-        run: cargo run --quiet --locked -p panta-tests -- toolchain windows-check
-
-      - name: Test platform primitives on Windows
-        if: contains(fromJSON(needs.changes.outputs.test_packages || '[]'), 'yuki-platform')
-        timeout-minutes: 10
-        run: cargo test --locked -p yuki-platform --all-features
+        run: cargo run --quiet --locked -p panta-xtask -- toolchain windows-check
 
   dependency-audit:
     name: cargo audit (ubuntu)
@@ -339,9 +331,12 @@ jobs:
         run: cargo format --changed --check
 
   runner-tests:
-    name: panta-tests selector self-test (ubuntu)
+    name: panta-xtask selector self-test (ubuntu)
     needs: [changes]
-    if: needs.changes.outputs.runner_tests == 'true' && !contains(fromJSON(needs.changes.outputs.test_packages_l1), 'panta-tests')
+    if: >-
+      needs.changes.outputs.runner_tests == 'true'
+      && !contains(fromJSON(needs.changes.outputs.test_packages_l1), 'panta-xtask')
+      && !contains(fromJSON(needs.changes.outputs.test_packages_l2), 'panta-xtask')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -355,7 +350,7 @@ jobs:
 
       - name: Test path selector
         shell: bash
-        run: cargo test --locked --package panta-tests --bin panta-tests
+        run: cargo test --locked --package panta-xtask --bin panta-xtask
 
   check:
     name: cargo build and test (ubuntu)
@@ -410,34 +405,23 @@ jobs:
                 "${{ contains(fromJSON(needs.changes.outputs.test_packages), 'panta-launcher') }}" != "true" ]]; then
             cargo build --locked --package panta-launcher
           fi
-          cargo run --locked --package panta-tests -- toolchain
+          cargo run --locked --package panta-xtask -- toolchain
 
       - name: Test L1 Rust packages
         if: needs.changes.outputs.rust == 'true'
         shell: bash
         env:
           TEST_PACKAGES: ${{ needs.changes.outputs.test_packages_l1 }}
-          TEST_FEATURES: ${{ needs.changes.outputs.test_features_l1 }}
         run: |
           selected=()
-          test_runner=false
           while IFS= read -r -d '' package; do
-            [[ -n "$package" ]] || continue
-            if [[ "$package" == "panta-tests" ]]; then
-              test_runner=true
-            else
-              selected+=(--package "$package")
-            fi
+            # panta-tests 由单独的 native/QML 步骤按 CTest 标签运行。
+            [[ -n "$package" && "$package" != "panta-tests" ]] || continue
+            selected+=(--package "$package")
             printf 'Selected L1 Rust package: %s\n' "$package"
           done < <(jq -j '.[] | ., "\u0000"' <<< "$TEST_PACKAGES")
           if (( ${#selected[@]} > 0 )); then
-            if [[ -n "$TEST_FEATURES" ]]; then
-              selected+=(--features "$TEST_FEATURES")
-            fi
             cargo test --locked "${selected[@]}"
-          fi
-          if $test_runner; then
-            cargo test --locked --package panta-tests --bin panta-tests
           fi
 
       - name: Test L2 Rust consumers
@@ -445,27 +429,16 @@ jobs:
         shell: bash
         env:
           TEST_PACKAGES: ${{ needs.changes.outputs.test_packages_l2 }}
-          TEST_FEATURES: ${{ needs.changes.outputs.test_features_l2 }}
         run: |
           selected=()
-          test_runner=false
           while IFS= read -r -d '' package; do
-            [[ -n "$package" ]] || continue
-            if [[ "$package" == "panta-tests" ]]; then
-              test_runner=true
-            else
-              selected+=(--package "$package")
-            fi
+            # panta-tests 由单独的 native/QML 步骤按 CTest 标签运行。
+            [[ -n "$package" && "$package" != "panta-tests" ]] || continue
+            selected+=(--package "$package")
             printf 'Selected L2 Rust package: %s\n' "$package"
           done < <(jq -j '.[] | ., "\u0000"' <<< "$TEST_PACKAGES")
           if (( ${#selected[@]} > 0 )); then
-            if [[ -n "$TEST_FEATURES" ]]; then
-              selected+=(--features "$TEST_FEATURES")
-            fi
             cargo test --locked "${selected[@]}"
-          fi
-          if $test_runner; then
-            cargo test --locked --package panta-tests --bin panta-tests
           fi
 
       - name: Test affected native and QML cases

@@ -74,7 +74,7 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("panta-tests: {error}");
+            eprintln!("panta-xtask: {error}");
             ExitCode::FAILURE
         }
     }

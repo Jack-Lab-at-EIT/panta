@@ -10,7 +10,6 @@
 tests/
 ├── Cargo.toml                 # panta-tests 聚合 package
 ├── build.rs                   # 解析当前 profile 的 CMake/工具路径
-├── src/main.rs                # format/lint/quality 调度器
 ├── integration/native.rs      # cargo test 触发的 CTest + qmllint 聚合
 ├── rust/<domain>.rs            # Rust 公共 API 黑盒测试，由所属 crate 注册
 ├── cpp/<module>/*_test.cpp    # C++20、GTest/QtTest 源文件
@@ -20,7 +19,7 @@ tests/
 └── performance/{cpu,gpu,support}/ # 手动性能基准与专用辅助代码
 ```
 
-- `tests/src/` 只放入口编排代码，不放领域测试断言。
+- 质量命令、选测编排和工具单元测试放在 `crates/panta-xtask/src/`。
 - `tests/integration/` 只放 `panta-tests` package 的 Cargo 集成测试；manifest 用显式 `[[test]]` 注册，不能依赖 Cargo 对 `tests/tests` 的默认猜测。
 - `tests/rust/` 放 Rust crate 公共 API 的黑盒测试；所属 crate 的 Cargo manifest 用 `[[test]]` 显式注册相对路径，故 `cargo test -p <crate>` 和 workspace 测试均会运行。
 - C++ / QML 功能测试归档于 `tests/cpp/` 和 `tests/qml/`，CMake target 在被测模块注册。手动性能源码归档于 `tests/performance/{cpu,gpu,support}`；native 目标由 `native/performance/CMakeLists.txt` 注册，Rust 手动基准由所属 crate 显式注册 example 或 ignored 性能测试，并从 `cargo performance` 运行；测试二进制不安装、不导出。
@@ -31,7 +30,7 @@ tests/
 
 ## Rust 测试与脚本
 
-- 新增的仓库维护、CI、打包验证和测试脚本优先使用 Rust。跨语言编排复用 `panta-tests`，领域验证复用所属 crate 的类型与测试入口。确有现成工具、格式库或平台集成需要时，可使用 Python 或相应工具，在同一变更记录原因。
+- 新增的仓库维护、CI、打包验证和测试脚本优先使用 Rust。跨语言编排复用 `panta-xtask`，领域验证复用所属 crate 的类型与测试入口。确有现成工具、格式库或平台集成需要时，可使用 Python 或相应工具，在同一变更记录原因。
 
 - Rust 私有单元测试布局遵循 [Rust 编码与工具链](rust.md)：职责明确或规模较大的测试可放到父模块注册的同级 `tests.rs`，保持对子模块私有项的访问；crate 根较大测试放 `src/tests.rs`。小型测试可内联，公共 API 黑盒测试则放根 `tests/rust/`。新建或重构模块采用 `module.rs` 入口；既有 `mod.rs` 不要求无关迁移。
 - crate 级公共行为、跨模块和黑盒测试优先放根 `tests/rust/`，按领域命名并由所属 crate 注册；只能使用公开 API。已有的 crate 内 `tests/` 可随相关任务逐步迁移，不能保留同一用例的双份实现。
@@ -49,9 +48,9 @@ tests/
 
 ## 命令与 CI
 
-CI L1 运行直接受影响的 Rust package，L2 沿 Cargo 与跨语言消费边运行受影响的 Rust/native/QML 测试。`panta-tests` 为 CI 与本地 `cargo test-plan` / `cargo test-scope l1|l2|all` 提供共同的选择规则。公共接口、构建图、共享夹具与无法分类的变更扩大测试范围。相关记录见[任务 120](../task/120-pr-affected-test-selection.md)。
+CI L1 运行直接受影响的 Rust package，L2 沿 Cargo 与跨语言消费边运行受影响的 Rust/native/QML 测试。`panta-xtask` 为 CI 与本地 `cargo test-plan` / `cargo test-scope l1|l2|all` 提供共同的选择规则。公共接口、构建图、共享夹具与无法分类的变更扩大测试范围。相关记录见[任务 120](../task/120-pr-affected-test-selection.md)。
 
-当 Rust 测试范围选中 `yuki-platform` 时，本地和 CI 需启用它的可选文件发布、崩溃记录及 SDK 能力。直接验证该 crate 的完整能力可运行 `cargo test --locked -p yuki-platform --all-features`。默认配置用于验证轻量消费者的依赖范围。
+`panta-xtask` 复用 yuki-kit 的 Cargo 路径归属和反向依赖闭包。Panta 维护 L1/L2 规则以及 CMake、CTest 和 QML 路由。平台库的全 feature 测试由 yuki-kit 的 CI 负责。
 
 PR 和 main push 默认执行受影响的构建与测试。Clippy 用 `--all-targets` 检查受影响 Rust 包，完整回退时检查 workspace。qmllint 复用 native 测试构建。常规 CI 在同一遍 clang-tidy 中执行 bugprone、performance 和 include-cleaner，Nightly 加入 clang analyzer。clang-tidy 和 Cppcheck 使用独立 `target/native/<profile>-quality` 树，由 `panta_quality_prereqs` 生成 moc 等编译输入和数据库。CMake 配置审计实际分层图，CI 独立分层 job 检查 Cargo 图和 CMake 回归夹具。
 
