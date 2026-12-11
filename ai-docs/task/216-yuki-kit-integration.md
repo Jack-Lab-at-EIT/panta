@@ -36,7 +36,13 @@
 - `actionlint .github/workflows/*.yml` 通过。yuki-kit PR #3 已合并，目标提交的 main CI 通过。 [yuki-kit main CI](https://github.com/Jack-Lab-at-EIT/yuki-kit/actions/runs/48746624223)
 - 分领域独立评审覆盖 CI、打包、引导与选测。复核发现测试清单与迁移后的构建编排需触发原生套件，已补齐规则和回归。最终独立评审发现普通工具源码变更会额外触发分层检查，已恢复原范围并由评审复核。发布前复审同步了仓库目录图中的外部 kit 与工程工具目录，并让新工具包清单沿用 Windows 编译器冒烟检查，覆盖清单单独变更的场景。
 
-Panta Windows 和 Linux 托管矩阵待本分支发布后验证。
+Panta PR #171 的 Linux 构建与原生测试、Windows 编译器冒烟及 main CI 已通过。 [PR CI](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/48796239697) · [main CI](https://github.com/Jack-Lab-at-EIT/panta/actions/runs/48797327153)
+
+### kit 依赖跟进
+
+将两个 kit 依赖同时更新到合并后的 `8d014f296e577864515cb053ecd14af9c5e9622d`。kit PR #2 保留 `windows-sys 0.61.2`、`windows-link 0.2.1`，并在 kit 审计拒绝这两个包的重复版本。Panta 继续使用原有审计规则。 [kit PR #2](https://github.com/Jack-Lab-at-EIT/yuki-kit/pull/2)
+
+- 2026-12-11，在 Panta 更新分支使用 CI 锁定的 cargo-deny 0.20.2，`--locked --offline --all-features check` 的通告、依赖、许可证与来源检查通过。锁文件只更新两个 kit 包的 Git 来源，`windows-sys` 和 `windows-link` 各只有一个版本。
 
 ## 风险与回退
 
