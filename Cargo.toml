@@ -33,8 +33,8 @@ license = "Apache-2.0"
 repository = "https://github.com/Yuki-Nagori/panta"
 
 [workspace.dependencies]
-yuki-platform = { git = "https://github.com/Jack-Lab-at-EIT/yuki-kit", version = "0.1.0", rev = "4cde9d9e7f4f25447e6534417ddbc4877b515924" }
-yuki-xtask = { git = "https://github.com/Jack-Lab-at-EIT/yuki-kit", version = "0.1.0", rev = "4cde9d9e7f4f25447e6534417ddbc4877b515924" }
+yuki-platform = { git = "https://github.com/Jack-Lab-at-EIT/yuki-kit", version = "0.1.0", rev = "8d014f296e577864515cb053ecd14af9c5e9622d" }
+yuki-xtask = { git = "https://github.com/Jack-Lab-at-EIT/yuki-kit", version = "0.1.0", rev = "8d014f296e577864515cb053ecd14af9c5e9622d" }
 fs4 = { version = "1.1.0", default-features = false, features = ["sync"] }
 panta-build = { path = "crates/panta-build", version = "0.1.0" }
 panta-mesh = { path = "crates/panta-mesh", version = "0.1.0" }

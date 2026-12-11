@@ -1150,7 +1150,7 @@ dependencies = [
 [[package]]
 name = "yuki-platform"
 version = "0.1.0"
-source = "git+https://github.com/Jack-Lab-at-EIT/yuki-kit?rev=4cde9d9e7f4f25447e6534417ddbc4877b515924#4cde9d9e7f4f25447e6534417ddbc4877b515924"
+source = "git+https://github.com/Jack-Lab-at-EIT/yuki-kit?rev=8d014f296e577864515cb053ecd14af9c5e9622d#8d014f296e577864515cb053ecd14af9c5e9622d"
 dependencies = [
  "cc",
  "libc",
@@ -1161,7 +1161,7 @@ dependencies = [
 [[package]]
 name = "yuki-xtask"
 version = "0.1.0"
-source = "git+https://github.com/Jack-Lab-at-EIT/yuki-kit?rev=4cde9d9e7f4f25447e6534417ddbc4877b515924#4cde9d9e7f4f25447e6534417ddbc4877b515924"
+source = "git+https://github.com/Jack-Lab-at-EIT/yuki-kit?rev=8d014f296e577864515cb053ecd14af9c5e9622d#8d014f296e577864515cb053ecd14af9c5e9622d"
 dependencies = [
  "serde_json",
  "yuki-platform",
