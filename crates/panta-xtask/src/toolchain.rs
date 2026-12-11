@@ -9,7 +9,7 @@ use std::process::Command;
 use crate::paths::{native_build_dir, repository_root, target_root};
 use yuki_platform::host::{HOST_ARCH, HOST_OS, HOST_OS_NAME, HostOs};
 
-#[path = "../support/rust/temp_directory.rs"]
+#[path = "../../../tests/support/rust/temp_directory.rs"]
 mod temp_directory;
 
 pub(super) fn run(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {

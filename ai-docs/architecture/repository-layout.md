@@ -19,15 +19,15 @@ panta/
 ├── Cargo.toml / Cargo.lock    # Rust workspace 与依赖锁（任务 001 已落地）
 ├── rust-toolchain.toml        # 固定 Rust 工具链
 ├── crates/
-│   ├── yuki-platform/         # 可独立构建的 Rust 宿主、文件和进程原语
 │   ├── launcher/              # 应用入口与 native 构建调度
-│   ├── panta-build/           # 工具供给、构建与质量 runner 支持
+│   ├── panta-build/           # 工具供给、构建与验证环境
 │   ├── panta-cli/、panta-dslc/ # 应用命令与 .pa CLI
 │   ├── panta-core/            # 工程服务、运行时与操作编排
 │   ├── panta-dsl-core/        # .pa parser、Artifact、诊断与生成
 │   ├── panta-ffi/             # CXX 契约与 Rust staticlib
 │   ├── panta-file-exchange/          # 导入准备与来源快照
-│   └── panta-mesh/            # Surface/Volume Mesh IR 与校验
+│   ├── panta-mesh/            # Surface/Volume Mesh IR 与校验
+│   └── panta-xtask/           # 质量命令、分层与受影响测试编排
 ├── native/
 │   ├── CMakeLists.txt、CMakePresets.json
 │   ├── app/、bridge/、ffi/、qt-adapter/、i18n/
@@ -41,7 +41,7 @@ panta/
 │   ├── branding/、icons/
 ├── prototypes/shell/          # HTML/SVG 原型；shell.js 也是 QML 回归资源输入
 ├── resources/{i18n,materials}/
-└── tests/                     # Cargo 编排及测试；详见 tests/README.md
+└── tests/                     # 集成测试、夹具及性能基准；详见 tests/README.md
     ├── rust/、cpp/、qml/       # 按语言 / 模块组织功能回归
     ├── integration/           # Cargo native/QML 聚合入口
     ├── support/               # 跨功能 / 性能测试共享的 Rust、Qt、QML 辅助代码
@@ -49,7 +49,7 @@ panta/
     └── performance/           # cpu/、gpu/、support/；cargo performance 手动运行
 ```
 
-目录树只用于定位当前文件。crate、native target 与 QML module 的职责和允许依赖集中维护在[分层标准](../standards/layering.md)；`.pa` 工具链见[DSL 模块说明](../modules/dsl-engine-and-toolchain.md)，CXX 构建边界见[构建说明](build-and-development.md)。新增职责只在相应架构主题和 task 中记录，避免在目录图重复维护依赖表。
+目录树只用于定位当前文件。Cargo 通过固定 Git rev 接入 yuki-kit 的 `yuki-platform` 与 `yuki-xtask`。crate、native target 与 QML module 的职责和允许依赖集中维护在[分层标准](../standards/layering.md)；`.pa` 工具链见[DSL 模块说明](../modules/dsl-engine-and-toolchain.md)，CXX 构建边界见[构建说明](build-and-development.md)。新增职责只在相应架构主题和 task 中记录，避免在目录图重复维护依赖表。
 
 ## 新增文件原则
 

@@ -49,14 +49,6 @@ pub(super) fn miri(arguments: &[String]) -> Result<(), Box<dyn Error>> {
         ]);
         run("安装 Miri 工具链", install)?;
     }
-    miri_test(&[
-        "-p",
-        "yuki-platform",
-        "--features",
-        "crash-reporting",
-        "--test",
-        "crash_handler",
-    ])?;
     if focused {
         miri_test(&[
             "-p",

@@ -15,9 +15,15 @@ const CARGO_LLVM_COV_VERSION: &str = "0.9.1";
 
 const FUNCTIONS_MINIMUM: u64 = 85;
 const LINES_MINIMUM: u64 = 85;
-const IGNORED_SOURCE_REGEX: &str = r"[/\\](panta-launcher|panta-tests|panta-build)[/\\]";
+const IGNORED_SOURCE_REGEX: &str =
+    r"[/\\](panta-launcher|panta-tests|panta-build|panta-xtask)[/\\]";
 // 保持既有业务统计边界；这些构建/调度代码的覆盖缺口登记于任务 032。
-const EXCLUDED_PACKAGES: &[&str] = &["panta-launcher", "panta-tests", "panta-build"];
+const EXCLUDED_PACKAGES: &[&str] = &[
+    "panta-launcher",
+    "panta-tests",
+    "panta-build",
+    "panta-xtask",
+];
 
 pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let tool = ensure_cargo_tool("cargo-llvm-cov", CARGO_LLVM_COV_VERSION)?;
@@ -37,6 +43,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
         "commit": commit, "working_tree_dirty": dirty,
         "rustc": rustc, "cargo_llvm_cov": tool_version,
         "excluded_packages": EXCLUDED_PACKAGES,
+        "external_source_ownership": "yuki-platform is maintained and covered by yuki-kit; this report gates Panta workspace members",
         "minimum_percent": {"functions": FUNCTIONS_MINIMUM, "lines": LINES_MINIMUM},
         "branch_coverage": "not measured",
         "scope": "cargo-llvm-cov default filters; inline tests remain included",

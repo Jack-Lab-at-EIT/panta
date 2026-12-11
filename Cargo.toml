@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/yuki-platform",
     "crates/launcher",
     "crates/panta-build",
+    "crates/panta-xtask",
     "crates/panta-core",
     "crates/panta-mesh",
     "crates/panta-file-exchange",
@@ -13,7 +13,7 @@ members = [
     "crates/panta-ffi",
     "tests",
 ]
-# 根目录默认成员固定为桌面入口：workspace 有多个可执行（panta-dslc、panta-cli、panta-tests）
+# 根目录默认成员固定为桌面入口：workspace 有多个可执行（panta-dslc、panta-cli、panta-xtask）
 # 后，裸 `cargo run` 无法自动选择，按 004/040 的入口约定仍默认启动主窗口。
 # 默认成员同时收窄裸 build/test 的范围，全量检查必须显式 `--workspace`（CI 即如此）。
 default-members = ["crates/launcher"]
@@ -33,7 +33,8 @@ license = "Apache-2.0"
 repository = "https://github.com/Yuki-Nagori/panta"
 
 [workspace.dependencies]
-yuki-platform = { path = "crates/yuki-platform", version = "0.1.0" }
+yuki-platform = { git = "https://github.com/Jack-Lab-at-EIT/yuki-kit", version = "0.1.0", rev = "4cde9d9e7f4f25447e6534417ddbc4877b515924" }
+yuki-xtask = { git = "https://github.com/Jack-Lab-at-EIT/yuki-kit", version = "0.1.0", rev = "4cde9d9e7f4f25447e6534417ddbc4877b515924" }
 fs4 = { version = "1.1.0", default-features = false, features = ["sync"] }
 panta-build = { path = "crates/panta-build", version = "0.1.0" }
 panta-mesh = { path = "crates/panta-mesh", version = "0.1.0" }

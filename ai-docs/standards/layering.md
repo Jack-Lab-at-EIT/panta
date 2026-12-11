@@ -26,19 +26,20 @@ STEP shape 仓库由 Native 几何适配持有（126）。Rust 的 `panta-mesh` 
 
 - `yuki-*` 用于可脱离 Panta 独立构建、测试和维护的 Rust 库。公共接口使用库自身的类型，工程、格式或界面策略由调用方拥有。`yuki-*` 禁止依赖 `panta-*`，该约束按 Cargo 的真实包名覆盖普通、构建、开发、可选和目标特定依赖。
 - `panta-*` 用于产品领域、应用、适配器及工程工具。实际复用关系写入允许边。优先在现有模块内收敛接口，出现明确的独立消费者、生命周期或编译隔离需求时再建 crate。
-- `yuki-platform` 集中 Rust 侧的宿主、路径、文件、进程和系统 SDK 原语。`file-publication`、`crash-reporting` 与 `sdk-discovery` 按消费者启用目标平台能力。Panta 在自身模块选择工具制品、工作目录、日志标识和部署流程。可提取库自行声明 Cargo 包元数据，测试可独立运行。独立仓库与发布方式由后续实际维护需求决定。[任务 187](../task/187-platform-crate-boundaries.md)
+- `yuki-platform` 集中 Rust 侧的宿主、路径、文件、进程和系统 SDK 原语。`file-publication`、`crash-reporting` 与 `sdk-discovery` 按消费者启用目标平台能力。Panta 在自身模块选择工具制品、工作目录、日志标识和部署流程。两个 kit 依赖通过同一 Git rev 锁定。平台库的独立测试归 yuki-kit，Panta 验证产品调用链。工程工具 `yuki-xtask` 仅由 `panta-xtask` 直接依赖。[任务 216](../task/216-yuki-kit-integration.md)
 
 ### Rust 层级
 
-| 层级 | 当前成员 | 允许的仓库内依赖 | 说明 |
+| 层级 | 当前成员 | 允许的本仓及 kit 依赖 | 说明 |
 |---|---|---|---|
-| Rust L1：可提取的平台库 | `yuki-platform` | 不依赖其他 workspace crate | Rust 宿主、路径、文件、进程及系统 SDK 原语 |
+| 外部平台库 | `yuki-platform` | — | yuki-kit 提供宿主、路径、文件、进程及系统 SDK 原语 |
 | Rust L1：产品基础库 | `panta-build`、`panta-dsl-core`、`panta-mesh` | `panta-build → yuki-platform` | 构建工具、DSL 核心、网格 IR 与内部资产 |
 | Rust L2：领域适配与工具入口 | `panta-file-exchange`、`panta-dslc` | `panta-file-exchange → panta-mesh, yuki-platform`，`panta-dslc → panta-dsl-core` | 外部文件交换与 DSL 命令行工具 |
 | Rust L3：应用 / 工程服务 | `panta-core` | `panta-core → panta-file-exchange, panta-mesh, panta-dsl-core, yuki-platform` | 编排工程状态、资产和领域服务 |
 | Rust L4：语言边界 | `panta-ffi` | `panta-ffi → panta-core, panta-mesh, panta-build, yuki-platform` | DTO、错误、句柄转换与服务转发 |
 | Rust L5：应用消费者与桌面启动组合根 | `panta-cli`、`panta-launcher` | `panta-cli → panta-core`，`panta-launcher → panta-ffi, panta-build, panta-dsl-core, yuki-platform` | CLI 适配应用命令，launcher 组装并启动 native app |
-| 测试工具（生产层外） | `panta-tests`、`tests/` | `panta-tests → panta-build, yuki-platform`，测试可依赖被测 crate | 验证消费者 |
+| 工程工具（生产层外） | `panta-xtask` | `panta-xtask → panta-build, yuki-platform, yuki-xtask` | 质量命令与选测 |
+| 集成测试（生产层外） | `panta-tests`、`tests/` | `panta-tests → panta-build`，测试可依赖被测 crate | 验证消费者 |
 
 ### Native 层级
 

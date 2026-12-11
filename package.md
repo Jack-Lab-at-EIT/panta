@@ -25,7 +25,7 @@ macOS 先在系统临时目录部署 Qt 并检查动态库和签名，通过后�
 可用 Rust 冒烟测试验证安装包中的网格子进程。参数为安装目录，与 CI 使用同一入口。
 
 ```sh
-cargo panta-run --locked -p panta-tests -- package-mesh-worker target/package/debug
+cargo panta-run --locked -p panta-xtask -- package-mesh-worker target/package/debug
 ```
 
 ## Gmsh 运行组件

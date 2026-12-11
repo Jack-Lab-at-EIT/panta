@@ -51,7 +51,7 @@ Cargo 按锁定清单将 LLVM、CMake、Ninja、Qt 和 native SDK 安装到 `.to
 | `cargo coverage` | 运行 Rust 覆盖率门禁，当前要求全局函数和行覆盖率均不低于 85%；CI 在 nightly 执行完整覆盖率。`cargo coverage native` 生成 C++ 报告 artifact，当前不设阈值。其余门槛规划见任务 032（deferred）。 |
 | `cargo performance` | 手动运行 CPU / GPU 性能套件，不纳入常规测试门禁；Rust Criterion 微基准、剖析和对比命令见[性能模块](ai-docs/modules/performance.md)。 |
 | `cargo hyperfine --runs 15 <命令>` | 按需下载并校验托管的 hyperfine 2.0.0，再执行命令级性能测量。 |
-| `cargo run --locked --package panta-tests -- toolchain` | 检查 Cargo 托管的编译、格式和构建工具。 |
+| `cargo run --locked --package panta-xtask -- toolchain` | 检查 Cargo 托管的编译、格式和构建工具。 |
 | `cargo run -p panta-dslc -- check resources/i18n/panta-cn.pa` | 校验 `.pa` 语言字典；`format --check` 检查格式。 |
 
 桌面 Home 的 File Exchange 分组提供 Import 和 Export。使用 `Home → Export` 导出几何或网格，或使用 `Results → Export Results` 导出导入结果或历史作业帧。选择资产和格式后点 `OK`，在保存窗口选择输出位置。支持的格式、数据类型和模块分工见 [File Exchange 文件交换](ai-docs/architecture/file-exchange.md)。

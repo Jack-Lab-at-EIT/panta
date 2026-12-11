@@ -128,9 +128,9 @@ pub(super) fn run(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
         [
             "--locked",
             "-p",
-            "panta-tests",
+            "panta-xtask",
             "--bin",
-            "panta-tests",
+            "panta-xtask",
             "performance::tests",
             "--",
             "--ignored",
