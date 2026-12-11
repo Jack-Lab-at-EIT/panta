@@ -1,7 +1,7 @@
 /// CaeViewport 实现：持有后端中立的 RenderScene，经 ViewportBackend
 /// 适配层驱动渲染；第三方实现细节全部在 src/vtk/。
 #include "mesh_source.hpp"
-#include "vtk/vtk_viewport.hpp"
+#include "vtk/viewport/vtk_viewport.hpp"
 #include <QColor>
 #include <QObject>
 #include <QPointF>

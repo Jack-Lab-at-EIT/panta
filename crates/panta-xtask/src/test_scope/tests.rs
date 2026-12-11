@@ -751,6 +751,33 @@ fn empty_and_unknown_inputs_request_complete_quality_and_test_ranges() -> Result
 }
 
 #[test]
+fn vtk_viewport_subdirectories_select_visualization_consumers() -> Result<(), Box<dyn Error>> {
+    let root = repository_root()?;
+    let labels = BTreeSet::from([
+        "visualization".into(),
+        "bridge".into(),
+        "app".into(),
+        "qml".into(),
+    ]);
+    for path in [
+        "native/visualization/src/vtk/viewport/vtk_viewport.cpp",
+        "native/visualization/src/vtk/platform/vtk_native_surface_wayland.cpp",
+        "native/visualization/src/vtk/platform/vtk_viewport_wayland_input.cpp",
+        "native/visualization/src/vtk/platform/vtk_native_surface.mm",
+        "native/visualization/src/vtk/scene/surface_mesh.cpp",
+    ] {
+        let plan = make_plan(&[path.into()], &root)?;
+        assert!(
+            !plan.full && plan.native && plan.cpp && plan.cpp_lint,
+            "{path}"
+        );
+        assert_eq!(plan.native_labels, labels, "{path}");
+        assert!(plan.packages_l1.is_empty(), "{path}");
+    }
+    Ok(())
+}
+
+#[test]
 fn vtk_io_changes_select_vtk_io_and_downstream_native_labels() -> Result<(), Box<dyn Error>> {
     let root = repository_root()?;
     let labels = BTreeSet::from([

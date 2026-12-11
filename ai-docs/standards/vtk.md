@@ -16,6 +16,7 @@ VTK 对象，原生视口负责 VTK WebGPU 生命周期、平台 surface 与 Qt 
 
 - SDK 必须提供 `VTK::RenderingWebGPU`、`VTK::RenderingUI` 以及对应头文件；生产配置启用 `VTK_ENABLE_WEBGPU=ON`，关闭 Qt 组，不链接 `GUISupportQtQuick`/`RenderingQt`。
 - VTK render window 使用 `vtkWebGPURenderWindow`；macOS 使用 `vtkCocoaHardwareWindow`/`vtkCocoaHardwareView` 承载原生 Cocoa surface，并通过 Metal layer 与 Qt Quick 窗口协调；Linux 使用 `vtkWaylandHardwareWindow` 的 Wayland surface，但嵌入 Qt Quick 时必须挂到 `wl_subsurface`，不能直接复用覆盖整个窗口的顶层 `wl_surface`；当前构建关闭 X11；Windows 使用 `vtkWin32HardwareWindow` 子 HWND。
+- Linux 的 Wayland surface 和指针转发分别由 `src/vtk/platform/vtk_native_surface_wayland.cpp`、`src/vtk/platform/vtk_viewport_wayland_input.cpp` 负责。子 surface 使用空输入区域，Qt Quick 将按钮、移动和滚轮事件转换到 VTK 缓冲区坐标，再调用通用交互器。窗口具备 `wp_viewporter` 时按实际 DPR 渲染并映射到逻辑尺寸；缺少该协议时渲染逻辑尺寸缓冲区。Qt 继续拥有顶层 surface 和 compositor 句柄。
 - `CaeViewport` 与 `ViewportBackend` 保持公共边界，`src/vtk/` 适配器和原生 view/layer/surface 桥接隐藏 VTK、AppKit、Win32 和 Wayland 类型；QML 公共头不暴露第三方类型。
 - Qt Quick 不负责创建 VTK 的 OpenGL scenegraph 资源；不得重新引入 `QQuickVTKItem`、Qt OpenGL scenegraph 适配或双路径兼容实现。
 - 视口实现必须验证原生 view/layer 的尺寸、高 DPI、隐藏/恢复、重建、输入事件和窗口销毁顺序；offscreen 测试只覆盖模块加载/类型创建等不需要真实 GPU surface 的边界。

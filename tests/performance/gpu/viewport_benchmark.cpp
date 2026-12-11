@@ -25,7 +25,7 @@
 #include <qtestsupport_gui.h>
 #include <ratio>
 #include <vector>
-#include <vtk_viewport.hpp>
+#include <viewport/vtk_viewport.hpp>
 
 namespace {
 

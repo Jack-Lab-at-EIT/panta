@@ -2,7 +2,7 @@
 
 - 状态：deferred
 - 阶段：M0
-- 依赖：[005](005-qt-qml-shell.md)（已完成：Qt Quick 主窗口与预编译 Qt 6.11.2 就绪）、[031](031-prebuilt-native-dependencies.md)（WebGPU 硬件窗口制品已登记）
+- 依赖：[005](005-qt-qml-shell.md)（已完成：Qt Quick 主窗口与预编译 Qt 6.11.2 就绪）、[031](031-prebuilt-native-dependencies.md)（WebGPU 硬件窗口制品已登记）、[038](038-native-sdk-artifact-production.md)（已生产 WebGPU 硬件窗口制品）
 - 优先级：P0
 - 负责人：Yuki
 - 创建 / 更新：2026-09-16 / 2026-10-14

@@ -1,29 +1,19 @@
-/// Windows/Wayland 原生 surface 桥接。Windows 使用子 HWND；Wayland 把
-/// wl_subsurface 挂到 Qt Quick 的顶层 wl_surface。
+/// 将 VTK Vulkan 子 surface 接入 Qt Quick 的 Wayland 顶层窗口。
 #include "vtk_native_surface.hpp"
-
 #include <QGuiApplication>
+#include <QMargins>
+#include <QPoint>
 #include <QPointF>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSize>
 #include <QtGlobal>
-#include <vtkHardwareWindow.h>
-
-#if defined(Q_OS_WIN)
-#include <vtkWin32HardwareWindow.h>
-// windef/winuser 是 HWND、SetWindowPos 等符号的 granular provider；伞头
-// windows.h 不能删除：它按 winnt → winbase → winuser 次序装配的宏与类型
-// 前提无法被拆分头重提供，单独删除后 granular 头直接编译失败（PSLIST_
-// HEADER 等）。保留伞头是登记例外，见 standards/comments.md。
-#include <windef.h>
-#include <windows.h> // NOLINT(misc-include-cleaner)
-#include <winuser.h>
-#elif defined(Q_OS_LINUX)
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <panta-viewporter-client.h>
 #include <qguiapplication_platform.h>
+#include <vtkHardwareWindow.h>
 #include <vtkObjectFactory.h>
 #include <vtkSetGet.h>
 #include <vtkWaylandHardwareWindow.h>
@@ -43,13 +33,16 @@ class PantaWaylandHardwareWindow final : public vtkWaylandHardwareWindow {
 
         void set_qt_surface(wl_display* display, wl_compositor* compositor, wl_surface* parent) {
         DisplayId = display;
-        Compositor = compositor;
+        // VTK 基类析构会释放其 Compositor 成员，Qt 的借用句柄单独保存。
+        QtCompositor = compositor;
         ParentSurface = parent;
         OwnDisplay = false;
     }
 
     void Create() override {
-        if (DisplayId == nullptr || Compositor == nullptr || ParentSurface == nullptr) {
+        // RenderWindow 初始化时可能再次调用 Create，沿用已接入的子 surface。
+        if (Surface != nullptr || DisplayId == nullptr || QtCompositor == nullptr ||
+            ParentSurface == nullptr) {
             return;
         }
 
@@ -59,24 +52,44 @@ class PantaWaylandHardwareWindow final : public vtkWaylandHardwareWindow {
         }
         wl_registry_add_listener(Registry, &registry_listener, this);
         if (wl_display_roundtrip(DisplayId) < 0 || Subcompositor == nullptr) {
+            Destroy();
             return;
         }
 
-        Surface = wl_compositor_create_surface(Compositor);
+        Surface = wl_compositor_create_surface(QtCompositor);
         if (Surface == nullptr) {
+            Destroy();
             return;
         }
         Subsurface = wl_subcompositor_get_subsurface(Subcompositor, Surface, ParentSurface);
         if (Subsurface == nullptr) {
-            wl_surface_destroy(Surface);
-            Surface = nullptr;
+            Destroy();
             return;
         }
         wl_subsurface_set_desync(Subsurface);
+        if (Viewporter != nullptr) {
+            Viewport = wp_viewporter_get_viewport(Viewporter, Surface);
+        }
+        // 让宿主 Qt Quick 处理视口输入及窗口缩放命中。
+        wl_region* empty_input = wl_compositor_create_region(QtCompositor);
+        if (empty_input == nullptr) {
+            Destroy();
+            return;
+        }
+        wl_surface_set_input_region(Surface, empty_input);
+        wl_region_destroy(empty_input);
         Mapped = true;
     }
 
     void Destroy() override {
+        if (Viewport != nullptr) {
+            wp_viewport_destroy(Viewport);
+            Viewport = nullptr;
+        }
+        if (Viewporter != nullptr) {
+            wp_viewporter_destroy(Viewporter);
+            Viewporter = nullptr;
+        }
         if (Subsurface != nullptr) {
             wl_subsurface_destroy(Subsurface);
             Subsurface = nullptr;
@@ -93,20 +106,33 @@ class PantaWaylandHardwareWindow final : public vtkWaylandHardwareWindow {
             wl_registry_destroy(Registry);
             Registry = nullptr;
         }
+        Position = {};
+        LogicalSize = {};
         Mapped = false;
     }
 
-    void set_geometry(const QPointF& position, const QSize& pixel_size, int scale) {
+    [[nodiscard]] bool has_viewport() const { return Viewport != nullptr; }
+
+    bool set_geometry(const QPoint& position, const QSize& pixel_size, const QSize& logical_size) {
         // 刻意绕过 vtkWaylandHardwareWindow::SetSize——其按基类自有 surface
         // 语义实现；本类以自管 wl_subsurface 承载几何，仅需基类尺寸簿记。
         // NOLINTNEXTLINE(bugprone-parent-virtual-call)
         vtkWindow::SetSize(pixel_size.width(), pixel_size.height());
         if (Subsurface == nullptr || Surface == nullptr) {
-            return;
+            return false;
         }
-        wl_surface_set_buffer_scale(Surface, std::max(1, scale));
-        wl_subsurface_set_position(Subsurface, qRound(position.x()), qRound(position.y()));
-        wl_surface_commit(Surface);
+        // Vulkan 缓冲按实际 DPR 分配，viewporter 把它映射回 Qt 的逻辑尺寸。
+        if (Viewport != nullptr && LogicalSize != logical_size) {
+            wp_viewport_set_destination(Viewport, logical_size.width(), logical_size.height());
+            LogicalSize = logical_size;
+            wl_surface_commit(Surface);
+        }
+        if (Position == position) {
+            return false;
+        }
+        wl_subsurface_set_position(Subsurface, position.x(), position.y());
+        Position = position;
+        return true;
     }
 
   protected:
@@ -121,6 +147,10 @@ class PantaWaylandHardwareWindow final : public vtkWaylandHardwareWindow {
             std::strcmp(interface, wl_subcompositor_interface.name) == 0) {
             self->Subcompositor = static_cast<wl_subcompositor*>(wl_registry_bind(
                 registry, name, &wl_subcompositor_interface, std::min(version, 1u)));
+        } else if (self->Viewporter == nullptr &&
+                   std::strcmp(interface, wp_viewporter_interface.name) == 0) {
+            self->Viewporter = static_cast<wp_viewporter*>(
+                wl_registry_bind(registry, name, &wp_viewporter_interface, 1u));
         }
     }
 
@@ -131,73 +161,21 @@ class PantaWaylandHardwareWindow final : public vtkWaylandHardwareWindow {
         &PantaWaylandHardwareWindow::registry_global_remove,
     };
 
+    wl_compositor* QtCompositor = nullptr;
     wl_surface* ParentSurface = nullptr;
     wl_subcompositor* Subcompositor = nullptr;
     wl_subsurface* Subsurface = nullptr;
+    wp_viewporter* Viewporter = nullptr;
+    wp_viewport* Viewport = nullptr;
+    QPoint Position;
+    QSize LogicalSize;
 };
 
 vtkStandardNewMacro(PantaWaylandHardwareWindow);
 
 } // namespace
-#endif
 
 namespace panta::visualization {
-
-#if defined(Q_OS_WIN)
-
-namespace {
-
-// Qt winId() 以 quintptr 承载原生 HWND，VTK SetParentId 以 void* 消费；
-// 两侧 API 均无类型化通道，句柄回传转换集中在此豁免性能检查。
-void* qt_native_handle_to_void(quintptr handle) {
-    // NOLINTNEXTLINE(performance-no-int-to-ptr)
-    return reinterpret_cast<void*>(handle);
-}
-
-} // namespace
-
-NativeHardwareWindow create_native_hardware_window(QQuickWindow* window) {
-    const auto parent_handle = window != nullptr ? window->winId() : quintptr{0};
-    auto* hardware = vtkWin32HardwareWindow::New();
-    hardware->SetParentId(qt_native_handle_to_void(parent_handle));
-    return NativeHardwareWindow{hardware};
-}
-
-bool attach_native_surface(QQuickWindow*, QQuickItem*, vtkHardwareWindow* hardware,
-                           NativeSurface& surface) {
-    surface.view = hardware != nullptr ? hardware->GetGenericWindowId() : nullptr;
-    return surface.view != nullptr;
-}
-
-void sync_native_surface(QQuickWindow*, QQuickItem* item, vtkHardwareWindow* hardware,
-                         NativeSurface& surface) {
-    auto* child = static_cast<HWND>(surface.view);
-    if (child == nullptr || item == nullptr || hardware == nullptr || item->window() == nullptr) {
-        return;
-    }
-    const QPointF position = item->mapToScene(QPointF(0, 0));
-    const qreal scale = item->window()->devicePixelRatio();
-    const int width = qMax(1, qRound(item->width() * scale));
-    const int height = qMax(1, qRound(item->height() * scale));
-    hardware->SetSize(width, height);
-    SetWindowPos(child, HWND_TOP, qRound(position.x() * scale), qRound(position.y() * scale), width,
-                 height, SWP_NOACTIVATE | SWP_NOOWNERZORDER);
-}
-
-void set_native_surface_visible(NativeSurface& surface, bool visible) {
-    if (auto* child = static_cast<HWND>(surface.view); child != nullptr) {
-        ShowWindow(child, visible ? SW_SHOW : SW_HIDE);
-    }
-}
-
-void detach_native_surface(NativeSurface& surface) {
-    if (auto* child = static_cast<HWND>(surface.view); child != nullptr) {
-        ShowWindow(child, SW_HIDE);
-    }
-    surface = {};
-}
-
-#elif defined(Q_OS_LINUX)
 
 NativeHardwareWindow create_native_hardware_window(QQuickWindow* window) {
     // nativeInterface<T>() 的兼容约束按接收者静态类型解析：QCoreApplication*
@@ -219,24 +197,31 @@ NativeHardwareWindow create_native_hardware_window(QQuickWindow* window) {
 
 bool attach_native_surface(QQuickWindow*, QQuickItem*, vtkHardwareWindow* hardware,
                            NativeSurface& surface) {
-    auto* wayland = vtkWaylandHardwareWindow::SafeDownCast(hardware);
+    auto* wayland = PantaWaylandHardwareWindow::SafeDownCast(hardware);
     surface.view = wayland != nullptr ? wayland->GetWindowId() : nullptr;
     surface.host = wayland != nullptr ? wayland->GetDisplayId() : nullptr;
+    // 缺少 viewporter 时直接渲染逻辑尺寸，避免分数 DPR 违反 buffer scale 的整除约束。
+    surface.logical_size_buffer = wayland != nullptr && !wayland->has_viewport();
     return surface.view != nullptr && surface.host != nullptr;
 }
 
 void sync_native_surface(QQuickWindow* window, QQuickItem* item, vtkHardwareWindow* hardware,
-                         NativeSurface&) {
+                         NativeSurface& surface) {
     auto* wayland = PantaWaylandHardwareWindow::SafeDownCast(hardware);
     if (wayland == nullptr || window == nullptr || item == nullptr) {
         return;
     }
     const QPointF position = item->mapToScene(QPointF(0, 0));
-    const qreal scale = window->devicePixelRatio();
-    wayland->set_geometry(
-        QPointF(qRound(position.x()), qRound(position.y())),
+    const QMargins frame = window->frameMargins();
+    const qreal scale = surface.render_scale(window->devicePixelRatio());
+    const bool moved = wayland->set_geometry(
+        QPoint(qRound(position.x()) + frame.left(), qRound(position.y()) + frame.top()),
         QSize(qMax(1, qRound(item->width() * scale)), qMax(1, qRound(item->height() * scale))),
-        qMax(1, qRound(scale)));
+        QSize(qMax(1, qRound(item->width())), qMax(1, qRound(item->height()))));
+    if (moved) {
+        // 子 surface 的位置在宿主 surface 下次提交时生效。
+        window->update();
+    }
 }
 
 void set_native_surface_visible(NativeSurface& surface, bool visible) {
@@ -251,18 +236,5 @@ void set_native_surface_visible(NativeSurface& surface, bool visible) {
     wl_surface_commit(view);
 }
 void detach_native_surface(NativeSurface& surface) { surface = {}; }
-
-#else
-
-NativeHardwareWindow create_native_hardware_window(QQuickWindow*) { return NativeHardwareWindow{}; }
-
-bool attach_native_surface(QQuickWindow*, QQuickItem*, vtkHardwareWindow*, NativeSurface&) {
-    return false;
-}
-void sync_native_surface(QQuickWindow*, QQuickItem*, vtkHardwareWindow*, NativeSurface&) {}
-void set_native_surface_visible(NativeSurface&, bool) {}
-void detach_native_surface(NativeSurface& surface) { surface = {}; }
-
-#endif
 
 } // namespace panta::visualization

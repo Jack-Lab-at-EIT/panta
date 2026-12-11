@@ -18,7 +18,7 @@ cargo panta-run --locked --release -p panta-launcher -- package "target/package/
 | Windows x86_64 | `bin/panta.exe` |
 | Linux x86_64 | `bin/panta` |
 
-安装目录包含桌面程序、Qt/QML 运行库、应用链接的原生依赖，以及许可证、SDK 来源记录和 SBOM。交付时保持相对目录结构。macOS 包验证应用签名完整性，未做 Developer ID 签名或公证。Linux 目标机仍需满足系统库要求。当前交付形式是可搬迁目录及其归档，平台安装器另行规划。
+安装目录包含桌面程序、Qt/QML 运行库、应用链接的原生依赖，以及许可证、SDK 来源记录和 SBOM。交付时保持相对目录结构。macOS 包验证应用签名完整性，未做 Developer ID 签名或公证。Linux 目标机需满足 [Wayland、图形驱动与系统库要求](ai-docs/standards/dependency-acquisition.md#linux-开发与运行)。当前交付形式是可搬迁目录及其归档，平台安装器另行规划。
 
 macOS 先在系统临时目录部署 Qt 并检查动态库和签名，通过后才将 `panta.app` 发布到指定目录。部署失败时保留已有应用包。成功发布替换整个 `panta.app`，同目录的其他文件保持原样。
 

@@ -26,8 +26,15 @@ Cargo 按锁定清单将 LLVM、CMake、Ninja、Qt 和 native SDK 安装到 `.to
 | 平台 | 需要预装 |
 |---|---|
 | macOS（arm64；最低 14.4） | git、[rustup](https://rustup.rs)、Apple 命令行工具（`xcode-select --install`） |
-| Linux | git、[rustup](https://rustup.rs)、C 编译器及 OpenGL/Wayland 前置；Debian/Ubuntu 需要 `pkg-config`、`libgl-dev`、`libegl1`、`libxkbcommon0`、`libxkbcommon-dev`、`libwayland-dev`、`wayland-protocols`，运行 QML 另需 `libgl1-mesa-dri`。Qt 本身要求 glibc ≥ 2.34；当前 native SDK 的构建基线为 Ubuntu 24.04 / glibc 2.39。 |
+| Linux x86_64 | git、[rustup](https://rustup.rs)、glibc 2.39 或更新版，及 [Linux 构建前置](ai-docs/standards/dependency-acquisition.md#linux-开发与运行)。桌面视口使用 Wayland 与 Vulkan。 |
 | Windows x64 | git、[rustup](https://rustup.rs) 的 MSVC 工具链、Visual Studio Build Tools 2022（C++ 工作负载和 Windows SDK） |
+
+Linux 开发机可在仓库根目录运行以下命令。第一条输出当前发行版对应的安装命令，第二条核对本机前置，两个入口都只读。
+
+```sh
+bash .github/actions/linux-gl-prereqs/host-packages.sh --install-command
+bash .github/actions/linux-gl-prereqs/host-packages.sh --check
+```
 
 ## 常用命令
 

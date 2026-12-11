@@ -45,6 +45,13 @@ class VtkViewport final : public QQuickItem, public ViewportBackend {
   protected:
     void geometryChange(const QRectF& new_geometry, const QRectF& old_geometry) override;
     void itemChange(ItemChange change, const ItemChangeData& value) override;
+#if defined(Q_OS_LINUX)
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
+    void mouseUngrabEvent() override;
+    void wheelEvent(QWheelEvent* event) override;
+#endif
 
   private:
     friend class ViewportInteractionCommand;
@@ -58,12 +65,18 @@ class VtkViewport final : public QQuickItem, public ViewportBackend {
     void update_gate_actors();
     void update_gate_actor_sizes();
     void pick_gate_at(int x, int y);
+#if defined(Q_OS_LINUX)
+    vtkRenderWindowInteractor* pointer_interactor() const;
+    bool forward_pointer_event(const QPointF& local_position, Qt::KeyboardModifiers modifiers,
+                               unsigned long event_id);
+#endif
     void handle_interaction_event(unsigned long event_id, vtkRenderWindowInteractor* interactor);
     void advance_camera_transition();
     void stop_camera_transition();
     /// 排队刷新时同步原生区域，仅状态/像素尺寸改变或恢复显示时提交帧。
     void sync_native_surface();
     void destroy_render_window();
+    void clear_pointer_gesture();
     /// 测试只读生命周期状态，不转移 VTK 对象所有权。
     const void* test_actor_identity() const;
     bool test_has_mapper() const;
@@ -78,7 +91,7 @@ class VtkViewport final : public QQuickItem, public ViewportBackend {
     void test_rotate(const QPoint& from, const QPoint& to);
     void test_zoom(const QPoint& pixel, bool zoom_in);
     [[nodiscard]] QPointF test_model_center_on_screen() const;
-    QSize test_applied_pixel_size() const;
+    QSize applied_pixel_size() const;
     /// 当前没有 render window、hardware window、interactor 或已接入的原生 view。
     bool test_render_resources_absent() const;
     /// 下次初始化用 Dawn 不提供的 backend 预检 adapter，走 device 失败清理。
@@ -88,6 +101,9 @@ class VtkViewport final : public QQuickItem, public ViewportBackend {
 
     struct Impl;
     std::unique_ptr<Impl> impl_;
+#if defined(Q_OS_LINUX)
+    int wayland_wheel_remainder_ = 0;
+#endif
 };
 
 } // namespace panta::visualization

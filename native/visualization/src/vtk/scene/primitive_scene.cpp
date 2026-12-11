@@ -1,7 +1,7 @@
 #include "primitive_scene.hpp"
 
 #include "surface_mesh.hpp"
-#include "welcome/welcome_scene.hpp"
+#include "vtk/welcome/welcome_scene.hpp"
 #include <QColor>
 #include <algorithm>
 #include <array>

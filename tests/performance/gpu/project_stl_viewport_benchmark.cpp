@@ -48,7 +48,7 @@
 #include <windows.h>
 #endif
 
-#include <vtk_viewport.hpp>
+#include <viewport/vtk_viewport.hpp>
 
 using panta::test::finish_project_operation;
 

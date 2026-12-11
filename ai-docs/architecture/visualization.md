@@ -18,7 +18,7 @@ macOS 桥接按 Qt 窗口的设备像素比将内容区转换为 backing 像素�
 
 模型视口默认透视。滚轮在透视模式调整视场角，在正交模式调整显示比例，同时偏移投影中心，让鼠标指着的位置留在原屏幕坐标。相机姿态和深度裁剪范围保持稳定。VTK 画面右侧的悬浮按钮由视口原生覆盖层绘制和命中，与 QML View 工具栏共用 C++ 相机控制器。缩放全部保留观察方向，重置恢复默认方向，两者都居中适配模型并保留投影。投影选择属于视口临时状态。[任务 153](../task/153-viewport-projection-navigation.md) · [任务 154](../task/154-viewport-cursor-zoom.md)
 
-`native/visualization/src/vtk/navigation/` 集中相机姿态、输入映射和方向标记；`VtkViewport` 负责原生窗口、GUI 定时器和刷新编排。相机与命中计算在 CPU 执行，WebGPU 执行场景绘制。无窗口测试验证相机不变量和实际面投影命中；开发侧 CPU 消融基准见 [性能模块](../modules/performance.md)，不能据此推断 GPU 帧率。
+`native/visualization/src/vtk/` 按职责组织。平台窗口、原生 surface 与 Wayland 输入转发位于 `platform/`；`viewport/` 负责 GUI 定时器和刷新编排；`scene/` 管理视口的模型、网格和浇口标记；`navigation/` 集中相机姿态、输入映射和方向标记。相机与命中计算在 CPU 执行，WebGPU 执行场景绘制。无窗口测试验证相机不变量和实际面投影命中；开发侧 CPU 消融基准见 [性能模块](../modules/performance.md)，不能据此推断 GPU 帧率。
 
 ## RenderScene 契约
 
