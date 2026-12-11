@@ -109,6 +109,20 @@
 | 179 | [File Exchange 和 Fill 评审整改](task/179-file-exchange-fill-review.md) | CAE 数据交换 | 174, 178 | done |
 | 193 | [分析准备检查与实际求解输入确认](task/193-analysis-readiness-and-input-review.md) | 应用平台扩展 | 093, 094, 095, 136, 145, 146 | ready |
 
+## 桌面 Agent 队列
+
+收录软件内 Agent 的设计、验证和实施。[Agent 模块设计](modules/agent/README.md)
+
+| 编号 | 任务 | 阶段 | 依赖 | 状态 |
+|---|---|---|---|---|
+| 209 | [桌面 Agent 设计评审与路线](task/209-desktop-agent-design.md) | 桌面 Agent 设计 | — | done |
+| 210 | [结果快照与最大值查询](task/210-agent-result-query.md) | Agent 只读验证 | 161, 175, 189, 209 | ready |
+| 211 | [离线 Agent 运行时](task/211-agent-offline-runtime.md) | Agent 只读验证 | 210 | planned |
+| 212 | [只读 Agent 桌面链路](task/212-agent-read-only-desktop.md) | Agent 只读验证 | 211 | planned |
+| 213 | [Responses 提供方与数据授权](task/213-agent-responses-provider.md) | Agent 模型接入 | 212 | planned |
+| 214 | [Agent 单项写入、确认与撤销](task/214-agent-confirmed-edit.md) | Agent 工程操作 | 212 | deferred |
+| 215 | [Agent 后台作业与停止](task/215-agent-background-jobs.md) | Agent 工程操作 | 174, 199, 214 | deferred |
+
 ## 网格与显示队列
 
 收录几何处理与网格生成、网格与结果资产、模型视口及结果可视化相关任务。

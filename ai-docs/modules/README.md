@@ -10,6 +10,7 @@
 
 | 方向 | 设计说明 | 实施任务 |
 |---|---|---|
+| 桌面 Agent 与只读结果查询（规划） | [Agent 设计](agent/README.md) | [桌面 Agent 队列](../task-index.md#桌面-agent-队列) |
 | 原子组件、统一尺寸与主题切换 | [组件库与主题 DSL](qml-components-and-theme.md) | [029](../task/029-qml-component-library.md)、[030](../task/030-theme-dsl.md) |
 | 用户设置、平台菜单入口与语言设置 | [国际化](internationalization.md)、[应用与存储架构](../architecture/application-and-storage.md) | [115](../task/115-platform-application-menu-and-settings-entry.md)、[125](../task/125-settings-service-and-qt-adapter.md)、[087](../task/087-language-settings-ui.md) |
 | 英文源文案、语言字典与切换 | [国际化](internationalization.md) | [022](../task/022-ui-internationalization.md) |

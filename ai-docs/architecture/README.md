@@ -9,6 +9,7 @@
 | Rust crate 与 C++ 重库边界 | [crate 命名与分层](../standards/layering.md#rust-crate-命名与提取)、[重库适配边界](native-domain-boundaries.md) | 可提取库、产品模块与 native 适配 |
 | 目录与模块归属 | [目录规划](repository-layout.md) | 本仓库 |
 | Rust 应用命令层 | [GUI / CLI 共享命令设计](command-layer.md) | 当前 GUI / CLI 边界与后续扩展 |
+| 桌面 Agent | [Agent 模块设计](../modules/agent/README.md) | 规划中的只读结果查询、模型接入与操作边界 |
 | Cargo/CMake、运行与部署 | [构建与开发](build-and-development.md) | 本仓库 |
 | 桌面主进程、网格子进程、外部求解器与命令行 | [Panta 进程与生命周期](processes.md) | 当前运行入口、数据交接与退出 |
 | QML、ViewModel 与交互 | [界面与桥接](ui-and-bridge.md) | 本仓库 |
