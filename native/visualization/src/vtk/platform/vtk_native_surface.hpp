@@ -4,6 +4,7 @@
 /// 类型及其生命周期全部留在平台实现中。
 #pragma once
 
+#include <QtGlobal>
 #include <memory>
 #include <vtkHardwareWindow.h>
 
@@ -27,6 +28,11 @@ using NativeHardwareWindow = std::unique_ptr<vtkHardwareWindow, HardwareWindowDe
 struct NativeSurface {
     void* host = nullptr;
     void* view = nullptr;
+    bool logical_size_buffer = false;
+
+    [[nodiscard]] qreal render_scale(qreal window_scale) const {
+        return logical_size_buffer ? 1.0 : window_scale;
+    }
 };
 
 /// 为 Qt Quick 窗口创建使用其原生 surface 的 VTK hardware window。

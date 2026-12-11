@@ -4,15 +4,15 @@
 /// 直接绘制到平台 surface，避免把 OpenGL/WebGPU 资源混入 scenegraph。
 #include "vtk_viewport.hpp"
 
-#include "gate_overlay.hpp"
 #include "mesh_source.hpp"
-#include "navigation/viewport_camera.hpp"
-#include "navigation/viewport_input.hpp"
-#include "navigation/viewport_navigation_overlay.hpp"
-#include "navigation/viewport_orientation.hpp"
-#include "primitive_scene.hpp"
-#include "vtk_native_surface.hpp"
-#include "welcome/welcome_scene.hpp"
+#include "vtk/navigation/viewport_camera.hpp"
+#include "vtk/navigation/viewport_input.hpp"
+#include "vtk/navigation/viewport_navigation_overlay.hpp"
+#include "vtk/navigation/viewport_orientation.hpp"
+#include "vtk/platform/vtk_native_surface.hpp"
+#include "vtk/scene/gate_overlay.hpp"
+#include "vtk/scene/primitive_scene.hpp"
+#include "vtk/welcome/welcome_scene.hpp"
 #include <QColor>
 #include <QElapsedTimer>
 #include <QGuiApplication>
@@ -20,6 +20,7 @@
 #include <QLoggingCategory>
 #include <QMetaObject>
 #include <QPoint>
+#include <QPointF>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QRectF>
@@ -205,6 +206,9 @@ struct VtkViewport::Impl {
 
 VtkViewport::VtkViewport(QQuickItem* parent) : QQuickItem(parent), impl_(std::make_unique<Impl>()) {
     setFlag(ItemHasContents, false);
+#if defined(Q_OS_LINUX)
+    setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton);
+#endif
     impl_->camera_transition_timer.setInterval(16);
     impl_->camera_transition_timer.setTimerType(Qt::PreciseTimer);
     connect(&impl_->camera_transition_timer, &QTimer::timeout, this,
@@ -288,7 +292,7 @@ std::array<double, 3> VtkViewport::test_camera_position() const {
     return {position[0], position[1], position[2]};
 }
 
-QSize VtkViewport::test_applied_pixel_size() const { return impl_->applied_pixel_size; }
+QSize VtkViewport::applied_pixel_size() const { return impl_->applied_pixel_size; }
 
 QColor VtkViewport::test_pixel(const QPoint& pixel) const {
     const int x = pixel.x();
@@ -454,7 +458,7 @@ void VtkViewport::ensure_render_window() {
     }
     // QML 几何在原生窗口显示前就可用；在该阶段创建平台 surface 会让它
     // 铺满宿主视图，或对接到不完整的 Cocoa/Wayland 窗口层级。
-    if (!window()->isVisible() || !isVisible()) {
+    if (!window()->isVisible() || window()->visibility() == QWindow::Minimized || !isVisible()) {
         return;
     }
     if (width() <= 0 || height() <= 0) {
@@ -505,7 +509,9 @@ void VtkViewport::ensure_render_window() {
     impl_->render_window = vtkSmartPointer<vtkWebGPURenderWindow>::New();
     impl_->render_window->SetShowWindow(false);
     impl_->render_window->SetHardwareWindow(impl_->hardware_window.get());
-    impl_->render_window->SetSize(pixel_width, pixel_height);
+    const qreal render_scale = impl_->native_surface.render_scale(scale);
+    impl_->render_window->SetSize(qMax(1, qRound(width() * render_scale)),
+                                  qMax(1, qRound(height() * render_scale)));
     impl_->renderer = vtkSmartPointer<vtkWebGPURenderer>::New();
     impl_->primitive_actor = vtkSmartPointer<vtkActor>::New();
 
@@ -677,7 +683,8 @@ void VtkViewport::handle_interaction_event(unsigned long event_id,
     const int height = render_size[1];
     const auto action = classify_viewport_input(event_id, impl_->pointer_dragging);
     const QPoint cursor(x, y);
-    const int click_limit = qRound(kGateClickDistance * window()->devicePixelRatio());
+    const int click_limit = qRound(
+        kGateClickDistance * impl_->native_surface.render_scale(window()->devicePixelRatio()));
     const bool single_point =
         !interactor->GetShiftKey() && !interactor->GetControlKey() && !interactor->GetAltKey();
     if (impl_->gate_press &&
@@ -858,7 +865,9 @@ void VtkViewport::sync_native_surface() {
         impl_->native_surface.view == nullptr) {
         return;
     }
-    const bool visible = isVisible() && width() > 0 && height() > 0;
+    // Qt Quick 的 item 在宿主最小化后仍可能保持 visible。
+    const bool visible = window()->isVisible() && window()->visibility() != QWindow::Minimized &&
+                         isVisible() && width() > 0 && height() > 0;
     set_native_surface_visible(impl_->native_surface, visible);
     if (!visible || impl_->render_window == nullptr) {
         stop_camera_transition();
@@ -874,7 +883,7 @@ void VtkViewport::sync_native_surface() {
     ::panta::visualization::sync_native_surface(window(), this, impl_->hardware_window.get(),
                                                 impl_->native_surface);
     qCDebug(viewport_log) << "surface synchronized";
-    const qreal scale = window()->devicePixelRatio();
+    const qreal scale = impl_->native_surface.render_scale(window()->devicePixelRatio());
     const QSize pixel_size(qMax(1, qRound(width() * scale)), qMax(1, qRound(height() * scale)));
     const auto& next_mesh = impl_->pending.mesh;
     const auto& previous_mesh = impl_->applied_mesh;
@@ -941,14 +950,27 @@ void VtkViewport::sync_native_surface() {
     emit frameSubmitted(submitted_revision);
 }
 
-void VtkViewport::destroy_render_window() {
-    stop_camera_transition();
-    impl_->applied_pixel_size = {};
-    impl_->scene_dirty = true;
+#if defined(Q_OS_LINUX)
+vtkRenderWindowInteractor* VtkViewport::pointer_interactor() const {
+    return impl_->interactor.GetPointer();
+}
+#endif
+
+void VtkViewport::clear_pointer_gesture() {
     impl_->pointer_dragging = false;
     impl_->cube_pressed = false;
     impl_->navigation_press.reset();
     impl_->gate_press.reset();
+}
+
+void VtkViewport::destroy_render_window() {
+#if defined(Q_OS_LINUX)
+    wayland_wheel_remainder_ = 0;
+#endif
+    stop_camera_transition();
+    impl_->applied_pixel_size = {};
+    impl_->scene_dirty = true;
+    clear_pointer_gesture();
     impl_->retired_actor = impl_->primitive_actor;
     impl_->retired_interactor = impl_->interactor;
     impl_->retired_render_window = impl_->render_window;
@@ -990,6 +1012,3 @@ std::unique_ptr<ViewportBackend> create_vtk_viewport_backend() {
 }
 
 } // namespace panta::visualization
-
-// 将 AUTOMOC 生成的元对象与视口一起编译，保持 MeshSource 独立。
-#include "moc_vtk_viewport.cpp"

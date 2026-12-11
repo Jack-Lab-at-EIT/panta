@@ -1,5 +1,5 @@
 // Cocoa 原生子视图的几何同步和延迟事件回归。
-#include "vtk_native_surface.hpp"
+#include "platform/vtk_native_surface.hpp"
 #include <QGuiApplication>
 #include <QObject>
 #include <QPointF>

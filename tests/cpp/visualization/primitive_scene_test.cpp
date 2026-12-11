@@ -1,6 +1,6 @@
 // 私有场景构建的 CPU 回归；不创建图形 surface 或提交 GPU 帧。
-#include "primitive_scene.hpp"
-#include "surface_mesh.hpp"
+#include "scene/primitive_scene.hpp"
+#include "scene/surface_mesh.hpp"
 #include <QByteArray>
 #include <QColor>
 #include <QFile>

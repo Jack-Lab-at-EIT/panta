@@ -1,7 +1,7 @@
 // 欢迎字样的 CPU 几何验证：封闭实体、字孔拓扑和有效顶点色不依赖 GPU。
 #include "navigation/viewport_orientation.hpp"
 #include "panta/visualization/mesh_source.hpp"
-#include "surface_mesh.hpp"
+#include "scene/surface_mesh.hpp"
 #include "welcome/welcome_scene.hpp"
 #include <QFile>
 #include <QIODevice>

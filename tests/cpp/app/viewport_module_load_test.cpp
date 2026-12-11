@@ -8,6 +8,7 @@
 
 #include "panta/visualization/mesh_source.hpp"
 #include <QColor>
+#include <QCoreApplication>
 #include <QGuiApplication>
 #include <QLoggingCategory>
 #include <QObject>
@@ -20,11 +21,14 @@
 #include <QString>
 #include <QStringList>
 #include <QUrl>
+#include <QWheelEvent>
+#include <QtCore/qnamespace.h>
 #include <QtCore/qtmetamacros.h>
 #include <QtLogging>
 #include <QtQml/qqmlextensionplugin.h>
 #include <QtTest/qtest.h>
 #include <QtTest/qtestcase.h>
+#include <QtTest/qtestmouse.h>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -37,7 +41,7 @@
 #include <qtestsupport_core.h>
 #include <utility>
 #include <vector>
-#include <vtk_viewport.hpp>
+#include <viewport/vtk_viewport.hpp>
 
 Q_IMPORT_QML_PLUGIN(Panta_VisualizationPlugin)
 
@@ -81,10 +85,10 @@ class ViewportTestAccess final {
         return viewport.test_camera_position();
     }
     static QSize applied_pixel_size(const VtkViewport& viewport) {
-        return viewport.test_applied_pixel_size();
+        return viewport.applied_pixel_size();
     }
     static QColor sample_pixel(const VtkViewport& viewport, double x) {
-        const QSize size = viewport.test_applied_pixel_size();
+        const QSize size = viewport.applied_pixel_size();
         return viewport.test_pixel({qRound(size.width() * x), size.height() / 2});
     }
     static QColor sample_pixel(const VtkViewport& viewport, const QPoint& pixel) {
@@ -106,6 +110,7 @@ class ViewportTestAccess final {
     static QPointF model_center_on_screen(const VtkViewport& viewport) {
         return viewport.test_model_center_on_screen();
     }
+    static void sync_surface(VtkViewport& viewport) { viewport.sync_native_surface(); }
     static void start_camera_transition(VtkViewport& viewport) {
         viewport.test_start_camera_transition();
     }
@@ -552,6 +557,64 @@ class ViewportModuleLoadTest final : public QObject {
         }
     }
 
+    void wayland_routes_window_pointer_events_to_vtk() {
+        if (!qEnvironmentVariableIsSet("PANTA_TEST_NATIVE_VIEWPORT") ||
+            !QGuiApplication::platformName().startsWith(QStringLiteral("wayland"))) {
+            QSKIP("Wayland window input requires PANTA_TEST_NATIVE_VIEWPORT=1 on Wayland");
+        }
+        using panta::visualization::ViewportTestAccess;
+        using panta::visualization::VtkViewport;
+        QQuickWindow window;
+        window.resize(420, 320);
+        VtkViewport viewport(window.contentItem());
+        viewport.setPosition(QPointF(10, 10));
+        viewport.setSize(QSizeF(400, 300));
+        const QPoint center(210, 160);
+        QSignalSpy submitted(&viewport, &VtkViewport::frameSubmitted);
+        QSignalSpy picked(&viewport, &VtkViewport::surfacePicked);
+        auto mesh = std::make_shared<panta::visualization::SurfaceMeshSnapshot>();
+        mesh->vertices = {{{-1, -1, 0}}, {{1, -1, 0}}, {{0, 1, 0}}};
+        panta::visualization::RenderScene scene;
+        scene.mesh = std::move(mesh);
+        scene.gate_picking = true;
+        viewport.apply_state(scene);
+        window.show();
+        QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
+
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, center);
+        QCOMPARE(picked.count(), 1);
+        QCOMPARE(picked.first().at(2).toDouble(), 0.0);
+
+        const auto original = ViewportTestAccess::camera_position(viewport);
+        submitted.clear();
+        const QPoint end = center + QPoint(28, 18);
+        QTest::mousePress(&window, Qt::RightButton, Qt::NoModifier, center);
+        QTest::mouseMove(&window, end);
+        QTest::mouseRelease(&window, Qt::RightButton, Qt::NoModifier, end);
+        QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
+        const auto rotated = ViewportTestAccess::camera_position(viewport);
+        QVERIFY(rotated != original);
+
+        submitted.clear();
+        QTest::mouseMove(&window, center);
+        QCOMPARE(ViewportTestAccess::camera_position(viewport), rotated);
+        const auto projected_center = ViewportTestAccess::model_center_on_screen(viewport);
+        const auto send_wheel = [&](int delta) {
+            const QPoint cursor = center + QPoint(50, 30);
+            QWheelEvent wheel(QPointF(cursor), QPointF(window.mapToGlobal(cursor)), QPoint(),
+                              QPoint(0, delta), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase,
+                              false);
+            QCoreApplication::sendEvent(&window, &wheel);
+            QVERIFY(wheel.isAccepted());
+        };
+        // 两段高精度增量合并为一个滚轮步长。
+        send_wheel(60);
+        QCOMPARE(ViewportTestAccess::model_center_on_screen(viewport), projected_center);
+        send_wheel(60);
+        QTRY_VERIFY_WITH_TIMEOUT(!submitted.empty(), 10000);
+        QVERIFY(ViewportTestAccess::model_center_on_screen(viewport) != projected_center);
+    }
+
     void native_preserves_camera_commands_across_result_frames() {
         if (!qEnvironmentVariableIsSet("PANTA_TEST_NATIVE_VIEWPORT")) {
             QSKIP("Result frame navigation requires PANTA_TEST_NATIVE_VIEWPORT=1");
@@ -824,9 +887,26 @@ class ViewportModuleLoadTest final : public QObject {
         QVERIFY(!panta::visualization::ViewportTestAccess::camera_transition_active(viewport));
         QVERIFY(
             !panta::visualization::ViewportTestAccess::camera_transition_timer_active(viewport));
-        QTest::qWait(100);
+        const QColor previous_background = scene.background;
+        const bool wayland = QGuiApplication::platformName().startsWith(QStringLiteral("wayland"));
+        if (wayland) {
+            // Wayland 可在下一次事件分发恢复 Windowed，先检查 Qt 报告 Minimized 时的刷新。
+            capture.reset();
+            scene.background = QColor(QStringLiteral("#374151"));
+            ++scene.revision;
+            viewport.apply_state(scene);
+            panta::visualization::ViewportTestAccess::sync_surface(viewport);
+        } else {
+            QTest::qWait(100);
+        }
         QCOMPARE(capture.count(), 0);
+        capture.reset();
         first.showNormal();
+        if (wayland) {
+            scene.background = previous_background;
+            ++scene.revision;
+            viewport.apply_state(scene);
+        }
         QTRY_VERIFY_WITH_TIMEOUT(capture.count() > 0, 10000);
 
         capture.reset();

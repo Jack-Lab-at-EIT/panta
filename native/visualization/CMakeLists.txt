@@ -29,8 +29,8 @@ qt_add_qml_module(
   include/panta/visualization/viewport_backend.hpp
   src/cae_viewport.cpp
   src/result_colormap.cpp
-  src/vtk/vtk_viewport.hpp
-  src/vtk/vtk_viewport.cpp
+  src/vtk/viewport/vtk_viewport.hpp
+  src/vtk/viewport/vtk_viewport.cpp
   src/vtk/navigation/viewport_camera.cpp
   src/vtk/navigation/viewport_camera.hpp
   src/vtk/navigation/viewport_input.cpp
@@ -39,27 +39,47 @@ qt_add_qml_module(
   src/vtk/navigation/viewport_navigation_overlay.hpp
   src/vtk/navigation/viewport_orientation.cpp
   src/vtk/navigation/viewport_orientation.hpp
-  src/vtk/gate_overlay.cpp
-  src/vtk/gate_overlay.hpp
-  src/vtk/primitive_scene.cpp
-  src/vtk/primitive_scene.hpp
-  src/vtk/surface_mesh.cpp
-  src/vtk/surface_mesh.hpp
+  src/vtk/scene/gate_overlay.cpp
+  src/vtk/scene/gate_overlay.hpp
+  src/vtk/scene/primitive_scene.cpp
+  src/vtk/scene/primitive_scene.hpp
+  src/vtk/scene/surface_mesh.cpp
+  src/vtk/scene/surface_mesh.hpp
   src/vtk/welcome/welcome_scene.cpp
   src/vtk/welcome/welcome_scene.hpp
-  src/vtk/vtk_native_surface.hpp)
+  src/vtk/platform/vtk_native_surface.hpp)
 if(APPLE)
-  target_sources(panta_visualization PRIVATE src/vtk/vtk_native_surface.mm)
+  target_sources(panta_visualization PRIVATE src/vtk/platform/vtk_native_surface.mm)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_sources(panta_visualization PRIVATE src/vtk/platform/vtk_native_surface_wayland.cpp
+                                             src/vtk/platform/vtk_viewport_wayland_input.cpp)
 else()
-  target_sources(panta_visualization PRIVATE src/vtk/vtk_native_surface.cpp)
+  target_sources(panta_visualization PRIVATE src/vtk/platform/vtk_native_surface.cpp)
 endif()
 add_library(panta::visualization ALIAS panta_visualization)
 panta_native_defaults(panta_visualization)
 # Linux embeds VTK in a Wayland subsurface instead of rendering into the
 # top-level Qt surface, so the bridge also links the Wayland client protocol.
-if(UNIX AND NOT APPLE)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   find_package(PkgConfig REQUIRED)
   pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
+  pkg_get_variable(wayland_protocols_dir wayland-protocols pkgdatadir)
+  find_program(WAYLAND_SCANNER_EXECUTABLE NAMES wayland-scanner REQUIRED)
+  set(viewporter_xml "${wayland_protocols_dir}/stable/viewporter/viewporter.xml")
+  if(NOT EXISTS "${viewporter_xml}")
+    message(FATAL_ERROR "缺少 wayland-protocols 的 viewporter XML：${viewporter_xml}")
+  endif()
+  set(viewporter_header "${CMAKE_CURRENT_BINARY_DIR}/panta-viewporter-client.h")
+  set(viewporter_source "${CMAKE_CURRENT_BINARY_DIR}/panta-viewporter.c")
+  add_custom_command(
+    OUTPUT "${viewporter_header}" "${viewporter_source}"
+    COMMAND "${WAYLAND_SCANNER_EXECUTABLE}" client-header "${viewporter_xml}" "${viewporter_header}"
+    COMMAND "${WAYLAND_SCANNER_EXECUTABLE}" private-code "${viewporter_xml}" "${viewporter_source}"
+    DEPENDS "${viewporter_xml}"
+    COMMENT "生成 Wayland viewporter 客户端协议"
+    VERBATIM)
+  target_sources(panta_visualization PRIVATE "${viewporter_header}" "${viewporter_source}")
+  target_include_directories(panta_visualization PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 endif()
 # WebGPU/hardware-window 路径不依赖 Qt VTK GUI 或 OpenGL scenegraph；
 # 字形、法线和面内文本几何所需的 RenderingFreeType/FiltersCore/FiltersGeneral 与
@@ -77,7 +97,7 @@ target_link_libraries(
           VTK::FiltersGeneral
           VTK::FiltersSources
   PUBLIC Qt6::Quick)
-if(UNIX AND NOT APPLE)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_link_libraries(panta_visualization PRIVATE PkgConfig::WAYLAND_CLIENT)
 endif()
 # VTK::RenderingWebGPU 声明需要模块自动初始化；否则 render window 能创建并提交帧，

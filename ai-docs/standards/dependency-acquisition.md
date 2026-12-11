@@ -1,6 +1,6 @@
 # 依赖获取与主平台环境
 
-更新日期：2026-12-09。本文维护依赖供给规则和配置入口；技术选择见[版本基线](baseline.md)，构建职责与命令见[构建说明](../architecture/build-and-development.md)，实施证据见责任任务。
+更新日期：2026-12-12。本文维护依赖供给规则和配置入口；技术选择见[版本基线](baseline.md)，构建职责与命令见[构建说明](../architecture/build-and-development.md)，实施证据见责任任务。
 
 ## 托管原则
 
@@ -16,12 +16,20 @@
 |---|---|
 | 全部 | git、rustup；Rust 版本和组件由根 [rust-toolchain.toml](../../rust-toolchain.toml) 固定。首次供给需联网，完整依赖缓存可供离线构建。 |
 | macOS | Apple 命令行工具、SDK 与系统运行库；独立 Qt 源码生产还需系统 Perl。 |
-| Linux | glibc/sysroot、Rust 链接用 C 编译器，以及运行仓库 composite action 所需的 Bash。Qt configure / VTK Wayland 探测需要系统 GL 与 Wayland 开发文件；QML 运行另需 EGL、xkbcommon 和软件渲染驱动。Ubuntu CI 通过[统一宿主依赖 action](../../.github/actions/linux-gl-prereqs/action.yml)安装[清单](../../.github/actions/linux-gl-prereqs/packages.txt)中的包。这些系统包是宿主能力，不属于 Cargo 固定工具或 native SDK。 |
+| Linux | 见 [Linux 开发与运行](#linux-开发与运行)。 |
 | Windows | MSVC Build Tools、Windows SDK 与 CRT；项目编译器为托管 clang-cl。 |
 
-Ubuntu 宿主依赖的缓存仅保存 `.deb` 归档，按 Ubuntu 版本、runner 架构与包清单隔离。main 的指定构建测试与 Nightly 作业写入，PR 作业可以恢复。每个缓存包都按当前 APT 软件源元数据校验 SHA-256。缺少匹配归档时由 APT 下载，索引与安装状态留在各 runner。下载失败时，托管 runner 可以使用镜像清单中已有的 Ubuntu 公共 HTTPS 镜像刷新索引并重试。前置包已全部安装时跳过缓存恢复和安装。
-
 托管解析器仅在显式设置 `PANTA_USE_SYSTEM_TOOLS=1` 时读取 `CMAKE`、`CC`、`CXX` 或 PATH 中的本机工具。Windows 的 [Cargo 启动入口](../architecture/build-and-development.md#cargo-入口) 每次调用同一个解析器，并把目标专用编译器路径传给子 Cargo 进程。Linux aarch64 缺少固定工具资产时需走显式旁路；它只解决工具选择，不保证 Qt / native SDK 对该平台的完整支持。
+
+### Linux 开发与运行
+
+Linux x86_64 托管 SDK 以 Ubuntu 24.04 / glibc 2.39 为基线。本地构建的最小宿主前置包括 C 链接器、`pkg-config`、GL、xkbcommon、Wayland client / cursor、协议 XML 和 `wayland-scanner`。在仓库根目录运行 [宿主包检查](../../.github/actions/linux-gl-prereqs/host-packages.sh) 的 `--check`，或用 `--install-command` 查看包管理器命令。命令根据 `/etc/os-release` 识别 Fedora、Ubuntu、Debian、Arch Linux 和 openSUSE Tumbleweed，也接受显式发行版 ID。Debian 需使用满足 glibc 基线的版本，例如 Debian 13。Rustup 和 Git 另按快速开始准备。
+
+桌面运行需要 Wayland 会话、可用的 EGL/OpenGL 驱动和 Vulkan ICD。优先使用发行版为当前 GPU 提供的驱动。AMD/Intel 的 Mesa Vulkan 软件包在 Fedora 和 Ubuntu/Debian 称为 `mesa-vulkan-drivers`，Arch Linux 按 GPU 选择 `vulkan-radeon` 或 `vulkan-intel`，openSUSE 按显卡选择其 Mesa Vulkan 实现。NVIDIA 应使用相应驱动的 ICD。宿主检查覆盖构建工具与开发文件，GPU 渲染由真实窗口单独验收。
+
+Qt、VTK、OCCT 和 Gmsh 由锁定的预编译制品提供。Qt 在 GNOME Wayland 中以客户端插件绘制边框。当前托管 Qt 使用 bradient，样式与 Fedora Qt 的 Adwaita 装饰有差异。Adwaita 插件依赖对应版本的 Qt 私有接口。参见 [Qt Wayland 装饰协议](https://doc.qt.io/qt-6/qtwaylandcompositor-attribution-wayland-xdg-decoration-protocol.html)及 [FedoraQt 插件版本说明](https://github.com/FedoraQt/QAdwaitaDecorations)。
+
+Ubuntu CI 通过 [APT action](../../.github/actions/linux-gl-prereqs/action.yml)安装与本地 Debian / Ubuntu 入口共用的 [宿主包清单](../../.github/actions/linux-gl-prereqs/packages.txt)。缓存仅保存 `.deb` 归档，按 Ubuntu 版本、runner 架构与包清单隔离。main 的指定构建测试与 Nightly 作业写入，PR 作业可以恢复。每个缓存包都按当前 APT 软件源元数据校验 SHA-256。缺少匹配归档时由 APT 下载，索引与安装状态留在各 runner。下载失败时，托管 runner 可以使用镜像清单中已有的 Ubuntu 公共 HTTPS 镜像刷新索引并重试。前置包已全部安装时跳过缓存恢复和安装。
 
 ## 固定清单与验证入口
 

@@ -8,7 +8,8 @@
 #include <memory>
 #include <navigation/viewport_orientation.hpp>
 #include <panta/visualization/render_scene.hpp>
-#include <primitive_scene.hpp>
+#include <platform/vtk_native_surface.hpp>
+#include <scene/primitive_scene.hpp>
 #include <stdexcept>
 #include <string>
 #include <vtkActor.h>
@@ -16,7 +17,6 @@
 #include <vtkWebGPUConfiguration.h>
 #include <vtkWebGPURenderWindow.h>
 #include <vtkWebGPURenderer.h>
-#include <vtk_native_surface.hpp>
 #include <webgpu/webgpu_cpp.h>
 #include <welcome/welcome_scene.hpp>
 
