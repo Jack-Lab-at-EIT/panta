@@ -173,8 +173,10 @@ fn verify_toolchain_in(native_dir: &Path) -> Result<(), Box<dyn Error>> {
     let managed_root = toolchain_root.join("tools");
     let managed_cmake = managed_root.join("cmake");
     let managed_llvm = managed_root.join("llvm");
+    let explicit_llvm = std::env::var_os("PANTA_LLVM_ROOT").is_some_and(|value| !value.is_empty());
     let ninja = panta_build::resolve_ninja(target_root, &cmake)?;
-    let qt_bin = toolchain_root.join("deps/qt/staging/bin");
+    let qt_root = panta_build::qt_root(target_root)?;
+    let qt_bin = qt_root.join("bin");
     let googletest_triple = match (HOST_OS, HOST_ARCH) {
         (HostOs::Macos, "aarch64") => "macos-arm64",
         (HostOs::Linux, "x86_64") => "linux-x86_64",
@@ -191,37 +193,18 @@ fn verify_toolchain_in(native_dir: &Path) -> Result<(), Box<dyn Error>> {
 
     require_file("托管 CMake", &cmake)?;
     require_file("托管 Ninja", &ninja)?;
-    require_file("托管 clang-format", clang_format)?;
-    require_file(
-        "托管 clang",
-        &llvm_root
-            .join("bin")
-            .join(yuki_platform::host::executable_name("clang")),
-    )?;
-    require_file(
-        "托管 clang++",
-        &llvm_root
-            .join("bin")
-            .join(yuki_platform::host::executable_name("clang++")),
-    )?;
-    if HOST_OS == HostOs::Windows {
-        require_file(
-            "托管 clang-cl",
-            &llvm_root
-                .join("bin")
-                .join(yuki_platform::host::executable_name("clang-cl")),
-        )?;
-    }
+    require_file("LLVM clang-format", clang_format)?;
+    require_file("LLVM clang", &llvm.clang)?;
+    require_file("LLVM clang++", &llvm.clangxx)?;
     let version_binary = if HOST_OS == HostOs::Windows {
-        llvm_root
-            .join("bin")
-            .join(yuki_platform::host::executable_name("clang-cl"))
+        llvm.clang_cl.as_deref().ok_or("LLVM 缺少 clang-cl")?
     } else {
-        llvm_root
-            .join("bin")
-            .join(yuki_platform::host::executable_name("clang++"))
+        llvm.clangxx.as_path()
     };
-    require_tool_version(&version_binary, llvm_version)?;
+    if HOST_OS == HostOs::Windows {
+        require_file("LLVM clang-cl", version_binary)?;
+    }
+    require_tool_version(version_binary, llvm_version)?;
     require_file(
         "Qt qmlformat",
         &qt_bin.join(yuki_platform::host::executable_name("qmlformat")),
@@ -240,7 +223,9 @@ fn verify_toolchain_in(native_dir: &Path) -> Result<(), Box<dyn Error>> {
         )
         .into());
     }
-    if !llvm_root.starts_with(&managed_llvm) || !clang_format.starts_with(&managed_llvm) {
+    if !explicit_llvm
+        && (!llvm_root.starts_with(&managed_llvm) || !clang_format.starts_with(&managed_llvm))
+    {
         return Err(format!(
             "LLVM 工具未使用 Cargo 托管资产：root={} clang-format={}（期望位于 {}）",
             llvm_root.display(),
@@ -251,19 +236,68 @@ fn verify_toolchain_in(native_dir: &Path) -> Result<(), Box<dyn Error>> {
     }
     for tool in ["clang-tidy", "llvm-cov", "llvm-profdata"] {
         let path = llvm
-            .root
-            .join("bin")
-            .join(yuki_platform::host::executable_name(tool));
+            .tool(tool)
+            .ok_or_else(|| format!("LLVM 安装缺少 {tool}：{}", llvm.root.display()))?;
         require_file(tool, &path)?;
         require_tool_version(&path, llvm_version)?;
     }
     let cache = fs::read_to_string(native_dir.join("CMakeCache.txt"))?;
+    let expected_qt_root = qt_root.canonicalize()?;
+    let expected_qt_cmake_root = qt_root.join("lib/cmake").canonicalize()?;
+    let expected_qt_dir = qt_root.join("lib/cmake/Qt6").canonicalize()?;
+    let actual_qt_root =
+        cache_value(&cache, "PANTA_QT_ROOT").ok_or("CMakeCache 缺少 PANTA_QT_ROOT")?;
+    let requested_qt_root = std::env::var("PANTA_QT_ROOT").unwrap_or_default();
+    if requested_qt_root.is_empty() {
+        if !actual_qt_root.is_empty() {
+            return Err(format!("CMakeCache PANTA_QT_ROOT 残留外部路径：{actual_qt_root}").into());
+        }
+    } else if Path::new(actual_qt_root).canonicalize()? != expected_qt_root {
+        return Err(format!(
+            "CMakeCache PANTA_QT_ROOT 实际为 {actual_qt_root}，期望 {}",
+            qt_root.display()
+        )
+        .into());
+    }
+    let actual_qt_dir = cache_value(&cache, "Qt6_DIR").ok_or("CMakeCache 缺少 Qt6_DIR")?;
+    if Path::new(actual_qt_dir).canonicalize()? != expected_qt_dir {
+        return Err(format!(
+            "CMakeCache Qt6_DIR 实际为 {actual_qt_dir}，期望 {}",
+            qt_root.join("lib/cmake/Qt6").display()
+        )
+        .into());
+    }
+    for line in cache.lines() {
+        let Some((key_type, value)) = line.split_once('=') else {
+            continue;
+        };
+        let Some((key, _)) = key_type.split_once(':') else {
+            continue;
+        };
+        if key.starts_with("Qt6")
+            && key.ends_with("_DIR")
+            && !value.is_empty()
+            && !value.ends_with("-NOTFOUND")
+        {
+            let component_dir = Path::new(value)
+                .canonicalize()
+                .map_err(|error| format!("读取 Qt 缓存组件 {key}：{value}：{error}"))?;
+            if !component_dir.starts_with(&expected_qt_cmake_root) {
+                return Err(format!(
+                    "Qt 缓存组件 {key} 指向另一套 Qt：{}（当前根 {}）",
+                    component_dir.display(),
+                    qt_root.display()
+                )
+                .into());
+            }
+        }
+    }
     for (key, expected) in [
-        ("CMAKE_CXX_COMPILER", version_binary.as_path()),
+        ("CMAKE_CXX_COMPILER", version_binary),
         (
             "CMAKE_C_COMPILER",
             if HOST_OS == HostOs::Windows {
-                version_binary.as_path()
+                version_binary
             } else {
                 llvm.clang.as_path()
             },
@@ -283,11 +317,9 @@ fn verify_toolchain_in(native_dir: &Path) -> Result<(), Box<dyn Error>> {
         }
     }
     let commands = panta_build::database::read(&native_dir.join("quality/compile_commands.json"))?;
-    panta_build::database::verify(&commands, &version_binary)?;
+    panta_build::database::verify(&commands, version_binary)?;
     if !commands.iter().any(|entry| {
-        entry
-            .source()
-            .ends_with("crates/panta-ffi/src/ffi_support.cc")
+        panta_build::database::source(entry).ends_with("crates/panta-ffi/src/ffi_support.cc")
     }) {
         return Err("编译数据库缺少手写 CXX adapter".into());
     }
@@ -301,6 +333,13 @@ fn verify_toolchain_in(native_dir: &Path) -> Result<(), Box<dyn Error>> {
         compile_database.display()
     );
     Ok(())
+}
+
+fn cache_value<'a>(cache: &'a str, key: &str) -> Option<&'a str> {
+    cache.lines().find_map(|line| {
+        let (name, value) = line.split_once('=')?;
+        (name.split_once(':')?.0 == key).then_some(value)
+    })
 }
 
 fn require_tool_version(path: &Path, expected: &str) -> Result<(), Box<dyn Error>> {

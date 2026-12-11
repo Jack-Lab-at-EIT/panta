@@ -16,6 +16,7 @@ fn main() -> Result<(), io::Error> {
     println!("cargo:rerun-if-changed=include/panta/ffi.hpp");
     println!("cargo:rerun-if-env-changed=PANTA_USE_SYSTEM_TOOLS");
     println!("cargo:rerun-if-env-changed=PANTA_TOOLCHAIN_ROOT");
+    println!("cargo:rerun-if-env-changed=PANTA_LLVM_ROOT");
     println!("cargo:rerun-if-env-changed=CC");
     println!("cargo:rerun-if-env-changed=CXX");
     println!("cargo:rerun-if-env-changed=CLANG_FORMAT");
@@ -96,6 +97,7 @@ fn main() -> Result<(), io::Error> {
                 file: file.to_path_buf(),
                 arguments: Some(arguments),
                 command: None,
+                output: None,
             }
         })
         .collect::<Vec<_>>();

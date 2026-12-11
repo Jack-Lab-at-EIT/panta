@@ -1,5 +1,7 @@
 //! Cargo 质量命令分发；具体构建、检查和报告由各职责模块承接。
 
+#[cfg(any(feature = "llvm", feature = "qt"))]
+mod assets;
 mod build;
 mod command;
 mod coverage;
@@ -35,6 +37,8 @@ fn main() -> ExitCode {
             format::format_all(check, changed, &rest)
         }
         Some("audit") => audit(),
+        #[cfg(any(feature = "llvm", feature = "qt"))]
+        Some("assets") => assets::install(arguments.collect()),
         Some("coverage") => match arguments.next().as_deref() {
             None | Some("rust") => coverage::run(),
             Some("native") => coverage::native_coverage(),

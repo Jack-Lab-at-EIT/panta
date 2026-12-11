@@ -38,7 +38,7 @@ if(PANTA_QUALITY_ONLY)
   # moc 需要源码与生成头；完整目标的链接依赖由普通构建验证。
   set(CMAKE_AUTOGEN_ORIGIN_DEPENDS OFF)
 endif()
-option(PANTA_USE_SYSTEM_TOOLS "Use explicitly selected host tools instead of Cargo-managed tools"
+option(PANTA_USE_SYSTEM_TOOLS "Use system C and C++ compilers without the pinned LLVM ABI policy"
        OFF)
 set(PANTA_LLVM_VERSION
     ""
@@ -89,6 +89,9 @@ include(cmake/qt-provision.cmake)
 # 同一平台构建的 Qt host tools 与目标库使用同一份锁定 SDK，避免 CMake
 # 从系统前缀找到其他 Qt 版本的 qmlcachegen、moc 等工具。
 set(QT_HOST_PATH "${QT_STAGING}")
+set(Qt6_DIR
+    "${QT_STAGING}/lib/cmake/Qt6"
+    CACHE PATH "Selected Qt6 package directory" FORCE)
 set(_panta_qt_components
     Core
     Gui

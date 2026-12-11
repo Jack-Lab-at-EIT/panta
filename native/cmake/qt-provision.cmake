@@ -14,6 +14,24 @@
 # qtsvg（029，图标资源经 Image 渲染依赖 qsvg 图像格式插件）与 qtscxml
 # （074，提供 Qt StateMachine）；其他附加模块按实际消费者扩展。
 
+set(PANTA_QT_VERSION "6.12.1")
+
+# 显式 Qt 根绕过托管供给与版本 marker；仍校验 CMake package 和宿主工具目录。
+if(DEFINED PANTA_QT_ROOT AND NOT "${PANTA_QT_ROOT}" STREQUAL "")
+  if(NOT IS_ABSOLUTE "${PANTA_QT_ROOT}" OR NOT IS_DIRECTORY "${PANTA_QT_ROOT}")
+    message(FATAL_ERROR "PANTA_QT_ROOT 必须是现存绝对目录：${PANTA_QT_ROOT}")
+  endif()
+  if(NOT EXISTS "${PANTA_QT_ROOT}/lib/cmake/Qt6/Qt6Config.cmake")
+    message(FATAL_ERROR "PANTA_QT_ROOT 缺少 lib/cmake/Qt6/Qt6Config.cmake：${PANTA_QT_ROOT}")
+  endif()
+  if(NOT IS_DIRECTORY "${PANTA_QT_ROOT}/bin")
+    message(FATAL_ERROR "PANTA_QT_ROOT 缺少 bin 目录：${PANTA_QT_ROOT}")
+  endif()
+  set(QT_STAGING "${PANTA_QT_ROOT}")
+  message(STATUS "使用显式 Qt 根：${QT_STAGING}")
+  return()
+endif()
+
 if(NOT DEFINED QT_PROVISION_DIR)
   set(QT_PROVISION_DIR "${CMAKE_BINARY_DIR}/qt")
 endif()
@@ -24,7 +42,6 @@ file(
   GUARD FILE
   TIMEOUT 900)
 set(QT_STAGING "${QT_PROVISION_DIR}/staging")
-set(PANTA_QT_VERSION "6.12.1")
 
 if(APPLE)
   set(_qt_repo_path "mac_x64/desktop/qt6_6121/qt6_6121/qt.qt6.6121.clang_64")

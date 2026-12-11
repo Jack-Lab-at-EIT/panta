@@ -8,6 +8,10 @@ repository.workspace = true
 publish = false
 build = "build.rs"
 
+[features]
+llvm = ["yuki-xtask/llvm"]
+qt = ["yuki-xtask/qt"]
+
 [dependencies]
 panta-build.workspace = true
 yuki-platform.workspace = true

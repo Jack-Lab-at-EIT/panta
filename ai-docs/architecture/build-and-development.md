@@ -55,6 +55,19 @@ cargo panta-run
 
 `cargo package` 保留给 Rust crate 打包。桌面安装入口不附带开发用静态库、头文件或 CMake 导出，也不生成平台安装器、签名或公证。
 
+## 可选 LLVM 与 Qt
+
+`panta-xtask` 可按宿主下载 yuki-kit 固定的 LLVM 22.1.7 和 Qt 6.12.1。两项各自选择；命令在标准输出返回实际安装根。Windows LLVM 需要能解包 NSIS 的 7-Zip，Qt 需要 CMake。可在安装命令末尾使用 `--extractor <路径>` 指定对应解包程序。
+
+```sh
+cargo run --locked -q -p panta-xtask --features llvm -- assets llvm
+cargo run --locked -q -p panta-xtask --features qt -- assets qt
+```
+
+命令成功后，将各自输出的绝对路径设为 `PANTA_LLVM_ROOT` 或 `PANTA_QT_ROOT`，再执行 `cargo build --locked`。两个变量可以单独设置。
+
+`PANTA_LLVM_ROOT` 必须是含 `bin` 的 LLVM 绝对安装根。Cargo CXX、CMake 与 LLVM 质量工具使用同一个根。`PANTA_QT_ROOT` 必须是含 `lib/cmake/Qt6` 和 `bin` 的 Qt 绝对安装根。CMake 校验固定版本，QML 工具与 Windows 部署使用同一 Qt。取消设置对应变量后恢复 Panta 托管制品。 [任务 217](../task/217-yuki-kit-toolchain-consumers.md)
+
 ## 环境与依赖
 
 各平台前置条件、固定版本、下载校验、离线缓存和显式本机工具旁路，统一见[依赖获取规范](../standards/dependency-acquisition.md)。构建配置不得硬编码个人路径。第三方库自身不要求使用 C++20，但其头文件、ABI、运行库和链接方式必须兼容自有代码。

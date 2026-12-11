@@ -283,7 +283,11 @@ fn select_native_commands(
         return Err("clang-tidy 翻译单元清单为空".into());
     }
     if objcxx_only {
-        commands.retain(|entry| entry.source().extension().is_some_and(|ext| ext == "mm"));
+        commands.retain(|entry| {
+            panta_build::database::source(entry)
+                .extension()
+                .is_some_and(|ext| ext == "mm")
+        });
         if commands.is_empty() {
             return Err("Objective-C++ 翻译单元清单为空".into());
         }
@@ -298,13 +302,13 @@ fn select_native_commands(
         let registered = commands
             .iter()
             .map(|entry| {
-                let source = entry.source();
+                let source = panta_build::database::source(entry);
                 source.canonicalize().unwrap_or(source)
             })
             .collect::<std::collections::BTreeSet<_>>();
         if selected.is_subset(&registered) {
             commands.retain(|entry| {
-                let source = entry.source();
+                let source = panta_build::database::source(entry);
                 selected.contains(&source.canonicalize().unwrap_or(source))
             });
         } else {
@@ -354,7 +358,7 @@ fn scan_clang_tidy(
                 scope.spawn(|| -> Vec<String> {
                     let mut local = Vec::new();
                     while let Some(entry) = commands.get(next.fetch_add(1, Ordering::Relaxed)) {
-                        let file = entry.source();
+                        let file = panta_build::database::source(entry);
                         let mut command = Command::new(&tool);
                         command.envs(env.iter().map(|(key, value)| (key, value)));
                         command.arg("-p").arg(&directory).arg("-quiet");
@@ -433,7 +437,7 @@ fn scan_cppcheck() -> Result<(), Box<dyn Error>> {
     let root = repository_root()?;
     // Qt 的编译器宏超出 Cppcheck 解析能力，Cppcheck 使用 Qt 库模型，LLVM 检查真实头文件。
     for entry in &mut entries {
-        entry.exclude_include_root(&panta_build::toolchain_root(target_root()).join("deps/qt"))?;
+        panta_build::database::exclude_include_root(entry, &panta_build::qt_root(target_root())?)?;
     }
     let database = database.with_file_name("cppcheck-configured.json");
     panta_build::database::write(&database, &entries)?;
@@ -498,13 +502,14 @@ mod tests {
                 file: file.into(),
                 arguments: Some(vec!["clang++".into()]),
                 command: None,
+                output: None,
             })
             .to_vec();
         let scope = |source: &str| NativeLintScope::Sources(BTreeSet::from([source.to_owned()]));
         let result = (|| -> Result<(), Box<dyn Error>> {
             let changed = select_native_commands(commands.clone(), &scope("a.cpp"), &root, false)?;
             assert_eq!(changed.len(), 1);
-            assert!(changed[0].source().ends_with("a.cpp"));
+            assert!(panta_build::database::source(&changed[0]).ends_with("a.cpp"));
             assert_eq!(
                 select_native_commands(commands.clone(), &NativeLintScope::All, &root, false)?
                     .len(),
@@ -523,7 +528,7 @@ mod tests {
             let objcxx =
                 select_native_commands(commands.clone(), &NativeLintScope::All, &root, true)?;
             assert_eq!(objcxx.len(), 1);
-            assert!(objcxx[0].source().ends_with("b.mm"));
+            assert!(panta_build::database::source(&objcxx[0]).ends_with("b.mm"));
             assert!(
                 select_native_commands(
                     vec![commands[0].clone()],

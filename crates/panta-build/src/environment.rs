@@ -42,6 +42,39 @@ pub fn use_system_tools() -> bool {
     )
 }
 
+/// 解析 Qt 安装根。外部根必须是完整的 Qt 6 安装；未设置时返回托管 staging
+/// 路径，由 native configure 或 qmlformat 调用方按需执行现有供给流程。
+pub fn qt_root(target_root: &Path) -> Result<PathBuf, String> {
+    let Some(value) = std::env::var_os("PANTA_QT_ROOT") else {
+        return Ok(toolchain_root(target_root).join("deps/qt/staging"));
+    };
+    if value.is_empty() {
+        return Ok(toolchain_root(target_root).join("deps/qt/staging"));
+    }
+    validate_qt_root(&PathBuf::from(value))
+}
+
+fn validate_qt_root(root: &Path) -> Result<PathBuf, String> {
+    if !root.is_absolute() {
+        return Err(format!("PANTA_QT_ROOT 必须是绝对路径：{}", root.display()));
+    }
+    if !root.is_dir() {
+        return Err(format!("PANTA_QT_ROOT 目录不存在：{}", root.display()));
+    }
+    let config = root.join("lib/cmake/Qt6/Qt6Config.cmake");
+    if !config.is_file() {
+        return Err(format!(
+            "PANTA_QT_ROOT 缺少 Qt6Config.cmake：{}",
+            config.display()
+        ));
+    }
+    let bin = root.join("bin");
+    if !bin.is_dir() {
+        return Err(format!("PANTA_QT_ROOT 缺少 bin 目录：{}", bin.display()));
+    }
+    Ok(root.to_path_buf())
+}
+
 /// 将目录前置到环境变量列表的 PATH（大小写不敏感识别既有 PATH；列表缺失
 /// 时回退进程 PATH），整体替换后下发。测试子进程与构建脚本共用。
 pub fn prepend_path(
@@ -74,12 +107,12 @@ pub fn native_test_env(
     native_binary_dir: &Path,
 ) -> Result<Vec<(std::ffi::OsString, std::ffi::OsString)>, String> {
     let environment = sdk::msvc_environment(target)?;
+    let qt_root = qt_root(target_root)?;
     if HOST_OS != HostOs::Windows {
         return Ok(environment);
     }
 
-    let deps = toolchain_root(target_root).join("deps");
-    let qt_bin = deps.join("qt").join("staging").join("bin");
+    let qt_bin = qt_root.join("bin");
     if !qt_bin.is_dir() {
         return Err(format!("托管 Qt 运行库目录不存在：{}", qt_bin.display()));
     }
@@ -208,6 +241,23 @@ mod tests {
         assert!(macos_version("15") > minimum);
         assert_eq!(macos_version("14.4beta"), None);
         assert_eq!(macos_version("14.4.0.0"), None);
+    }
+
+    #[test]
+    fn qt_root_requires_an_absolute_complete_installation() -> Result<(), String> {
+        let root = std::env::temp_dir().join(format!("panta-qt-root-{}", std::process::id()));
+        let config = root.join("lib/cmake/Qt6/Qt6Config.cmake");
+        let bin = root.join("bin");
+        fs::create_dir_all(config.parent().ok_or("Qt config parent missing")?)
+            .map_err(|error| error.to_string())?;
+        fs::create_dir_all(&bin).map_err(|error| error.to_string())?;
+        fs::write(&config, "").map_err(|error| error.to_string())?;
+        assert_eq!(validate_qt_root(&root)?, root);
+        assert!(validate_qt_root(Path::new("relative/qt")).is_err());
+        fs::remove_file(&config).map_err(|error| error.to_string())?;
+        assert!(validate_qt_root(&root).is_err_and(|error| error.contains("Qt6Config.cmake")));
+        let _ = fs::remove_dir_all(root);
+        Ok(())
     }
 
     #[test]

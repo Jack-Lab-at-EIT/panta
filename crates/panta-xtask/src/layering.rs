@@ -43,7 +43,7 @@ const EXTERNAL_PRODUCT_EDGES: &[(&str, &[&str])] = &[
             "panta-xtask",
         ],
     ),
-    ("yuki-xtask", &["panta-xtask"]),
+    ("yuki-xtask", &["panta-build", "panta-xtask"]),
 ];
 
 pub(super) fn run_lint() -> Result<(), Box<dyn Error>> {
@@ -266,9 +266,10 @@ mod tests {
     fn accepts_only_allowlisted_yuki_kit_external_product_edges()
     -> Result<(), Box<dyn std::error::Error>> {
         let source = "git+https://github.com/Jack-Lab-at-EIT/yuki-kit?rev=some-pin#resolved-commit";
-        let valid = json!({"workspace_members":["core","exchange","xtask"],"packages":[
+        let valid = json!({"workspace_members":["core","exchange","build","xtask"],"packages":[
             {"id":"core","name":"panta-core","dependencies":[{"name":"yuki-platform","source":source,"kind":null}]},
             {"id":"exchange","name":"panta-file-exchange","dependencies":[{"name":"yuki-platform","source":source,"kind":null}]},
+            {"id":"build","name":"panta-build","dependencies":[{"name":"yuki-xtask","source":source,"kind":null}]},
             {"id":"xtask","name":"panta-xtask","dependencies":[
                 {"name":"yuki-platform","source":source,"kind":null},
                 {"name":"yuki-xtask","source":source,"kind":null}
@@ -281,7 +282,7 @@ mod tests {
         ]});
         let error = rejected(
             &forbidden_consumer,
-            "yuki-xtask must be limited to panta-xtask",
+            "yuki-xtask must be limited to engineering tools",
         )?;
         assert!(error.contains("panta-core -> yuki-xtask"), "{error}");
 

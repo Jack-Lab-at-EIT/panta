@@ -234,6 +234,7 @@
 | 185 | [Brooks-Health 重复目录与测试断言收口](task/185-brooks-health-duplication-and-tests.md) | 应用平台与验证维护 | 184 | done |
 | 187 | [Rust crate 边界与工程会话职责](task/187-platform-crate-boundaries.md) | Rust 架构整理 | 023, 047, 111, 117, 119, 120, 121, 170 | done |
 | 216 | [接入 yuki-kit 平台库与 Cargo 验证工具](task/216-yuki-kit-integration.md) | Rust 架构整理 | 119, 120, 187 | implemented |
+| 217 | [接入 yuki-kit 工程原语与可选原生制品](task/217-yuki-kit-toolchain-consumers.md) | Rust 架构整理 | 216 | done |
 | 207 | [Linux 和 Windows 安装包历史工程验收](task/207-legacy-project-package-validation.md) | 验证与质量扩展 | 201, 202, 204 | planned |
 
 ## 仓库与文档维护

@@ -22,7 +22,7 @@ pub use compiler::{
     LlvmCompilers, compiler_rt_dll_dir, resolve_cmake, resolve_llvm_compilers, resolve_ninja,
 };
 pub use environment::{
-    emit_validation_environment, macos_deployment_target, native_test_env, prepend_path,
+    emit_validation_environment, macos_deployment_target, native_test_env, prepend_path, qt_root,
     target_root, use_system_tools,
 };
 pub use install::{install_directory, install_lock};

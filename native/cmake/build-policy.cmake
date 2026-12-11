@@ -43,8 +43,9 @@ if(APPLE AND NOT PANTA_USE_SYSTEM_TOOLS)
   if(NOT EXISTS "${CMAKE_OSX_SYSROOT}/usr/include/c++/v1/string")
     message(FATAL_ERROR "Apple SDK 缺少 libc++ 头文件，请通过 Cargo 配置 sysroot")
   endif()
-  add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-nostdinc++>"
-                      "$<$<COMPILE_LANGUAGE:CXX>:-isystem${CMAKE_OSX_SYSROOT}/usr/include/c++/v1>")
+  add_compile_options(
+    "$<$<COMPILE_LANGUAGE:CXX,OBJCXX>:-nostdinc++>"
+    "$<$<COMPILE_LANGUAGE:CXX,OBJCXX>:-isystem${CMAKE_OSX_SYSROOT}/usr/include/c++/v1>")
 endif()
 
 if(PANTA_ENABLE_COVERAGE)

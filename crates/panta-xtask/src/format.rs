@@ -208,9 +208,15 @@ fn format_cpp_files(check: bool, files: &[PathBuf]) -> Result<(), Box<dyn Error>
 fn format_qml_files(check: bool, files: &[PathBuf]) -> Result<(), Box<dyn Error>> {
     let root = repository_root()?;
     let target_root = target_root();
-    // 共享缓存可能来自旧版本，即使 qmlformat 已存在也需要核对 kit 指纹。
-    provision_qml_format(root, target_root)?;
-    let qmlformat = qmlformat_path(target_root);
+    let qt_root = panta_build::qt_root(target_root)?;
+    if std::env::var_os("PANTA_QT_ROOT").is_none_or(|value| value.is_empty()) {
+        // 共享缓存可能来自旧版本，即使 qmlformat 已存在也需要核对 kit 指纹。
+        provision_qml_format(root, target_root)?;
+    }
+    let qmlformat = qmlformat_path(&qt_root);
+    if !qmlformat.is_file() {
+        return Err(format!("qmlformat 不存在：{}", qmlformat.display()).into());
+    }
     for file in files {
         let mut command = Command::new(&qmlformat);
         if check {
@@ -309,9 +315,9 @@ fn qml_sources(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-fn qmlformat_path(target_root: &Path) -> PathBuf {
-    panta_build::toolchain_root(target_root)
-        .join("deps/qt/staging/bin")
+fn qmlformat_path(qt_root: &Path) -> PathBuf {
+    qt_root
+        .join("bin")
         .join(yuki_platform::host::executable_name("qmlformat"))
 }
 

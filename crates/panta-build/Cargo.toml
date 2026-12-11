@@ -8,11 +8,11 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-sha2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 fs4.workspace = true
 shlex = "2.0.1"
+yuki-xtask = { workspace = true, features = ["download"] }
 yuki-platform = { workspace = true, features = ["sdk-discovery"] }
 
 [lints]
