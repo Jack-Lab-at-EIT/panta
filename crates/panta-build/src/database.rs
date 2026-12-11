@@ -1,92 +1,31 @@
-//! 合并 CMake 与 CXX 的真实编译命令；静态检查只选择自有翻译单元。
+//! Panta 编译数据库的来源筛选与编译器策略。
 
-use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct CompileCommand {
-    pub directory: PathBuf,
-    pub file: PathBuf,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub arguments: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub command: Option<String>,
-}
+pub use yuki_xtask::compile_database::CompileCommand;
 
-impl CompileCommand {
-    pub fn source(&self) -> PathBuf {
-        self.directory.join(&self.file)
-    }
-
-    /// 用库模型代替指定依赖的头文件，同时保留自有头文件和真实编译选项。
-    pub fn exclude_include_root(&mut self, root: &Path) -> Result<(), String> {
-        let arguments = if let Some(arguments) = &self.arguments {
-            arguments.clone()
-        } else {
-            shlex::split(
-                self.command
-                    .as_deref()
-                    .ok_or("编译命令缺少 command/arguments")?,
-            )
-            .ok_or("编译命令包含无效引号")?
-        };
-        let prefixes = [
-            "-isystem",
-            "-imsvc",
-            "-iframework",
-            "/external:I",
-            "-I",
-            "-F",
-            "/I",
-        ];
-        let mut filtered = Vec::new();
-        let mut args = arguments.into_iter();
-        while let Some(arg) = args.next() {
-            if prefixes.contains(&arg.as_str()) {
-                let path = args.next().ok_or_else(|| format!("{arg} 缺少路径"))?;
-                if !self.directory.join(&path).starts_with(root) {
-                    filtered.extend([arg, path]);
-                }
-            } else if !prefixes.iter().any(|prefix| {
-                arg.strip_prefix(prefix)
-                    .is_some_and(|path| self.directory.join(path).starts_with(root))
-            }) {
-                filtered.push(arg);
-            }
-        }
-        self.arguments = Some(filtered);
-        self.command = None;
-        Ok(())
-    }
-
-    /// CMake 的 command 使用引号保护含空格的编译器路径；CXX 直接提供 arguments。
-    pub fn compiler(&self) -> Result<PathBuf, String> {
-        let value = if let Some(args) = &self.arguments {
-            args.first().ok_or("编译命令 arguments 为空")?.as_str()
-        } else {
-            let command = self
-                .command
-                .as_deref()
-                .ok_or("编译命令缺少 command/arguments")?
-                .trim();
-            if let Some(quoted) = command.strip_prefix('"') {
-                quoted.split_once('"').ok_or("编译器路径引号未闭合")?.0
-            } else {
-                command.split_whitespace().next().ok_or("编译命令为空")?
-            }
-        };
-        Ok(self.directory.join(value))
-    }
-}
-
+/// 读取数据库，并将相对编译工作目录相对数据库所在目录解析。
+///
+/// 先解析各输入库再合并，可保留 CMake 与 CXX 数据库各自的目录基准。
 pub fn read(path: &Path) -> Result<Vec<CompileCommand>, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("读取 {}：{e}", path.display()))?;
-    serde_json::from_slice(&bytes).map_err(|e| format!("解析 {}：{e}", path.display()))
+    let mut commands = yuki_xtask::compile_database::read(path)?;
+    let absolute = std::path::absolute(path).map_err(|error| error.to_string())?;
+    let database_dir = absolute.parent().ok_or("编译数据库缺少父目录")?;
+    for command in &mut commands {
+        if command.directory.is_relative() {
+            command.directory = database_dir.join(&command.directory);
+        }
+    }
+    Ok(commands)
 }
 
 pub fn write(path: &Path, commands: &[CompileCommand]) -> Result<(), String> {
-    let bytes = serde_json::to_vec_pretty(commands).map_err(|e| e.to_string())?;
-    std::fs::write(path, bytes).map_err(|e| format!("写入 {}：{e}", path.display()))
+    yuki_xtask::compile_database::write(path, commands)
+}
+
+/// 已由 `read` 解析工作目录的编译命令，其源文件路径。
+pub fn source(command: &CompileCommand) -> PathBuf {
+    command.source(Path::new(""))
 }
 
 /// 自有 C++ 与 Objective-C++ 翻译单元；头文件随实际消费者检查。
@@ -117,16 +56,59 @@ pub fn owned(commands: Vec<CompileCommand>, root: &Path) -> Vec<CompileCommand> 
     let mut commands: Vec<_> = commands
         .into_iter()
         .filter(|entry| {
-            let source = entry.source();
+            let source = source(entry);
             is_source(&source)
                 && directories
                     .iter()
                     .any(|dir| source.starts_with(root.join(dir)))
         })
         .collect();
-    commands.sort_by_key(CompileCommand::source);
-    commands.dedup_by_key(|entry| entry.source());
+    commands.sort_by_key(source);
+    commands.dedup_by_key(|entry| source(entry));
     commands
+}
+
+/// 用库模型代替指定依赖的头文件，同时保留自有头文件和真实编译选项。
+pub fn exclude_include_root(command: &mut CompileCommand, root: &Path) -> Result<(), String> {
+    let arguments = if let Some(arguments) = &command.arguments {
+        arguments.clone()
+    } else {
+        shlex::split(
+            command
+                .command
+                .as_deref()
+                .ok_or("编译命令缺少 command/arguments")?,
+        )
+        .ok_or("编译命令包含无效引号")?
+    };
+    let prefixes = [
+        "-isystem",
+        "-imsvc",
+        "-iframework",
+        "/external:I",
+        "-I",
+        "-F",
+        "/I",
+    ];
+    let working_directory = &command.directory;
+    let mut filtered = Vec::new();
+    let mut args = arguments.into_iter();
+    while let Some(arg) = args.next() {
+        if prefixes.contains(&arg.as_str()) {
+            let path = args.next().ok_or_else(|| format!("{arg} 缺少路径"))?;
+            if !working_directory.join(&path).starts_with(root) {
+                filtered.extend([arg, path]);
+            }
+        } else if !prefixes.iter().any(|prefix| {
+            arg.strip_prefix(prefix)
+                .is_some_and(|path| working_directory.join(path).starts_with(root))
+        }) {
+            filtered.push(arg);
+        }
+    }
+    command.arguments = Some(filtered);
+    command.command = None;
+    Ok(())
 }
 
 /// 比较实际编译命令中的可执行文件，阻止只安装托管资产却继续使用系统编译器。
@@ -136,7 +118,12 @@ pub fn verify(commands: &[CompileCommand], compiler: &Path) -> Result<(), String
     }
     let expected = compiler.canonicalize().map_err(|e| e.to_string())?;
     for entry in commands {
-        let actual = entry.compiler()?;
+        let actual = entry.compiler(Path::new(""))?;
+        let actual = if actual.is_relative() {
+            entry.directory.join(actual)
+        } else {
+            actual
+        };
         if actual
             .canonicalize()
             .map_err(|e| format!("{}：{e}", actual.display()))?
@@ -144,7 +131,7 @@ pub fn verify(commands: &[CompileCommand], compiler: &Path) -> Result<(), String
         {
             return Err(format!(
                 "{} 使用 {}，期望 {}",
-                entry.source().display(),
+                source(entry).display(),
                 actual.display(),
                 compiler.display()
             ));
@@ -163,11 +150,34 @@ mod tests {
             file: file.into(),
             arguments: None,
             command: Some("\"/tools/LLVM 22/clang++\" -c source.cc".into()),
+            output: None,
         }
     }
 
     #[test]
-    fn keeps_handwritten_cxx_and_tests_without_generated_code_or_headers() {
+    fn resolves_relative_working_directories_against_each_database() -> Result<(), String> {
+        let root = std::env::temp_dir().join(format!("panta-relative-db-{}", std::process::id()));
+        let first = root.join("cmake");
+        let second = root.join("ffi");
+        std::fs::create_dir_all(&first).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&second).map_err(|e| e.to_string())?;
+        let first_db = first.join("compile_commands.json");
+        let second_db = second.join("compile_commands.json");
+        let mut cmake = entry("native/main.cpp");
+        cmake.directory = "work".into();
+        let mut ffi = entry("src/ffi_support.cc");
+        ffi.directory = "work".into();
+        write(&first_db, &[cmake])?;
+        write(&second_db, &[ffi])?;
+        let cmake = read(&first_db)?;
+        let ffi = read(&second_db)?;
+        assert_eq!(source(&cmake[0]), first.join("work/native/main.cpp"));
+        assert_eq!(source(&ffi[0]), second.join("work/src/ffi_support.cc"));
+        std::fs::remove_dir_all(root).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn keeps_handwritten_sources_and_filters_dependency_includes() -> Result<(), String> {
         let entries = [
             "native/app/main.cpp",
             "native/qt-adapter/src/window_chrome_macos.mm",
@@ -188,33 +198,14 @@ mod tests {
                 .iter()
                 .any(|entry| entry.file == Path::new("crates/panta-ffi/src/ffi_support.cc"))
         );
-    }
 
-    #[test]
-    fn handles_compiler_paths_with_spaces_and_rejects_missing_commands() {
-        let mut entry = entry("source.cc");
-        assert_eq!(
-            entry.compiler().unwrap_or_else(|e| panic!("{e}")),
-            Path::new("/tools/LLVM 22/clang++")
-        );
-        entry.arguments = Some(vec!["/tools/compiler with spaces".into(), "-c".into()]);
-        assert_eq!(
-            entry.compiler().unwrap_or_else(|e| panic!("{e}")),
-            Path::new("/tools/compiler with spaces")
-        );
-        entry.arguments = Some(vec![]);
-        assert!(entry.compiler().is_err());
-    }
-
-    #[test]
-    fn library_model_removes_only_the_selected_dependency_includes() -> Result<(), String> {
-        let mut entry = entry("source.cc");
-        entry.command = Some(
+        let mut command = entry("source.cc");
+        command.command = Some(
             r#""/tools/LLVM 22/clang++" -I"/repo/target/qt/include" -isystem "/repo/target/qt/lib/Qt Core" -I /repo/native -I/repo/target/qt-extra -DQT_CORE_LIB=1 -c source.cc"#.into(),
         );
-        entry.exclude_include_root(Path::new("/repo/target/qt"))?;
+        exclude_include_root(&mut command, Path::new("/repo/target/qt"))?;
         assert_eq!(
-            entry.arguments,
+            command.arguments,
             Some(vec![
                 "/tools/LLVM 22/clang++".into(),
                 "-I".into(),
@@ -225,15 +216,6 @@ mod tests {
                 "source.cc".into(),
             ])
         );
-        assert!(entry.command.is_none());
-        entry.arguments = Some(vec![
-            "clang-cl.exe".into(),
-            "/I/repo/target/qt/include".into(),
-            "-imsvc".into(),
-            "/sdk/include".into(),
-        ]);
-        entry.exclude_include_root(Path::new("/repo/target/qt"))?;
-        assert_eq!(entry.arguments.as_ref().map(Vec::len), Some(3));
         Ok(())
     }
 

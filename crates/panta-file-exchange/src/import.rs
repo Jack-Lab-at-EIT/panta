@@ -307,7 +307,7 @@ pub fn parse(source: &SourceSnapshot, input: ImportInput<'_>) -> Result<ParsedIm
 
 /// 为导入来源计算稳定的 SHA-256 快照标识。
 pub fn source_digest(bytes: &[u8]) -> String {
-    format!("sha256:{:x}", Sha256::digest(bytes))
+    panta_mesh::format_asset_digest(Sha256::digest(bytes).as_ref())
 }
 
 /// 异步激活（073）使用的可取消读取错误：取消与读失败分开表达，

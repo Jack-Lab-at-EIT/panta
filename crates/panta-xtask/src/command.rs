@@ -81,20 +81,9 @@ pub(super) fn cargo_command(
 
 /// 扫描类工具的静默运行：通过时零输出，失败时原样转发全部捕获输出。
 pub(super) fn run_scanner(description: &str, mut command: Command) -> Result<(), Box<dyn Error>> {
-    let output = command
-        .output()
-        .map_err(|error| format!("{description} 启动失败：{error}"))?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        Err(format!(
-            "{description} 失败（退出码 {:?}）\n{stdout}{stderr}",
-            output.status.code()
-        )
-        .into())
-    }
+    yuki_xtask::command::output_named(&mut command, description)
+        .map(drop)
+        .map_err(|error| command_error(description, error))
 }
 
 pub(super) fn ensure_cargo_tool(name: &str, version: &str) -> Result<PathBuf, Box<dyn Error>> {
@@ -125,14 +114,21 @@ pub(super) fn ensure_cargo_tool(name: &str, version: &str) -> Result<PathBuf, Bo
 }
 
 pub(super) fn run(description: &str, mut command: Command) -> Result<(), Box<dyn Error>> {
-    let status = command
-        .status()
-        .map_err(|error| format!("{description} 启动失败：{error}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("{description} 失败（退出码 {:?}）", status.code()).into())
+    yuki_xtask::command::run_named(&mut command, description)
+        .map_err(|error| command_error(description, error))
+}
+
+fn command_error(description: &str, error: Box<dyn Error>) -> Box<dyn Error> {
+    let Some(failure) = error.downcast_ref::<yuki_xtask::command::Failure>() else {
+        return format!("{description} 启动失败：{error}").into();
+    };
+    let mut diagnostic = format!("{description} 失败（退出码 {:?}）", failure.status.code());
+    if let Some(output) = failure.captured_output() {
+        diagnostic.push('\n');
+        diagnostic.push_str(&String::from_utf8_lossy(&output.stdout));
+        diagnostic.push_str(&String::from_utf8_lossy(&output.stderr));
     }
+    diagnostic.into()
 }
 
 #[cfg(test)]

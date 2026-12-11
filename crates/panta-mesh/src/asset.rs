@@ -127,7 +127,7 @@ fn encode_payload(
     let payload_len =
         u64::try_from(bytes.len() - HEADER_SIZE).map_err(|_| MeshAssetError::SizeOverflow)?;
     let digest = Sha256::digest(&bytes[HEADER_SIZE..]);
-    let digest_text = format!("sha256:{digest:x}");
+    let digest_text = format_asset_digest(digest.as_ref());
     bytes[..8].copy_from_slice(MAGIC);
     bytes[8..12].copy_from_slice(&MESH_ASSET_FORMAT_VERSION.to_le_bytes());
     bytes[12] = kind;
@@ -202,7 +202,7 @@ pub fn decode_mesh_asset_with_digest(bytes: &[u8]) -> Result<(MeshAsset, String)
         .map(MeshAsset::Indexed),
         other => Err(MeshAssetError::UnsupportedKind(other)),
     }?;
-    Ok((mesh, format!("sha256:{digest:x}")))
+    Ok((mesh, format_asset_digest(digest.as_ref())))
 }
 
 /// 从完整固定长度头部验证格式并返回总字节长度，以便流式读取端先拒绝异常文件。
@@ -323,8 +323,20 @@ fn maximum_decoded_size(payload_length: u64) -> u64 {
     payload_length.saturating_mul(u64::from(zstd::zstd_safe::BLOCKSIZE_MAX))
 }
 
+const HEX: &[u8; 16] = b"0123456789abcdef";
+
+/// 格式化二进制 SHA-256 摘要为持久化资产标识。
+pub fn format_asset_digest(digest: &[u8; 32]) -> String {
+    let mut text = String::with_capacity(7 + digest.len() * 2);
+    text.push_str("sha256:");
+    for &byte in digest {
+        text.push(char::from(HEX[usize::from(byte >> 4)]));
+        text.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
+    text
+}
+
 fn header_digest_matches(header_digest: &[u8], expected: &str) -> bool {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
     let Some(text) = expected.strip_prefix("sha256:") else {
         return false;
     };
@@ -609,8 +621,8 @@ fn ensure_decompressed_eof(reader: &mut (impl Read + ?Sized)) -> Result<(), Mesh
 mod tests {
     use super::{
         HEADER_SIZE, MeshAsset, MeshAssetError, SHADED_SURFACE_KIND, VolumeAssetMetadata,
-        decode_mesh_asset, encode_mesh_asset, mesh_asset_encoded_len, read_indexed_mesh_counts,
-        read_volume_asset_metadata, surface_mesh_expanded_bytes,
+        decode_mesh_asset, encode_mesh_asset, format_asset_digest, mesh_asset_encoded_len,
+        read_indexed_mesh_counts, read_volume_asset_metadata, surface_mesh_expanded_bytes,
     };
     use crate::{
         FieldAssociation, IndexedCell, IndexedMesh, ScalarField, SurfaceMesh, SurfaceTriangle,
@@ -783,7 +795,7 @@ mod tests {
         // 能够表示的数量也必须符合压缩数据的最大可能展开长度。
         raw_payload[8..16].copy_from_slice(&10_000_000_000u64.to_le_bytes());
         let excessive = sidecar_with_repacked_payload(&bytes, &raw_payload)?;
-        let digest = format!("sha256:{:x}", Sha256::digest(&excessive[HEADER_SIZE..]));
+        let digest = format_asset_digest(Sha256::digest(&excessive[HEADER_SIZE..]).as_ref());
         assert_eq!(
             read_volume_asset_metadata(&excessive[..], excessive.len() as u64, &digest),
             Err(MeshAssetError::InvalidLength),

@@ -6,8 +6,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use sha2::{Digest, Sha256};
-
 use crate::assets::{SEVEN_ZIP_PAYLOAD_OFFSET, Tool, ToolAsset};
 
 const SEVEN_ZIP_SIGNATURE: &[u8; 6] = b"7z\xbc\xaf\x27\x1c";
@@ -191,16 +189,8 @@ fn run_tool_command(command: &mut Command, stage: &str, timeout: Duration) -> Re
 }
 
 pub(super) fn sha256_file(path: &Path) -> Result<String, String> {
-    let mut file =
-        fs::File::open(path).map_err(|error| format!("打开 {} 失败：{error}", path.display()))?;
-    let mut hasher = Sha256::new();
-    std::io::copy(&mut file, &mut hasher)
-        .map_err(|error| format!("读取 {} 失败：{error}", path.display()))?;
-    Ok(hex(&hasher.finalize()))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    yuki_xtask::tools::sha256_file(path)
+        .map_err(|error| format!("读取 {}：{error}", path.display()))
 }
 
 #[cfg(test)]
@@ -292,13 +282,6 @@ mod tests {
             "{error}"
         );
         Ok(())
-    }
-
-    #[test]
-    fn hex_encodes_lowercase_fixed_width() {
-        assert_eq!(hex(&[]), "");
-        assert_eq!(hex(&[0x0f, 0xa0]), "0fa0");
-        assert_eq!(hex(&[255; 32]).len(), 64);
     }
 
     #[test]

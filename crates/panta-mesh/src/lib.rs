@@ -15,8 +15,8 @@ mod tet_quality;
 pub use asset::{
     MESH_ASSET_FORMAT_VERSION, MeshAsset, MeshAssetError, MeshAssetRef, VolumeAssetMetadata,
     decode_mesh_asset, decode_mesh_asset_with_digest, encode_mesh_asset, encode_mesh_asset_ref,
-    mesh_asset_encoded_len, read_indexed_mesh_counts, read_volume_asset_metadata,
-    surface_mesh_expanded_bytes,
+    format_asset_digest, mesh_asset_encoded_len, read_indexed_mesh_counts,
+    read_volume_asset_metadata, surface_mesh_expanded_bytes,
 };
 pub use cavity_boundary::orient_cavity_boundary;
 pub use gate::{

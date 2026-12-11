@@ -666,7 +666,7 @@ pub(super) fn has_import_recovery_receipt(target: &Path) -> Result<bool, Project
 }
 
 pub(super) fn bytes_digest(bytes: &[u8]) -> String {
-    format!("sha256:{:x}", Sha256::digest(bytes))
+    panta_mesh::format_asset_digest(Sha256::digest(bytes).as_ref())
 }
 
 fn valid_import_receipt(receipt: &ImportRecoveryReceipt) -> bool {
@@ -707,7 +707,7 @@ fn file_digest(path: &Path) -> Result<String, ProjectError> {
         }
         digest.update(&buffer[..count]);
     }
-    Ok(format!("sha256:{:x}", digest.finalize()))
+    Ok(panta_mesh::format_asset_digest(digest.finalize().as_ref()))
 }
 
 /// 在工程写租约内协调一份持久导入收据。

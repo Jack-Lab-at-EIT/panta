@@ -170,7 +170,7 @@ pub(super) fn publish(
             Ok(FieldEntry {
                 field: MeshResultField::from(field),
                 count: field.values.len() as u64,
-                digest: format!("sha256:{:x}", hash.finalize()),
+                digest: panta_mesh::format_asset_digest(hash.finalize().as_ref()),
             })
         })
         .collect::<io::Result<_>>()
@@ -231,7 +231,9 @@ pub(super) fn publish(
             || Ok(()),
         )
         .map_err(write_error)?;
-        Some(format!("sha256:{:x}", receipt_hash.finalize()))
+        Some(panta_mesh::format_asset_digest(
+            receipt_hash.finalize().as_ref(),
+        ))
     };
     Ok((
         reference,
@@ -431,7 +433,7 @@ fn directory_digest(header: &[u8; HEADER_SIZE], directory: &[u8]) -> String {
     let mut hash = Sha256::new();
     hash.update(header);
     hash.update(directory);
-    format!("sha256:{:x}", hash.finalize())
+    panta_mesh::format_asset_digest(hash.finalize().as_ref())
 }
 
 fn visit_encoded_values(
@@ -473,7 +475,7 @@ fn visit_field_bytes(
         consume(bytes)?;
         remaining -= length as u64;
     }
-    if format!("sha256:{:x}", hash.finalize()) != field.entry.digest {
+    if panta_mesh::format_asset_digest(hash.finalize().as_ref()) != field.entry.digest {
         return Err(invalid(format!(
             "mesh result field {} digest does not match the directory",
             field.entry.field.name

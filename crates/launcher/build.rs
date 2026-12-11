@@ -41,6 +41,8 @@ const RERUN_ENVS: &[&str] = &[
     "CMAKE",
     "PANTA_USE_SYSTEM_TOOLS",
     "PANTA_TOOLCHAIN_ROOT",
+    "PANTA_LLVM_ROOT",
+    "PANTA_QT_ROOT",
     "PANTA_QT_MIRROR",
     "CC",
     "CXX",
@@ -76,6 +78,24 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn native_toolchain_changed(build_dir: &Path, c: &Path, cxx: &Path, qt: &Path) -> bool {
+    let Ok(cache) = std::fs::read_to_string(build_dir.join("CMakeCache.txt")) else {
+        return false;
+    };
+    cache.lines().any(|line| {
+        let Some((key, value)) = line.split_once('=') else {
+            return false;
+        };
+        let expected = match key.split_once(':').map(|(name, _)| name) {
+            Some("CMAKE_C_COMPILER") => c,
+            Some("CMAKE_CXX_COMPILER") => cxx,
+            Some("Qt6_DIR") => qt,
+            _ => return false,
+        };
+        Path::new(value) != expected
+    })
 }
 
 fn orchestrate() -> Result<PathBuf, String> {
@@ -128,6 +148,13 @@ fn orchestrate() -> Result<PathBuf, String> {
     // 托管引导（任务 020）：定位 → 缺失时按固定资产下载并校验。
     let cmake = provision::resolve_cmake(&target_root)?;
     let llvm = provision::resolve_llvm_compilers(&target_root)?;
+    let selected_qt_root = provision::qt_root(&target_root)?;
+    let qt_override = match std::env::var_os("PANTA_QT_ROOT") {
+        Some(value) if !value.is_empty() => selected_qt_root
+            .to_str()
+            .ok_or("PANTA_QT_ROOT 路径无法表示为 CMake 参数")?,
+        _ => "",
+    };
     if std::env::var("CMAKE_GENERATOR").is_ok_and(|value| value != "Ninja") {
         return Err("统一构建仅支持 Ninja，以保证三平台导出真实 compile_commands.json".into());
     }
@@ -180,6 +207,7 @@ fn orchestrate() -> Result<PathBuf, String> {
             if quality_only { "ON" } else { "OFF" }
         ))
         .arg(format!("-DPANTA_ENABLE_BRIDGE_MODULE={bridge_module}"))
+        .arg(format!("-DPANTA_QT_ROOT={qt_override}"))
         .arg("-DPANTA_ENABLE_FFI_TEST=ON")
         .arg(format!("-DPANTA_FFI_INCLUDE_DIR={}", ffi_include.display()))
         .arg(format!(
@@ -207,6 +235,17 @@ fn orchestrate() -> Result<PathBuf, String> {
     } else {
         &llvm.clang
     };
+    let qt_package_dir = selected_qt_root.join("lib/cmake/Qt6");
+    if native_toolchain_changed(&binary_dir, c_compiler, cxx_compiler, &qt_package_dir) {
+        // 编译器变更由 CMake 自行重置时会丢失其他 -D 参数；Qt 包也会缓存宿主工具。
+        run_step(
+            "reset toolchain cache",
+            Command::new(&cmake)
+                .args(["-E", "rm", "-rf"])
+                .arg(binary_dir.join("CMakeCache.txt"))
+                .arg(binary_dir.join("CMakeFiles")),
+        )?;
+    }
     configure
         .envs(sdk_env.clone())
         .arg(format!("-DCMAKE_C_COMPILER={}", c_compiler.display()))
@@ -287,7 +326,11 @@ fn orchestrate() -> Result<PathBuf, String> {
     let ffi_sources = ffi_out.join("cxxbridge/sources");
     let mut cppcheck: Vec<_> = owned
         .into_iter()
-        .filter(|entry| entry.source().extension().is_none_or(|ext| ext != "mm"))
+        .filter(|entry| {
+            provision::database::source(entry)
+                .extension()
+                .is_none_or(|ext| ext != "mm")
+        })
         .collect();
     cppcheck.extend(commands.into_iter().filter(|entry| {
         entry.file.starts_with(&ffi_sources)

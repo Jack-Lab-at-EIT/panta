@@ -89,6 +89,9 @@ include(cmake/qt-provision.cmake)
 # 同一平台构建的 Qt host tools 与目标库使用同一份锁定 SDK，避免 CMake
 # 从系统前缀找到其他 Qt 版本的 qmlcachegen、moc 等工具。
 set(QT_HOST_PATH "${QT_STAGING}")
+set(Qt6_DIR
+    "${QT_STAGING}/lib/cmake/Qt6"
+    CACHE PATH "Selected Qt6 package directory" FORCE)
 set(_panta_qt_components
     Core
     Gui
