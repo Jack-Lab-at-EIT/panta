@@ -24,6 +24,8 @@ CLI 参数 → Rust CLI adapter ─────┘
 - CLI 解析参数、调用同一 Rust 入口并呈现结果；不得另行复制业务校验和流程。
 - 不预先搭建命令总线或插件系统。优先让应用命令表达用户意图，由真实消费者决定后续接口扩展。
 
+[桌面 Agent](../modules/agent/application.md) 是该边界的候选消费者。先复用工程服务提供有类型的只读查询，待有具体写入用例时再收敛对应的应用入口与校验。
+
 ## 命令选择
 
 CLI 工程检查使用隔离的 `ProjectService` 实例读取 `.panta` 文件并输出工程摘要；GUI 打开则进入带请求身份和后台执行的活动工程流程。两条路径复用清单读取与 schema 校验。工程创建共用 `ProjectService::create` 的名称、路径和冲突规则。STL 导入先运行 `inspect_stl`；超过 2 GiB 时仅显示非阻断提醒，再由同步 CLI `import_stl` 复核源字节并复用已解析 Mesh 提交，GUI 使用后台 begin/finish 入口。两端共享 Rust 导入事务实现。导入只将 Mesh sidecar 与来源快照写入工程；之后可删除或移动来源 STL。参数错误返回非零退出码，领域错误保留稳定 `ProjectError` code。
