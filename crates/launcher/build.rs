@@ -255,11 +255,7 @@ fn orchestrate() -> Result<PathBuf, String> {
         // 每次显式传 ON/OFF，避免上次覆盖率或系统旁路污染 CMakeCache。
         .arg(format!(
             "-DPANTA_USE_SYSTEM_TOOLS={}",
-            if provision::use_system_tools() {
-                "ON"
-            } else {
-                "OFF"
-            }
+            if llvm.uses_system_llvm { "ON" } else { "OFF" }
         ))
         .arg(format!(
             "-DPANTA_ENABLE_COVERAGE={}",

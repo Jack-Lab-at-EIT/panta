@@ -38,7 +38,7 @@ if(PANTA_QUALITY_ONLY)
   # moc 需要源码与生成头；完整目标的链接依赖由普通构建验证。
   set(CMAKE_AUTOGEN_ORIGIN_DEPENDS OFF)
 endif()
-option(PANTA_USE_SYSTEM_TOOLS "Use explicitly selected host tools instead of Cargo-managed tools"
+option(PANTA_USE_SYSTEM_TOOLS "Use system C and C++ compilers without the pinned LLVM ABI policy"
        OFF)
 set(PANTA_LLVM_VERSION
     ""

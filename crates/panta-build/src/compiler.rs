@@ -17,6 +17,7 @@ pub struct LlvmCompilers {
     pub clangxx: PathBuf,
     pub clang_cl: Option<PathBuf>,
     pub clang_format: PathBuf,
+    pub uses_system_llvm: bool,
 }
 
 impl LlvmCompilers {
@@ -104,6 +105,7 @@ fn resolve_llvm_root(root: &Path, source: &str, managed: bool) -> Result<LlvmCom
         clangxx,
         clang_cl,
         clang_format,
+        uses_system_llvm: false,
     })
 }
 
@@ -133,6 +135,7 @@ fn resolve_system_llvm() -> Result<LlvmCompilers, String> {
         clangxx,
         clang_cl,
         clang_format,
+        uses_system_llvm: true,
     })
 }
 

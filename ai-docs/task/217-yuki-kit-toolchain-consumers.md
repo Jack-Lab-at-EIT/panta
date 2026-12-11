@@ -29,3 +29,5 @@
 - 同一构建目录验证切换 LLVM、单独切换 Qt 和恢复默认制品。核对 Qt package、`lrelease`、`macdeployqt` 与 `qmlpreview` 同时切换，LLVM 相对路径与不存在的 Qt 根按预期报错。
 - `cargo verify-changed` 通过变更格式、lint、L1/L2 Rust 测试和 160 项 native/QML 测试。
 - 独立 Rust、构建与最终复审通过。正式制品在 kit 的三宿主验收中完成冷安装、热缓存和最小编译链接。
+- 终审补查了显式 LLVM 与系统 CMake/Ninja 旁路并用。CMake 的版本校验与 macOS libc++ 策略以实际编译器来源为准。
+- macOS 同时启用 kit LLVM、Qt 与 `PANTA_USE_SYSTEM_TOOLS=1` 完成桌面构建。CMake 和 Ninja 来自 Homebrew；编译数据库显示 Objective-C++ 使用 kit Clang 与 Xcode SDK libc++，链接产物仍使用系统 `libc++.1.dylib`。全 feature 的 `panta-build` 和 `panta-xtask` 测试及变更格式检查通过。
