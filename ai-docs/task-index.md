@@ -224,13 +224,13 @@
 | 222 | [Gmsh HXT 配方与质量对照](task/222-gmsh-hxt-evaluation.md) | 多核性能 | 221 | planned |
 | 223 | [OCCT 显示三角化与自交检查并行](task/223-occt-parallel-geometry.md) | 多核性能 | 192, 202, 220 | planned |
 | 224 | [结果拓扑缓存与字段切换](task/224-result-display-cache.md) | 多核性能 | 162, 164, 220 | planned |
-| 225 | [截面与四面体质量计算并行](task/225-parallel-mesh-kernels.md) | 多核性能 | 139, 157, 220 | planned |
-| 226 | [网格资产编码热点与摘要契约](task/226-mesh-asset-encoding.md) | 多核性能 | 157, 164, 220 | planned |
+| 225 | [截面与四面体质量计算并行](task/225-parallel-mesh-kernels.md) | 多核性能 | 139, 157, 220 | in-progress |
+| 226 | [网格资产编码热点与摘要契约](task/226-mesh-asset-encoding.md) | 多核性能 | 157, 164, 220 | done |
 | 227 | [PVTU 有界并行解码](task/227-bounded-parallel-vtk-import.md) | 多核性能 | 170, 220 | planned |
 | 228 | [长时序结果的有界读取与发布](task/228-bounded-result-series.md) | 多核性能 | 169, 220, 224 | planned |
 | 229 | [显示缓冲与 VTK SMP 热点验证](task/229-vtk-display-cpu-scaling.md) | 多核性能 | 177, 186, 218, 220 | planned |
 | 230 | [外部求解器线程能力与预算接入](task/230-solver-thread-capability.md) | 多核性能 | 145, 174, 220 | deferred |
-| 231 | [yuki-kit 共享执行器与工具路径性能](task/231-yuki-kit-concurrency-performance.md) | 多核性能 | 217 | in-progress |
+| 231 | [yuki-kit 共享执行器与工具路径性能](task/231-yuki-kit-concurrency-performance.md) | 多核性能 | 217 | done |
 
 ## 验证与质量扩展队列
 
