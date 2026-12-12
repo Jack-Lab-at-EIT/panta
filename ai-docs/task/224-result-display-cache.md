@@ -1,6 +1,6 @@
 # 224 — 结果拓扑缓存与字段切换
 
-- 状态：planned
+- 状态：in-progress
 - 阶段：多核性能
 - 依赖：[162](162-result-history-across-mesh-revisions.md)、[164](164-indexed-pmesh-vtu.md)、[220](220-cpu-budget-and-baselines.md)
 - 优先级：P1
@@ -23,4 +23,22 @@
 
 ## 验证计划与结果
 
-待实施。实现变更在对应仓库根目录执行实际存在的受影响检查，按上述场景补行为回归与同机 Release 对照。记录工具链、依赖、命令、样本及限制。性能数据经独立评审后作为启用依据。
+### 原有单条缓存与 Release 基准（2026-12-12）
+
+- `ProjectService` 的 imported VTU display cache 按完整 `MeshAssetRef` 修订键缓存一份 `IndexedSurfaceProjection`，默认上限 96 MiB。命中时只克隆 `Arc`；miss 在锁外读取及构造。容量超预算的投影仍交给当前请求使用，但不驻留。缓存关闭随会话 `Arc` 生命周期结束。
+- 同 topology 的字段数组从 sidecar 单独校验、读取后映射为缓存投影中的点/单元显示次序并计算有限值范围。这些读取、哈希和映射尚未并行。它们不能由下面只调用 `panta-mesh` 的微基准代表。
+- AMD Ryzen 7 9700X、Fedora 44、Rust 1.100.0、release。临时 harness 合成 2,000 和 500,000 个 Indexed Tri3，测投影重建、同投影字段映射和两者连续调用各七次（预热一次，记录中位数）。500,000 Tri3 的源几何与连接数组约 22.0 MB，投影驻留估算 20.0 MiB，进程峰值 RSS 83.8 MiB。投影构建 p50 7.68 ms，字段映射 1.24 ms，重建加字段映射 7.38 ms。2,000 Tri3 分别为 0.01 ms 以下的计时精度、字段映射小于 0.01 ms，构建加映射 0.01 ms。由此可见此输入中字段切换的重复拓扑投影约占可见纯 Rust 开销的大头；96 MiB 上限意味着更大表面不会留下缓存，交替资产会互相淘汰。
+- 基准命令：`cargo build --offline --release --manifest-path /tmp/task226-bench/Cargo.toml --bin projection-cache`，随后 `flock /tmp/panta-quick-wins-perf.lock /usr/bin/time -f 'max_rss_kib=%M' /tmp/task226-bench/target/release/projection-cache`。生成器、完整样本数和日志位于本机 `/tmp/task226-bench`、`target/quick-wins-tmp/task224-projection.log`。夹具是均匀合成三角形网格，没有 VTU/工程文件读取、显示场绘制或 GPU 帧时间，数据只度量 `panta-mesh` 投影路径。
+- 已有测试检查共享投影下点/单元场值及范围、同 Series 不同帧复用同一 mesh 指针、缓存预算淘汰与活动 pin。`ProjectViewModelExternalSyncTest.FillResultColormapFollowsTheSelectedField` 检查结果字段切换的显示路径。父任务本轮 L2 中相关用例及 PVD 跨修订结果归档用例通过。性能验收还缺小预算失配、超预算未缓存的端到端对照、交替资产/旧修订/长播放的延迟和 RSS、关闭后迟到请求、窗口 GPU 帧实测，以及真实首次/命中拆分，因此任务保持进行中。
+
+### 多投影 LRU（2026-12-12）
+
+- 会话显示缓存现在可以同时保留多个拓扑投影，其合计持有容量受原 96 MiB 上限约束。命中会提升为最近使用项，空间不足时从最久未使用项开始淘汰。读取和投影构建都在互斥锁外完成；并发 miss 重新检查缓存并返回唯一驻留结果。超预算投影仍返回本次调用，且不会驱逐其他条目。
+- 现有 `IndexedSurfaceProjection::allocated_bytes` 与 `fit_in_budget` 提供驻留缓冲估值及扩容余量回收。工程资产身份仍逐字段比较 `MeshAssetRef`，包括修订、路径和摘要。
+- 新单测覆盖 A/B/A 命中、完整身份修订隔离、超预算不清空热项、LRU 淘汰，以及相同 key 并发发布只返回一个 canonical `Arc`。`cargo test --locked -p panta-core --lib indexed_import::vtu_display_cache_tests -- --nocapture` 四项通过。缓存端到端的长序列命中率、峰值 RSS、结果发布取消和真实窗口验收仍待测。
+
+拓扑缓存键由当前工程会话中的资产 ID、修订、载荷摘要和相对路径组成。帧元数据不进入拓扑缓存，仍按各自的结果引用校验。驻留预算同时计入投影缓冲和键的持有成本。
+
+两个 15 帧、每帧 15 万 Tri3 的 PVD 样本通过实际工程事务生成结果 sidecar 后重开。VTU 解码阶段用合成数据注入，计时仅覆盖产品已有 sidecar 的 Rust 请求和快照。基线 `b676164` 与本分支轮换各启动三次。单资产播放中位约 1.13 ms，跨资产随机交替的 60 次读取从 p50 / p95 11.60 / 12.97 ms 降至 1.08 / 1.12 ms。第一次读取每个资产仍约 13–16 ms。结果断言覆盖逐帧值和三角形计数。全进程 RSS 中位从 286.0 降至 152.4 MiB，包含同时接入的任务 228 共享坐标优化，不能归因于缓存。真实窗口的帧提交和 GPU 测量仍留在本任务。
+
+最终构建后定向 CTest 通过，覆盖并行 VTK 结果重开、PVD 选帧重开、跨修订导出及结果字段切换。

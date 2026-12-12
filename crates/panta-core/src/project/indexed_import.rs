@@ -16,8 +16,9 @@ use panta_mesh::{
     IndexedMesh, IndexedRemeshCapability, IndexedSurface, IndexedSurfaceProjection, MeshAsset,
     SurfaceMesh, SurfaceSummary, indexed_remesh_capability,
 };
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 const FORMAT_VERSION: u32 = 1;
 const VTU_DISPLAY_CACHE_BYTES: usize = 96 * 1024 * 1024;
@@ -63,40 +64,166 @@ pub struct VtuDisplayInput {
     cache: Arc<VtuDisplayCache>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct VtuDisplayCache {
-    latest: Mutex<Option<(MeshAssetRef, Arc<IndexedSurfaceProjection>)>>,
+    state: Mutex<VtuDisplayCacheState>,
+    budget_bytes: usize,
+}
+
+#[derive(Debug, Default)]
+struct VtuDisplayCacheState {
+    entries: VecDeque<CachedVtuProjection>,
+    used_bytes: usize,
+}
+
+#[derive(Debug)]
+struct CachedVtuProjection {
+    key: VtuTopologyKey,
+    projection: Arc<IndexedSurfaceProjection>,
+    allocated_bytes: usize,
+}
+
+/// 结果字段和帧元数据独立变化，拓扑只依赖当前会话中的资产及其载荷。
+#[derive(Debug)]
+struct VtuTopologyKey {
+    id: String,
+    revision: u64,
+    relative_path: String,
+    digest: String,
+}
+
+impl VtuTopologyKey {
+    fn matches(&self, asset: &MeshAssetRef) -> bool {
+        self.id == asset.id
+            && self.revision == asset.revision
+            && self.relative_path == asset.relative_path
+            && self.digest == asset.digest
+    }
+}
+
+impl CachedVtuProjection {
+    fn overhead_bytes(asset: &MeshAssetRef) -> usize {
+        size_of::<Self>()
+            .saturating_add(size_of::<IndexedSurfaceProjection>())
+            .saturating_add(asset.id.len())
+            .saturating_add(asset.relative_path.len())
+            .saturating_add(asset.digest.len())
+    }
+}
+
+impl Default for VtuDisplayCache {
+    fn default() -> Self {
+        Self::with_budget(VTU_DISPLAY_CACHE_BYTES)
+    }
 }
 
 impl VtuDisplayCache {
+    fn with_budget(budget_bytes: usize) -> Self {
+        Self {
+            state: Mutex::new(VtuDisplayCacheState::default()),
+            budget_bytes,
+        }
+    }
+
     fn projection(
         &self,
         root: &Path,
         asset: &MeshAssetRef,
     ) -> Result<Arc<IndexedSurfaceProjection>, ProjectError> {
-        {
-            let cached = self
-                .latest
-                .lock()
-                .map_err(|_| invalid("VTU display cache is unavailable"))?;
-            if let Some((key, projection)) = cached.as_ref()
-                && key == asset
-            {
-                return Ok(Arc::clone(projection));
-            }
+        if let Some(projection) = self.cached_projection(asset)? {
+            return Ok(projection);
         }
         // 磁盘读取与体网格表面投影在锁外执行，避免阻塞其他缓存查询。
-        let mut projection = read_topology(root, asset)?
+        let projection = read_topology(root, asset)?
             .surface_projection()
             .map_err(ProjectError::ManifestInvalid)?;
-        let cacheable = projection.fit_in_budget(VTU_DISPLAY_CACHE_BYTES);
+        self.publish_projection(asset, projection)
+    }
+
+    fn cached_projection(
+        &self,
+        asset: &MeshAssetRef,
+    ) -> Result<Option<Arc<IndexedSurfaceProjection>>, ProjectError> {
+        let mut state = self.lock_state()?;
+        let Some(index) = state
+            .entries
+            .iter()
+            .position(|entry| entry.key.matches(asset))
+        else {
+            return Ok(None);
+        };
+        let entry = state
+            .entries
+            .remove(index)
+            .ok_or_else(|| invalid("VTU display cache entry disappeared"))?;
+        let projection = Arc::clone(&entry.projection);
+        state.entries.push_front(entry);
+        Ok(Some(projection))
+    }
+
+    fn publish_projection(
+        &self,
+        asset: &MeshAssetRef,
+        mut projection: IndexedSurfaceProjection,
+    ) -> Result<Arc<IndexedSurfaceProjection>, ProjectError> {
+        let overhead = CachedVtuProjection::overhead_bytes(asset);
+        let cacheable =
+            overhead < self.budget_bytes && projection.fit_in_budget(self.budget_bytes - overhead);
         let projection = Arc::new(projection);
-        let mut cached = self
-            .latest
-            .lock()
-            .map_err(|_| invalid("VTU display cache is unavailable"))?;
-        *cached = cacheable.then(|| (asset.clone(), Arc::clone(&projection)));
+        let mut state = self.lock_state()?;
+
+        // Concurrent misses may build the same projection. Publish and return one canonical Arc.
+        if let Some(index) = state
+            .entries
+            .iter()
+            .position(|entry| entry.key.matches(asset))
+        {
+            let entry = state
+                .entries
+                .remove(index)
+                .ok_or_else(|| invalid("VTU display cache entry disappeared"))?;
+            let canonical = Arc::clone(&entry.projection);
+            state.entries.push_front(entry);
+            return Ok(canonical);
+        }
+
+        if !cacheable {
+            return Ok(projection);
+        }
+
+        let allocated_bytes = projection.allocated_bytes() + overhead;
+        while state.used_bytes.saturating_add(allocated_bytes) > self.budget_bytes {
+            let Some(expired) = state.entries.pop_back() else {
+                break;
+            };
+            state.used_bytes -= expired.allocated_bytes;
+        }
+        state.used_bytes += allocated_bytes;
+        state.entries.push_front(CachedVtuProjection {
+            key: VtuTopologyKey {
+                id: asset.id.clone(),
+                revision: asset.revision,
+                relative_path: asset.relative_path.clone(),
+                digest: asset.digest.clone(),
+            },
+            projection: Arc::clone(&projection),
+            allocated_bytes,
+        });
         Ok(projection)
+    }
+
+    fn lock_state(&self) -> Result<MutexGuard<'_, VtuDisplayCacheState>, ProjectError> {
+        self.state
+            .lock()
+            .map_err(|_| invalid("VTU display cache is unavailable"))
+    }
+
+    #[cfg(test)]
+    fn used_bytes(&self) -> usize {
+        self.state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .used_bytes
     }
 }
 
@@ -540,4 +667,163 @@ fn value_count(topology: &IndexedMesh, association: VtuAssociation) -> usize {
 
 fn invalid(detail: &str) -> ProjectError {
     ProjectError::ManifestInvalid(detail.to_owned())
+}
+
+#[cfg(test)]
+mod vtu_display_cache_tests {
+    use super::*;
+    use panta_mesh::IndexedCell;
+    use std::sync::Barrier;
+
+    fn asset(id: &str, revision: u64) -> MeshAssetRef {
+        MeshAssetRef {
+            id: id.to_owned(),
+            revision,
+            format_version: 3,
+            kind: "indexed".to_owned(),
+            relative_path: format!("assets/meshes/{id}-r{revision}.pmesh"),
+            digest: format!("sha256:{id}-{revision}"),
+            units: "millimeters".to_owned(),
+            source_revision: None,
+            step_generation: None,
+            volume_import: None,
+            geometry: None,
+            indexed_import: None,
+        }
+    }
+
+    fn projection(triangle_count: usize) -> Result<IndexedSurfaceProjection, ProjectError> {
+        let mut points = Vec::with_capacity(triangle_count * 3);
+        let mut cells = Vec::with_capacity(triangle_count);
+        for triangle in 0..triangle_count {
+            let base = (triangle * 3) as u32;
+            let x = triangle as f64 * 2.0;
+            points.extend([[x, 0.0, 0.0], [x + 1.0, 0.0, 0.0], [x, 1.0, 0.0]]);
+            cells.push(IndexedCell::Triangle([base, base + 1, base + 2]));
+        }
+        IndexedMesh {
+            points,
+            cells,
+            labels: Vec::new(),
+        }
+        .surface_projection()
+        .map_err(ProjectError::ManifestInvalid)
+    }
+
+    fn cached(
+        cache: &VtuDisplayCache,
+        asset: &MeshAssetRef,
+    ) -> Result<Arc<IndexedSurfaceProjection>, ProjectError> {
+        cache
+            .cached_projection(asset)?
+            .ok_or_else(|| invalid("expected VTU display projection in test cache"))
+    }
+
+    #[test]
+    fn cache_keeps_a_b_a_and_separates_revisions() -> Result<(), Box<dyn std::error::Error>> {
+        let first = asset("mesh-a", 1);
+        let second = asset("mesh-b", 1);
+        let first_size =
+            projection(1)?.allocated_bytes() + CachedVtuProjection::overhead_bytes(&first);
+        let budget = first_size * 3;
+        let cache = VtuDisplayCache::with_budget(budget);
+        let first_projection = cache.publish_projection(&first, projection(1)?)?;
+        let second_projection = cache.publish_projection(&second, projection(1)?)?;
+
+        assert!(Arc::ptr_eq(&first_projection, &cached(&cache, &first)?));
+        assert!(Arc::ptr_eq(&second_projection, &cached(&cache, &second)?));
+        assert_eq!(cache.used_bytes(), first_size * 2);
+
+        let next_revision = asset("mesh-a", 2);
+        assert!(cache.cached_projection(&next_revision)?.is_none());
+        let revision_projection = cache.publish_projection(&next_revision, projection(1)?)?;
+        assert!(!Arc::ptr_eq(&first_projection, &revision_projection));
+        assert!(cached(&cache, &first).is_ok());
+        assert!(cached(&cache, &next_revision).is_ok());
+        assert_eq!(cache.used_bytes(), budget);
+        Ok(())
+    }
+
+    #[test]
+    fn oversized_projection_does_not_evict_cached_entries() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let retained = asset("retained", 1);
+        let size =
+            projection(1)?.allocated_bytes() + CachedVtuProjection::overhead_bytes(&retained);
+        let cache = VtuDisplayCache::with_budget(size);
+        let retained_projection = cache.publish_projection(&retained, projection(1)?)?;
+        let oversized = projection(8)?;
+        assert!(oversized.allocated_bytes() > size);
+
+        let transient = cache.publish_projection(&asset("oversized", 1), oversized)?;
+        assert_eq!(transient.surface().triangles.len(), 8);
+        assert_eq!(cache.used_bytes(), size);
+        assert!(Arc::ptr_eq(
+            &retained_projection,
+            &cached(&cache, &retained)?
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn cache_evicts_the_least_recently_used_projection() -> Result<(), Box<dyn std::error::Error>> {
+        let first = asset("mesh-a", 1);
+        let second = asset("mesh-b", 1);
+        let third = asset("mesh-c", 1);
+        let size = projection(1)?.allocated_bytes() + CachedVtuProjection::overhead_bytes(&first);
+        let cache = VtuDisplayCache::with_budget(size * 2);
+        let first_projection = cache.publish_projection(&first, projection(1)?)?;
+        cache.publish_projection(&second, projection(1)?)?;
+        assert!(cache.cached_projection(&first)?.is_some());
+
+        cache.publish_projection(&third, projection(1)?)?;
+
+        assert!(Arc::ptr_eq(&first_projection, &cached(&cache, &first)?));
+        assert!(cache.cached_projection(&second)?.is_none());
+        assert!(cached(&cache, &third).is_ok());
+        assert_eq!(cache.used_bytes(), size * 2);
+        Ok(())
+    }
+
+    #[test]
+    fn concurrent_misses_publish_one_canonical_projection() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let cache = Arc::new(VtuDisplayCache::with_budget(1_024));
+        let key = asset("same", 1);
+        let barrier = Arc::new(Barrier::new(2));
+        let (first, second) =
+            std::thread::scope(|scope| -> Result<_, Box<dyn std::error::Error>> {
+                let first = scope.spawn({
+                    let cache = Arc::clone(&cache);
+                    let key = key.clone();
+                    let barrier = Arc::clone(&barrier);
+                    move || {
+                        barrier.wait();
+                        cache.publish_projection(&key, projection(1)?)
+                    }
+                });
+                let second = scope.spawn({
+                    let cache = Arc::clone(&cache);
+                    let key = key.clone();
+                    let barrier = Arc::clone(&barrier);
+                    move || {
+                        barrier.wait();
+                        cache.publish_projection(&key, projection(1)?)
+                    }
+                });
+                let first = first
+                    .join()
+                    .map_err(|_| std::io::Error::other("first cache publisher panicked"))??;
+                let second = second
+                    .join()
+                    .map_err(|_| std::io::Error::other("second cache publisher panicked"))??;
+                Ok((first, second))
+            })?;
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(
+            cache.used_bytes(),
+            first.allocated_bytes() + CachedVtuProjection::overhead_bytes(&asset("same", 1))
+        );
+        Ok(())
+    }
 }
