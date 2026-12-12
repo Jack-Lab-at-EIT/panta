@@ -361,3 +361,41 @@ impl Drop for TemporaryAsset {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::project::temp_directory::Fixture;
+
+    #[test]
+    fn interrupted_asset_publication_cleans_staging_and_preserves_existing_bytes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = Fixture::new()?;
+        let fresh = fixture.root.join("fresh.pmesh");
+        let failure = publish_new_file(
+            &fresh,
+            |writer| {
+                writer.write_all(b"partial candidate")?;
+                writer.flush()?;
+                Err(std::io::Error::other("interrupted asset write"))
+            },
+            || panic!("a failed write reached the publication callback"),
+        );
+        assert!(
+            matches!(failure, Err(ProjectError::Io(detail)) if detail.contains("interrupted asset write"))
+        );
+        assert_eq!(fs::read_dir(&fixture.root)?.count(), 0);
+
+        let existing = fixture.root.join("existing.pmesh");
+        fs::write(&existing, b"published mesh")?;
+        let cancelled = publish_file(
+            &existing,
+            |writer| writer.write_all(b"replacement candidate"),
+            || Err(ProjectError::VolumeMeshCancelled),
+        );
+        assert!(matches!(cancelled, Err(ProjectError::VolumeMeshCancelled)));
+        assert_eq!(fs::read(&existing)?, b"published mesh");
+        assert_eq!(fs::read_dir(&fixture.root)?.count(), 1);
+        Ok(())
+    }
+}
