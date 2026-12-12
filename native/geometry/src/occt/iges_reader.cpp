@@ -100,9 +100,11 @@ detail::DecodedShape read_iges(std::string_view snapshot_path) {
 
 } // namespace
 
-GeometryProjectAsset prepare_iges_asset(std::string_view snapshot_path) {
+GeometryProjectAsset prepare_iges_asset(std::string_view snapshot_path,
+                                        std::uint32_t preview_threads) {
     return detail::run_import<GeometryProjectAsset>("unknown exception while importing IGES", [&] {
-        auto asset = detail::build_geometry_asset(read_iges(snapshot_path), "IGES");
+        auto asset = detail::build_geometry_asset(
+            read_iges(snapshot_path), "IGES", detail::PreviewNormals::kCadSurface, preview_threads);
         if (asset.status == GeometryImportStatus::kNone && asset.brep.empty()) {
             asset.status = GeometryImportStatus::kEmptyResult;
             asset.detail = "IGES contains no exact B-rep faces";

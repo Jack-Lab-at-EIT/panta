@@ -208,12 +208,17 @@ GeometryImportResult import_step(const std::filesystem::path& file);
 /// 从冻结的 STEP 内容读取单个有效实体，返回由调用方释放的 shape。
 GeometryImportResult import_step_solid(std::istream& source);
 
-/// 读取冻结的工程外 STEP 字节，生成预览与可选的 OCCT BinTools v4 几何。
-GeometryProjectAsset prepare_step_asset(std::istream& source);
+/// 读取冻结的工程外 STEP 字节，生成毫米预览与可选的 OCCT BinTools v4 几何。
+/// 调用方保留输入流，preview_threads 包含调用线程且须已获 CPU 额度。
+/// 当前仅在线程额度和内建池容量均为 2，且待离散精确面至少有 16 个时启用分面并行。
+/// 适配器串行访问 OCCT 外层入口，内部并行工作在返回前完成。失败返回结构化状态。
+GeometryProjectAsset prepare_step_asset(std::istream& source, std::uint32_t preview_threads = 1);
 
 /// 读取调用方冻结到临时文件的 IGES 来源，生成精确 B-rep 和毫米显示网格。
 /// 文件路径使用 UTF-8，临时文件的所有权留在调用方。
-GeometryProjectAsset prepare_iges_asset(std::string_view snapshot_path);
+/// preview_threads 的额度、线程及失败约束与 prepare_step_asset 相同。
+GeometryProjectAsset prepare_iges_asset(std::string_view snapshot_path,
+                                        std::uint32_t preview_threads = 1);
 
 /// 从工程内核对过的 BinTools v4 载荷恢复一个由调用方释放的 shape。
 GeometryImportResult restore_brep(std::istream& source);

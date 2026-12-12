@@ -7,8 +7,10 @@ use crate::path::{
 use crate::settings::{
     UserSettingsService, settings_service_candidate_recent_project,
     settings_service_colormap_options, settings_service_commit, settings_service_current,
-    settings_service_mesh_thread_limits, settings_service_new,
-    settings_service_supported_languages, settings_service_validate,
+    settings_service_mesh_thread_limits, settings_service_mesh_volume_thread_limits,
+    settings_service_new, settings_service_occt_preview_thread_limits,
+    settings_service_supported_languages, settings_service_tet_quality_thread_limits,
+    settings_service_validate,
 };
 use crate::theme::{
     ThemeService, theme_service_current, theme_service_new, theme_service_select,
@@ -64,6 +66,9 @@ pub mod bridge {
         pub invert_rotation_x: bool,
         pub invert_rotation_y: bool,
         pub mesh_threads: u32,
+        pub mesh_volume_threads: u32,
+        pub occt_preview_threads: u32,
+        pub tet_quality_threads: u32,
         pub window_width: u32,
         pub window_height: u32,
         pub window_maximized: bool,
@@ -91,6 +96,9 @@ pub mod bridge {
         fn settings_service_current(service: &UserSettingsService) -> UserSettingsSnapshot;
         fn settings_service_supported_languages() -> Vec<String>;
         fn settings_service_mesh_thread_limits() -> MeshThreadLimits;
+        fn settings_service_mesh_volume_thread_limits() -> MeshThreadLimits;
+        fn settings_service_occt_preview_thread_limits() -> MeshThreadLimits;
+        fn settings_service_tet_quality_thread_limits() -> MeshThreadLimits;
         fn settings_service_colormap_options() -> ResultColormapOptions;
         fn settings_service_candidate_recent_project(
             service: &UserSettingsService,

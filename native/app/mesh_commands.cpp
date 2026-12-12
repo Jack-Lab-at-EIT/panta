@@ -1,10 +1,12 @@
 #include "mesh_commands.hpp"
 
+#include "panta_platform_ffi.h"
 #include "panta_step_mesh_ffi.h"
 #include <QString>
 #include <QtCore/qcontainerfwd.h>
 #include <cstdio>
 #include <exception>
+#include <panta/qt_adapter/user_settings_store.hpp>
 #include <stdexcept>
 #include <string>
 
@@ -31,6 +33,19 @@ double read_plane_value(const QString& text) {
     return value;
 }
 
+qt_adapter::UserSettingsRecord read_preferences() {
+    qt_adapter::UserSettingsRecord record;
+    bool found = false;
+    QString error;
+    if (!qt_adapter::UserSettingsStore{}.load(&record, &found, &error) || !found) {
+        return {};
+    }
+    const auto settings = ffi::settings_service_new();
+    return record.schemaVersion == ffi::settings_service_current(*settings).schema_version
+               ? record
+               : qt_adapter::UserSettingsRecord{};
+}
+
 } // namespace
 
 int run_mesh_commands(const QStringList& arguments) {
@@ -46,14 +61,18 @@ int run_mesh_commands(const QStringList& arguments) {
     try {
         auto service = ffi::mesh_cli_open_project(arguments[3].toStdString());
         if (action == QStringLiteral("generate")) {
-            const auto id = ffi::step_mesh_generate(*service, arguments[4].toStdString(),
-                                                    arguments[5].toStdString());
+            const auto preferences = read_preferences();
+            const auto id = ffi::step_mesh_generate(
+                *service, arguments[4].toStdString(), arguments[5].toStdString(),
+                preferences.meshThreads.value_or(0), preferences.meshVolumeThreads.value_or(0));
             std::printf("mesh_asset=%s\n", std::string(id).c_str());
         } else if (action == QStringLiteral("list")) {
             std::puts(std::string(ffi::step_mesh_list(*service)).c_str());
         } else if (action == QStringLiteral("quality")) {
-            std::puts(
-                std::string(ffi::step_mesh_quality(*service, arguments[4].toStdString())).c_str());
+            const auto preferences = read_preferences();
+            const auto quality = ffi::step_mesh_quality(*service, arguments[4].toStdString(),
+                                                        preferences.tetQualityThreads.value_or(0));
+            std::puts(std::string(quality).c_str());
         } else if (action == QStringLiteral("export-vtu")) {
             ffi::step_mesh_export_vtu(*service, arguments[4].toStdString(),
                                       arguments[5].toStdString());

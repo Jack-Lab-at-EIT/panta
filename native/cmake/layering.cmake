@@ -207,12 +207,14 @@ function(panta_verify_layering)
           panta_shell
           panta_shellplugin
           panta_i18n
+          panta_qt_adapter
           panta_ffi
           panta_visualization
           panta_bridge
           panta_bridgeplugin
           panta_visualizationplugin)
-      set(_allowed_aliases panta::foundation panta::shell panta::i18n panta::bridge)
+      set(_allowed_aliases panta::foundation panta::shell panta::i18n panta::bridge
+                           panta::qt_adapter)
     endif()
 
     set(_links)

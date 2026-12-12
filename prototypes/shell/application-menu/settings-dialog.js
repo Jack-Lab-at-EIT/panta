@@ -6,8 +6,13 @@
   const language = dialog.querySelector("[data-settings-language]");
   const languageError = dialog.querySelector("[data-settings-error]");
   const preferencesError = dialog.querySelector("[data-preferences-error]");
-  const meshThreads = document.getElementById("settings-mesh-threads");
-  const threadLimit = Math.max(1, navigator.hardwareConcurrency - 1);
+  const availableThreads = Math.max(1, navigator.hardwareConcurrency - 1);
+  const threadPickers = [
+    { select: document.getElementById("settings-mesh-threads"), limit: availableThreads, automatic: 6 },
+    { select: document.getElementById("settings-volume-threads"), limit: availableThreads, automatic: 1 },
+    { select: document.getElementById("settings-occt-threads"), limit: Math.min(2, availableThreads), automatic: 2 },
+    { select: document.getElementById("settings-quality-threads"), limit: Math.min(6, availableThreads), automatic: 6 },
+  ];
   const rotationChecks = [...dialog.querySelectorAll('.settings-viewport-rotation input[type="checkbox"]')];
   const template = document.getElementById("colormap-row");
   const pickers = new Map();
@@ -31,11 +36,13 @@
   for (const checkbox of rotationChecks) {
     checkbox.addEventListener("change", () => { preferencesError.hidden = true; });
   }
-  meshThreads.add(new Option(`Auto (up to ${Math.min(6, threadLimit)})`, "0"));
-  for (let count = 1; count <= threadLimit; count++) {
-    meshThreads.add(new Option(String(count), String(count)));
+  for (const { select, limit, automatic } of threadPickers) {
+    select.add(new Option(`Auto (up to ${Math.min(automatic, limit)})`, "0"));
+    for (let count = 1; count <= limit; count++) {
+      select.add(new Option(count === 1 ? "Single thread" : String(count), String(count)));
+    }
+    select.addEventListener("change", () => { preferencesError.hidden = true; });
   }
-  meshThreads.addEventListener("change", () => { preferencesError.hidden = true; });
 
   for (const [field, options] of Object.entries(resultColormaps.options)) {
     const row = template.content.firstElementChild.cloneNode(true);
@@ -66,7 +73,9 @@
       preview();
     }
     for (const checkbox of rotationChecks) checkbox.checked = committedPreferences[checkbox.name];
-    meshThreads.value = String(Math.min(committedPreferences.meshThreads, threadLimit));
+    for (const { select, limit } of threadPickers) {
+      select.value = String(Math.min(committedPreferences[select.name], limit));
+    }
     language.value = committedLanguage;
     languageError.hidden = true;
     preferencesError.hidden = true;
@@ -83,7 +92,7 @@
     const draft = [
       ...[...pickers].map(([field, { select }]) => [field, select.value]),
       ...rotationChecks.map(checkbox => [checkbox.name, checkbox.checked]),
-      [meshThreads.name, Number(meshThreads.value)],
+      ...threadPickers.map(({ select }) => [select.name, Number(select.value)]),
     ];
     const changes = draft.filter(([field, value]) => value !== committedPreferences[field]);
     if (changes.length) {

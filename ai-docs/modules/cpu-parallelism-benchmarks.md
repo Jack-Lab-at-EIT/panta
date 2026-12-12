@@ -20,7 +20,7 @@
 | 8 个 VTU 块解码，16 万 Tet4 | 148.98 ms | 79.43 ms | 45.99 ms | 未测 | 41.25 ms | VTK 9.7.2 独立 reader，输入预读 |
 | VTK 表面提取，5 万 Tet4 | 7.314 ms | 7.044 ms | 6.502 ms | 未测 | 6.468 ms | STDThread 后端，合成线性网格 |
 
-Gmsh 四孔盒表中各阶段使用候选 OpenMP 共享库，2D 提速约 4.6 倍，Delaunay 的 3D 阶段变化约 1%。HXT 的主要收益来自算法，算法和线程数变化会影响单元数与质量分布。当前 Panta 仍使用 Delaunay。OCCT、独立 VTU reader 和 VTK 表面提取行均为 SDK 或适配器探针，产品尚未启用这些并行路径。VTK 表面提取计时截至 CPU filter 返回，GPU 提交和呈现另测。[Gmsh 221](../task/221-gmsh-openmp-sdk.md) · [HXT 222](../task/222-gmsh-hxt-evaluation.md) · [OCCT 223](../task/223-occt-parallel-geometry.md) · [内核 225](../task/225-parallel-mesh-kernels.md) · [PVTU 227](../task/227-bounded-parallel-vtk-import.md) · [VTK 229](../task/229-vtk-display-cpu-scaling.md)
+Gmsh 四孔盒表中各阶段使用候选 OpenMP 共享库，2D 提速约 4.6 倍，Delaunay 的 3D 阶段变化约 1%。HXT 的主要收益来自算法，算法和线程数变化会影响单元数与质量分布。当前 Panta 仍使用 Delaunay。OCCT、独立 VTU reader 和 VTK 表面提取行均为 SDK 或适配器探针。OCCT 精确几何预览的产品适配路径另见下文；VTU 分块并行和 VTK SMP 仍在评估。VTK 表面提取计时截至 CPU filter 返回，GPU 提交和呈现另测。[Gmsh 221](../task/221-gmsh-openmp-sdk.md) · [HXT 222](../task/222-gmsh-hxt-evaluation.md) · [OCCT 223](../task/223-occt-parallel-geometry.md) · [内核 225](../task/225-parallel-mesh-kernels.md) · [PVTU 227](../task/227-bounded-parallel-vtk-import.md) · [VTK 229](../task/229-vtk-display-cpu-scaling.md)
 
 正式 Linux SDK 的 59 面 STEP 在 1D/2D 固定 6 线程、最大边长 2.0 mm 时，3D 配置从 6 降为 1，五轮交错中位数如下。全局和 3D 上限同时调整。
 
@@ -33,6 +33,7 @@ Gmsh 四孔盒表中各阶段使用候选 OpenMP 共享库，2D 提速约 4.6 �
 
 | 场景 | 对照 | 时间变化 | 结果 |
 |---|---|---:|---|
+| 59 面 STEP 的 Panta 原生预览 | 1／2 线程 | 67.23／49.07 ms | 含 STEP 读取、三角化、法线与资产构造，7,508 个三角形 |
 | 复杂 STEP 生成，最大边长 1.1 mm，约 149 万 Tet4 | Gmsh 4 / 6 / 8 线程 | 22.775 / 22.004 / 22.149 s | 同一 Delaunay 配方，覆盖预检、生成、校验、编码与提交 |
 | 同一工程的 Tet4 质量查询 | 新版单逻辑 CPU / 默认自动 | 1.14 / 0.54 s | 五轮交错，整条 Release CLI，输出一致 |
 | 同一工程的 Tet4 质量查询 | 修改前 / 修改后默认自动 | 1.19 / 0.49 s | 七轮交错，含去除重复体积校验和质量并行，输出逐字节一致 |
@@ -44,18 +45,18 @@ Gmsh 四孔盒表中各阶段使用候选 OpenMP 共享库，2D 提速约 4.6 �
 ## 压缩、内存及线程争用
 
 - zstd level 3 的 50 万高共享 Tri3 压缩从串行 24.83 ms 到 4 worker 的 16.82 ms，低共享 Tri3 从 27.63 到 13.41 ms。两类大样本的压缩 SHA-256 均改变。2,000 个 Tri3 的高共享输入则从 0.095 到 0.327 ms，资产继续使用串行编码。[编码 226](../task/226-mesh-asset-encoding.md)
-- PVD 驻留探针每帧 27 万点、90,000 Tri3，共 40 帧，内存解码夹具采用相同单位时峰值 185.6 MiB。采用交替单位但换算后坐标一致时，须保存约一半帧的原始坐标，峰值 303.1 MiB。该对照只测准备态驻留。[时序 228](../task/228-bounded-result-series.md)
+- PVD 准备态探针每帧 27 万点、90,000 Tri3，共 40 帧。相同单位时，字段暂存使进程峰值 RSS 从 185.7 降至 78.5 MiB，准备时间从 97.54 增至 114.88 ms。3 帧小样本的准备时间为 11.44／11.79 ms。数据来自注入的解码帧，真实 VTU I/O、发布和系统总内存另测。[时序 228](../task/228-bounded-result-series.md)
 - 约 174 万 Tet4 的 HXT 探针在 6／8／12／15 线程的划分中位数为 0.989／1.007／0.959／1.824 s，重叠 60 Hz CPU 探针的 p95 对应 0.264／0.429／0.854／1.726 ms。六线程在这个负载上兼顾墙钟和前台余量。Intel P/E、AMD Zen/Zen c 与双 CCD、真实窗口的尾延迟仍待测。[线程档位 220](../task/220-cpu-budget-and-baselines.md#ryzen-7-9700x-线程档位)
 
 ## 启用策略
 
 自动并行按算法、阶段和输入大小配置。墙钟、进程 CPU 时间、峰值 RSS 及重叠操作尾延迟共同决定线程档位。8 个 PVTU reader 比 4 个多省约 4.7 ms，进程 CPU 时间均值却从 179 升到 289 ms。4 个 reader 作为后续有界导入的首选对照。
 
-Delaunay r2 中，1D 和 2D 使用用户选择的值，`General.NumThreads` 和 `Mesh.MaxNumThreads3D` 均为 1。历史 r1 网格可读，r2 的同参生成使用新配方身份。HXT 的细粒度 3D 并行继续单独评估。[Gmsh 分阶段策略](../task/221-gmsh-openmp-sdk.md) · [升级复评规则](cpu-parallelism.md#gmsh-delaunay-升级复评)
+Delaunay r2 中，1D 和 2D 使用边界选项，`General.NumThreads` 和 `Mesh.MaxNumThreads3D` 使用体网格选项，Auto 为 1。历史 r1 网格可读，r2 的同参生成使用新配方身份。HXT 的细粒度 3D 并行继续单独评估。[Gmsh 分阶段策略](../task/221-gmsh-openmp-sdk.md) · [升级复评规则](cpu-parallelism.md#gmsh-delaunay-升级复评)
 
 ## 复测边界
 
-使用同一输入、相同配方、固定 SDK 与 Release 工具链。以独立工程或验证 worker 实际运行排除网格复用，预热后交错各档。原始任务记录包含输入 SHA-256、阶段时间、样本数量和内存口径。用以下已有入口补充本机对照，其中 `PANTA_MESH_THREADS=1` 作用于 Gmsh。质量内核单逻辑 CPU 测量在 Linux 使用宿主亲和性。
+使用同一输入、相同配方、固定 SDK 与 Release 工具链。以独立工程或验证 worker 实际运行排除网格复用，预热后交错各档。原始任务记录包含输入 SHA-256、阶段时间、样本数量和内存口径。用以下已有入口补充本机对照，其中 `PANTA_MESH_THREADS` 优先于保存的 Gmsh 边界档。生成整条单线程基线时，同时在 Preferences 将 Gmsh 体网格选为单线程或 Auto。质量内核单逻辑 CPU 测量在 Linux 使用宿主亲和性。
 
 ```sh
 cargo build --locked --release

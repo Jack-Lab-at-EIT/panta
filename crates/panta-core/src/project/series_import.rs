@@ -9,14 +9,20 @@ use panta_mesh::{FieldAssociation, IndexedMesh, ScalarField};
 use std::path::{Path, PathBuf};
 use yuki_platform::{ContainmentError, canonicalize_within};
 
+mod spill;
+use spill::{SeriesSpill, SpilledFrame};
+
 pub(super) const MAX_PVD_FRAMES: usize = 4096;
 const MAX_SERIES_SOURCE_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_DECODED_SERIES_BYTES: usize = 512 * 1024 * 1024;
+const SERIES_SPILL_THRESHOLD_BYTES: usize = 64 * 1024 * 1024;
 
 pub(super) struct PreparedSeriesImport {
     root: PathBuf,
     first: FrameSource,
     next: Vec<PreparedFrame>,
+    /// `prepare_commit` 完成全部来源复核后将所有权移交给发布载荷。
+    spill: Option<SeriesSpill>,
 }
 
 struct FrameSource {
@@ -29,14 +35,53 @@ struct PreparedFrame {
     source: FrameSource,
     points: Option<Vec<[f64; 3]>>,
     millimetres_per_unit: Option<f64>,
-    fields: Vec<ScalarField>,
-    skipped_arrays: Vec<String>,
+    payload: PreparedFramePayload,
+}
+
+pub(super) struct PreparedSeriesPayload {
+    memory: Option<Vec<Option<SeriesFramePayload>>>,
+    /// 发布按帧读回；成功、取消或失败离开作用域时均由 Drop 删除。
+    spill: Option<SeriesSpill>,
+    frames: Vec<SpilledFrame>,
 }
 
 pub(super) struct SeriesFramePayload {
     pub(super) time_s: f64,
     pub(super) fields: Vec<ScalarField>,
     pub(super) skipped_arrays: Vec<String>,
+}
+
+enum PreparedFramePayload {
+    Memory(SeriesFramePayload),
+    Spilled(SpilledFrame),
+}
+
+impl PreparedSeriesPayload {
+    pub(super) fn len(&self) -> usize {
+        self.memory.as_ref().map_or(self.frames.len(), Vec::len)
+    }
+
+    pub(super) fn read_frame(
+        &mut self,
+        index: usize,
+        check_cancel: impl FnMut() -> Result<(), ProjectError>,
+    ) -> Result<SeriesFramePayload, ProjectError> {
+        if let Some(memory) = &mut self.memory {
+            return memory
+                .get_mut(index)
+                .and_then(Option::take)
+                .ok_or_else(spill::invalid_spill);
+        }
+        let frame = self
+            .frames
+            .get(index)
+            .copied()
+            .ok_or_else(|| ProjectError::Io("unknown PVD staging frame".to_owned()))?;
+        self.spill
+            .as_mut()
+            .ok_or_else(spill::invalid_spill)?
+            .read(frame, check_cancel)
+    }
 }
 
 impl NativeImportSource {
@@ -47,7 +92,15 @@ impl NativeImportSource {
     /// 索引、引用路径、网格、编号或字段校验失败，超出序列资源上限，或取消时返回诊断。
     pub fn prepare_pvd(
         self,
+        decode: impl FnMut(&[u8]) -> Result<DecodedXmlGrid, ProjectError>,
+    ) -> Result<PreparedIndexedImport, ProjectError> {
+        self.prepare_pvd_with_threshold(decode, SERIES_SPILL_THRESHOLD_BYTES)
+    }
+
+    fn prepare_pvd_with_threshold(
+        self,
         mut decode: impl FnMut(&[u8]) -> Result<DecodedXmlGrid, ProjectError>,
+        spill_threshold_bytes: usize,
     ) -> Result<PreparedIndexedImport, ProjectError> {
         if self.format() != ImportFormat::Pvd {
             return Err(ProjectError::ImportInvalidFile(
@@ -79,7 +132,9 @@ impl NativeImportSource {
             .and_then(validate_surface_summary)
             .map_err(|error| first_source.parse_error(&error))?;
         let first_ids = frame_ids(&first_source, &first)?;
-        let mut next = Vec::with_capacity(entries.len());
+        let mut next: Vec<PreparedFrame> = Vec::with_capacity(entries.len());
+        let mut spill = None;
+        let mut spill_unavailable = false;
         for entry in entries {
             let (source, decoded) = read(entry)?;
             validate_fixed_topology(&first.dataset.topology, &decoded.dataset.topology, &source)?;
@@ -87,17 +142,49 @@ impl NativeImportSource {
             if ids.0 != first_ids.0 || ids.1 != first_ids.1 {
                 return Err(source.parse_error("point or cell numbering changed"));
             }
-            // 采用相同比例时，首帧归一化后的坐标同时代表原始坐标相同的帧。
+            // 若按各自来源比例归一化后相同，首帧坐标也代表该帧的物理网格。
             let keep_points = !share_coordinates(&first.dataset, &decoded.dataset, cancelled)?;
             decoded_bytes =
                 decoded_bytes.saturating_add(retained_bytes(&decoded.dataset, false, keep_points));
             check_decoded_budget(decoded_bytes, &source)?;
+            if spill.is_none() && !spill_unavailable && decoded_bytes >= spill_threshold_bytes {
+                // 临时目录不可用时保留内存路径，避免改变原有合法输入的可用范围。
+                if let Ok(mut staging) = SeriesSpill::new() {
+                    for frame in &mut next {
+                        if let PreparedFramePayload::Memory(payload) = &frame.payload {
+                            let spilled = staging.append(
+                                payload.time_s,
+                                &payload.fields,
+                                &payload.skipped_arrays,
+                                cancelled,
+                            )?;
+                            frame.payload = PreparedFramePayload::Spilled(spilled);
+                        }
+                    }
+                    spill = Some(staging);
+                } else {
+                    spill_unavailable = true;
+                }
+            }
+            let payload = if let Some(staging) = &mut spill {
+                PreparedFramePayload::Spilled(staging.append(
+                    source.entry.time_s,
+                    &decoded.dataset.fields,
+                    &decoded.dataset.skipped_arrays,
+                    cancelled,
+                )?)
+            } else {
+                PreparedFramePayload::Memory(SeriesFramePayload {
+                    time_s: source.entry.time_s,
+                    fields: decoded.dataset.fields,
+                    skipped_arrays: decoded.dataset.skipped_arrays,
+                })
+            };
             next.push(PreparedFrame {
                 source,
                 points: keep_points.then_some(decoded.dataset.topology.points),
                 millimetres_per_unit: decoded.dataset.millimetres_per_unit,
-                fields: decoded.dataset.fields,
-                skipped_arrays: decoded.dataset.skipped_arrays,
+                payload,
             });
         }
         Ok(PreparedIndexedImport {
@@ -109,6 +196,7 @@ impl NativeImportSource {
                 root,
                 first: first_source,
                 next,
+                spill,
             }),
         })
     }
@@ -127,25 +215,34 @@ impl PreparedSeriesImport {
         mesh: &IndexedMesh,
         requested_scale: Option<f64>,
         cancelled: impl Fn() -> bool,
-    ) -> Result<Vec<SeriesFramePayload>, ProjectError> {
+    ) -> Result<PreparedSeriesPayload, ProjectError> {
         if source_root(index_path).ok().as_ref() != Some(&self.root) {
             return Err(ProjectError::ImportSourceChanged(
                 index_path.display().to_string(),
             ));
         }
         self.first.verify(&self.root, &cancelled)?;
-        self.next
-            .into_iter()
-            .map(|frame| {
-                frame.source.verify(&self.root, &cancelled)?;
-                frame.validate_coordinates(mesh, requested_scale, &cancelled)?;
-                Ok(SeriesFramePayload {
-                    time_s: frame.source.entry.time_s,
-                    fields: frame.fields,
-                    skipped_arrays: frame.skipped_arrays,
-                })
-            })
-            .collect()
+        let mut frames = Vec::with_capacity(self.next.len());
+        let mut memory = self
+            .spill
+            .is_none()
+            .then(|| Vec::with_capacity(self.next.len()));
+        for frame in self.next {
+            frame.source.verify(&self.root, &cancelled)?;
+            frame.validate_coordinates(mesh, requested_scale, &cancelled)?;
+            match frame.payload {
+                PreparedFramePayload::Memory(payload) => memory
+                    .as_mut()
+                    .ok_or_else(spill::invalid_spill)?
+                    .push(Some(payload)),
+                PreparedFramePayload::Spilled(spilled) => frames.push(spilled),
+            }
+        }
+        Ok(PreparedSeriesPayload {
+            memory,
+            spill: self.spill,
+            frames,
+        })
     }
 
     pub(super) fn first_units_error(&self, detail: &str) -> ProjectError {
@@ -304,7 +401,17 @@ fn share_coordinates(
     frame: &GridDataset,
     cancelled: impl Fn() -> bool,
 ) -> Result<bool, ProjectError> {
-    if frame.millimetres_per_unit != first.millimetres_per_unit {
+    let (Some(first_scale), Some(frame_scale)) =
+        (first.millimetres_per_unit, frame.millimetres_per_unit)
+    else {
+        // 缺少来源比例时，预检阶段无法判断后续用户选择的单位。
+        return Ok(false);
+    };
+    if !first_scale.is_finite()
+        || first_scale <= 0.0
+        || !frame_scale.is_finite()
+        || frame_scale <= 0.0
+    {
         return Ok(false);
     }
     // validate_fixed_topology 已核对两个点数组的长度。
@@ -317,8 +424,20 @@ fn share_coordinates(
         if cancelled() {
             return Err(import::import_cancelled());
         }
-        if first_chunk != frame_chunk {
-            return Ok(false);
+        for (first_point, frame_point) in first_chunk.iter().zip(frame_chunk) {
+            let first_scaled = first_point.map(|coordinate| coordinate * first_scale);
+            let frame_scaled = frame_point.map(|coordinate| coordinate * frame_scale);
+            // 溢出仍留给原有的提交校验诊断，不能把无效坐标当作相同几何。
+            if first_scaled
+                .iter()
+                .any(|coordinate| !coordinate.is_finite())
+                || frame_scaled
+                    .iter()
+                    .any(|coordinate| !coordinate.is_finite())
+                || first_scaled != frame_scaled
+            {
+                return Ok(false);
+            }
         }
     }
     Ok(true)

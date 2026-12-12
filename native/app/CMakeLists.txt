@@ -24,6 +24,7 @@ target_link_libraries(
           panta::shell
           panta_shellplugin
           panta::i18n
+          panta::qt_adapter
           ${PANTA_FFI_LINK_LIBRARIES}
           Qt6::Gui
           Qt6::Qml

@@ -24,9 +24,15 @@ pub mod bridge {
             service: &mut StepMeshProject,
             source: &str,
             size_mm: &str,
+            boundary_threads: u32,
+            volume_threads: u32,
         ) -> Result<String>;
         fn step_mesh_list(service: &StepMeshProject) -> Result<String>;
-        fn step_mesh_quality(service: &StepMeshProject, asset_id: &str) -> Result<String>;
+        fn step_mesh_quality(
+            service: &StepMeshProject,
+            asset_id: &str,
+            quality_threads: u32,
+        ) -> Result<String>;
         fn step_mesh_export_vtu(
             service: &StepMeshProject,
             asset_id: &str,

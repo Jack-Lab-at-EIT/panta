@@ -56,7 +56,8 @@ void summarize_geometry(const TopoDS_Shape& shape, GeometrySummary& summary, Sha
 bool can_mesh_solid(const TopoDS_Shape& shape);
 GeometryImportResult register_shape(DecodedShape decoded, bool require_solid);
 GeometryProjectAsset build_geometry_asset(DecodedShape decoded, std::string_view source_format,
-                                          PreviewNormals normals = PreviewNormals::kCadSurface);
+                                          PreviewNormals normals = PreviewNormals::kCadSurface,
+                                          std::uint32_t preview_threads = 1);
 std::vector<DecodedLayer> step_layers(const STEPControl_Reader& reader, const TopoDS_Shape& shape);
 
 } // namespace panta::geometry::detail

@@ -817,8 +817,8 @@ body.settings-dialog-document .statusbar { display: none !important; }
 .settings-preferences legend { padding: 0; color: var(--color-muted); }
 .settings-preferences .settings-viewport-rotation { margin-top: 16px; }
 .settings-rotation-options { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 8px; }
-.settings-preferences .settings-meshing { margin-top: 16px; }
-.settings-meshing .settings-form-row { margin-top: 8px; }
+.settings-preferences .settings-meshing { margin-bottom: 16px; }
+.settings-meshing .settings-form-row { grid-template-columns: minmax(0, 1fr) minmax(0, min(50%, 18em)); margin-top: 8px; overflow-wrap: anywhere; }
 .settings-mesh-threads-help { margin: 7px 0 0; color: var(--color-muted); }
 .colormap-row { grid-template-columns: 82px minmax(110px, 1.1fr) minmax(64px, 1fr); gap: 10px; margin-top: 12px; }
 .colormap-swatch { height: 14px; border-radius: 2px; background-repeat: no-repeat; box-shadow: 0 0 0 1px var(--color-panel-line); }

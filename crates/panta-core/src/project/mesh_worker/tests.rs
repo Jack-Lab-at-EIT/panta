@@ -39,7 +39,7 @@ fn fake_mesh_worker() -> io::Result<()> {
     assert_eq!(input.max_size_mm(), 1.25);
     assert_eq!(
         std::env::var("OMP_THREAD_LIMIT").ok(),
-        Some(input.threads().to_string())
+        Some(input.threads().max(input.threads_3d()).to_string())
     );
     let surface = if input.request.source == SourceKind::Surface {
         assert!(input.cad_path().is_empty());
@@ -55,6 +55,7 @@ fn fake_mesh_worker() -> io::Result<()> {
                 input.algorithm_3d()?,
                 surface,
                 input.threads(),
+                input.threads_3d(),
             ),
             NODE_TAGS,
             POINTS,
@@ -71,7 +72,9 @@ fn fake_mesh_worker() -> io::Result<()> {
             input.write_failure(&error.to_string())?;
         }
         Some("success" | "preserved") => publish()?,
-        Some("applied-version" | "applied-algorithm" | "applied-threads") => {
+        Some(
+            "applied-version" | "applied-algorithm" | "applied-threads" | "applied-volume-threads",
+        ) => {
             let version = if case == "applied-version" {
                 "0.0.0"
             } else {
@@ -82,9 +85,17 @@ fn fake_mesh_worker() -> io::Result<()> {
             } else {
                 input.algorithm_3d()?
             };
-            let threads = input.threads() + u32::from(case == "applied-threads");
+            let mut allocation = input.request.allocation();
+            allocation.boundary += u32::from(case == "applied-threads");
+            allocation.volume += u32::from(case == "applied-volume-threads");
             let Err(error) = input.write_mesh(
-                (version, algorithm, surface, threads),
+                (
+                    version,
+                    algorithm,
+                    surface,
+                    allocation.boundary,
+                    allocation.volume,
+                ),
                 NODE_TAGS,
                 POINTS,
                 TET_NODES,
@@ -184,6 +195,7 @@ fn compute_with_fixture(
         },
         max_size_mm: 1.25,
         threads,
+        volume_threads: 1,
         recipe: if case == "request-recipe" {
             "a different recipe".to_owned()
         } else {
@@ -205,6 +217,39 @@ fn compute_with_fixture(
 }
 
 #[test]
+fn volume_thread_override_sets_worker_openmp_limit_and_recipe() -> io::Result<()> {
+    if budget().limit() < 2 {
+        return Ok(());
+    }
+    let mut stage = staged_request()?;
+    let request = Request {
+        version: PROTOCOL_VERSION,
+        request_id: stage.id.clone(),
+        source: SourceKind::Brep,
+        max_size_mm: 1.25,
+        threads: 1,
+        volume_threads: 2,
+        recipe: recipe_id_for(MeshThreadAllocation {
+            boundary: 1,
+            volume: 2,
+        })?,
+        surface_digest: None,
+    };
+    let cancelled = AtomicBool::new(false);
+    let outcome = run_worker(
+        &mut stage,
+        &request,
+        &mut fake_command("success")?,
+        &cancelled,
+        Duration::from_secs(10),
+    )
+    .map_err(io::Error::other)?;
+    let result = read_completed_mesh(&stage, outcome, &cancelled).map_err(io::Error::other)?;
+    assert_eq!(result.metadata.recipe, format!("{}-v2", recipe_id(1)?));
+    Ok(())
+}
+
+#[test]
 fn threaded_worker_receipt_has_a_distinct_recipe() -> io::Result<()> {
     let stage = staged_request()?;
     let mut request = Request {
@@ -213,6 +258,7 @@ fn threaded_worker_receipt_has_a_distinct_recipe() -> io::Result<()> {
         source: SourceKind::Brep,
         max_size_mm: 1.25,
         threads: 2,
+        volume_threads: 1,
         recipe: recipe_id(2)?,
         surface_digest: None,
     };
@@ -220,13 +266,14 @@ fn threaded_worker_receipt_has_a_distinct_recipe() -> io::Result<()> {
     let mut input = MeshWorkerInput::open(stage.path.clone())?;
     input.prepare()?;
     assert_eq!(input.threads(), 2);
-    assert_eq!(input.threads_3d()?, 1);
+    assert_eq!(input.threads_3d(), 1);
     input.write_mesh(
         (
             &recipe()?.gmsh_version,
             input.algorithm_3d()?,
             MeshSurfaceStrategy::Cad,
-            2,
+            request.threads,
+            request.volume_threads,
         ),
         NODE_TAGS,
         POINTS,
@@ -283,6 +330,10 @@ fn accepts_only_the_successful_matching_candidate() -> io::Result<()> {
             "applied-threads",
             "applied mesh worker recipe does not match",
         ),
+        (
+            "applied-volume-threads",
+            "applied mesh worker recipe does not match",
+        ),
     ] {
         let Err(failed) = run(case)? else {
             return Err(invalid_data(format!("{case} produced a candidate")));
@@ -308,6 +359,7 @@ fn surface_preparation_failure_writes_a_specific_failure_receipt() -> io::Result
         source: SourceKind::Surface,
         max_size_mm: 1.25,
         threads: 1,
+        volume_threads: 1,
         recipe: recipe_id(1)?,
         surface_digest: Some(digest),
     };
@@ -337,6 +389,7 @@ fn surface_preparation_failure_writes_a_specific_failure_receipt() -> io::Result
         source: SourceKind::Surface,
         max_size_mm: 1.25,
         threads: 1,
+        volume_threads: 1,
         recipe: recipe_id(1)?,
         surface_digest: Some("wrong digest".to_owned()),
     };
@@ -395,6 +448,7 @@ fn cancel_running_worker() -> io::Result<()> {
             source: SourceKind::Brep,
             max_size_mm: 1.25,
             threads: 1,
+            volume_threads: 1,
             recipe: recipe_id(1)?,
             surface_digest: None,
         };
@@ -431,7 +485,7 @@ fn rejected_worker_outputs_preserve_the_published_mesh_and_analysis_binding()
         let cancellation = request.cancellation();
         let result = compute_with_fixture(
             "preserved",
-            request.threads(),
+            request.allocation().boundary,
             &cancellation,
             Duration::from_secs(10),
         )?;
@@ -458,7 +512,7 @@ fn rejected_worker_outputs_preserve_the_published_mesh_and_analysis_binding()
         let request = service.begin_import_volume_mesh(&part.id, 1.25)?;
         let result = compute_with_fixture(
             case,
-            request.threads(),
+            request.allocation().boundary,
             &request.cancellation(),
             Duration::from_secs(10),
         )?;

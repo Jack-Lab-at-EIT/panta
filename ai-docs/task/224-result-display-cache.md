@@ -42,3 +42,9 @@
 两个 15 帧、每帧 15 万 Tri3 的 PVD 样本通过实际工程事务生成结果 sidecar 后重开。VTU 解码阶段用合成数据注入，计时仅覆盖产品已有 sidecar 的 Rust 请求和快照。基线 `b676164` 与本分支轮换各启动三次。单资产播放中位约 1.13 ms，跨资产随机交替的 60 次读取从 p50 / p95 11.60 / 12.97 ms 降至 1.08 / 1.12 ms。第一次读取每个资产仍约 13–16 ms。结果断言覆盖逐帧值和三角形计数。全进程 RSS 中位从 286.0 降至 152.4 MiB，包含同时接入的任务 228 共享坐标优化，不能归因于缓存。真实窗口的帧提交和 GPU 测量仍留在本任务。
 
 最终构建后定向 CTest 通过，覆盖并行 VTK 结果重开、PVD 选帧重开、跨修订导出及结果字段切换。
+
+### 原生视口结果帧行为检查（2026-12-12）
+
+Fedora 44 GNOME Wayland 上运行已有 `panta_qml_viewport_module_test native_preserves_camera_commands_across_result_frames`，设置 `QT_QPA_PLATFORM=wayland`、`PANTA_TEST_NATIVE_VIEWPORT=1` 和 `QT_QUICK_CONTROLS_STYLE=Basic`。3 项通过，无跳过；测试程序已退出。该用例在真实 VTK 子窗口中将一个合成三角形的点标量更新三次，等待 `frameSubmitted`，并检查同一几何下相机操作及替换几何后的交互状态。`/usr/bin/time` 记录整个测试进程 1.10 s，峰值 RSS 约 233 MiB。这个总时间包括窗口创建、相机动画与退出，不能用作单次字段切换延迟。
+
+现有 `vtu_field_performance` 只计 Rust 快照，`project_stl_viewport_gpu_benchmark` 计 STL 文档切换到 VTK 提交。PVD 工程的字段／帧切换以及跨网格修订请求没有连接到现有真实窗口计时入口。上述视口用例使用本轮前已构建的测试程序，模拟快照并无真实 PVD 资产。当前工具也无法枚举并绑定 Wayland 窗口 ID。真实工程字段／帧切换到帧提交的端到端 p50/p95、跨修订计时和按实际窗口 ID 的交互验收仍未完成。

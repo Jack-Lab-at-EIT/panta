@@ -144,7 +144,7 @@ pub(crate) fn preview_test_stl(
         return Err(ProjectError::ImportInvalidFile(source).into());
     }
     let request =
-        project_service_begin_import_preview_response(service, &source, cxx::UniquePtr::null());
+        project_service_begin_import_preview_response(service, &source, cxx::UniquePtr::null(), 0);
     if !request.error.code.is_empty() {
         return Err(request.error);
     }
@@ -182,7 +182,7 @@ pub(crate) fn project_service_begin_stl_import_response(
     show_import_log: bool,
 ) -> bridge::ImportRequestResult {
     let preview =
-        project_service_begin_import_preview_response(service, &source, cxx::UniquePtr::null());
+        project_service_begin_import_preview_response(service, &source, cxx::UniquePtr::null(), 0);
     if !preview.error.code.is_empty() {
         return preview;
     }
@@ -207,7 +207,7 @@ pub(crate) fn project_service_begin_stl_preview_response(
     service: &mut ProjectService,
     source: String,
 ) -> bridge::ImportRequestResult {
-    project_service_begin_import_preview_response(service, &source, cxx::UniquePtr::null())
+    project_service_begin_import_preview_response(service, &source, cxx::UniquePtr::null(), 0)
 }
 
 fn project_service_finish_stl_preview_response(

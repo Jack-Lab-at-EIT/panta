@@ -2,6 +2,5 @@
   "gmsh_version": "4.15.2",
   "openmp": true,
   "algorithm": "delaunay",
-  "max_threads_3d": 1,
   "revision": 2
 }

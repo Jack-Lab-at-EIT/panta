@@ -31,6 +31,9 @@ constexpr auto kResultColormaps = "resultColormaps";
 constexpr auto kInvertRotationX = "invertRotationX";
 constexpr auto kInvertRotationY = "invertRotationY";
 constexpr auto kMeshThreads = "meshThreads";
+constexpr auto kOcctPreviewThreads = "occtPreviewThreads";
+constexpr auto kTetQualityThreads = "tetQualityThreads";
+constexpr auto kMeshVolumeThreads = "meshVolumeThreads";
 constexpr std::array<const char*, 7> kFields{kSchemaVersion,     kThemeId,      kLanguage,
                                              kWindowWidth,       kWindowHeight, kWindowMaximized,
                                              kRecentProjectPaths};
@@ -76,6 +79,18 @@ QJsonObject toJson(const UserSettingsRecord& record) {
     if (record.meshThreads) {
         snapshot.insert(QLatin1StringView(kMeshThreads), static_cast<double>(*record.meshThreads));
     }
+    if (record.occtPreviewThreads) {
+        snapshot.insert(QLatin1StringView(kOcctPreviewThreads),
+                        static_cast<double>(*record.occtPreviewThreads));
+    }
+    if (record.tetQualityThreads) {
+        snapshot.insert(QLatin1StringView(kTetQualityThreads),
+                        static_cast<double>(*record.tetQualityThreads));
+    }
+    if (record.meshVolumeThreads) {
+        snapshot.insert(QLatin1StringView(kMeshVolumeThreads),
+                        static_cast<double>(*record.meshVolumeThreads));
+    }
     return snapshot;
 }
 
@@ -84,7 +99,10 @@ bool hasExactFields(const QJsonObject& object) {
                           (object.contains(QLatin1StringView(kResultColormaps)) ? 1 : 0) +
                           (object.contains(QLatin1StringView(kInvertRotationX)) ? 1 : 0) +
                           (object.contains(QLatin1StringView(kInvertRotationY)) ? 1 : 0) +
-                          (object.contains(QLatin1StringView(kMeshThreads)) ? 1 : 0);
+                          (object.contains(QLatin1StringView(kMeshThreads)) ? 1 : 0) +
+                          (object.contains(QLatin1StringView(kOcctPreviewThreads)) ? 1 : 0) +
+                          (object.contains(QLatin1StringView(kTetQualityThreads)) ? 1 : 0) +
+                          (object.contains(QLatin1StringView(kMeshVolumeThreads)) ? 1 : 0);
     if (object.size() != expected) {
         return false;
     }
@@ -121,10 +139,16 @@ bool fromJson(const QJsonObject& object, UserSettingsRecord* record) {
     const QJsonValue invertRotationX = object.value(QLatin1StringView(kInvertRotationX));
     const QJsonValue invertRotationY = object.value(QLatin1StringView(kInvertRotationY));
     const QJsonValue meshThreads = object.value(QLatin1StringView(kMeshThreads));
+    const QJsonValue occtPreviewThreads = object.value(QLatin1StringView(kOcctPreviewThreads));
+    const QJsonValue tetQualityThreads = object.value(QLatin1StringView(kTetQualityThreads));
+    const QJsonValue meshVolumeThreads = object.value(QLatin1StringView(kMeshVolumeThreads));
     quint32 schemaVersion = 0;
     quint32 windowWidth = 0;
     quint32 windowHeight = 0;
     quint32 storedMeshThreads = 0;
+    quint32 storedOcctPreviewThreads = 0;
+    quint32 storedTetQualityThreads = 0;
+    quint32 storedMeshVolumeThreads = 0;
     QStringList recentPaths;
     if (!toUnsignedInteger(object.value(QLatin1StringView(kSchemaVersion)), &schemaVersion) ||
         !themeId.isString() || !language.isString() ||
@@ -134,7 +158,13 @@ bool fromJson(const QJsonObject& object, UserSettingsRecord* record) {
         (!colormaps.isUndefined() && !colormaps.isObject()) ||
         (!invertRotationX.isUndefined() && !invertRotationX.isBool()) ||
         (!invertRotationY.isUndefined() && !invertRotationY.isBool()) ||
-        (!meshThreads.isUndefined() && !toUnsignedInteger(meshThreads, &storedMeshThreads))) {
+        (!meshThreads.isUndefined() && !toUnsignedInteger(meshThreads, &storedMeshThreads)) ||
+        (!occtPreviewThreads.isUndefined() &&
+         !toUnsignedInteger(occtPreviewThreads, &storedOcctPreviewThreads)) ||
+        (!tetQualityThreads.isUndefined() &&
+         !toUnsignedInteger(tetQualityThreads, &storedTetQualityThreads)) ||
+        (!meshVolumeThreads.isUndefined() &&
+         !toUnsignedInteger(meshVolumeThreads, &storedMeshVolumeThreads))) {
         return false;
     }
     for (const auto& value : recent.toArray()) {
@@ -162,6 +192,15 @@ bool fromJson(const QJsonObject& object, UserSettingsRecord* record) {
     }
     if (!meshThreads.isUndefined()) {
         record->meshThreads = storedMeshThreads;
+    }
+    if (!occtPreviewThreads.isUndefined()) {
+        record->occtPreviewThreads = storedOcctPreviewThreads;
+    }
+    if (!tetQualityThreads.isUndefined()) {
+        record->tetQualityThreads = storedTetQualityThreads;
+    }
+    if (!meshVolumeThreads.isUndefined()) {
+        record->meshVolumeThreads = storedMeshVolumeThreads;
     }
     return true;
 }

@@ -1,6 +1,6 @@
 //! 桌面网格计算的本地单子进程协议。工程服务保留来源修订、写租约与发布权。
 
-use super::compute_budget::{AdmissionError, ComputePermit, budget};
+use super::compute_budget::{AdmissionError, ComputePermit, budget, resolve_thread_preference};
 use super::{PreparedImportVolumeMesh, ProjectError, ProjectOperationCompletion};
 use panta_mesh::{
     MeshAsset, MeshAssetRef, TetMesh, decode_mesh_asset_with_digest, encode_mesh_asset_ref,
@@ -9,7 +9,6 @@ use panta_mesh::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::OnceLock;
@@ -19,7 +18,7 @@ use yuki_platform::{filesystem::create_dir_with_unix_mode, process::spawn_backgr
 
 mod cpu;
 
-const PROTOCOL_VERSION: u32 = 4;
+const PROTOCOL_VERSION: u32 = 5;
 const WORKER_ENV: &str = "PANTA_MESH_WORKER_EXECUTABLE";
 const REQUEST_FILE: &str = "request.json";
 const RECEIPT_FILE: &str = "receipt.json";
@@ -40,7 +39,6 @@ struct RecipeConfig {
     gmsh_version: String,
     openmp: bool,
     algorithm: Algorithm3d,
-    max_threads_3d: NonZeroU32,
     revision: u32,
 }
 
@@ -63,7 +61,6 @@ struct Recipe {
     gmsh_version: String,
     openmp: bool,
     algorithm_3d: f64,
-    max_threads_3d: NonZeroU32,
 }
 
 fn recipe() -> io::Result<&'static Recipe> {
@@ -82,7 +79,6 @@ fn recipe() -> io::Result<&'static Recipe> {
                 gmsh_version: config.gmsh_version,
                 openmp: config.openmp,
                 algorithm_3d,
-                max_threads_3d: config.max_threads_3d,
             })
         })
         .as_ref()
@@ -94,17 +90,60 @@ pub fn mesh_thread_limits() -> (u32, u32) {
     cpu::thread_limits(recipe().is_ok_and(|recipe| recipe.openmp))
 }
 
-pub(super) fn configured_threads(preference: u32) -> io::Result<u32> {
-    cpu::configured_threads(recipe()?.openmp, preference)
+/// 体网格显式覆盖上限以及宿主预设的自动值。
+pub fn mesh_volume_thread_limits() -> (u32, u32) {
+    let (maximum, _) = mesh_thread_limits();
+    let automatic = crate::settings::cpu_thread_preset().gmsh_volume.get();
+    (maximum, maximum.min(automatic))
 }
 
+/// Gmsh 一次生成请求中，边界离散与体填充的线程额度。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct MeshThreadAllocation {
+    pub(super) boundary: u32,
+    pub(super) volume: u32,
+}
+
+impl MeshThreadAllocation {
+    fn peak(self) -> u32 {
+        self.boundary.max(self.volume)
+    }
+}
+
+/// 按 Preferences 冻结两阶段额度。边界仍尊重 PANTA_MESH_THREADS。
+pub(super) fn configured_thread_allocation(
+    boundary_preference: u32,
+    volume_preference: u32,
+) -> io::Result<MeshThreadAllocation> {
+    let boundary = cpu::configured_threads(recipe()?.openmp, boundary_preference)?;
+    let (maximum, automatic) = mesh_volume_thread_limits();
+    Ok(MeshThreadAllocation {
+        boundary,
+        volume: resolve_thread_preference(volume_preference, maximum, automatic),
+    })
+}
+
+#[cfg(test)]
 pub(super) fn recipe_id(threads: u32) -> io::Result<String> {
+    recipe_id_for(MeshThreadAllocation {
+        boundary: threads,
+        volume: 1,
+    })
+}
+
+pub(super) fn recipe_id_for(allocation: MeshThreadAllocation) -> io::Result<String> {
     let recipe = recipe()?;
-    Ok(if threads == 1 {
+    let mut id = if allocation.boundary == 1 {
         recipe.id.clone()
     } else {
-        format!("{}-t{threads}", recipe.id)
-    })
+        format!("{}-t{}", recipe.id, allocation.boundary)
+    };
+    // 单线程体网格沿用 r2 身份，显式改档产生独立的网格配方。
+    if allocation.volume > 1 {
+        use std::fmt::Write as _;
+        let _ = write!(id, "-v{}", allocation.volume);
+    }
+    Ok(id)
 }
 
 /// 计算实际采用的表面处理方式，存入已发布网格的来源记录。
@@ -151,9 +190,19 @@ struct Request {
     source: SourceKind,
     max_size_mm: f64,
     threads: u32,
+    volume_threads: u32,
     recipe: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     surface_digest: Option<String>,
+}
+
+impl Request {
+    fn allocation(&self) -> MeshThreadAllocation {
+        MeshThreadAllocation {
+            boundary: self.threads,
+            volume: self.volume_threads,
+        }
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -195,6 +244,8 @@ impl MeshWorkerInput {
             || request.max_size_mm <= 0.0
             || request.threads == 0
             || request.threads > i32::MAX as u32
+            || request.volume_threads == 0
+            || request.volume_threads > i32::MAX as u32
         {
             return Err(invalid_data("invalid mesh worker request"));
         }
@@ -208,7 +259,7 @@ impl MeshWorkerInput {
 
     /// 验证冻结输入并准备离散表面数组；调用方负责把错误写入失败回执。
     pub fn prepare(&mut self) -> io::Result<()> {
-        if self.request.recipe != recipe_id(self.request.threads)? {
+        if self.request.recipe != recipe_id_for(self.request.allocation())? {
             return Err(invalid_data(
                 "mesh worker request has an incompatible recipe",
             ));
@@ -248,13 +299,14 @@ impl MeshWorkerInput {
         self.request.max_size_mm
     }
 
-    /// 父进程在请求中冻结的 Gmsh 全局线程上限。
+    /// 父进程在请求中冻结的 1D/2D 线程上限。
     pub fn threads(&self) -> u32 {
-        self.request.threads
+        self.request.allocation().boundary
     }
 
-    pub fn threads_3d(&self) -> io::Result<u32> {
-        Ok(self.request.threads.min(recipe()?.max_threads_3d.get()))
+    /// 体网格阶段配置的上限，可与请求的边界额度不同。
+    pub fn threads_3d(&self) -> u32 {
+        self.request.allocation().volume
     }
 
     pub fn algorithm_3d(&self) -> io::Result<f64> {
@@ -272,20 +324,28 @@ impl MeshWorkerInput {
     }
 
     /// 完整写入候选后提交带身份和摘要的成功回执。
+    /// `applied` 依次为 SDK 版本、3D 算法号、表面策略、边界额度和体网格额度。
+    ///
+    /// # Errors
+    /// 实际配置与冻结请求不符、网格无效或暂存目录写入失败时返回诊断。
     pub fn write_mesh(
         &self,
-        applied: (&str, f64, MeshSurfaceStrategy, u32),
+        applied: (&str, f64, MeshSurfaceStrategy, u32, u32),
         node_tags: &[usize],
         points: &[f64],
         tet_nodes: &[usize],
         tri_nodes: &[usize],
         boundary_group_ends: &[usize],
     ) -> io::Result<()> {
-        let (gmsh_version, algorithm_3d, surface, threads) = applied;
+        let (gmsh_version, algorithm_3d, surface, boundary_threads, volume_threads) = applied;
+        let allocation = MeshThreadAllocation {
+            boundary: boundary_threads,
+            volume: volume_threads,
+        };
         let recipe = recipe()?;
         if gmsh_version != recipe.gmsh_version
             || algorithm_3d != recipe.algorithm_3d
-            || threads != self.request.threads
+            || allocation != self.request.allocation()
             || !self.request.source.accepts_surface_strategy(surface)
         {
             return Err(invalid_data(
@@ -307,7 +367,7 @@ impl MeshWorkerInput {
             artifact: MESH_FILE.to_owned(),
             digest,
             metadata: MeshWorkerMetadata {
-                recipe: recipe_id(threads)?,
+                recipe: recipe_id_for(allocation)?,
                 surface,
             },
         })
@@ -357,13 +417,18 @@ fn compute_import(request: &PreparedImportVolumeMesh) -> Result<MeshWorkerResult
         source,
         surface_digest,
         request.max_size_mm(),
-        request.threads(),
+        request.allocation(),
         &cancelled,
     )
 }
 
 /// CLI 与桌面精确几何共用单进程监督和候选验证。
-pub(super) fn run_step(bytes: &[u8], max_size_mm: f64) -> Result<MeshWorkerResult, ProjectError> {
+pub(super) fn run_step(
+    bytes: &[u8],
+    max_size_mm: f64,
+    preference: u32,
+    volume_preference: u32,
+) -> Result<MeshWorkerResult, ProjectError> {
     let stage = Stage::create().map_err(|error| failure("prepare mesh worker directory", error))?;
     write_new(&stage.path.join(CAD_FILE), bytes).map_err(|error| failure("stage STEP", error))?;
     compute(
@@ -371,7 +436,8 @@ pub(super) fn run_step(bytes: &[u8], max_size_mm: f64) -> Result<MeshWorkerResul
         SourceKind::Step,
         None,
         max_size_mm,
-        configured_threads(0).map_err(|error| failure("configure mesh worker", error))?,
+        configured_thread_allocation(preference, volume_preference)
+            .map_err(|error| failure("configure mesh worker", error))?,
         &AtomicBool::new(false),
     )
 }
@@ -381,7 +447,7 @@ fn compute(
     source: SourceKind,
     surface_digest: Option<String>,
     max_size_mm: f64,
-    threads: u32,
+    allocation: MeshThreadAllocation,
     cancelled: &AtomicBool,
 ) -> Result<MeshWorkerResult, ProjectError> {
     let request = Request {
@@ -389,8 +455,10 @@ fn compute(
         request_id: stage.id.clone(),
         source,
         max_size_mm,
-        threads,
-        recipe: recipe_id(threads).map_err(|error| failure("read mesh worker recipe", error))?,
+        threads: allocation.boundary,
+        volume_threads: allocation.volume,
+        recipe: recipe_id_for(allocation)
+            .map_err(|error| failure("read mesh worker recipe", error))?,
         surface_digest,
     };
     let executable = resolve_worker_executable()?;
@@ -457,9 +525,10 @@ fn run_worker(
 ) -> Result<Outcome, ProjectError> {
     write_control(&stage.path.join(REQUEST_FILE), request)
         .map_err(|error| failure("write mesh worker request", error))?;
+    let peak_threads = request.allocation().peak();
     stage.cpu = Some(
         budget()
-            .reserve(request.threads, request.threads, || {
+            .reserve(peak_threads, peak_threads, || {
                 cancelled.load(Ordering::Acquire)
             })
             .map_err(|error| match error {
@@ -473,7 +542,7 @@ fn run_worker(
                 ),
             })?,
     );
-    let threads = request.threads.to_string();
+    let threads = peak_threads.to_string();
     command
         .env("OMP_NUM_THREADS", &threads)
         .env("OMP_THREAD_LIMIT", &threads)

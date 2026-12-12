@@ -44,6 +44,15 @@ class Settings : public QObject {
     Q_PROPERTY(int meshThreads READ meshThreads NOTIFY meshThreadsChanged)
     Q_PROPERTY(int meshThreadLimit READ meshThreadLimit CONSTANT)
     Q_PROPERTY(int automaticMeshThreads READ automaticMeshThreads CONSTANT)
+    Q_PROPERTY(int occtPreviewThreads READ occtPreviewThreads NOTIFY occtPreviewThreadsChanged)
+    Q_PROPERTY(int occtPreviewThreadLimit READ occtPreviewThreadLimit CONSTANT)
+    Q_PROPERTY(int automaticOcctPreviewThreads READ automaticOcctPreviewThreads CONSTANT)
+    Q_PROPERTY(int tetQualityThreads READ tetQualityThreads NOTIFY tetQualityThreadsChanged)
+    Q_PROPERTY(int tetQualityThreadLimit READ tetQualityThreadLimit CONSTANT)
+    Q_PROPERTY(int automaticTetQualityThreads READ automaticTetQualityThreads CONSTANT)
+    Q_PROPERTY(int meshVolumeThreads READ meshVolumeThreads NOTIFY meshVolumeThreadsChanged)
+    Q_PROPERTY(int meshVolumeThreadLimit READ meshVolumeThreadLimit CONSTANT)
+    Q_PROPERTY(int automaticMeshVolumeThreads READ automaticMeshVolumeThreads CONSTANT)
 
   public:
     explicit Settings(QObject* parent = nullptr);
@@ -69,10 +78,21 @@ class Settings : public QObject {
     [[nodiscard]] int meshThreads() const;
     [[nodiscard]] int meshThreadLimit() const;
     [[nodiscard]] int automaticMeshThreads() const;
+    [[nodiscard]] int occtPreviewThreads() const;
+    [[nodiscard]] int occtPreviewThreadLimit() const;
+    [[nodiscard]] int automaticOcctPreviewThreads() const;
+    [[nodiscard]] int tetQualityThreads() const;
+    [[nodiscard]] int tetQualityThreadLimit() const;
+    [[nodiscard]] int automaticTetQualityThreads() const;
+    [[nodiscard]] int meshVolumeThreads() const;
+    [[nodiscard]] int meshVolumeThreadLimit() const;
+    [[nodiscard]] int automaticMeshVolumeThreads() const;
 
-    /// 同时保存语言、色图和视口旋转偏好，写入失败时恢复当前语言。
+    /// 同时保存语言、色图、视口旋转及线程偏好；线程值 0 表示自动，其余须处于对应宿主上限内。
     Q_INVOKABLE bool applyPreferences(const QString& locale, const QVariantMap& resultColormaps,
-                                      bool invertRotationX, bool invertRotationY, int meshThreads);
+                                      bool invertRotationX, bool invertRotationY, int meshThreads,
+                                      int occtPreviewThreads, int tetQualityThreads,
+                                      int meshVolumeThreads);
     Q_INVOKABLE bool setThemeId(const QString& id);
     Q_INVOKABLE bool saveWindowState(const QSize& size, bool maximized);
     Q_INVOKABLE bool recordRecentProject(const QString& path);
@@ -85,6 +105,9 @@ class Settings : public QObject {
     void settingsErrorChanged();
     void preferencesChanged();
     void meshThreadsChanged();
+    void occtPreviewThreadsChanged();
+    void tetQualityThreadsChanged();
+    void meshVolumeThreadsChanged();
 
   private:
     void setSettingsError(const QString& error);

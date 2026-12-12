@@ -1,4 +1,4 @@
-// 通用偏好展示色图、视口旋转和网格线程草稿，保存由共享设置窗口统一处理。
+// 通用偏好展示色图、视口旋转和 CPU 线程草稿，保存由共享设置窗口统一处理。
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -16,27 +16,106 @@ Item {
     required property int meshThreads
     required property int meshThreadLimit
     required property int automaticMeshThreads
+    required property int meshVolumeThreads
+    required property int meshVolumeThreadLimit
+    required property int automaticMeshVolumeThreads
+    required property int occtPreviewThreads
+    required property int occtPreviewThreadLimit
+    required property int automaticOcctPreviewThreads
+    required property int tetQualityThreads
+    required property int tetQualityThreadLimit
+    required property int automaticTetQualityThreads
     required property string errorText
-    readonly property var meshThreadOptions: {
-        const automatic = page.automaticMeshThreads > 0 ? page.automaticMeshThreads : page.meshThreadLimit;
-        const options = [
-            {
-                value: 0,
-                label: qsTranslate("SettingsDialog", "Auto (up to %1)").arg(automatic)
-            }
-        ];
-        for (let value = 1; value <= page.meshThreadLimit; value++)
-            options.push({
-                value: value,
-                label: String(value)
-            });
-        return options;
-    }
-    readonly property int meshThreadIndex: Math.max(0, page.meshThreads)
     signal colormapSelected(string field, string colormap)
     signal rotationXSelected(bool inverted)
     signal rotationYSelected(bool inverted)
     signal meshThreadsSelected(int threads)
+    signal meshVolumeThreadsSelected(int threads)
+    signal occtPreviewThreadsSelected(int threads)
+    signal tetQualityThreadsSelected(int threads)
+
+    component ThreadPreference: ColumnLayout {
+        id: option
+
+        required property string title
+        required property string help
+        required property string pickerName
+        required property int selected
+        required property int limit
+        required property int automaticCount
+        readonly property string limitHint: selected > limit ? qsTranslate("SettingsDialog", "%1 saved, limited to %2 here").arg(selected).arg(limit) : ""
+
+        signal selectedThreads(int threads)
+
+        spacing: Theme.spacingLarge
+
+        function threadOptions(): var {
+            const automatic = automaticCount > 0 ? automaticCount : limit;
+            const choices = [
+                {
+                    value: 0,
+                    label: qsTranslate("SettingsDialog", "Auto (up to %1)").arg(automatic)
+                },
+                {
+                    value: 1,
+                    label: qsTranslate("SettingsDialog", "Single thread")
+                }
+            ];
+            for (let value = 2; value <= limit; value++)
+                choices.push({
+                    value: value,
+                    label: String(value)
+                });
+            if (selected > limit)
+                choices.push({
+                    value: selected,
+                    label: String(selected)
+                });
+            return choices;
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Theme.spacingMedium
+
+            ThemedLabel {
+                objectName: option.pickerName + "Label"
+                Layout.minimumWidth: 0
+                Layout.fillWidth: true
+                text: option.title
+                wrapMode: Text.Wrap
+            }
+            ThemedComboBox {
+                id: picker
+
+                objectName: option.pickerName
+                Layout.minimumWidth: 0
+                Layout.preferredWidth: Math.max(0, Math.min(Theme.fontBody * 18, (preferencesScroll.availableWidth - 2 * Theme.spacingLarge) / 2))
+                model: option.threadOptions()
+                textRole: "label"
+                currentIndex: Math.min(option.selected, option.limit + 1)
+                Accessible.name: option.title
+                Accessible.description: option.limitHint
+
+                delegate: ItemDelegate {
+                    required property int index
+                    required property var modelData
+                    width: picker.width
+                    text: modelData.label
+                    highlighted: picker.highlightedIndex === index
+                }
+                onActivated: index => option.selectedThreads(picker.model[index].value)
+            }
+        }
+        ThemedLabel {
+            objectName: option.pickerName + "Help"
+            Layout.fillWidth: true
+            text: option.limitHint ? option.help + "\n" + option.limitHint : option.help
+            textColor: Theme.colorTextMuted
+            textSize: Theme.fontSmall
+            wrapMode: Text.WordWrap
+        }
+    }
 
     ScrollView {
         id: preferencesScroll
@@ -163,44 +242,60 @@ Item {
 
                 ThemedLabel {
                     visible: !!page.settingsService
-                    text: qsTranslate("SettingsDialog", "Meshing")
+                    text: qsTranslate("SettingsDialog", "CPU threads")
                     textColor: Theme.colorTextMuted
-                }
-                RowLayout {
-                    visible: !!page.settingsService
-                    Layout.fillWidth: true
-                    spacing: Theme.spacingMedium
-
-                    ThemedLabel {
-                        Layout.preferredWidth: preferences.width / 5
-                        text: qsTranslate("SettingsDialog", "Mesh threads")
-                    }
-                    ThemedComboBox {
-                        id: meshThreadsPicker
-                        objectName: "settingsMeshThreads"
-                        Layout.fillWidth: true
-                        model: page.meshThreadOptions
-                        textRole: "label"
-                        currentIndex: page.meshThreadIndex
-                        Accessible.name: qsTranslate("SettingsDialog", "Mesh threads")
-
-                        delegate: ItemDelegate {
-                            required property int index
-                            required property var modelData
-                            width: meshThreadsPicker.width
-                            text: modelData.label
-                            highlighted: meshThreadsPicker.highlightedIndex === index
-                        }
-                        onActivated: index => page.meshThreadsSelected(meshThreadsPicker.model[index].value)
-                    }
                 }
                 ThemedLabel {
                     Layout.fillWidth: true
                     visible: !!page.settingsService
-                    text: qsTranslate("SettingsDialog", "Applies to new mesh generation jobs.")
+                    text: qsTranslate("SettingsDialog", "Automatic defaults are based on benchmark results.")
                     textColor: Theme.colorTextMuted
                     textSize: Theme.fontSmall
                     wrapMode: Text.WordWrap
+                }
+                ThreadPreference {
+                    visible: !!page.settingsService
+                    Layout.fillWidth: true
+                    title: qsTranslate("SettingsDialog", "Gmsh boundary threads")
+                    help: qsTranslate("SettingsDialog", "Applies to edges and surfaces of new meshes.")
+                    pickerName: "settingsMeshThreads"
+                    selected: page.meshThreads
+                    limit: page.meshThreadLimit
+                    automaticCount: page.automaticMeshThreads
+                    onSelectedThreads: threads => page.meshThreadsSelected(threads)
+                }
+                ThreadPreference {
+                    visible: !!page.settingsService
+                    Layout.fillWidth: true
+                    title: qsTranslate("SettingsDialog", "Gmsh volume threads")
+                    help: qsTranslate("SettingsDialog", "Applies to 3D volume meshing. Auto uses one thread by default because traditional Delaunay meshing gets little speedup from more threads.")
+                    pickerName: "settingsMeshVolumeThreads"
+                    selected: page.meshVolumeThreads
+                    limit: page.meshVolumeThreadLimit
+                    automaticCount: page.automaticMeshVolumeThreads
+                    onSelectedThreads: threads => page.meshVolumeThreadsSelected(threads)
+                }
+                ThreadPreference {
+                    visible: !!page.settingsService
+                    Layout.fillWidth: true
+                    title: qsTranslate("SettingsDialog", "OCCT preview threads")
+                    help: qsTranslate("SettingsDialog", "Applies to new STEP and IGES previews.")
+                    pickerName: "settingsOcctPreviewThreads"
+                    selected: page.occtPreviewThreads
+                    limit: page.occtPreviewThreadLimit
+                    automaticCount: page.automaticOcctPreviewThreads
+                    onSelectedThreads: threads => page.occtPreviewThreadsSelected(threads)
+                }
+                ThreadPreference {
+                    visible: !!page.settingsService
+                    Layout.fillWidth: true
+                    title: qsTranslate("SettingsDialog", "Tet4 quality threads")
+                    help: qsTranslate("SettingsDialog", "Used by the panta mesh quality command.")
+                    pickerName: "settingsTetQualityThreads"
+                    selected: page.tetQualityThreads
+                    limit: page.tetQualityThreadLimit
+                    automaticCount: page.automaticTetQualityThreads
+                    onSelectedThreads: threads => page.tetQualityThreadsSelected(threads)
                 }
                 ThemedLabel {
                     objectName: "settingsPreferencesError"

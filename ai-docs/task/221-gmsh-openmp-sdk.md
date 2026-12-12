@@ -95,3 +95,7 @@ Panta worker 已实现线程配置、准入和校验。三平台 SDK 已正式�
 对正式 Linux SDK 的 59 面 STEP，固定 1D/2D 额度为 6，最大边长 2.0 mm，按 3D 额度 6／1 交错各运行五次。2D 墙钟中位数为 74.76／74.84 ms，CPU 时间为 415.71／412.68 ms。3D 为 1.906／1.812 s，`generate(3)` 整次为 2.325／2.284 s，进程用户 CPU 为 2.78／2.68 s。序列间单元数有小幅波动。这组输入的主要结论是压低 3D 额度后维持 2D 吞吐。
 
 本机当前 worker 的 CAD、重划分和保留离散壳、开壳拒绝回归均通过。CLI 用同一 STEP 生成 r2，并核验旧 r1 的网格质量仍可读取。终审复查了单次生成调用、回执核对和放弃仅设置 `Mesh.MaxNumThreads3D` 的候选。上游复评条件见 [CAE 多核设计](../modules/cpu-parallelism.md#gmsh-delaunay-升级复评)。
+
+Panta 的网格生成入口输出三维 Tet4。边和面是 3D 网格的前置阶段，与体网格分别设置。体网格 Auto 为 1，因为传统 Delaunay 的主要体填充在代表性单体上提速有限。支持 OpenMP 的 SDK 允许用户选择更高额度，传给全局和 3D 上限，可影响读取全局值的相关阶段。准入覆盖两档最大值。体网格额度 1 保持旧配方身份，其他额度使用 `-vN` 后缀。
+
+2026-12-13，在 Fedora 本机的正式 Linux SDK 上，以隔离的 QSettings 与独立工程运行 Debug `panta mesh generate`。同一 `box_mm.step`、最大边长 4 mm，保存边界 1 ／体网格 2 时生成 `gmsh-4.15.2-delaunay-r2-v2`，两项均为 1 时生成 `gmsh-4.15.2-delaunay-r2`。无法识别的设置 schema 回退 Auto，生成 `gmsh-4.15.2-delaunay-r2-t6`。三个工程均可用 `panta mesh quality` 读取；这些检查验证配置链路和资产身份，性能结论沿用单独的阶段基准。Rust 子进程测试验证 `OMP_THREAD_LIMIT` 覆盖两档中的较大值及拒绝不匹配的体网格回执。

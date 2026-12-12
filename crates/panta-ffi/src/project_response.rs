@@ -94,8 +94,9 @@ pub(super) fn project_service_begin_import_preview_response(
     service: &mut ProjectService,
     source: &str,
     backend: cxx::UniquePtr<bridge::FileExchangeBackend>,
+    preferred_preview_threads: u32,
 ) -> bridge::ImportRequestResult {
-    crate::native_import::begin_import_preview(service, source, backend)
+    crate::native_import::begin_import_preview(service, source, backend, preferred_preview_threads)
 }
 
 pub(super) fn project_service_cancel_import_preview_response(

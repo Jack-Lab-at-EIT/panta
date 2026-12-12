@@ -21,6 +21,7 @@
 #include <QVariant>
 #include <QtQml/qqml.h>
 #include <QtTest/qtest.h>
+#include <cstdint>
 #include <memory>
 #include <panta_platform_ffi.h>
 #include <qcontainerfwd.h>
@@ -28,6 +29,18 @@
 #include <qtmetamacros.h>
 
 using panta::bridge::Settings;
+
+namespace {
+
+bool applyCurrentPreferences(Settings& settings, const QString& locale,
+                             const QVariantMap& resultColormaps, bool invertRotationX,
+                             bool invertRotationY, int meshThreads) {
+    return settings.applyPreferences(locale, resultColormaps, invertRotationX, invertRotationY,
+                                     meshThreads, settings.occtPreviewThreads(),
+                                     settings.tetQualityThreads(), settings.meshVolumeThreads());
+}
+
+} // namespace
 
 class SettingsTest final : public QObject {
     Q_OBJECT
@@ -76,15 +89,17 @@ class SettingsTest final : public QObject {
         QVERIFY(changed.isValid());
         QVERIFY(errors.isValid());
 
-        QVERIFY(!settings->applyPreferences(QStringLiteral("fr"), settings->resultColormaps(),
-                                            false, false, settings->meshThreads()));
+        QVERIFY(!applyCurrentPreferences(*settings, QStringLiteral("fr"),
+                                         settings->resultColormaps(), false, false,
+                                         settings->meshThreads()));
         QVERIFY(settings->settingsError().startsWith(QStringLiteral("settings.invalid_language")));
         QCOMPARE(settings->language(), QStringLiteral("en"));
         QCOMPARE(changed.count(), 0);
         QCOMPARE(textObject->property("label").toString(), QStringLiteral("Ready"));
 
-        QVERIFY2(settings->applyPreferences(QStringLiteral("zh-CN"), settings->resultColormaps(),
-                                            false, false, settings->meshThreads()),
+        QVERIFY2(applyCurrentPreferences(*settings, QStringLiteral("zh-CN"),
+                                         settings->resultColormaps(), false, false,
+                                         settings->meshThreads()),
                  qPrintable(settings->settingsError()));
         QCOMPARE(settings->language(), QStringLiteral("zh-CN"));
         QCOMPARE(changed.count(), 1);
@@ -95,21 +110,23 @@ class SettingsTest final : public QObject {
         QCOMPARE(errorObject->property("errorText").toString(),
                  QStringLiteral("请输入有效的工程名称。"));
 
-        QVERIFY(!settings->applyPreferences(QStringLiteral("zh_CN"), settings->resultColormaps(),
-                                            false, false, settings->meshThreads()));
+        QVERIFY(!applyCurrentPreferences(*settings, QStringLiteral("zh_CN"),
+                                         settings->resultColormaps(), false, false,
+                                         settings->meshThreads()));
         QCOMPARE(settings->language(), QStringLiteral("zh-CN"));
         QCOMPARE(QCoreApplication::translate("App", "Ready"), QStringLiteral("就绪"));
         QCOMPARE(textObject->property("label").toString(), QStringLiteral("就绪"));
 
         const QString invalidEncoding(QChar(0xD800));
-        QVERIFY(!settings->applyPreferences(invalidEncoding, settings->resultColormaps(), false,
-                                            false, settings->meshThreads()));
+        QVERIFY(!applyCurrentPreferences(*settings, invalidEncoding, settings->resultColormaps(),
+                                         false, false, settings->meshThreads()));
         QCOMPARE(settings->settingsError(), QStringLiteral("settings.invalid_utf8"));
         QCOMPARE(settings->language(), QStringLiteral("zh-CN"));
         QCOMPARE(textObject->property("label").toString(), QStringLiteral("就绪"));
 
-        QVERIFY(settings->applyPreferences(QStringLiteral("en"), settings->resultColormaps(), false,
-                                           false, settings->meshThreads()));
+        QVERIFY(applyCurrentPreferences(*settings, QStringLiteral("en"),
+                                        settings->resultColormaps(), false, false,
+                                        settings->meshThreads()));
         QCOMPARE(settings->language(), QStringLiteral("en"));
         QCOMPARE(changed.count(), 2);
         QCOMPARE(QCoreApplication::translate("App", "Ready"), QStringLiteral("Ready"));
@@ -141,8 +158,9 @@ class SettingsTest final : public QObject {
         QCOMPARE(QCoreApplication::translate("App", "Ready"), QStringLiteral("Ready"));
         {
             Settings writer(settingsPath);
-            QVERIFY(writer.applyPreferences(QStringLiteral("zh-CN"), writer.resultColormaps(),
-                                            false, false, writer.meshThreads()));
+            QVERIFY(applyCurrentPreferences(writer, QStringLiteral("zh-CN"),
+                                            writer.resultColormaps(), false, false,
+                                            writer.meshThreads()));
             QCOMPARE(QCoreApplication::translate("App", "Ready"), QStringLiteral("就绪"));
         }
         QCOMPARE(QCoreApplication::translate("App", "Ready"), QStringLiteral("Ready"));
@@ -182,6 +200,9 @@ class SettingsTest final : public QObject {
             QCOMPARE(settings.themeId(), QStringLiteral("dark"));
             QCOMPARE(settings.windowWidth(), 1560);
             QCOMPARE(settings.meshThreads(), 0);
+            QCOMPARE(settings.occtPreviewThreads(), 0);
+            QCOMPARE(settings.tetQualityThreads(), 0);
+            QCOMPARE(settings.meshVolumeThreads(), 0);
             QCOMPARE(QSettings(file, QSettings::IniFormat).value(key).toString(), original);
             const auto choices = settings.colormapOptions();
             QCOMPARE(choices.keys(), defaults.keys());
@@ -198,8 +219,8 @@ class SettingsTest final : public QObject {
             QSignalSpy rotation_changed(&settings, &Settings::viewportRotationChanged);
             auto invalid = selected;
             invalid[QStringLiteral("pressure")] = QStringLiteral("inferno");
-            QVERIFY(!settings.applyPreferences(QStringLiteral("zh-CN"), invalid, true, true,
-                                               settings.meshThreads()));
+            QVERIFY(!applyCurrentPreferences(settings, QStringLiteral("zh-CN"), invalid, true, true,
+                                             settings.meshThreads()));
             QCOMPARE(settings.language(), QStringLiteral("en"));
             QCOMPARE(settings.resultColormaps(), defaults);
             QCOMPARE(QSettings(file, QSettings::IniFormat).value(key).toString(), original);
@@ -208,8 +229,8 @@ class SettingsTest final : public QObject {
             QVERIFY(!settings.invertRotationX());
             QVERIFY(!settings.invertRotationY());
 
-            QVERIFY(settings.applyPreferences(QStringLiteral("zh-CN"), selected, true, false,
-                                              settings.meshThreads()));
+            QVERIFY(applyCurrentPreferences(settings, QStringLiteral("zh-CN"), selected, true,
+                                            false, settings.meshThreads()));
             QCOMPARE(settings.language(), QStringLiteral("zh-CN"));
             QCOMPARE(settings.resultColormaps(), selected);
             QCOMPARE(changed.count(), 1);
@@ -228,8 +249,8 @@ class SettingsTest final : public QObject {
         QVERIFY(restored.invertRotationX());
         QVERIFY(!restored.invertRotationY());
         selected[QStringLiteral("pressure")] = QStringLiteral("viridis");
-        QVERIFY(restored.applyPreferences(restored.language(), selected, true, true,
-                                          restored.meshThreads()));
+        QVERIFY(applyCurrentPreferences(restored, restored.language(), selected, true, true,
+                                        restored.meshThreads()));
         QCOMPARE(restored.resultColormaps(), selected);
         QVERIFY(restored.invertRotationY());
     }
@@ -247,14 +268,15 @@ class SettingsTest final : public QObject {
             QCOMPARE(settings.meshThreadLimit(), static_cast<int>(limits.maximum));
             QCOMPARE(settings.automaticMeshThreads(), static_cast<int>(limits.automatic));
             const int selected = limits.maximum >= 2 ? 2 : 1;
-            QVERIFY(settings.applyPreferences(settings.language(), settings.resultColormaps(),
-                                              settings.invertRotationX(),
-                                              settings.invertRotationY(), selected));
+            QVERIFY(applyCurrentPreferences(settings, settings.language(),
+                                            settings.resultColormaps(), settings.invertRotationX(),
+                                            settings.invertRotationY(), selected));
             QCOMPARE(settings.meshThreads(), selected);
-            QVERIFY(!settings.applyPreferences(settings.language(), settings.resultColormaps(),
-                                               false, false, -1));
-            QVERIFY(!settings.applyPreferences(settings.language(), settings.resultColormaps(),
-                                               false, false, settings.meshThreadLimit() + 1));
+            QVERIFY(!applyCurrentPreferences(settings, settings.language(),
+                                             settings.resultColormaps(), false, false, -1));
+            QVERIFY(!applyCurrentPreferences(settings, settings.language(),
+                                             settings.resultColormaps(), false, false,
+                                             settings.meshThreadLimit() + 1));
             QCOMPARE(settings.meshThreads(), selected);
         }
         {
@@ -278,16 +300,140 @@ class SettingsTest final : public QObject {
         }
         {
             Settings portable(file);
-            QCOMPARE(portable.meshThreads(), portable.meshThreadLimit());
-            QVERIFY(portable.applyPreferences(QStringLiteral("zh-CN"), portable.resultColormaps(),
-                                              portable.invertRotationX(),
-                                              portable.invertRotationY(), portable.meshThreads()));
+            QCOMPARE(portable.meshThreads(), static_cast<int>(limits.maximum + 100));
+            QVERIFY(applyCurrentPreferences(portable, QStringLiteral("zh-CN"),
+                                            portable.resultColormaps(), portable.invertRotationX(),
+                                            portable.invertRotationY(), portable.meshThreads()));
             QSettings stored(file, QSettings::IniFormat);
             const auto object =
                 QJsonDocument::fromJson(stored.value(key).toString().toUtf8()).object();
             QCOMPARE(object.value(QStringLiteral("meshThreads")).toInt(),
                      static_cast<int>(limits.maximum + 100));
         }
+    }
+
+    void additional_thread_preferences_validate_round_trip_and_preserve_portable_values() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString file = dir.filePath(QStringLiteral("settings.ini"));
+        const auto occtLimits = panta::ffi::settings_service_occt_preview_thread_limits();
+        const auto qualityLimits = panta::ffi::settings_service_tet_quality_thread_limits();
+        const auto volumeLimits = panta::ffi::settings_service_mesh_volume_thread_limits();
+        QVERIFY(occtLimits.maximum >= 1);
+        QVERIFY(qualityLimits.maximum >= 1);
+        QVERIFY(volumeLimits.maximum >= 1);
+        QVERIFY(occtLimits.automatic >= 1);
+        QVERIFY(qualityLimits.automatic >= 1);
+        QVERIFY(volumeLimits.automatic >= 1);
+
+        const auto choose = [](std::uint32_t maximum) {
+            return static_cast<int>(maximum >= 2 ? 2 : 1);
+        };
+        const int occt = choose(occtLimits.maximum);
+        const int quality = choose(qualityLimits.maximum);
+        const int volume = choose(volumeLimits.maximum);
+        {
+            Settings settings(file);
+            QCOMPARE(settings.occtPreviewThreadLimit(), static_cast<int>(occtLimits.maximum));
+            QCOMPARE(settings.automaticOcctPreviewThreads(),
+                     static_cast<int>(occtLimits.automatic));
+            QCOMPARE(settings.tetQualityThreadLimit(), static_cast<int>(qualityLimits.maximum));
+            QCOMPARE(settings.automaticTetQualityThreads(),
+                     static_cast<int>(qualityLimits.automatic));
+            QCOMPARE(settings.meshVolumeThreadLimit(), static_cast<int>(volumeLimits.maximum));
+            QCOMPARE(settings.automaticMeshVolumeThreads(),
+                     static_cast<int>(volumeLimits.automatic));
+            QCOMPARE(settings.occtPreviewThreads(), 0);
+            QCOMPARE(settings.tetQualityThreads(), 0);
+            QCOMPARE(settings.meshVolumeThreads(), 0);
+            QSignalSpy occtChanged(&settings, &Settings::occtPreviewThreadsChanged);
+            QSignalSpy qualityChanged(&settings, &Settings::tetQualityThreadsChanged);
+            QSignalSpy volumeChanged(&settings, &Settings::meshVolumeThreadsChanged);
+
+            QVERIFY(settings.applyPreferences(
+                settings.language(), settings.resultColormaps(), settings.invertRotationX(),
+                settings.invertRotationY(), settings.meshThreads(), occt, quality, volume));
+            QCOMPARE(settings.occtPreviewThreads(), occt);
+            QCOMPARE(settings.tetQualityThreads(), quality);
+            QCOMPARE(settings.meshVolumeThreads(), volume);
+            QCOMPARE(occtChanged.count(), 1);
+            QCOMPARE(qualityChanged.count(), 1);
+            QCOMPARE(volumeChanged.count(), 1);
+
+            QVERIFY(!settings.applyPreferences(
+                settings.language(), settings.resultColormaps(), false, false,
+                settings.meshThreads(), settings.occtPreviewThreadLimit() + 1, quality, volume));
+            QVERIFY(!settings.applyPreferences(settings.language(), settings.resultColormaps(),
+                                               false, false, settings.meshThreads(), -1, quality,
+                                               volume));
+            QVERIFY(!settings.applyPreferences(settings.language(), settings.resultColormaps(),
+                                               false, false, settings.meshThreads(), occt,
+                                               settings.tetQualityThreadLimit() + 1, volume));
+            QVERIFY(!settings.applyPreferences(settings.language(), settings.resultColormaps(),
+                                               false, false, settings.meshThreads(), occt, -1,
+                                               volume));
+            QVERIFY(!settings.applyPreferences(settings.language(), settings.resultColormaps(),
+                                               false, false, settings.meshThreads(), occt, quality,
+                                               settings.meshVolumeThreadLimit() + 1));
+            QVERIFY(!settings.applyPreferences(settings.language(), settings.resultColormaps(),
+                                               false, false, settings.meshThreads(), occt, quality,
+                                               -1));
+            QCOMPARE(settings.occtPreviewThreads(), occt);
+            QCOMPARE(settings.tetQualityThreads(), quality);
+            QCOMPARE(settings.meshVolumeThreads(), volume);
+            QCOMPARE(occtChanged.count(), 1);
+            QCOMPARE(qualityChanged.count(), 1);
+            QCOMPARE(volumeChanged.count(), 1);
+        }
+        {
+            Settings restored(file);
+            QCOMPARE(restored.occtPreviewThreads(), occt);
+            QCOMPARE(restored.tetQualityThreads(), quality);
+            QCOMPARE(restored.meshVolumeThreads(), volume);
+            QVERIFY(restored.settingsError().isEmpty());
+        }
+
+        const QString key = QStringLiteral("preferences/snapshot");
+        const auto storedOcct = occtLimits.maximum + 100;
+        const auto storedQuality = qualityLimits.maximum + 100;
+        const auto storedVolume = volumeLimits.maximum + 100;
+        {
+            QSettings stored(file, QSettings::IniFormat);
+            QJsonParseError parseError;
+            auto object =
+                QJsonDocument::fromJson(stored.value(key).toString().toUtf8(), &parseError)
+                    .object();
+            QVERIFY(parseError.error == QJsonParseError::NoError);
+            object.insert(QStringLiteral("occtPreviewThreads"), static_cast<double>(storedOcct));
+            object.insert(QStringLiteral("tetQualityThreads"), static_cast<double>(storedQuality));
+            object.insert(QStringLiteral("meshVolumeThreads"), static_cast<double>(storedVolume));
+            stored.setValue(
+                key, QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact)));
+        }
+        Settings portable(file);
+        QCOMPARE(portable.occtPreviewThreads(), static_cast<int>(storedOcct));
+        QCOMPARE(portable.tetQualityThreads(), static_cast<int>(storedQuality));
+        QCOMPARE(portable.meshVolumeThreads(), static_cast<int>(storedVolume));
+        QVERIFY(applyCurrentPreferences(portable, QStringLiteral("zh-CN"),
+                                        portable.resultColormaps(), portable.invertRotationX(),
+                                        portable.invertRotationY(), portable.meshThreads()));
+        const auto object =
+            QJsonDocument::fromJson(
+                QSettings(file, QSettings::IniFormat).value(key).toString().toUtf8())
+                .object();
+        QCOMPARE(object.value(QStringLiteral("occtPreviewThreads")).toInt(),
+                 static_cast<int>(storedOcct));
+        QCOMPARE(object.value(QStringLiteral("tetQualityThreads")).toInt(),
+                 static_cast<int>(storedQuality));
+        QCOMPARE(object.value(QStringLiteral("meshVolumeThreads")).toInt(),
+                 static_cast<int>(storedVolume));
+        QVERIFY(portable.applyPreferences(
+            portable.language(), portable.resultColormaps(), portable.invertRotationX(),
+            portable.invertRotationY(), portable.meshThreads(), portable.occtPreviewThreadLimit(),
+            portable.tetQualityThreads(), portable.meshVolumeThreads()));
+        Settings reloaded(file);
+        QCOMPARE(reloaded.occtPreviewThreads(), portable.occtPreviewThreadLimit());
+        QCOMPARE(reloaded.tetQualityThreads(), static_cast<int>(storedQuality));
     }
 
     void corrupt_colormaps_are_preserved_data() {
@@ -316,8 +462,9 @@ class SettingsTest final : public QObject {
         }
         Settings settings(file);
         QVERIFY(!settings.settingsError().isEmpty());
-        QVERIFY(!settings.applyPreferences(QStringLiteral("zh-CN"), settings.resultColormaps(),
-                                           false, false, settings.meshThreads()));
+        QVERIFY(!applyCurrentPreferences(settings, QStringLiteral("zh-CN"),
+                                         settings.resultColormaps(), false, false,
+                                         settings.meshThreads()));
         QCOMPARE(QSettings(file, QSettings::IniFormat).value(key).toString(), original);
     }
 
@@ -358,8 +505,9 @@ class SettingsTest final : public QObject {
         const QString settingsPath = settingsDirectory.filePath(QStringLiteral("settings.ini"));
         Settings settings(settingsPath);
         QVERIFY(settings.settingsError().isEmpty());
-        QVERIFY(settings.applyPreferences(QStringLiteral("zh-CN"), settings.resultColormaps(), true,
-                                          false, settings.meshThreads()));
+        QVERIFY(applyCurrentPreferences(settings, QStringLiteral("zh-CN"),
+                                        settings.resultColormaps(), true, false,
+                                        settings.meshThreads()));
         QCOMPARE(settings.language(), QStringLiteral("zh-CN"));
         QCOMPARE(QCoreApplication::translate("App", "Ready"), QStringLiteral("就绪"));
 
@@ -371,8 +519,8 @@ class SettingsTest final : public QObject {
         const auto previousMaps = settings.resultColormaps();
         auto nextMaps = previousMaps;
         nextMaps[QStringLiteral("fraction")] = QStringLiteral("cividis");
-        QVERIFY(!settings.applyPreferences(QStringLiteral("en"), nextMaps, false, true,
-                                           settings.meshThreads()));
+        QVERIFY(!applyCurrentPreferences(settings, QStringLiteral("en"), nextMaps, false, true,
+                                         settings.meshThreads()));
         QCOMPARE(settings.resultColormaps(), previousMaps);
         QVERIFY(settings.invertRotationX());
         QVERIFY(!settings.invertRotationY());

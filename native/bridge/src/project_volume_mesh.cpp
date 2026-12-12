@@ -91,7 +91,8 @@ void ProjectViewModel::generateVolumeMesh(double sizeMm) {
     try {
         const auto& admitted = input->emplace(ffi::volume_mesh_begin_from_geometry(
             *m_service, part.toStdString(), ordinal, sizeMm,
-            m_meshThreads > 0 ? static_cast<std::uint32_t>(m_meshThreads) : 0U));
+            m_meshThreads > 0 ? static_cast<std::uint32_t>(m_meshThreads) : 0U,
+            m_meshVolumeThreads > 0 ? static_cast<std::uint32_t>(m_meshVolumeThreads) : 0U));
         m_volumeGeneration.emplace(VolumeMeshGeneration{ffi::volume_mesh_cancellation(*admitted),
                                                         currentPath(), part, ordinal, sizeMm});
         startBackgroundWork([input, result] {

@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <unordered_set>
 #include <utility>
 #include <vtkAbstractArray.h>
 #include <vtkCallbackCommand.h>
@@ -106,6 +107,42 @@ void validate_array_lengths(std::string_view bytes, vtkXMLDataElement* group, vt
     }
 }
 
+std::optional<std::size_t> retained_float_scalar_values(vtkXMLDataElement* group,
+                                                        vtkIdType tuples) {
+    if (!group)
+        return std::size_t{0};
+    std::size_t values = 0;
+    std::unordered_set<std::string_view> names;
+    for (int index = 0; index < group->GetNumberOfNestedElements(); ++index) {
+        auto* array = group->GetNestedElement(index);
+        if (std::string_view(array->GetName()) != "DataArray")
+            continue;
+        const char* name = array->GetAttribute("Name");
+        if (name && *name && !names.emplace(name).second)
+            return std::nullopt;
+        const char* type = array->GetAttribute("type");
+        if (!name || !*name || !type ||
+            (std::string_view(type) != "Float32" && std::string_view(type) != "Float64"))
+            continue;
+        int components = 1;
+        if (array->GetAttribute("NumberOfComponents") &&
+            (!array->GetScalarAttribute("NumberOfComponents", components) || components <= 0))
+            return std::nullopt;
+        if (components != 1)
+            continue;
+        vtkTypeInt64 declared_tuples = 0;
+        if (array->GetAttribute("NumberOfTuples") &&
+            (!array->GetScalarAttribute("NumberOfTuples", declared_tuples) ||
+             declared_tuples != tuples))
+            return std::nullopt;
+        const auto count = static_cast<std::size_t>(tuples);
+        if (count > std::numeric_limits<std::size_t>::max() - values)
+            return std::nullopt;
+        values += count;
+    }
+    return values;
+}
+
 void read_fields(vtkFieldData& arrays, vtkIdType size, bool point_data, std::size_t& remaining,
                  GridImportData& result, const char* kind) {
     for (int index = 0; index < arrays.GetNumberOfArrays(); ++index) {
@@ -147,7 +184,7 @@ void read_fields(vtkFieldData& arrays, vtkIdType size, bool point_data, std::siz
 
 template <typename Reader>
 auto read_grid(std::string_view bytes, std::uint64_t max_source_bytes, const char* kind,
-               const char* dataset_name) {
+               const char* dataset_name, const GridPayloadBudget* budget = nullptr) {
     if (bytes.empty() || bytes.size() > max_source_bytes ||
         bytes.size() > std::numeric_limits<int>::max())
         throw std::runtime_error(std::string(kind) + " size is outside the import limit");
@@ -194,6 +231,29 @@ auto read_grid(std::string_view bytes, std::uint64_t max_source_bytes, const cha
                            declared_values, kind);
     validate_array_lengths(bytes, piece->FindNestedElementWithName("CellData"), cell_count,
                            declared_values, kind);
+    if (budget) {
+        const auto point_values = retained_float_scalar_values(
+            piece->FindNestedElementWithName("PointData"), point_count);
+        const auto cell_values =
+            retained_float_scalar_values(piece->FindNestedElementWithName("CellData"), cell_count);
+        if (point_values && cell_values &&
+            *point_values <= std::numeric_limits<std::size_t>::max() - *cell_values) {
+            std::uint64_t required = 0;
+            const auto add = [&required, budget](std::uint64_t count, std::uint64_t width) {
+                if (required > budget->available_bytes ||
+                    (width != 0 && count > (budget->available_bytes - required) / width))
+                    return false;
+                required += count * width;
+                return true;
+            };
+            const bool within_budget =
+                add(static_cast<std::uint64_t>(point_count), budget->point_bytes) &&
+                add(static_cast<std::uint64_t>(cell_count), budget->cell_bytes) &&
+                add(static_cast<std::uint64_t>(*point_values + *cell_values), budget->scalar_bytes);
+            if (!within_budget)
+                throw std::runtime_error("decoded pieces exceed the parallel VTK memory limit");
+        }
+    }
     reader->Update();
     auto* grid = reader->GetOutput();
     if (failed || grid->GetNumberOfPoints() != point_count ||
@@ -266,6 +326,30 @@ GridImportData read_vtp(std::string_view bytes, std::uint64_t max_source_bytes) 
     if (grid->GetNumberOfCells() != grid->GetNumberOfPolys())
         throw std::runtime_error("VTP supports triangle polygons only");
     // 仅含多边形时，其行号就是源单元号。直接读取可避免 VTK 建立全局单元索引。
+    auto& polygons = *grid->GetPolys();
+    const auto point_count = grid->GetNumberOfPoints();
+    return collect_grid(*grid, "VTP", [&polygons, point_count](vtkIdType index) {
+        vtkIdType size = 0;
+        const vtkIdType* nodes = nullptr;
+        polygons.GetCellAtId(index, size, nodes);
+        return checked_cell(point_count, nodes, size, false, "VTP");
+    });
+}
+
+GridImportData read_vtu_bounded(std::string_view bytes, std::uint64_t max_source_bytes,
+                                GridPayloadBudget budget) {
+    const auto grid = read_grid<vtkXMLUnstructuredGridReader>(bytes, max_source_bytes, "VTU",
+                                                              "UnstructuredGrid", &budget);
+    return collect_grid(*grid, "VTU",
+                        [&grid](vtkIdType index) { return read_vtu_cell(*grid, index); });
+}
+
+GridImportData read_vtp_bounded(std::string_view bytes, std::uint64_t max_source_bytes,
+                                GridPayloadBudget budget) {
+    const auto grid =
+        read_grid<vtkXMLPolyDataReader>(bytes, max_source_bytes, "VTP", "PolyData", &budget);
+    if (grid->GetNumberOfCells() != grid->GetNumberOfPolys())
+        throw std::runtime_error("VTP supports triangle polygons only");
     auto& polygons = *grid->GetPolys();
     const auto point_count = grid->GetNumberOfPoints();
     return collect_grid(*grid, "VTP", [&polygons, point_count](vtkIdType index) {

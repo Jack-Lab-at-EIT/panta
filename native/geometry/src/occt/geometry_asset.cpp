@@ -15,6 +15,8 @@
 #include <GeomAbs_SurfaceType.hxx>
 #include <IMeshData_Status.hxx>
 #include <IMeshTools_Parameters.hxx>
+#include <OSD_Parallel.hxx>
+#include <OSD_ThreadPool.hxx>
 #include <Poly_Triangulation.hxx>
 #include <Precision.hxx>
 #include <Standard_Failure.hxx>
@@ -230,7 +232,8 @@ bool append_face_triangles(const TopoDS_Face& face, GeometryProjectAsset& output
 
 std::string tessellate_preview(const TopoDS_Shape& source, const ShapeFaceMap& faces,
                                const std::vector<int>& missing_faces, double span,
-                               PreviewNormals normals, GeometryProjectAsset& output,
+                               PreviewNormals normals, std::uint32_t preview_threads,
+                               GeometryProjectAsset& output,
                                std::vector<SurfaceTriangleRange>& face_ranges) {
     // 边的角挠度限制小圆角的转折。面内采用较疏的目标，避免大件的宽曲面被过度细分。
     const double edge_target = std::max(span * 0.0001, 1e-5);
@@ -238,6 +241,11 @@ std::string tessellate_preview(const TopoDS_Shape& source, const ShapeFaceMap& f
     constexpr std::array scales{1.0, 0.5, 0.25};
     const auto embedded_count = output.triangles.size();
     const auto embedded_normal_count = output.corner_normals.size();
+    // 小批次沿用串行。调用线程计入池容量，已初始化的较大池会超过本次额度。
+    constexpr std::size_t parallel_face_threshold = 16;
+    const bool use_parallel =
+        preview_threads == 2 && missing_faces.size() >= parallel_face_threshold &&
+        OSD_Parallel::ToUseOcctThreads() && OSD_ThreadPool::DefaultPool(2)->NbThreads() == 2;
     std::string error;
     for (const auto scale : scales) {
         // 同一尝试内共同三角化共享边。重新复制以清除上一次尝试的边多边形和面片。
@@ -250,6 +258,7 @@ std::string tessellate_preview(const TopoDS_Shape& source, const ShapeFaceMap& f
             parameters.Angle = 0.15;
             parameters.AngleInterior = 1.0;
             parameters.AdjustMinSize = true;
+            parameters.InParallel = use_parallel;
             // 逐面读取模型状态会在 OCCT 8.0.2 SDK 的 Standard_Handle.hxx 中触发
             // UBSan alignment。混合输入只网格化待生成的精确面，使聚合状态对应本次
             // 预览；完整精确形状继续共用一次离散化以保留共享边拓扑。
@@ -355,7 +364,7 @@ std::vector<GeometryLayer> build_layers(const std::vector<DecodedLayer>& source,
 } // namespace
 
 GeometryProjectAsset build_geometry_asset(DecodedShape decoded, std::string_view source_format,
-                                          PreviewNormals normals) {
+                                          PreviewNormals normals, std::uint32_t preview_threads) {
     GeometryProjectAsset result;
     result.status = decoded.status;
     result.detail = std::move(decoded.detail);
@@ -397,7 +406,7 @@ GeometryProjectAsset build_geometry_asset(DecodedShape decoded, std::string_view
         const auto& max = result.summary.bbox_max;
         const double span = std::hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
         const auto error = tessellate_preview(decoded.shape, faces, missing_preview, span, normals,
-                                              result, face_ranges);
+                                              preview_threads, result, face_ranges);
         if (!error.empty()) {
             result.status = GeometryImportStatus::kPreviewFailed;
             result.detail = "could not build the " + format + " display preview " + error;

@@ -8,6 +8,8 @@
 #include <BinTools.hxx>
 #include <BinTools_FormatVersion.hxx>
 #include <Geom_Plane.hxx>
+#include <OSD_Parallel.hxx>
+#include <OSD_ThreadPool.hxx>
 #include <Poly_Triangle.hxx>
 #include <Poly_Triangulation.hxx>
 #include <Standard_Handle.hxx>
@@ -19,8 +21,10 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <gp_Ax1.hxx>
 #include <gp_Dir.hxx>
 #include <gp_Pln.hxx>
@@ -469,11 +473,82 @@ TEST(StepImport, PreviewKeepsDiscreteFaceAlongsideGeneratedExactFaces) {
     EXPECT_FALSE(preview.can_mesh_solid);
 }
 
+TEST(StepImport, ParallelMixedPreviewPreservesOrderedTrianglesAndNormals) {
+    using namespace panta::geometry;
+    {
+        const std::lock_guard lock(detail::occt_mutex());
+        ASSERT_TRUE(OSD_Parallel::ToUseOcctThreads());
+        ASSERT_EQ(OSD_ThreadPool::DefaultPool(2)->NbThreads(), 2);
+    }
+    const auto source = [] {
+        const std::lock_guard lock(detail::occt_mutex());
+        BRep_Builder builder;
+        TopoDS_Compound compound;
+        builder.MakeCompound(compound);
+        for (int box = 0; box < 4; ++box) {
+            const auto origin = gp_Pnt(12.0 * box, 0.0, 0.0);
+            builder.Add(compound, BRepPrimAPI_MakeBox(origin, 6.0, 5.0, 10.0).Shape());
+        }
+        builder.Add(compound, BRepPrimAPI_MakeCylinder(1.0, 2.0).Shape());
+        const occ::handle<Poly_Triangulation> mesh = new Poly_Triangulation(3, 1, false);
+        mesh->SetNode(1, gp_Pnt(50.0, 0.0, 0.0));
+        mesh->SetNode(2, gp_Pnt(51.0, 0.0, 0.0));
+        mesh->SetNode(3, gp_Pnt(51.0, 1.0, 0.0));
+        mesh->SetTriangle(1, Poly_Triangle(1, 2, 3));
+        TopoDS_Face discrete;
+        builder.MakeFace(discrete, mesh);
+        builder.Add(compound, discrete);
+        return compound;
+    }();
+    const auto preview = [&](std::uint32_t threads) {
+        return detail::run_import<GeometryProjectAsset>("preview test failed", [&] {
+            detail::DecodedShape decoded;
+            decoded.shape = source;
+            detail::DecodedLayer layer;
+            layer.name = "Box row";
+            detail::summarize_geometry(source, decoded.summary, layer.faces);
+            decoded.layers.push_back(std::move(layer));
+            return detail::build_geometry_asset(std::move(decoded), "STEP",
+                                                detail::PreviewNormals::kCadSurface, threads);
+        });
+    };
+    auto parallel_preview = std::async(std::launch::async, preview, 2);
+    const auto serial = preview(1);
+    const auto parallel = parallel_preview.get();
+    ASSERT_EQ(serial.status, GeometryImportStatus::kNone) << serial.detail;
+    ASSERT_EQ(parallel.status, GeometryImportStatus::kNone) << parallel.detail;
+    EXPECT_EQ(parallel.embedded_triangle_count, 1U);
+    EXPECT_EQ(parallel.triangles, serial.triangles);
+    EXPECT_EQ(parallel.corner_normals, serial.corner_normals);
+    EXPECT_EQ(parallel.summary.faces, serial.summary.faces);
+    EXPECT_EQ(parallel.brep, serial.brep);
+    ASSERT_EQ(parallel.layers.size(), 1U);
+    ASSERT_EQ(serial.layers.size(), 1U);
+    EXPECT_EQ(parallel.layers.front().name, serial.layers.front().name);
+    const auto& serial_ranges = serial.layers.front().ranges;
+    const auto& parallel_ranges = parallel.layers.front().ranges;
+    ASSERT_EQ(serial_ranges.size(), parallel_ranges.size());
+    for (std::size_t index = 0; index < serial_ranges.size(); ++index) {
+        EXPECT_EQ(parallel_ranges[index].begin, serial_ranges[index].begin);
+        EXPECT_EQ(parallel_ranges[index].end, serial_ranges[index].end);
+    }
+}
+
 TEST(StepImport, LargeCurvedFaceKeepsPreviewTriangleDensityBounded) {
     const std::lock_guard lock(panta::geometry::detail::occt_mutex());
-    panta::geometry::detail::DecodedShape decoded;
-    decoded.shape = BRepPrimAPI_MakeSphere(200.0).Shape();
-    const auto preview = panta::geometry::detail::build_geometry_asset(std::move(decoded), "STEP");
+    const auto shape = BRepPrimAPI_MakeSphere(200.0).Shape();
+    const auto import = [&](std::uint32_t threads) {
+        panta::geometry::detail::DecodedShape decoded;
+        decoded.shape = shape;
+        return panta::geometry::detail::build_geometry_asset(
+            std::move(decoded), "STEP", panta::geometry::detail::PreviewNormals::kCadSurface,
+            threads);
+    };
+    const auto preview = import(1);
+    const auto budgeted = import(2);
+    ASSERT_EQ(budgeted.status, GeometryImportStatus::kNone) << budgeted.detail;
+    EXPECT_EQ(budgeted.triangles, preview.triangles);
+    EXPECT_EQ(budgeted.corner_normals, preview.corner_normals);
     ASSERT_EQ(preview.status, GeometryImportStatus::kNone) << preview.detail;
     EXPECT_EQ(preview.summary.faces, 1U);
     EXPECT_TRUE(preview.can_mesh_solid);

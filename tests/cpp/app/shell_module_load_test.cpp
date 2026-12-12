@@ -229,6 +229,15 @@ class ShellModuleLoadTest final : public QObject {
                 "    property int meshThreads: 0\n"
                 "    property int meshThreadLimit: 6\n"
                 "    property int automaticMeshThreads: 6\n"
+                "    property int meshVolumeThreads: 0\n"
+                "    property int meshVolumeThreadLimit: 6\n"
+                "    property int automaticMeshVolumeThreads: 1\n"
+                "    property int occtPreviewThreads: 0\n"
+                "    property int occtPreviewThreadLimit: 2\n"
+                "    property int automaticOcctPreviewThreads: 2\n"
+                "    property int tetQualityThreads: 0\n"
+                "    property int tetQualityThreadLimit: 6\n"
+                "    property int automaticTetQualityThreads: 6\n"
                 "    property var resultColormaps: ({ pressure: 'coolwarm', temperature: "
                 "'inferno', "
                 "fraction: 'Blues' })\n"
@@ -236,12 +245,14 @@ class ShellModuleLoadTest final : public QObject {
                 "temperature: ['inferno','hot'], fraction: ['Blues','cividis'] })\n"
                 "    function colormapColors(id) { return id === 'viridis' ? ['purple','yellow'] "
                 ": ['blue','red'] }\n"
-                "    function applyPreferences(locale, colormaps, invertX, invertY, threads) {\n"
+                "    function applyPreferences(locale, colormaps, invertX, invertY, threads, "
+                "occtThreads, qualityThreads, volumeThreads) {\n"
                 "      if (failNext) { failNext = false; settingsError = 'mock.failure'; return "
                 "false }\n"
                 "      language = locale; resultColormaps = colormaps; invertRotationX = invertX; "
-                "invertRotationY = invertY; meshThreads = threads; settingsError = ''; return "
-                "true\n"
+                "invertRotationY = invertY; meshThreads = threads; occtPreviewThreads = "
+                "occtThreads; tetQualityThreads = qualityThreads; meshVolumeThreads = "
+                "volumeThreads; settingsError = ''; return true\n"
                 "    }\n"
                 "  }\n"
                 "  SettingsPageRouter { id: router; objectName: 'settingsPageRouter'; ownerWindow: "
@@ -765,6 +776,15 @@ class ShellModuleLoadTest final : public QObject {
         const auto threads_picker = [&] {
             return visual_item(dialog->contentItem(), QStringLiteral("settingsMeshThreads"));
         };
+        const auto volume_threads_picker = [&] {
+            return visual_item(dialog->contentItem(), QStringLiteral("settingsMeshVolumeThreads"));
+        };
+        const auto occt_threads_picker = [&] {
+            return visual_item(dialog->contentItem(), QStringLiteral("settingsOcctPreviewThreads"));
+        };
+        const auto quality_threads_picker = [&] {
+            return visual_item(dialog->contentItem(), QStringLiteral("settingsTetQualityThreads"));
+        };
         const auto saved_pressure = [&] {
             return mock_settings->property("resultColormaps")
                 .value<QJSValue>()
@@ -773,12 +793,35 @@ class ShellModuleLoadTest final : public QObject {
         };
         QVERIFY(open_general());
         QTRY_VERIFY(dialog->isVisible() && pressure_picker() && rotation_x() && rotation_y() &&
-                    threads_picker());
+                    threads_picker() && volume_threads_picker() && occt_threads_picker() &&
+                    quality_threads_picker());
+        for (auto* picker : {threads_picker(), volume_threads_picker(), occt_threads_picker(),
+                             quality_threads_picker()}) {
+            auto* label =
+                visual_item(dialog->contentItem(), picker->objectName() + QStringLiteral("Label"));
+            QVERIFY2(label != nullptr, qPrintable(picker->objectName()));
+            QTRY_VERIFY(label->property("contentWidth").toReal() <= label->width());
+            QVERIFY(label->mapToItem(picker, QPointF(label->width(), 0)).x() < 0);
+            QVERIFY(picker->width() <= picker->parentItem()->width() / 2);
+        }
         QCOMPARE(threads_picker()->property("displayText").toString(),
                  QStringLiteral("Auto (up to 6)"));
         QVERIFY(QMetaObject::invokeMethod(threads_picker(), "activated", Q_ARG(int, 4)));
         QCOMPARE(threads_picker()->property("displayText").toString(), QStringLiteral("4"));
+        QCOMPARE(volume_threads_picker()->property("displayText").toString(),
+                 QStringLiteral("Auto (up to 1)"));
+        QVERIFY(QMetaObject::invokeMethod(volume_threads_picker(), "activated", Q_ARG(int, 4)));
+        QCOMPARE(volume_threads_picker()->property("displayText").toString(), QStringLiteral("4"));
+        QCOMPARE(occt_threads_picker()->property("displayText").toString(),
+                 QStringLiteral("Auto (up to 2)"));
+        QVERIFY(QMetaObject::invokeMethod(occt_threads_picker(), "activated", Q_ARG(int, 2)));
+        QCOMPARE(occt_threads_picker()->property("displayText").toString(), QStringLiteral("2"));
+        QVERIFY(QMetaObject::invokeMethod(quality_threads_picker(), "activated", Q_ARG(int, 3)));
+        QCOMPARE(quality_threads_picker()->property("displayText").toString(), QStringLiteral("3"));
         QCOMPARE(mock_settings->property("meshThreads").toInt(), 0);
+        QCOMPARE(mock_settings->property("meshVolumeThreads").toInt(), 0);
+        QCOMPARE(mock_settings->property("occtPreviewThreads").toInt(), 0);
+        QCOMPARE(mock_settings->property("tetQualityThreads").toInt(), 0);
         QVERIFY(!rotation_x()->property("checked").toBool());
         QVERIFY(!rotation_y()->property("checked").toBool());
         QVERIFY(QMetaObject::invokeMethod(rotation_x(), "click"));
@@ -799,15 +842,45 @@ class ShellModuleLoadTest final : public QObject {
                                           Q_ARG(QString, QStringLiteral("language"))));
         QVERIFY(QMetaObject::invokeMethod(dialog, "routeSelected",
                                           Q_ARG(QString, QStringLiteral("general"))));
-        QTRY_VERIFY(pressure_picker() && threads_picker());
+        QTRY_VERIFY(pressure_picker() && threads_picker() && volume_threads_picker() &&
+                    occt_threads_picker() && quality_threads_picker());
         QCOMPARE(pressure_picker()->property("currentText").toString(), QStringLiteral("viridis"));
         QCOMPARE(threads_picker()->property("displayText").toString(), QStringLiteral("4"));
+        QCOMPARE(volume_threads_picker()->property("displayText").toString(), QStringLiteral("4"));
+        QCOMPARE(occt_threads_picker()->property("displayText").toString(), QStringLiteral("2"));
+        QCOMPARE(quality_threads_picker()->property("displayText").toString(), QStringLiteral("3"));
         QVERIFY(rotation_x()->property("checked").toBool());
         dialog->close();
         QVERIFY(open_general());
-        QTRY_VERIFY(pressure_picker() && threads_picker());
+        QTRY_VERIFY(pressure_picker() && threads_picker() && volume_threads_picker() &&
+                    occt_threads_picker() && quality_threads_picker());
         QCOMPARE(threads_picker()->property("displayText").toString(),
                  QStringLiteral("Auto (up to 6)"));
+        QCOMPARE(volume_threads_picker()->property("displayText").toString(),
+                 QStringLiteral("Auto (up to 1)"));
+        QVERIFY(QMetaObject::invokeMethod(threads_picker(), "activated", Q_ARG(int, 1)));
+        QCOMPARE(threads_picker()->property("displayText").toString(),
+                 QStringLiteral("Single thread"));
+        QVERIFY(QMetaObject::invokeMethod(threads_picker(), "activated", Q_ARG(int, 0)));
+        QVERIFY(QMetaObject::invokeMethod(volume_threads_picker(), "activated", Q_ARG(int, 1)));
+        QCOMPARE(volume_threads_picker()->property("displayText").toString(),
+                 QStringLiteral("Single thread"));
+        QVERIFY(QMetaObject::invokeMethod(volume_threads_picker(), "activated", Q_ARG(int, 0)));
+        QVERIFY(QMetaObject::invokeMethod(occt_threads_picker(), "activated", Q_ARG(int, 1)));
+        QCOMPARE(occt_threads_picker()->property("displayText").toString(),
+                 QStringLiteral("Single thread"));
+        QVERIFY(QMetaObject::invokeMethod(occt_threads_picker(), "activated", Q_ARG(int, 0)));
+        QVERIFY(QMetaObject::invokeMethod(quality_threads_picker(), "activated", Q_ARG(int, 1)));
+        QCOMPARE(quality_threads_picker()->property("displayText").toString(),
+                 QStringLiteral("Single thread"));
+        QVERIFY(QMetaObject::invokeMethod(quality_threads_picker(), "activated", Q_ARG(int, 0)));
+        QCOMPARE(occt_threads_picker()->property("displayText").toString(),
+                 QStringLiteral("Auto (up to 2)"));
+        QCOMPARE(quality_threads_picker()->property("displayText").toString(),
+                 QStringLiteral("Auto (up to 6)"));
+        QVERIFY(QMetaObject::invokeMethod(occt_threads_picker(), "activated", Q_ARG(int, 2)));
+        QVERIFY(QMetaObject::invokeMethod(quality_threads_picker(), "activated", Q_ARG(int, 3)));
+        QVERIFY(QMetaObject::invokeMethod(volume_threads_picker(), "activated", Q_ARG(int, 5)));
         QVERIFY(QMetaObject::invokeMethod(threads_picker(), "activated", Q_ARG(int, 4)));
         QCOMPARE(pressure_picker()->property("currentText").toString(), QStringLiteral("coolwarm"));
         QVERIFY(!rotation_x()->property("checked").toBool());
@@ -821,11 +894,17 @@ class ShellModuleLoadTest final : public QObject {
         QVERIFY(error && error->isVisible());
         QCOMPARE(saved_pressure(), QStringLiteral("coolwarm"));
         QCOMPARE(mock_settings->property("meshThreads").toInt(), 0);
+        QCOMPARE(mock_settings->property("meshVolumeThreads").toInt(), 0);
+        QCOMPARE(mock_settings->property("occtPreviewThreads").toInt(), 0);
+        QCOMPARE(mock_settings->property("tetQualityThreads").toInt(), 0);
         QVERIFY(!mock_settings->property("invertRotationY").toBool());
         QVERIFY(QMetaObject::invokeMethod(dialog, "acceptRequested"));
         QTRY_VERIFY(!dialog->isVisible());
         QCOMPARE(saved_pressure(), QStringLiteral("viridis"));
         QCOMPARE(mock_settings->property("meshThreads").toInt(), 4);
+        QCOMPARE(mock_settings->property("meshVolumeThreads").toInt(), 5);
+        QCOMPARE(mock_settings->property("occtPreviewThreads").toInt(), 2);
+        QCOMPARE(mock_settings->property("tetQualityThreads").toInt(), 3);
         QVERIFY2(!mock_settings->property("invertRotationX").toBool(),
                  "invertRotationX should remain false");
         QVERIFY2(mock_settings->property("invertRotationY").toBool(),
@@ -834,9 +913,30 @@ class ShellModuleLoadTest final : public QObject {
         QTRY_VERIFY(threads_picker());
         QCOMPARE(threads_picker()->property("displayText").toString(), QStringLiteral("4"));
         QVERIFY(QMetaObject::invokeMethod(threads_picker(), "activated", Q_ARG(int, 0)));
+        QVERIFY(QMetaObject::invokeMethod(volume_threads_picker(), "activated", Q_ARG(int, 0)));
         QVERIFY(QMetaObject::invokeMethod(dialog, "acceptRequested"));
         QTRY_VERIFY(!dialog->isVisible());
         QCOMPARE(mock_settings->property("meshThreads").toInt(), 0);
+        QCOMPARE(mock_settings->property("meshVolumeThreads").toInt(), 0);
+        QCOMPARE(mock_settings->property("occtPreviewThreads").toInt(), 2);
+        QCOMPARE(mock_settings->property("tetQualityThreads").toInt(), 3);
+
+        QVERIFY(mock_settings->setProperty("occtPreviewThreads", 8));
+        QVERIFY(open_general());
+        QTRY_VERIFY(occt_threads_picker());
+        QCOMPARE(occt_threads_picker()->property("displayText").toString(), QStringLiteral("8"));
+        auto* limit_help =
+            visual_item(dialog->contentItem(), QStringLiteral("settingsOcctPreviewThreadsHelp"));
+        QVERIFY(limit_help);
+        QVERIFY(limit_help->property("text").toString().contains(
+            QStringLiteral("8 saved, limited to 2 here")));
+        QVERIFY(QMetaObject::invokeMethod(occt_threads_picker(), "activated", Q_ARG(int, 1)));
+        QCOMPARE(occt_threads_picker()->property("displayText").toString(),
+                 QStringLiteral("Single thread"));
+        QVERIFY(!limit_help->property("text").toString().contains(QStringLiteral("limited to")));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "acceptRequested"));
+        QTRY_VERIFY(!dialog->isVisible());
+        QCOMPARE(mock_settings->property("occtPreviewThreads").toInt(), 1);
     }
 
     void settings_pages_register_and_dialog_actions_work() {

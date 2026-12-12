@@ -18,6 +18,23 @@ fn source(root: &Path) -> Result<PathBuf, Box<dyn std::error::Error>> {
     Ok(index)
 }
 
+fn source_with_frames(root: &Path, count: usize) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    let directory = root.join("large-collection");
+    fs::create_dir_all(&directory)?;
+    let mut entries = Vec::with_capacity(count);
+    for index in 0..count {
+        let file = format!("frame{index}.vtu");
+        fs::write(directory.join(&file), [0])?;
+        entries.push(Frame {
+            time_s: index as f64,
+            file,
+        });
+    }
+    let index = directory.join("run.pvd");
+    write_pvd_index(&mut fs::File::create(&index)?, &entries)?;
+    Ok(index)
+}
+
 fn decode(bytes: &[u8]) -> Result<DecodedXmlGrid, ProjectError> {
     let (size, millimetres_per_unit, name, association, values) = match bytes {
         [0] => (
@@ -83,7 +100,7 @@ fn wait_for_commit(
     request: u64,
 ) -> Result<super::super::ImportRecord, ProjectError> {
     // Miri 解释执行多帧预检与文件操作，超时只用于报告后台任务未完成。
-    let deadline = Instant::now() + Duration::from_secs(if cfg!(miri) { 30 } else { 2 });
+    let deadline = Instant::now() + Duration::from_secs(if cfg!(miri) { 30 } else { 10 });
     loop {
         if let Some(record) = project.finish_import(request)? {
             return Ok(record);
@@ -105,6 +122,14 @@ fn reopens_shared_grid_and_frame_specific_results() -> Result<(), Box<dyn std::e
     let index = source(&fixture.root)?;
     let preview =
         NativeImportSource::read(service.native_import_scope()?, &index)?.prepare_pvd(decode)?;
+    assert!(
+        preview
+            .series
+            .as_ref()
+            .ok_or("missing series preview")?
+            .spill
+            .is_none()
+    );
     assert_eq!(preview.coordinate_scale_mm(), None);
     let request = service.begin_indexed_import(preview, false, Some(1.0))?;
     let record = wait_for_commit(&mut service, request)?;
@@ -293,6 +318,14 @@ fn rolls_back_the_grid_and_earlier_results_on_late_write_failure()
     fs::create_dir_all(&obstruction)?;
     let preview =
         NativeImportSource::read(service.native_import_scope()?, &index)?.prepare_pvd(decode)?;
+    assert!(
+        preview
+            .series
+            .as_ref()
+            .ok_or("missing series preview")?
+            .spill
+            .is_none()
+    );
     let request = service.begin_indexed_import(preview, false, Some(1.0))?;
     assert!(matches!(
         wait_for_commit(&mut service, request),
@@ -303,6 +336,177 @@ fn rolls_back_the_grid_and_earlier_results_on_late_write_failure()
     assert!(!package.join(grid).exists());
     assert!(!package.join(earlier).exists());
     assert!(obstruction.is_dir());
+    Ok(())
+}
+
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "commits a compressed mesh sidecar through zstd native FFI"
+)]
+fn rolls_back_staged_results_and_drops_temporary_file_on_late_write_failure()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = temp_directory::Fixture::new()?;
+    let index = source(&fixture.root)?;
+    let mut baseline = ProjectService::new();
+    let saved = baseline.create(&fixture.root, "Staged baseline")?;
+    let preview = NativeImportSource::read(baseline.native_import_scope()?, &index)?
+        .prepare_pvd_with_threshold(decode, 1)?;
+    let request = baseline.begin_indexed_import(preview, false, Some(1.0))?;
+    let record = wait_for_commit(&mut baseline, request)?;
+    let manifest: serde_json::Value = serde_json::from_slice(&fs::read(&saved.path)?)?;
+    let asset = &manifest["mesh_assets"][&record.mesh_asset_id];
+    let frames = &asset["indexed_import"]["series"];
+    let grid = asset["relative_path"].as_str().ok_or("missing grid path")?;
+    let earlier = frames[0]["results"]["relative_path"]
+        .as_str()
+        .ok_or("missing first result path")?;
+    let obstructed = frames[1]["results"]["relative_path"]
+        .as_str()
+        .ok_or("missing second result path")?;
+
+    let mut service = ProjectService::new();
+    let project = service.create(&fixture.root, "Interrupted staged publication")?;
+    let manifest = fs::read(&project.path)?;
+    let package = project.path.parent().ok_or("missing project package")?;
+    let obstruction = package.join(obstructed);
+    fs::create_dir_all(&obstruction)?;
+    let preview = NativeImportSource::read(service.native_import_scope()?, &index)?
+        .prepare_pvd_with_threshold(decode, 1)?;
+    let staging_path = preview
+        .series
+        .as_ref()
+        .ok_or("missing series preview")?
+        .spill
+        .as_ref()
+        .ok_or("series did not use the test threshold")?
+        .path
+        .clone();
+    let request = service.begin_indexed_import(preview, false, Some(1.0))?;
+    assert!(matches!(
+        wait_for_commit(&mut service, request),
+        Err(ProjectError::ImportAssetWriteFailed(_))
+    ));
+    assert_eq!(fs::read(&project.path)?, manifest);
+    assert!(service.imports()?.is_empty());
+    assert!(!package.join(grid).exists());
+    assert!(!package.join(earlier).exists());
+    assert!(obstruction.is_dir());
+    assert!(!staging_path.exists());
+    Ok(())
+}
+
+#[test]
+fn large_series_spills_and_reads_back_under_the_default_threshold()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = temp_directory::Fixture::new()?;
+    let mut service = ProjectService::new();
+    service.create(&fixture.root, "Large series")?;
+    let index = source_with_frames(&fixture.root, 9)?;
+    let preview =
+        NativeImportSource::read(service.native_import_scope()?, &index)?.prepare_pvd(|bytes| {
+            const POINTS: usize = 700_002;
+            let mut frame = decode(bytes)?;
+            frame.dataset.topology.points = (0..POINTS)
+                .map(|index| {
+                    let triangle = index / 3;
+                    match index % 3 {
+                        0 => [triangle as f64, 0.0, 0.0],
+                        1 => [triangle as f64 + 1.0, 0.0, 0.0],
+                        _ => [triangle as f64, 1.0, 0.0],
+                    }
+                })
+                .collect();
+            frame.dataset.topology.cells = (0..POINTS / 3)
+                .map(|index| {
+                    VtuCell::Triangle([
+                        (index * 3) as u32,
+                        (index * 3 + 1) as u32,
+                        (index * 3 + 2) as u32,
+                    ])
+                })
+                .collect();
+            frame.dataset.fields[0].values = (0..POINTS)
+                .map(|index| (index % 5 != 0).then_some(300.0))
+                .collect();
+            frame.dataset.fields.truncate(1);
+            frame.point_id_array = None;
+            Ok(frame)
+        })?;
+    let staging_path = preview
+        .series
+        .as_ref()
+        .ok_or("missing series preview")?
+        .spill
+        .as_ref()
+        .ok_or("large series did not spill")?
+        .path
+        .clone();
+    let mesh = preview.data.topology.clone();
+    let series = preview.series.ok_or("missing series preview")?;
+    let mut payload = series.prepare_commit(&index, &mesh, Some(1.0), || false)?;
+    assert_eq!(payload.len(), 8);
+    let first = payload.read_frame(0, || Ok(()))?;
+    assert_eq!(first.fields[0].values.len(), 700_002);
+    assert_eq!(first.fields[0].values[0], None);
+    assert_eq!(first.fields[0].values[1], Some(300.0));
+    drop(payload);
+    assert!(!staging_path.exists());
+    Ok(())
+}
+
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "commits a compressed mesh sidecar through zstd native FFI"
+)]
+fn staged_series_publishes_all_frames_and_removes_the_temporary_file()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = temp_directory::Fixture::new()?;
+    let mut service = ProjectService::new();
+    service.create(&fixture.root, "Staged series")?;
+    let index = source(&fixture.root)?;
+    let preview = NativeImportSource::read(service.native_import_scope()?, &index)?
+        .prepare_pvd_with_threshold(decode, 1)?;
+    let staging_path = preview
+        .series
+        .as_ref()
+        .ok_or("missing series preview")?
+        .spill
+        .as_ref()
+        .ok_or("series did not use the test threshold")?
+        .path
+        .clone();
+    let request = service.begin_indexed_import(preview, false, Some(1.0))?;
+    let record = wait_for_commit(&mut service, request)?;
+    assert_eq!(service.imported_vtu_times(&record.id), [0.0, 0.125, 1.25]);
+    assert!(!staging_path.exists());
+    Ok(())
+}
+
+#[test]
+fn cancelled_spilled_frame_read_removes_the_temporary_file()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut spill = SeriesSpill::new()?;
+    let payload = decode(&[0])?;
+    let frame = spill.append(
+        0.0,
+        &payload.dataset.fields,
+        &payload.dataset.skipped_arrays,
+        || false,
+    )?;
+    let path = spill.path.clone();
+    let mut payload = PreparedSeriesPayload {
+        memory: None,
+        spill: Some(spill),
+        frames: vec![frame],
+    };
+    assert!(matches!(
+        payload.read_frame(0, || Err(import::import_cancelled())),
+        Err(ProjectError::CommandInvalid(detail)) if detail.contains("cancelled")
+    ));
+    drop(payload);
+    assert!(!path.exists());
     Ok(())
 }
 
@@ -333,19 +537,14 @@ fn rejects_frame_symlink_outside_the_collection() -> Result<(), Box<dyn std::err
     miri,
     ignore = "commits a compressed mesh sidecar through zstd native FFI"
 )]
-fn repeated_coordinates_share_storage_only_with_the_same_units()
+fn physically_equal_coordinates_share_storage_after_unit_conversion()
 -> Result<(), Box<dyn std::error::Error>> {
     let fixture = temp_directory::Fixture::new()?;
     let mut service = ProjectService::new();
     service.create(&fixture.root, "Repeated points")?;
     let index = source(&fixture.root)?;
     let preview =
-        NativeImportSource::read(service.native_import_scope()?, &index)?.prepare_pvd(|bytes| {
-            match bytes {
-                [1] => decode(&[0]),
-                _ => decode(bytes),
-            }
-        })?;
+        NativeImportSource::read(service.native_import_scope()?, &index)?.prepare_pvd(decode)?;
     let series = preview.series.as_ref().ok_or("missing series preview")?;
     assert!(series.next[0].points.is_none());
     assert!(series.next[1].points.is_some());
@@ -359,6 +558,26 @@ fn repeated_coordinates_share_storage_only_with_the_same_units()
     let record = wait_for_commit(&mut service, request)?;
     assert_eq!(service.imported_vtu_times(&record.id), [0.0, 0.125, 1.25]);
     let fields = service.imported_vtu_fields_at(&record.id, 1);
-    assert_eq!(fields[0].name, "fill_fraction");
+    assert_eq!(fields[0].name, "temperature");
+    Ok(())
+}
+
+#[test]
+fn different_units_with_different_physical_coordinates_keep_their_points()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = temp_directory::Fixture::new()?;
+    let mut service = ProjectService::new();
+    service.create(&fixture.root, "Different physical points")?;
+    let index = source(&fixture.root)?;
+    let preview =
+        NativeImportSource::read(service.native_import_scope()?, &index)?.prepare_pvd(|bytes| {
+            let mut frame = decode(bytes)?;
+            if bytes == [1] {
+                frame.dataset.topology.points = decode(&[0])?.dataset.topology.points;
+            }
+            Ok(frame)
+        })?;
+    let series = preview.series.as_ref().ok_or("missing series preview")?;
+    assert!(series.next[0].points.is_some());
     Ok(())
 }

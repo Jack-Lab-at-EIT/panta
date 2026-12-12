@@ -4,7 +4,8 @@ use super::analysis_mesh_type::mesh_source;
 use super::command_job::PendingProjectOperation;
 use super::mesh_assets::{self, VolumeOrigin};
 use super::mesh_worker::{
-    MeshSurfaceStrategy, MeshWorkerMetadata, MeshWorkerResult, configured_threads, recipe_id,
+    MeshSurfaceStrategy, MeshThreadAllocation, MeshWorkerMetadata, MeshWorkerResult,
+    configured_thread_allocation, recipe_id_for,
 };
 use super::model::{MeshAssetRef, next_revision};
 use super::repository::{WriteLease, WriteLeaseError, read_published_project};
@@ -156,7 +157,7 @@ impl VolumeImport {
 #[derive(Debug, PartialEq)]
 struct VolumeGenerationInput {
     generation: VolumeImport,
-    threads: u32,
+    allocation: MeshThreadAllocation,
     source_digest: String,
     input_path: String,
 }
@@ -167,7 +168,7 @@ impl VolumeGenerationInput {
         part: &str,
         ordinal: u32,
         max_size_mm: f64,
-        threads: u32,
+        allocation: MeshThreadAllocation,
     ) -> Result<Self, ProjectError> {
         let record = state.import_record(part)?;
         let repair = if ordinal == 0 {
@@ -202,7 +203,9 @@ impl VolumeGenerationInput {
                 .or_else(|| geometry.map(|geometry| geometry.digest.clone())),
             geometry_repair_ordinal: ordinal,
             geometry_identity: repair.map(|repair| repair.geometry_identity.clone()),
-            mesher: Some(recipe_id(threads).map_err(|error| ProjectError::Io(error.to_string()))?),
+            mesher: Some(
+                recipe_id_for(allocation).map_err(|error| ProjectError::Io(error.to_string()))?,
+            ),
             surface_strategy: None,
         };
         if !generation.matches_source(record, surface)
@@ -219,7 +222,7 @@ impl VolumeGenerationInput {
             .unwrap_or(&surface.relative_path);
         Ok(Self {
             generation,
-            threads,
+            allocation,
             source_digest: surface.digest.clone(),
             input_path: input_path.clone(),
         })
@@ -231,7 +234,7 @@ impl VolumeGenerationInput {
             &self.generation.import_id,
             self.generation.geometry_repair_ordinal,
             self.max_size_mm(),
-            self.threads,
+            self.allocation,
         )
         .is_ok_and(|current| current == *self)
     }
@@ -425,8 +428,8 @@ impl PreparedImportVolumeMesh {
         self.input.max_size_mm()
     }
 
-    pub(super) fn threads(&self) -> u32 {
-        self.input.threads
+    pub(super) fn allocation(&self) -> MeshThreadAllocation {
+        self.input.allocation
     }
 
     pub fn cancellation(&self) -> Arc<AtomicBool> {
@@ -642,6 +645,18 @@ impl ProjectService {
         max_size_mm: f64,
         preferred_threads: u32,
     ) -> Result<PreparedImportVolumeMesh, ProjectError> {
+        self.begin_import_volume_mesh_with_threads(part, ordinal, max_size_mm, preferred_threads, 0)
+    }
+
+    /// 冻结本次边界与体网格额度，后续设置变更不影响已准入任务。
+    pub fn begin_import_volume_mesh_with_threads(
+        &mut self,
+        part: &str,
+        ordinal: u32,
+        max_size_mm: f64,
+        preferred_threads: u32,
+        preferred_volume_threads: u32,
+    ) -> Result<PreparedImportVolumeMesh, ProjectError> {
         self.ensure_project_writable()?;
         let state = self.current.as_ref().ok_or(ProjectError::NoProject)?;
         next_revision(state.revision)?;
@@ -654,9 +669,9 @@ impl ProjectService {
                 ));
             }
         }
-        let threads = configured_threads(preferred_threads)
+        let allocation = configured_thread_allocation(preferred_threads, preferred_volume_threads)
             .map_err(|error| ProjectError::CommandInvalid(error.to_string()))?;
-        let input = VolumeGenerationInput::new(state, part, ordinal, max_size_mm, threads)?;
+        let input = VolumeGenerationInput::new(state, part, ordinal, max_size_mm, allocation)?;
         let candidate = state.clone();
         let identity = Arc::new(());
         self.pending_project = Some(PendingProjectOperation {
@@ -710,9 +725,9 @@ impl ProjectService {
         max_size_mm: f64,
     ) -> Result<Option<VolumeMeshMatch>, ProjectError> {
         let state = self.current.as_ref().ok_or(ProjectError::NoProject)?;
-        let threads = configured_threads(0)
+        let allocation = configured_thread_allocation(0, 0)
             .map_err(|error| ProjectError::CommandInvalid(error.to_string()))?;
-        let input = VolumeGenerationInput::new(state, part, ordinal, max_size_mm, threads)?;
+        let input = VolumeGenerationInput::new(state, part, ordinal, max_size_mm, allocation)?;
         let lookup = input.verify_candidates(state, || Ok(()))?;
         match lookup {
             VolumeLookup {

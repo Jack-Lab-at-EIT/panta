@@ -45,3 +45,14 @@ Fedora 44 x86_64，AMD Ryzen 7 9700X，固定 Panta VTK 9.7.2 Linux SDK。SDK �
 代码审查确认 Fill VTU 的调用是 `vtkXMLUnstructuredGridReader` 后接 `vtkDataSetSurfaceFilter`，然后由自有串行循环复制点、三角形和结果字段。该 filter 默认会将线性 `vtkUnstructuredGrid` 委托给 `vtkGeometryFilter`。VTK 9.7.2 官方文档指出三维面计数 hash table 是该提取路径的耗时与额外内存热点。直接探针确认 SMP backend 配置生效，但没有采集过滤器实际创建或参与的线程 ID，Fill 资产也未执行同输入真实产品对照。参考 [VTK 9.7 `vtkDataSetSurfaceFilter`](https://vtk.org/doc/nightly/release/9.7/html/classvtkDataSetSurfaceFilter.html)。
 
 探针未计量应用中的坐标和结果字段复制、上传或真实 GPU 帧。产品仍默认为 Sequential，没有新增 backend 初始化、线程限制、显示准备并行或 TSan 覆盖。原验收中的多状态场景、串并语义对照、生命周期、目标窗口及线程数据竞争均待完成。
+
+### Fedora Wayland 窗口基线（2026-12-12）
+
+使用 Fedora 44 GNOME Wayland、Qt 6.12.1 和仓库 debug native 构建执行图形测试。性能基准在运行 `cargo build --locked` 后构建。视口 QtTest 使用已有测试可执行文件，其构建时间早于本轮。宿主有 Radeon RX 9070 和 Radeon 610M，真实桌面下 `/dev/dri/renderD128`、`renderD129` 可用。本次 VTK 日志没有记录最终选择的适配器名称。以下数值来自实际 Wayland 子窗口的 VTK 提交信号，受主机、窗口及调度影响。
+
+- `QT_QPA_PLATFORM=wayland PANTA_TEST_NATIVE_VIEWPORT=1 QT_QUICK_CONTROLS_STYLE=Basic target/native/debug/app/panta_qml_viewport_module_test` 通过 15 项，另有 1 项仅适用于 offscreen 的测试跳过。该组覆盖真实像素读取、窗口重建、隐藏与恢复、最小化及带待处理刷新时析构。程序已退出。
+- `QT_QPA_PLATFORM=wayland QSG_RHI_BACKEND=vulkan PANTA_BENCHMARK_PRESENTATION=1 target/native/debug/performance/panta_viewport_gpu_benchmark` 通过 3 项。场景颜色更新到 VTK 提交的 3 × 60 帧，p50 / p95 为 0.600 / 0.614 ms。该数字包含 CPU 场景更新，测量边界为 VTK 帧提交，未等待 GPU 执行完成或显示器呈现。
+- 用性能夹具的同一工程在 `PANTA_BENCHMARK_PRESENTATION=1` 下运行 `panta_project_stl_viewport_gpu_benchmark`，10,000 / 20,000 合成 Tri3 各采三次。场景更新到 VTK 提交的 p50 / p95 分别为 4.289 / 4.424 ms 和 7.514 / 7.692 ms。进程峰值 RSS 约 248 MiB，关闭所有文档后的估算网格快照为 0。样本小且是 debug 构建，不用于判断 SMP 提速。
+- `cargo performance gpu --presentation --samples 3` 的默认 Qt 后端未能识别硬件设备，聚合命令退出失败。设置 `QSG_RHI_BACKEND=vulkan` 后，Qt 能识别硬件并采得空场景数据，但后续场景未能获得活动窗口而超时，整组仍失败。单独运行上述两个 VTK 用例通过，进程退出后未留下其 benchmark 进程。
+
+当前工具没有可用于 Wayland 原生窗口清单与 ID 绑定的接口，因此这组结果属于自动化窗口和 VTK 提交证据，尚未完成要求绑定实际窗口 ID 的人工或自动交互验收。测试未切换产品 VTK SMP 后端，也未比较 Fill VTU 的字段、拾取或串并结果。原验收保持开放。

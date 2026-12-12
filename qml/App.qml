@@ -184,6 +184,8 @@ ApplicationWindow {
         id: projectViewModel
         objectName: "projectModel"
         meshThreads: Settings.meshThreads
+        meshVolumeThreads: Settings.meshVolumeThreads
+        occtPreviewThreads: Settings.occtPreviewThreads
         fillResultController: fillController
         onPlanSettingsChanged: shellWindow.bindFillPlan()
         onActiveDocumentChanged: shellWindow.bindFillPlan()

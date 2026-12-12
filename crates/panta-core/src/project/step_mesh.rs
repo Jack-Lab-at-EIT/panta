@@ -1,5 +1,5 @@
 //! 已冻结的 STEP 内容、工程网格发布和只读检查入口。
-use super::compute_budget::budget;
+use super::compute_budget::{budget, resolve_thread_preference};
 use super::model::{MeshAssetRef, next_revision};
 use super::{ProjectError, ProjectService, mesh_assets, resolve_asset_path};
 use crate::fsm::open_saved_stl::ActivationCoordinator;
@@ -136,6 +136,13 @@ impl StepMeshSource {
     }
 }
 
+/// 返回四面体质量统计可选线程上限及 Auto 档位。
+pub fn tet_quality_thread_limits() -> (u32, u32) {
+    let maximum = budget().limit().min(6);
+    let automatic = crate::settings::cpu_thread_preset().tet_quality.get();
+    (maximum, maximum.min(automatic))
+}
+
 impl ProjectService {
     /// 冻结实际交给 OCCT 的字节及当前工程会话。丢弃请求可取消尚未提交的生成。
     pub fn prepare_step_mesh(
@@ -182,8 +189,24 @@ impl ProjectService {
         source: &Path,
         max_length_mm: f64,
     ) -> Result<GeneratedStepMesh, ProjectError> {
+        self.generate_step_mesh_with_threads(source, max_length_mm, 0, 0)
+    }
+
+    /// CLI 可传入与桌面共用的边界及体网格偏好；0 使用宿主预设。
+    pub fn generate_step_mesh_with_threads(
+        &mut self,
+        source: &Path,
+        max_length_mm: f64,
+        boundary_preference: u32,
+        volume_preference: u32,
+    ) -> Result<GeneratedStepMesh, ProjectError> {
         let request = self.prepare_step_mesh(source, max_length_mm)?;
-        let result = super::mesh_worker::run_step(request.source(), request.max_length_mm())?;
+        let result = super::mesh_worker::run_step(
+            request.source(),
+            request.max_length_mm(),
+            boundary_preference,
+            volume_preference,
+        )?;
         let faces = result.mesh.boundary_group_count;
         let generation =
             request.generation(faces, (0..faces).collect(), Some(result.metadata.recipe));
@@ -302,6 +325,15 @@ impl ProjectService {
         &self,
         asset_id: &str,
     ) -> Result<(TetQuality, f64, usize), ProjectError> {
+        self.generated_step_mesh_quality_with_threads(asset_id, 0)
+    }
+
+    /// 在允许范围内应用质量统计线程偏好，0 使用宿主预设。
+    pub fn generated_step_mesh_quality_with_threads(
+        &self,
+        asset_id: &str,
+        preference: u32,
+    ) -> Result<(TetQuality, f64, usize), ProjectError> {
         let source = self.generated_step_mesh_source(asset_id)?;
         let acquire = |max_threads| {
             budget().reserve(1, max_threads, || false).map_err(|error| {
@@ -313,11 +345,13 @@ impl ProjectService {
         let decode = acquire(1)?;
         let (mesh, volume) = source.read_with_volume()?;
         // 小网格沿用解码额度。大网格先归还额度，再排队申请并行计算。
-        let permit = if mesh.tets.len() < 10_000 {
+        let (limit, automatic) = tet_quality_thread_limits();
+        let preferred = resolve_thread_preference(preference, limit, automatic);
+        let permit = if mesh.tets.len() < 10_000 || preferred == 1 {
             decode
         } else {
             drop(decode);
-            acquire(budget().limit().min(6))?
+            acquire(preferred)?
         };
         let threads = std::num::NonZeroUsize::new(permit.threads() as usize)
             .ok_or_else(|| invalid("CPU permit did not include a calling thread"))?;

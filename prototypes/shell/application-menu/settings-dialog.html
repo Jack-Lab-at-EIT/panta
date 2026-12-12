@@ -38,6 +38,30 @@
           <h3>General</h3>
           <section class="settings-preferences" aria-labelledby="preferences-title">
             <h4 id="preferences-title">Preferences</h4>
+            <fieldset class="settings-meshing">
+              <legend>CPU threads</legend>
+              <p class="settings-mesh-threads-help">Automatic defaults are based on benchmark results.</p>
+              <div class="settings-form-row">
+                <label for="settings-mesh-threads">Gmsh boundary threads</label>
+                <select id="settings-mesh-threads" name="meshThreads" aria-describedby="settings-mesh-threads-help"></select>
+              </div>
+              <p class="settings-mesh-threads-help" id="settings-mesh-threads-help">Applies to edges and surfaces of new meshes.</p>
+              <div class="settings-form-row">
+                <label for="settings-volume-threads">Gmsh volume threads</label>
+                <select id="settings-volume-threads" name="meshVolumeThreads" aria-describedby="settings-volume-threads-help"></select>
+              </div>
+              <p class="settings-mesh-threads-help" id="settings-volume-threads-help">Applies to 3D volume meshing. Auto uses one thread by default because traditional Delaunay meshing gets little speedup from more threads.</p>
+              <div class="settings-form-row">
+                <label for="settings-occt-threads">OCCT preview threads</label>
+                <select id="settings-occt-threads" name="occtPreviewThreads" aria-describedby="settings-occt-threads-help"></select>
+              </div>
+              <p class="settings-mesh-threads-help" id="settings-occt-threads-help">Applies to new STEP and IGES previews.</p>
+              <div class="settings-form-row">
+                <label for="settings-quality-threads">Tet4 quality threads</label>
+                <select id="settings-quality-threads" name="tetQualityThreads" aria-describedby="settings-quality-threads-help"></select>
+              </div>
+              <p class="settings-mesh-threads-help" id="settings-quality-threads-help">Used by the panta mesh quality command.</p>
+            </fieldset>
             <fieldset class="settings-colormaps">
               <legend>Result colormaps</legend>
               <template id="colormap-row">
@@ -54,14 +78,6 @@
                 <label class="checkbox-row"><input type="checkbox" name="invertRotationX">Invert X axis</label>
                 <label class="checkbox-row"><input type="checkbox" name="invertRotationY">Invert Y axis</label>
               </div>
-            </fieldset>
-            <fieldset class="settings-meshing">
-              <legend>Meshing</legend>
-              <div class="settings-form-row">
-                <label for="settings-mesh-threads">Mesh threads</label>
-                <select id="settings-mesh-threads" name="meshThreads" aria-describedby="settings-mesh-threads-help"></select>
-              </div>
-              <p class="settings-mesh-threads-help" id="settings-mesh-threads-help">Applies to new mesh generation jobs.</p>
             </fieldset>
             <p class="settings-error" data-preferences-error role="alert" tabindex="-1" hidden>Could not save your preferences. Allow browser storage and try again.</p>
           </section>

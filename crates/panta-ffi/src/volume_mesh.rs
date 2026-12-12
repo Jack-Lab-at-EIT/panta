@@ -109,10 +109,17 @@ pub(super) fn volume_mesh_begin_from_geometry(
     ordinal: u32,
     size_mm: f64,
     preferred_threads: u32,
+    preferred_volume_threads: u32,
 ) -> Result<Box<VolumeMeshRequest>, ProjectError> {
     service
         .service
-        .begin_import_volume_mesh_from_geometry(part, ordinal, size_mm, preferred_threads)
+        .begin_import_volume_mesh_with_threads(
+            part,
+            ordinal,
+            size_mm,
+            preferred_threads,
+            preferred_volume_threads,
+        )
         .map(|request| Box::new(VolumeMeshRequest(request)))
 }
 
@@ -122,7 +129,7 @@ fn volume_mesh_begin(
     part: &str,
     size_mm: f64,
 ) -> Result<Box<VolumeMeshRequest>, ProjectError> {
-    volume_mesh_begin_from_geometry(service, part, 0, size_mm, 0)
+    volume_mesh_begin_from_geometry(service, part, 0, size_mm, 0, 0)
 }
 
 pub(super) fn volume_mesh_cancellation(request: &VolumeMeshRequest) -> Box<VolumeMeshCancellation> {
@@ -176,7 +183,7 @@ pub(super) fn mesh_worker_threads(input: &MeshWorkerInputHandle) -> u32 {
     input.0.threads()
 }
 
-pub(super) fn mesh_worker_threads_3d(input: &MeshWorkerInputHandle) -> io::Result<u32> {
+pub(super) fn mesh_worker_threads_3d(input: &MeshWorkerInputHandle) -> u32 {
     input.0.threads_3d()
 }
 
@@ -218,6 +225,7 @@ pub(super) fn mesh_worker_write_mesh(
             applied.algorithm_3d,
             surface,
             applied.threads,
+            applied.volume_threads,
         ),
         node_tags,
         points,
