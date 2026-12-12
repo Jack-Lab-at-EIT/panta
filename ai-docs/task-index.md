@@ -230,7 +230,7 @@
 | 228 | [长时序结果的有界读取与发布](task/228-bounded-result-series.md) | 多核性能 | 169, 220, 224 | planned |
 | 229 | [显示缓冲与 VTK SMP 热点验证](task/229-vtk-display-cpu-scaling.md) | 多核性能 | 177, 186, 218, 220 | planned |
 | 230 | [外部求解器线程能力与预算接入](task/230-solver-thread-capability.md) | 多核性能 | 145, 174, 220 | deferred |
-| 231 | [yuki-kit 共享执行器与工具路径性能](task/231-yuki-kit-concurrency-performance.md) | 多核性能 | 217 | in-progress |
+| 231 | [yuki-kit 共享执行器与工具路径性能](task/231-yuki-kit-concurrency-performance.md) | 多核性能 | 217 | done |
 
 ## 验证与质量扩展队列
 
