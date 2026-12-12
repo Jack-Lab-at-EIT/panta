@@ -27,12 +27,14 @@ fn installed_worker_handles_frozen_geometry() -> Result<(), Box<dyn Error>> {
     };
     let mut stage = Stage::create()?;
     write_new(&stage.path.join(CAD_FILE), WORKER_FIXTURE)?;
+    let threads = configured_threads(0)?;
     let request = Request {
         version: PROTOCOL_VERSION,
         request_id: stage.id.clone(),
         source: SourceKind::Brep,
         max_size_mm: 8.0,
-        recipe: current_recipe_id()?.to_owned(),
+        threads,
+        recipe: recipe_id(threads)?,
         surface_digest: None,
     };
     let mut command = Command::new(worker.clone());
@@ -45,6 +47,7 @@ fn installed_worker_handles_frozen_geometry() -> Result<(), Box<dyn Error>> {
         PACKAGE_TEST_TIMEOUT,
     )
     .and_then(|outcome| read_completed_mesh(&stage, outcome, &cancelled))?;
+    assert_eq!(result.metadata.recipe, request.recipe);
     assert_eq!(result.metadata.surface, MeshSurfaceStrategy::Cad);
     let mesh = result.mesh;
     assert!(!mesh.tets.is_empty());
@@ -225,7 +228,8 @@ fn surface_request(stage: &Stage, digest: String, max_size_mm: f64) -> io::Resul
         request_id: stage.id.clone(),
         source: SourceKind::Surface,
         max_size_mm,
-        recipe: current_recipe_id()?.to_owned(),
+        threads: 1,
+        recipe: recipe_id(1)?,
         surface_digest: Some(digest),
     })
 }

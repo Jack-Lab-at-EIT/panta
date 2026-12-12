@@ -2,6 +2,8 @@
 
 [模块导航](README.md) · [实施任务 048](../task/048-performance-testing.md) · [质量工具链](quality-tooling.md)
 
+多线程扩展性基准、预算及复现要求见 [CAE 多核计算设计](cpu-parallelism.md)。
+
 更新日期：2026-12-02。
 
 ## 统一手动入口（任务 100）

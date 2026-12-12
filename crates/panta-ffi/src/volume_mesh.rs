@@ -108,10 +108,11 @@ pub(super) fn volume_mesh_begin_from_geometry(
     part: &str,
     ordinal: u32,
     size_mm: f64,
+    preferred_threads: u32,
 ) -> Result<Box<VolumeMeshRequest>, ProjectError> {
     service
         .service
-        .begin_import_volume_mesh_from_geometry(part, ordinal, size_mm)
+        .begin_import_volume_mesh_from_geometry(part, ordinal, size_mm, preferred_threads)
         .map(|request| Box::new(VolumeMeshRequest(request)))
 }
 
@@ -121,7 +122,7 @@ fn volume_mesh_begin(
     part: &str,
     size_mm: f64,
 ) -> Result<Box<VolumeMeshRequest>, ProjectError> {
-    volume_mesh_begin_from_geometry(service, part, 0, size_mm)
+    volume_mesh_begin_from_geometry(service, part, 0, size_mm, 0)
 }
 
 pub(super) fn volume_mesh_cancellation(request: &VolumeMeshRequest) -> Box<VolumeMeshCancellation> {
@@ -171,6 +172,10 @@ pub(super) fn mesh_worker_max_size_mm(input: &MeshWorkerInputHandle) -> f64 {
     input.0.max_size_mm()
 }
 
+pub(super) fn mesh_worker_threads(input: &MeshWorkerInputHandle) -> u32 {
+    input.0.threads()
+}
+
 pub(super) fn mesh_worker_algorithm_3d(input: &MeshWorkerInputHandle) -> io::Result<f64> {
     input.0.algorithm_3d()
 }
@@ -204,7 +209,12 @@ pub(super) fn mesh_worker_write_mesh(
         }
     };
     input.0.write_mesh(
-        (&applied.gmsh_version, applied.algorithm_3d, surface),
+        (
+            &applied.gmsh_version,
+            applied.algorithm_3d,
+            surface,
+            applied.threads,
+        ),
         node_tags,
         points,
         tet_nodes,

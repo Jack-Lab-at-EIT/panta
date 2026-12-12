@@ -41,6 +41,9 @@ class Settings : public QObject {
     Q_PROPERTY(int windowHeight READ windowHeight NOTIFY preferencesChanged)
     Q_PROPERTY(bool windowMaximized READ windowMaximized NOTIFY preferencesChanged)
     Q_PROPERTY(QStringList recentProjectPaths READ recentProjectPaths NOTIFY preferencesChanged)
+    Q_PROPERTY(int meshThreads READ meshThreads NOTIFY meshThreadsChanged)
+    Q_PROPERTY(int meshThreadLimit READ meshThreadLimit CONSTANT)
+    Q_PROPERTY(int automaticMeshThreads READ automaticMeshThreads CONSTANT)
 
   public:
     explicit Settings(QObject* parent = nullptr);
@@ -62,10 +65,14 @@ class Settings : public QObject {
     [[nodiscard]] int windowHeight() const;
     [[nodiscard]] bool windowMaximized() const;
     [[nodiscard]] QStringList recentProjectPaths() const;
+    /// 0 表示自动；超出本机上限的可移植配置仅在此属性中显示为上限。
+    [[nodiscard]] int meshThreads() const;
+    [[nodiscard]] int meshThreadLimit() const;
+    [[nodiscard]] int automaticMeshThreads() const;
 
     /// 同时保存语言、色图和视口旋转偏好，写入失败时恢复当前语言。
     Q_INVOKABLE bool applyPreferences(const QString& locale, const QVariantMap& resultColormaps,
-                                      bool invertRotationX, bool invertRotationY);
+                                      bool invertRotationX, bool invertRotationY, int meshThreads);
     Q_INVOKABLE bool setThemeId(const QString& id);
     Q_INVOKABLE bool saveWindowState(const QSize& size, bool maximized);
     Q_INVOKABLE bool recordRecentProject(const QString& path);
@@ -77,6 +84,7 @@ class Settings : public QObject {
     void viewportRotationChanged();
     void settingsErrorChanged();
     void preferencesChanged();
+    void meshThreadsChanged();
 
   private:
     void setSettingsError(const QString& error);

@@ -20,6 +20,7 @@ struct UserSettingsRecord {
     std::optional<QVariantMap> resultColormaps;
     std::optional<bool> invertRotationX;
     std::optional<bool> invertRotationY;
+    std::optional<quint32> meshThreads;
     friend bool operator==(const UserSettingsRecord&, const UserSettingsRecord&) = default;
 };
 

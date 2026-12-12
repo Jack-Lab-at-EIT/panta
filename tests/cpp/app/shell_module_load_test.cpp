@@ -226,6 +226,9 @@ class ShellModuleLoadTest final : public QObject {
                 "    property bool failNext: false\n"
                 "    property bool invertRotationX: false\n"
                 "    property bool invertRotationY: false\n"
+                "    property int meshThreads: 0\n"
+                "    property int meshThreadLimit: 6\n"
+                "    property int automaticMeshThreads: 6\n"
                 "    property var resultColormaps: ({ pressure: 'coolwarm', temperature: "
                 "'inferno', "
                 "fraction: 'Blues' })\n"
@@ -233,11 +236,11 @@ class ShellModuleLoadTest final : public QObject {
                 "temperature: ['inferno','hot'], fraction: ['Blues','cividis'] })\n"
                 "    function colormapColors(id) { return id === 'viridis' ? ['purple','yellow'] "
                 ": ['blue','red'] }\n"
-                "    function applyPreferences(locale, colormaps, invertX, invertY) {\n"
+                "    function applyPreferences(locale, colormaps, invertX, invertY, threads) {\n"
                 "      if (failNext) { failNext = false; settingsError = 'mock.failure'; return "
                 "false }\n"
                 "      language = locale; resultColormaps = colormaps; invertRotationX = invertX; "
-                "invertRotationY = invertY; settingsError = ''; return "
+                "invertRotationY = invertY; meshThreads = threads; settingsError = ''; return "
                 "true\n"
                 "    }\n"
                 "  }\n"
@@ -759,6 +762,9 @@ class ShellModuleLoadTest final : public QObject {
         const auto rotation_y = [&] {
             return visual_item(dialog->contentItem(), QStringLiteral("settingsInvertRotationY"));
         };
+        const auto threads_picker = [&] {
+            return visual_item(dialog->contentItem(), QStringLiteral("settingsMeshThreads"));
+        };
         const auto saved_pressure = [&] {
             return mock_settings->property("resultColormaps")
                 .value<QJSValue>()
@@ -766,7 +772,13 @@ class ShellModuleLoadTest final : public QObject {
                 .toString();
         };
         QVERIFY(open_general());
-        QTRY_VERIFY(dialog->isVisible() && pressure_picker() && rotation_x() && rotation_y());
+        QTRY_VERIFY(dialog->isVisible() && pressure_picker() && rotation_x() && rotation_y() &&
+                    threads_picker());
+        QCOMPARE(threads_picker()->property("displayText").toString(),
+                 QStringLiteral("Auto (up to 6)"));
+        QVERIFY(QMetaObject::invokeMethod(threads_picker(), "activated", Q_ARG(int, 4)));
+        QCOMPARE(threads_picker()->property("displayText").toString(), QStringLiteral("4"));
+        QCOMPARE(mock_settings->property("meshThreads").toInt(), 0);
         QVERIFY(!rotation_x()->property("checked").toBool());
         QVERIFY(!rotation_y()->property("checked").toBool());
         QVERIFY(QMetaObject::invokeMethod(rotation_x(), "click"));
@@ -787,12 +799,16 @@ class ShellModuleLoadTest final : public QObject {
                                           Q_ARG(QString, QStringLiteral("language"))));
         QVERIFY(QMetaObject::invokeMethod(dialog, "routeSelected",
                                           Q_ARG(QString, QStringLiteral("general"))));
-        QTRY_VERIFY(pressure_picker());
+        QTRY_VERIFY(pressure_picker() && threads_picker());
         QCOMPARE(pressure_picker()->property("currentText").toString(), QStringLiteral("viridis"));
+        QCOMPARE(threads_picker()->property("displayText").toString(), QStringLiteral("4"));
         QVERIFY(rotation_x()->property("checked").toBool());
         dialog->close();
         QVERIFY(open_general());
-        QTRY_VERIFY(pressure_picker());
+        QTRY_VERIFY(pressure_picker() && threads_picker());
+        QCOMPARE(threads_picker()->property("displayText").toString(),
+                 QStringLiteral("Auto (up to 6)"));
+        QVERIFY(QMetaObject::invokeMethod(threads_picker(), "activated", Q_ARG(int, 4)));
         QCOMPARE(pressure_picker()->property("currentText").toString(), QStringLiteral("coolwarm"));
         QVERIFY(!rotation_x()->property("checked").toBool());
         QVERIFY(QMetaObject::invokeMethod(rotation_y(), "click"));
@@ -804,14 +820,23 @@ class ShellModuleLoadTest final : public QObject {
             visual_item(dialog->contentItem(), QStringLiteral("settingsPreferencesError"));
         QVERIFY(error && error->isVisible());
         QCOMPARE(saved_pressure(), QStringLiteral("coolwarm"));
+        QCOMPARE(mock_settings->property("meshThreads").toInt(), 0);
         QVERIFY(!mock_settings->property("invertRotationY").toBool());
         QVERIFY(QMetaObject::invokeMethod(dialog, "acceptRequested"));
         QTRY_VERIFY(!dialog->isVisible());
         QCOMPARE(saved_pressure(), QStringLiteral("viridis"));
+        QCOMPARE(mock_settings->property("meshThreads").toInt(), 4);
         QVERIFY2(!mock_settings->property("invertRotationX").toBool(),
                  "invertRotationX should remain false");
         QVERIFY2(mock_settings->property("invertRotationY").toBool(),
                  "invertRotationY should be saved as true");
+        QVERIFY(open_general());
+        QTRY_VERIFY(threads_picker());
+        QCOMPARE(threads_picker()->property("displayText").toString(), QStringLiteral("4"));
+        QVERIFY(QMetaObject::invokeMethod(threads_picker(), "activated", Q_ARG(int, 0)));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "acceptRequested"));
+        QTRY_VERIFY(!dialog->isVisible());
+        QCOMPARE(mock_settings->property("meshThreads").toInt(), 0);
     }
 
     void settings_pages_register_and_dialog_actions_work() {

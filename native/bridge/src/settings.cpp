@@ -14,7 +14,9 @@
 #include <QString>
 #include <QVariant>
 #include <QtCore/qlogging.h>
+#include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <panta/qt_adapter/system_motion_preference.hpp>
 #include <panta/qt_adapter/translation_catalog.hpp>
@@ -145,10 +147,35 @@ QStringList Settings::recentProjectPaths() const {
     return from_rust_strings(currentSnapshot().recent_project_paths);
 }
 
+int Settings::meshThreadLimit() const {
+    const auto maximum = panta::ffi::settings_service_mesh_thread_limits().maximum;
+    return static_cast<int>(
+        std::min(maximum, static_cast<std::uint32_t>(std::numeric_limits<int>::max())));
+}
+
+int Settings::automaticMeshThreads() const {
+    const auto automatic = panta::ffi::settings_service_mesh_thread_limits().automatic;
+    return static_cast<int>(
+        std::min(automatic, static_cast<std::uint32_t>(std::numeric_limits<int>::max())));
+}
+
+int Settings::meshThreads() const {
+    const auto stored = currentSnapshot().mesh_threads;
+    const auto effective =
+        stored == 0 ? 0U : std::min(stored, static_cast<std::uint32_t>(meshThreadLimit()));
+    return static_cast<int>(effective);
+}
+
 bool Settings::applyPreferences(const QString& locale, const QVariantMap& resultColormaps,
-                                bool invertRotationX, bool invertRotationY) {
+                                bool invertRotationX, bool invertRotationY, int meshThreads) {
     auto candidate = currentSnapshot();
     QString error;
+    const int currentMeshThreads = this->meshThreads();
+    const std::uint32_t storedMeshThreads = candidate.mesh_threads;
+    if (meshThreads < 0 || meshThreads > meshThreadLimit()) {
+        setSettingsError(QStringLiteral("settings.invalid_mesh_threads"));
+        return false;
+    }
     if (!toRustString(locale, &candidate.language, &error) ||
         !readColormaps(resultColormaps, &candidate, &error)) {
         setSettingsError(error);
@@ -157,6 +184,10 @@ bool Settings::applyPreferences(const QString& locale, const QVariantMap& result
 
     candidate.invert_rotation_x = invertRotationX;
     candidate.invert_rotation_y = invertRotationY;
+    candidate.mesh_threads = static_cast<std::uint32_t>(meshThreads);
+    if (meshThreads == currentMeshThreads && candidate.mesh_threads != storedMeshThreads) {
+        candidate.mesh_threads = storedMeshThreads;
+    }
     return commitCandidate(candidate);
 }
 
@@ -263,6 +294,9 @@ bool Settings::commitCandidate(const panta::ffi::UserSettingsSnapshot& candidate
         validated.invert_rotation_y != current.invert_rotation_y) {
         emit viewportRotationChanged();
     }
+    if (validated.mesh_threads != current.mesh_threads) {
+        emit meshThreadsChanged();
+    }
     emit preferencesChanged();
     if (changingLanguage) {
         emit languageChanged();
@@ -335,6 +369,7 @@ Settings::toRecord(const panta::ffi::UserSettingsSnapshot& snapshot) {
     record.resultColormaps = colormapsFromSnapshot(snapshot);
     record.invertRotationX = snapshot.invert_rotation_x;
     record.invertRotationY = snapshot.invert_rotation_y;
+    record.meshThreads = snapshot.mesh_threads;
     return record;
 }
 
@@ -354,6 +389,7 @@ bool Settings::fromRecord(const panta::qt_adapter::UserSettingsRecord& record,
     snapshot->window_maximized = record.windowMaximized;
     snapshot->invert_rotation_x = record.invertRotationX.value_or(snapshot->invert_rotation_x);
     snapshot->invert_rotation_y = record.invertRotationY.value_or(snapshot->invert_rotation_y);
+    snapshot->mesh_threads = record.meshThreads.value_or(snapshot->mesh_threads);
     for (const auto& path : record.recentProjectPaths) {
         rust::String encoded;
         if (!toRustString(path, &encoded, error)) {

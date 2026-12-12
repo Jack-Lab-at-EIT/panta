@@ -48,6 +48,10 @@ cargo panta-run -- mesh list target/cli-demo/Cavity/Cavity.panta
 
 桌面和 `mesh generate` 都会启动随包交付的 `panta-mesh-worker`，使用固定的 Gmsh 4.15.2 C++ 库。运行时保持安装目录结构即可。从源码运行时，Cargo 与 CMake 会构建同一网格 worker。查询和导出命令直接读取工程已发布的网格。[打包与运行库布局](package.md#gmsh-运行组件)
 
+Gmsh OpenMP 单作业自动使用最多 6 线程，且受进程 CPU 预算限制。预算为进程可用逻辑 CPU 数减 1，至少 1。在启动桌面或执行 `mesh generate` 前可用 `PANTA_MESH_THREADS` 显式指定 1 到预算上限，超过 1 要求支持 OpenMP 的 Gmsh SDK。不同线程上限使用不同网格配方身份，已有网格仍可按原资产 ID 使用。
+
+桌面在 Settings → General → Preferences 的 Mesh threads 中保存 Auto 或显式上限，从下一次网格生成起生效。启动环境中的 `PANTA_MESH_THREADS` 优先于桌面设置。命令行网格生成使用启动环境或自动上限。
+
 ## 导出工程资产和结果
 
 用 `panta export list <工程.panta>` 查询可导出的零件与资产 ID。加 `--results` 查询结果、作业 ID 和帧数。以下命令的输出路径后可加 `--overwrite`，显式允许覆盖。

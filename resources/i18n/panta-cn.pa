@@ -2475,6 +2475,22 @@ default-colormap:
   src: %1 (default)
   tr: %1（默认）
 
+meshing:
+  src: Meshing
+  tr: 网格划分
+
+mesh-threads:
+  src: Mesh threads
+  tr: 网格线程数
+
+auto-mesh-threads:
+  src: Auto (up to %1)
+  tr: 自动（最多 %1）
+
+mesh-threads-help:
+  src: Applies to new mesh generation jobs.
+  tr: 对新启动的网格生成任务生效。
+
 result-colormaps-unavailable:
   src: Result colormap settings are unavailable in this build.
   tr: 此版本无法设置结果色图。

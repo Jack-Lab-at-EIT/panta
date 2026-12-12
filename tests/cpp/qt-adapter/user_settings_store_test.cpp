@@ -38,7 +38,8 @@ UserSettingsRecord expectedRecord(qsizetype index) {
                         {QStringLiteral("temperature"), QStringLiteral("hot")},
                         {QStringLiteral("fraction"), QStringLiteral("cividis")}},
             index == 1,
-            index == 2};
+            index == 2,
+            static_cast<quint32>(index + 2)};
 }
 
 class NativeSettingsCleanup final {
@@ -100,6 +101,48 @@ class UserSettingsStoreTest final : public QObject {
         }
     }
 
+    void legacy_snapshot_defaults_missing_mesh_threads_to_auto() {
+        QTemporaryDir temporaryDirectory;
+        QVERIFY(temporaryDirectory.isValid());
+        const QString fileName = temporaryDirectory.filePath(QStringLiteral("settings.ini"));
+        UserSettingsStore store(fileName, QSettings::IniFormat);
+        QString error;
+        UserSettingsRecord legacy{
+            1, QStringLiteral("light"), QStringLiteral("en"), 1280, 720, true, {}, {}, {}, {}, {}};
+        QVERIFY2(store.save(legacy, &error), qPrintable(error));
+        UserSettingsRecord loaded;
+        bool found = false;
+        QVERIFY2(store.load(&loaded, &found, &error), qPrintable(error));
+        QVERIFY(found);
+        QVERIFY(!loaded.meshThreads.has_value());
+    }
+
+    void invalid_mesh_thread_values_are_rejected() {
+        QTemporaryDir temporaryDirectory;
+        QVERIFY(temporaryDirectory.isValid());
+        const QString fileName = temporaryDirectory.filePath(QStringLiteral("settings.ini"));
+        const QList<QString> invalidValues{QStringLiteral("-1"), QStringLiteral("1.5"),
+                                           QStringLiteral("\"4\""), QStringLiteral("4294967296"),
+                                           QStringLiteral("true")};
+        UserSettingsStore store(fileName, QSettings::IniFormat);
+        UserSettingsRecord record;
+        bool found = false;
+        QString error;
+        for (const auto& value : invalidValues) {
+            QSettings settings(fileName, QSettings::IniFormat);
+            settings.setValue(QStringLiteral("preferences/snapshot"),
+                              QStringLiteral("{\"schemaVersion\":1,\"themeId\":\"light\","
+                                             "\"language\":\"en\",\"windowWidth\":1280,"
+                                             "\"windowHeight\":720,\"windowMaximized\":true,"
+                                             "\"recentProjectPaths\":[],\"meshThreads\":%1}")
+                                  .arg(value));
+            settings.sync();
+            QVERIFY(!store.load(&record, &found, &error));
+            QVERIFY(found);
+            QCOMPARE(error, QStringLiteral("settings.invalid_stored_type"));
+        }
+    }
+
     void native_format_snapshot_round_trips_across_processes_in_isolated_settings() {
         const QString organization = QStringLiteral("PantaTests");
         const QString application =
@@ -129,10 +172,18 @@ class UserSettingsStoreTest final : public QObject {
         const QString fileName = temporaryDirectory.filePath(QStringLiteral("settings.ini"));
         UserSettingsStore store(fileName, QSettings::IniFormat);
         QString error;
-        QVERIFY(store.save(
-            UserSettingsRecord{
-                1, QStringLiteral("light"), QStringLiteral("en"), 1280, 720, true, {}, {}, {}, {}},
-            &error));
+        QVERIFY(store.save(UserSettingsRecord{1,
+                                              QStringLiteral("light"),
+                                              QStringLiteral("en"),
+                                              1280,
+                                              720,
+                                              true,
+                                              {},
+                                              {},
+                                              {},
+                                              {},
+                                              {}},
+                           &error));
 
         {
             QSettings settings(fileName, QSettings::IniFormat);

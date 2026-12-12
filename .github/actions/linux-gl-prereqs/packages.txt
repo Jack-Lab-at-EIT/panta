@@ -1,5 +1,6 @@
 libgl-dev
 libegl1
+libgomp1
 libxkbcommon-dev
 libgl1-mesa-dri
 libwayland-dev

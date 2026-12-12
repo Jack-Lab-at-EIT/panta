@@ -1,4 +1,4 @@
-// 原型同时保存色图和视口旋转偏好，继续读取已保存的色图。
+// 原型共享设置对话框保存的用户偏好。
 const userPreferences = (() => {
   const storageKey = "panta.prototype.resultColormaps";
 
@@ -7,6 +7,7 @@ const userPreferences = (() => {
       ...resultColormaps.preferencesFor(value),
       invertRotationX: value?.invertRotationX === true,
       invertRotationY: value?.invertRotationY === true,
+      meshThreads: Number.isSafeInteger(value?.meshThreads) && value.meshThreads > 0 ? value.meshThreads : 0,
     };
   }
 

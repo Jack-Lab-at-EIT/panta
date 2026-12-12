@@ -41,6 +41,7 @@ Item {
     property var candidateColormaps: ({})
     property bool candidateInvertRotationX: false
     property bool candidateInvertRotationY: false
+    property int candidateMeshThreads: 0
     property string preferencesError: ""
 
     signal accepted
@@ -86,6 +87,7 @@ Item {
         candidateColormaps = settingsService ? settingsService.resultColormaps : ({});
         candidateInvertRotationX = settingsService?.invertRotationX ?? false;
         candidateInvertRotationY = settingsService?.invertRotationY ?? false;
+        candidateMeshThreads = settingsService?.meshThreads ?? 0;
         languageError = "";
         preferencesError = "";
     }
@@ -94,9 +96,10 @@ Item {
         if (settingsService) {
             const colorsChanged = Object.keys(candidateColormaps).some(field => candidateColormaps[field] !== settingsService.resultColormaps[field]);
             const rotationChanged = candidateInvertRotationX !== settingsService.invertRotationX || candidateInvertRotationY !== settingsService.invertRotationY;
+            const meshThreadsChanged = candidateMeshThreads !== settingsService.meshThreads;
             const languageChanged = candidateLanguage !== settingsService.language;
-            const generalChanged = colorsChanged || rotationChanged;
-            if ((generalChanged || languageChanged) && !settingsService.applyPreferences(candidateLanguage, candidateColormaps, candidateInvertRotationX, candidateInvertRotationY)) {
+            const generalChanged = colorsChanged || rotationChanged || meshThreadsChanged;
+            if ((generalChanged || languageChanged) && !settingsService.applyPreferences(candidateLanguage, candidateColormaps, candidateInvertRotationX, candidateInvertRotationY, candidateMeshThreads)) {
                 if (generalChanged) {
                     preferencesError = qsTranslate("SettingsDialog", "Could not save your preferences.");
                     activeRouteId = "general";
@@ -119,6 +122,9 @@ Item {
             selectedColormaps: router.candidateColormaps
             invertRotationX: router.candidateInvertRotationX
             invertRotationY: router.candidateInvertRotationY
+            meshThreads: router.candidateMeshThreads
+            meshThreadLimit: router.settingsService?.meshThreadLimit ?? 1
+            automaticMeshThreads: router.settingsService?.automaticMeshThreads ?? 1
             errorText: router.preferencesError
             onColormapSelected: (field, colormap) => {
                 const draft = Object.assign({}, router.candidateColormaps);
@@ -132,6 +138,10 @@ Item {
             }
             onRotationYSelected: inverted => {
                 router.candidateInvertRotationY = inverted;
+                router.preferencesError = "";
+            }
+            onMeshThreadsSelected: threads => {
+                router.candidateMeshThreads = threads;
                 router.preferencesError = "";
             }
         }

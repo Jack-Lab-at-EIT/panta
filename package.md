@@ -32,7 +32,7 @@ cargo panta-run --locked -p panta-xtask -- package-mesh-worker target/package/de
 
 安装包内的 `panta-mesh-worker` 与 `panta` 位于同一可执行文件目录。worker 使用配对的 Gmsh 4.15.2 与 OCCT 8.0.2，直接读取工程冻结的二进制 B-rep，并通过 C++ API 生成网格。安装冒烟测试使用包内实际程序和运行库。[网格后端规范](ai-docs/standards/gmsh.md)
 
-worker 与 Gmsh 的组合作品按 GPLv3 分发。随安装包提供 worker 的版权声明、Panta 的 Apache-2.0、Gmsh 上游许可和 GPLv3 文本。公共打包流程的 `panta-source.tar.gz` 对应同一次构建使用的 Panta 修订，Gmsh 修改后源码、配对 OCCT 源码和 SDK 构建配方随配对 Release 获取。[SDK 配对制品与源码](https://github.com/Jack-Lab-at-EIT/sdk-packaging/releases/tag/sdk-occt-gmsh-8.0.2-4.15.2)
+worker 与 Gmsh 的组合作品按 GPLv3 分发。随安装包提供 worker 的版权声明、Panta 的 Apache-2.0、Gmsh 上游许可和 GPLv3 文本。macOS 和 Windows 包同时附带 LLVM OpenMP 运行库及许可证，Linux 依赖系统 `libgomp.so.1`（Ubuntu 的 `libgomp1`）。公共打包流程的 `panta-source.tar.gz` 对应同一次构建使用的 Panta 修订，Gmsh 修改后源码、配对 OCCT 源码和 SDK 构建配方随配对 Release 获取。[SDK 配对制品与源码](https://github.com/Jack-Lab-at-EIT/sdk-packaging/releases/tag/sdk-occt-gmsh-8.0.2-4.15.2-openmp.1)
 
 桌面与 worker 通过请求、冻结几何和网格文件交接。组合发行的授权范围还取决于这套协议的耦合程度和实际交付方式。向用户分发 GPLv3 二进制时，下载位置须提供完整对应源码或等效下载途径。采用 Gmsh 商业许可证发行后续闭源版本时，须确认授权覆盖修改版及其交付方式。[GNU GPL 聚合说明](https://www.gnu.org/licenses/gpl-faq.html#MereAggregation) · [GPLv3 第 6 节](https://opensource.org/license/gpl-3.0) · [Gmsh 商业授权](https://gmsh.info/#Licensing)
 

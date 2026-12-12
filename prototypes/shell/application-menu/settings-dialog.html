@@ -55,6 +55,14 @@
                 <label class="checkbox-row"><input type="checkbox" name="invertRotationY">Invert Y axis</label>
               </div>
             </fieldset>
+            <fieldset class="settings-meshing">
+              <legend>Meshing</legend>
+              <div class="settings-form-row">
+                <label for="settings-mesh-threads">Mesh threads</label>
+                <select id="settings-mesh-threads" name="meshThreads" aria-describedby="settings-mesh-threads-help"></select>
+              </div>
+              <p class="settings-mesh-threads-help" id="settings-mesh-threads-help">Applies to new mesh generation jobs.</p>
+            </fieldset>
             <p class="settings-error" data-preferences-error role="alert" tabindex="-1" hidden>Could not save your preferences. Allow browser storage and try again.</p>
           </section>
         </div>

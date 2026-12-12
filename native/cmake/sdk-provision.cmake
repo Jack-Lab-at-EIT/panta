@@ -472,7 +472,7 @@ panta_sdk_declare_asset(
 
 # OCCT 和 Gmsh 由 SDK 仓库从固定源码成对构建。两份归档在同一 runner
 # 上生产，使用同一份 OCCT ABI，并在重定位后通过 C++ 网格自检。
-# 归档摘要与 Release API、发布校验文件一致，验证见 202。
+# 第一版 OpenMP 发行的摘要与 Release API、发布校验文件一致，验证见 221。
 panta_sdk_declare_version(occt 8.0.2)
 set(_panta_gmsh_recipe_path "${CMAKE_CURRENT_LIST_DIR}/../mesh/gmsh-recipe.json")
 set_property(
@@ -482,11 +482,11 @@ set_property(
 file(READ "${_panta_gmsh_recipe_path}" _panta_gmsh_recipe)
 string(JSON _panta_gmsh_version GET "${_panta_gmsh_recipe}" gmsh_version)
 panta_sdk_declare_version(gmsh "${_panta_gmsh_version}")
-function(_panta_declare_occt_gmsh_pair triple occt_sha gmsh_sha abi)
+function(_panta_declare_occt_gmsh_pair triple occt_sha gmsh_sha occt_abi gmsh_abi)
   get_property(_occt_version GLOBAL PROPERTY panta_sdk_version_occt)
   get_property(_gmsh_version GLOBAL PROPERTY panta_sdk_version_gmsh)
   set(_release
-      "https://github.com/Jack-Lab-at-EIT/sdk-packaging/releases/download/sdk-occt-gmsh-${_occt_version}-${_gmsh_version}"
+      "https://github.com/Jack-Lab-at-EIT/sdk-packaging/releases/download/sdk-occt-gmsh-${_occt_version}-${_gmsh_version}-openmp.1"
   )
   panta_sdk_declare_asset(
     occt
@@ -506,7 +506,7 @@ function(_panta_declare_occt_gmsh_pair triple occt_sha gmsh_sha abi)
     TKBool
     TKBO
     ABI
-    "${abi}"
+    "${occt_abi}"
     MODULES
     Foundation/Modeling/DataExchange/ApplicationFramework
     LICENSE
@@ -523,25 +523,25 @@ function(_panta_declare_occt_gmsh_pair triple occt_sha gmsh_sha abi)
     REQUIRED_TARGETS
     gmsh::shared
     ABI
-    "${abi}"
+    "${gmsh_abi}"
     MODULES
-    OCC/Mesh/HXT
+    OCC/Mesh/HXT/OpenMP
     LICENSE
     share/licenses/Gmsh)
 endfunction()
 
 _panta_declare_occt_gmsh_pair(
-  macos-arm64 87786d6add23ea553df1eec16b2a6b5941bb71940c54f4863e8638b386e24851
-  59a9d25683534891a34266369ee9a902ced667b17e321ecbb0b33352ad309296
-  macos-arm64-apple-clang-Release-shared)
+  macos-arm64 97fb38c1931276374f9d317b8a29e6dc2e892ae04ff65ffed5a00be80c695c82
+  0dab467df48c7425f4148630fe7d7776ed6a4bd4efa02e855ad69091772a2e47
+  macos-arm64-apple-clang-Release-shared macos-arm64-apple-clang-Release-shared)
 _panta_declare_occt_gmsh_pair(
-  linux-x86_64 6f4b8fd8817a927123c02102679cc8d31c47df35902262d0edbb78b4850fd758
-  266fa71f606b2213f5193723fdeca3bd8249ab5843cc8038bd8d7a67a961b650
-  ubuntu-24.04-gcc13-x86_64-Release-shared)
+  linux-x86_64 e40c8c3c537b0fbfee5434ad573710ca46c8978e43e4046cae7641912b8a5172
+  b0b52ff1eb4d3a98b986a1919fe51dfd3e27a5303660c4f2c74ec5e497c21819
+  ubuntu-24.04-gcc13-x86_64-Release-shared ubuntu-24.04-gcc13-x86_64-Release-shared)
 _panta_declare_occt_gmsh_pair(
-  windows-x86_64 c69ca2dbe67ff69b81d1a8043addb0cf045e3c7aa7cd8b6f0968dbad8b6b9b30
-  8445c12cc6e2944726340fee752c7b5864ad7e5a86e3de92caaab509e4231540
-  windows-msvc2022-v143-x64-Release-shared-MD)
+  windows-x86_64 f00351fc88542e96a12f95d342fa636a0480120e92b36739dafc497e2334bfa7
+  8e1d2738611ad26d29d43a63776eb59a99fbf9d7eb6c8811a42a57ae2af069a0
+  windows-msvc2022-v143-x64-Release-shared-MD windows-clangcl-msvc2022-x64-Release-shared-MD)
 
 panta_sdk_declare_version(googletest 1.18.0)
 # GoogleTest 1.18.0 测试专用静态 SDK（任务 070/071；workflow run
