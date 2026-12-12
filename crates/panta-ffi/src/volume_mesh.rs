@@ -176,6 +176,10 @@ pub(super) fn mesh_worker_threads(input: &MeshWorkerInputHandle) -> u32 {
     input.0.threads()
 }
 
+pub(super) fn mesh_worker_threads_3d(input: &MeshWorkerInputHandle) -> io::Result<u32> {
+    input.0.threads_3d()
+}
+
 pub(super) fn mesh_worker_algorithm_3d(input: &MeshWorkerInputHandle) -> io::Result<f64> {
     input.0.algorithm_3d()
 }

@@ -174,6 +174,17 @@ pub fn decode_mesh_asset(bytes: &[u8]) -> Result<MeshAsset, MeshAssetError> {
 }
 
 pub fn decode_mesh_asset_with_digest(bytes: &[u8]) -> Result<(MeshAsset, String), MeshAssetError> {
+    decode_mesh_asset_report(bytes).map(|asset| (asset.mesh, asset.digest))
+}
+
+/// 资产解码及校验结果。体积复用解码时验证 Tet4 得到的汇总。
+pub struct DecodedMeshAsset {
+    pub mesh: MeshAsset,
+    pub digest: String,
+    pub volume_mm3: Option<f64>,
+}
+
+pub fn decode_mesh_asset_report(bytes: &[u8]) -> Result<DecodedMeshAsset, MeshAssetError> {
     if bytes.len() < HEADER_SIZE || &bytes[..8] != MAGIC {
         return Err(MeshAssetError::InvalidHeader);
     }
@@ -186,23 +197,28 @@ pub fn decode_mesh_asset_with_digest(bytes: &[u8]) -> Result<(MeshAsset, String)
     if digest[..] != bytes[24..56] {
         return Err(MeshAssetError::ChecksumMismatch);
     }
-    let mesh = match bytes[12] {
+    let (mesh, volume_mm3) = match bytes[12] {
         SURFACE_KIND => decode_payload(payload, |reader| {
             decode_surface(reader, maximum_decoded_size(payload.len() as u64))
         })
-        .map(MeshAsset::Surface),
+        .map(|mesh| (MeshAsset::Surface(mesh), None)),
         SHADED_SURFACE_KIND => decode_payload(payload, |reader| {
             decode_shaded_surface(reader, maximum_decoded_size(payload.len() as u64))
         })
-        .map(MeshAsset::Surface),
-        TET_KIND => decode_payload(payload, decode_volume).map(MeshAsset::Volume),
+        .map(|mesh| (MeshAsset::Surface(mesh), None)),
+        TET_KIND => decode_payload(payload, decode_volume)
+            .map(|(mesh, volume)| (MeshAsset::Volume(mesh), Some(volume))),
         INDEXED_KIND => decode_payload(payload, |reader| {
             decode_indexed(reader, maximum_decoded_size(payload.len() as u64))
         })
-        .map(MeshAsset::Indexed),
+        .map(|mesh| (MeshAsset::Indexed(mesh), None)),
         other => Err(MeshAssetError::UnsupportedKind(other)),
     }?;
-    Ok((mesh, format_asset_digest(digest.as_ref())))
+    Ok(DecodedMeshAsset {
+        mesh,
+        digest: format_asset_digest(digest.as_ref()),
+        volume_mm3,
+    })
 }
 
 /// 从完整固定长度头部验证格式并返回总字节长度，以便流式读取端先拒绝异常文件。
@@ -473,7 +489,7 @@ impl VolumePayloadCounts {
     }
 }
 
-fn decode_volume(reader: &mut dyn Read) -> Result<TetMesh, MeshAssetError> {
+fn decode_volume(reader: &mut dyn Read) -> Result<(TetMesh, f64), MeshAssetError> {
     let counts = VolumePayloadCounts::read(reader)?;
     counts.decoded_size()?;
     let VolumePayloadCounts {
@@ -580,10 +596,11 @@ fn decode_volume(reader: &mut dyn Read) -> Result<TetMesh, MeshAssetError> {
         region_count,
         boundary_group_count,
     };
-    if !validate_tet_mesh(&mesh).is_ok() {
+    let validation = validate_tet_mesh(&mesh);
+    if !validation.is_ok() {
         return Err(MeshAssetError::InvalidMesh);
     }
-    Ok(mesh)
+    Ok((mesh, validation.volume_mm3))
 }
 
 fn read_exact(reader: &mut (impl Read + ?Sized), bytes: &mut [u8]) -> Result<(), MeshAssetError> {

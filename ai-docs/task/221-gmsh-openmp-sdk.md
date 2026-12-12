@@ -21,6 +21,8 @@
 
 原型已用 Firefox 检查布局，并在真实浏览器中验证编辑、切页保留草稿、保存、重开、取消及恢复 Auto。用户已确认迁移。桌面偏好保存在线程预算之外，构造请求时冻结实际上限。显式启动环境覆盖桌面偏好，跨机器读取偏好时按当前预算限制实际值。
 
+Delaunay 采用分阶段线程限制。1D 与 2D 维持请求额度，全局及 3D 上限设为 1，1D/2D 的显式上限优先于全局值。网格配方修订递增以隔离新旧生成行为。
+
 ## 验收标准
 
 - [ ] Linux、macOS、Windows 制品分别验证 OpenMP 真正启用、运行库随产物正确解析、现有配对 OCCT ABI 与 worker 冒烟通过。
@@ -78,3 +80,18 @@ Panta worker 已实现线程配置、准入和校验。三平台 SDK 已正式�
 - `QtAdapter.UserSettingsStore`、`Qml.SettingsLanguageSwitch`、`App.MeshCommands` 和定向 QML `settings_general_preferences_apply_and_rollback` 通过。覆盖 Auto 文案、数字草稿切页、保存失败回滚、取消、重开恢复及 Linux 持久化。Wayland 桌面以隔离配置启动并退出，当前 AT-SPI 只枚举应用根节点，真实窗口中的设置操作未自动完成。
 - `cargo verify-changed` 的格式、静态检查和 Rust 测试通过。CTest 157/159 通过，`Qml.RibbonPanels` 和 `Qml.ShellModuleLoads` 仍复现 [218](218-fedora-wayland-desktop.md) 登记的 offscreen Ribbon 几何断言。后者的 Preferences 子用例通过。
 - 独立分领域检查发现下拉框收起时缺少文本角色，修复并复验 Auto 与数字显示。独立终审核对了旧设置读取、线程请求冻结、制品固定值和安装规则，未发现阻塞问题。包含新字段的设置快照按当前版本读取，旧二进制的严格字段校验在降级时会拒绝该字段。
+
+### 三平台正式 SDK 与当前运行限制
+
+- 正式 Release API 已确认 tag 指向 sdk-packaging `59ae40bba88af762b7788ba74a5e48b08a93d2a4`，提供 Linux x86_64、macOS arm64、Windows x86_64 三组 OCCT 8.0.2 / Gmsh 4.15.2 配对归档。三平台校验文件、源码及 recipe 均随 release 发布。该核对确认资产和发行标识存在，macOS 与 Windows 的真实宿主动态加载及 Panta worker 自检还未在本轮运行。
+- 正式 Linux 安装树通过 Panta release worker 加载 `libgmsh.so.4.15.2` 和配对 OCCT 8.0.2。动态链接解析 `libgomp.so.1`，归档 `$ORIGIN` 搜索路径工作。Panta CLI 自动线程提交了 `gmsh-4.15.2-delaunay-r1-t6`，显式 4 线程提交了 `...-t4`，均可枚举和回读。具体墙钟曲线和复杂 STEP 输入见 [220](220-cpu-budget-and-baselines.md#复杂-step-的产品入口对照)。
+- 当前配方在 Rust 侧冻结请求线程数，原生 worker 在生成前设置全局及 1D/2D/3D 三个上限，并将实效值写入回执核对。配方 revision 保留旧单线程身份，为多线程增加 `-tN`，避免旧网格与结果引用失效。`PANTA_MESH_THREADS`、偏好冻结和准入的错误路径有 Rust 单测。
+- 本任务仍需 macOS 与 Windows 上实际 Panta 安装树、OCCT ABI、OpenMP 运行库及 worker 冒烟。当前 Linux 本机验收不能替代两种宿主的动态加载，也不能关闭首项验收。
+
+### Delaunay r2 阶段额度
+
+核对 Gmsh 4.15.2 源码的 `Generator.cpp` 和 `meshGRegionHxt.cpp`。1D/2D 的显式上限覆盖全局值，传统 Delaunay 只需单次 `generate(3)`。worker 生成前后回读四项配置，r2 的全局与 3D 上限为 1。1D/2D 使用请求值。回执保留最高阶段额度，旧配方 r1 与新配方 r2 分开标识资产。
+
+对正式 Linux SDK 的 59 面 STEP，固定 1D/2D 额度为 6，最大边长 2.0 mm，按 3D 额度 6／1 交错各运行五次。2D 墙钟中位数为 74.76／74.84 ms，CPU 时间为 415.71／412.68 ms。3D 为 1.906／1.812 s，`generate(3)` 整次为 2.325／2.284 s，进程用户 CPU 为 2.78／2.68 s。序列间单元数有小幅波动。这组输入的主要结论是压低 3D 额度后维持 2D 吞吐。
+
+本机当前 worker 的 CAD、重划分和保留离散壳、开壳拒绝回归均通过。CLI 用同一 STEP 生成 r2，并核验旧 r1 的网格质量仍可读取。终审复查了单次生成调用、回执核对和放弃仅设置 `Mesh.MaxNumThreads3D` 的候选。上游复评条件见 [CAE 多核设计](../modules/cpu-parallelism.md#gmsh-delaunay-升级复评)。

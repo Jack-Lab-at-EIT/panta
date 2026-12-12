@@ -111,16 +111,17 @@ use volume_mesh::{
     VolumeMeshPreview, VolumeMeshRequest, mesh_worker_algorithm_3d, mesh_worker_cad_is_step,
     mesh_worker_cad_path, mesh_worker_max_size_mm, mesh_worker_open, mesh_worker_prepare_input,
     mesh_worker_take_surface_points, mesh_worker_take_surface_triangles, mesh_worker_threads,
-    mesh_worker_write_failure, mesh_worker_write_mesh, project_service_persisted_revision,
-    project_volume_mesh_catalog, volume_mesh_abort, volume_mesh_abort_preflight,
-    volume_mesh_begin_from_geometry, volume_mesh_bind, volume_mesh_cancel,
-    volume_mesh_cancellation, volume_mesh_check_existing, volume_mesh_completed_match,
-    volume_mesh_geometry_ordinal, volume_mesh_match_info, volume_mesh_preflight_info,
-    volume_mesh_preserves_surface, volume_mesh_preview, volume_mesh_published_asset,
-    volume_mesh_run, volume_mesh_synchronize_match, volume_preview_asset,
-    volume_preview_coordinates, volume_preview_diagnostic, volume_preview_geometry_ordinal,
-    volume_preview_invalid_payload, volume_preview_project_revision, volume_preview_reuses_source,
-    volume_preview_revision, volume_preview_triangles,
+    mesh_worker_threads_3d, mesh_worker_write_failure, mesh_worker_write_mesh,
+    project_service_persisted_revision, project_volume_mesh_catalog, volume_mesh_abort,
+    volume_mesh_abort_preflight, volume_mesh_begin_from_geometry, volume_mesh_bind,
+    volume_mesh_cancel, volume_mesh_cancellation, volume_mesh_check_existing,
+    volume_mesh_completed_match, volume_mesh_geometry_ordinal, volume_mesh_match_info,
+    volume_mesh_preflight_info, volume_mesh_preserves_surface, volume_mesh_preview,
+    volume_mesh_published_asset, volume_mesh_run, volume_mesh_synchronize_match,
+    volume_preview_asset, volume_preview_coordinates, volume_preview_diagnostic,
+    volume_preview_geometry_ordinal, volume_preview_invalid_payload,
+    volume_preview_project_revision, volume_preview_reuses_source, volume_preview_revision,
+    volume_preview_triangles,
 };
 
 const MAX_REPEAT: u32 = 8;
@@ -926,6 +927,7 @@ mod project_bridge {
         fn mesh_worker_cad_is_step(input: &MeshWorkerInputHandle) -> bool;
         fn mesh_worker_max_size_mm(input: &MeshWorkerInputHandle) -> f64;
         fn mesh_worker_threads(input: &MeshWorkerInputHandle) -> u32;
+        fn mesh_worker_threads_3d(input: &MeshWorkerInputHandle) -> Result<u32>;
         fn mesh_worker_algorithm_3d(input: &MeshWorkerInputHandle) -> Result<f64>;
         fn mesh_worker_take_surface_points(input: &mut MeshWorkerInputHandle) -> Vec<f64>;
         fn mesh_worker_take_surface_triangles(input: &mut MeshWorkerInputHandle) -> Vec<u32>;

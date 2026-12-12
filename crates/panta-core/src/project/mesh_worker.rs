@@ -1,5 +1,6 @@
 //! 桌面网格计算的本地单子进程协议。工程服务保留来源修订、写租约与发布权。
 
+use super::compute_budget::{AdmissionError, ComputePermit, budget};
 use super::{PreparedImportVolumeMesh, ProjectError, ProjectOperationCompletion};
 use panta_mesh::{
     MeshAsset, MeshAssetRef, TetMesh, decode_mesh_asset_with_digest, encode_mesh_asset_ref,
@@ -8,6 +9,7 @@ use panta_mesh::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::OnceLock;
@@ -38,6 +40,7 @@ struct RecipeConfig {
     gmsh_version: String,
     openmp: bool,
     algorithm: Algorithm3d,
+    max_threads_3d: NonZeroU32,
     revision: u32,
 }
 
@@ -60,6 +63,7 @@ struct Recipe {
     gmsh_version: String,
     openmp: bool,
     algorithm_3d: f64,
+    max_threads_3d: NonZeroU32,
 }
 
 fn recipe() -> io::Result<&'static Recipe> {
@@ -78,6 +82,7 @@ fn recipe() -> io::Result<&'static Recipe> {
                 gmsh_version: config.gmsh_version,
                 openmp: config.openmp,
                 algorithm_3d,
+                max_threads_3d: config.max_threads_3d,
             })
         })
         .as_ref()
@@ -243,9 +248,13 @@ impl MeshWorkerInput {
         self.request.max_size_mm
     }
 
-    /// 父进程在请求中冻结的 Gmsh 全局和阶段线程上限。
+    /// 父进程在请求中冻结的 Gmsh 全局线程上限。
     pub fn threads(&self) -> u32 {
         self.request.threads
+    }
+
+    pub fn threads_3d(&self) -> io::Result<u32> {
+        Ok(self.request.threads.min(recipe()?.max_threads_3d.get()))
     }
 
     pub fn algorithm_3d(&self) -> io::Result<f64> {
@@ -448,7 +457,22 @@ fn run_worker(
 ) -> Result<Outcome, ProjectError> {
     write_control(&stage.path.join(REQUEST_FILE), request)
         .map_err(|error| failure("write mesh worker request", error))?;
-    stage.cpu = Some(cpu::budget().reserve(request.threads, cancelled)?);
+    stage.cpu = Some(
+        budget()
+            .reserve(request.threads, request.threads, || {
+                cancelled.load(Ordering::Acquire)
+            })
+            .map_err(|error| match error {
+                AdmissionError::Cancelled => ProjectError::VolumeMeshCancelled,
+                AdmissionError::InvalidThreads => {
+                    failure("mesh worker CPU budget", "invalid thread limit")
+                }
+                AdmissionError::Disabled => failure(
+                    "mesh worker CPU budget",
+                    "a previous worker could not be reaped",
+                ),
+            })?,
+    );
     let threads = request.threads.to_string();
     command
         .env("OMP_NUM_THREADS", &threads)
@@ -630,7 +654,7 @@ struct Stage {
     id: String,
     path: PathBuf,
     cleanup: bool,
-    cpu: Option<cpu::MeshCpuPermit<'static>>,
+    cpu: Option<ComputePermit<'static>>,
 }
 
 impl Stage {
@@ -667,20 +691,20 @@ impl Stage {
     fn defer_cleanup(&mut self, mut child: Child) {
         self.cleanup = false;
         let path = self.path.clone();
-        let threads = self.cpu.take().map(cpu::MeshCpuPermit::transfer_to_reaper);
+        let threads = self.cpu.take().map(ComputePermit::transfer_to_reaper);
         if let Err(error) = std::thread::Builder::new().spawn(move || match child.wait() {
             Ok(_) => {
                 if let Some(threads) = threads {
-                    cpu::budget().release(threads);
+                    budget().release(threads);
                 }
                 remove_stage(&path);
             }
             Err(error) => {
-                cpu::budget().disable();
+                budget().disable();
                 eprintln!("panta mesh worker: cannot reap {}: {error}", child.id());
             }
         }) {
-            cpu::budget().disable();
+            budget().disable();
             eprintln!("panta mesh worker: cannot schedule reaping: {error}");
         }
     }

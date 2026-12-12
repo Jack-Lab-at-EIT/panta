@@ -220,6 +220,7 @@ fn threaded_worker_receipt_has_a_distinct_recipe() -> io::Result<()> {
     let mut input = MeshWorkerInput::open(stage.path.clone())?;
     input.prepare()?;
     assert_eq!(input.threads(), 2);
+    assert_eq!(input.threads_3d()?, 1);
     input.write_mesh(
         (
             &recipe()?.gmsh_version,

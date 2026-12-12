@@ -43,6 +43,7 @@ pub use workspace::{
 };
 
 mod command_job;
+mod compute_budget;
 pub use command_job::{ProjectOperation, ProjectOperationCompletion, ProjectOperationRequest};
 
 mod analysis_sequence;

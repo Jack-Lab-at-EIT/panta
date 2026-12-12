@@ -327,3 +327,38 @@ fn rejects_frame_symlink_outside_the_collection() -> Result<(), Box<dyn std::err
     assert!(service.imports()?.is_empty());
     Ok(())
 }
+
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "commits a compressed mesh sidecar through zstd native FFI"
+)]
+fn repeated_coordinates_share_storage_only_with_the_same_units()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = temp_directory::Fixture::new()?;
+    let mut service = ProjectService::new();
+    service.create(&fixture.root, "Repeated points")?;
+    let index = source(&fixture.root)?;
+    let preview =
+        NativeImportSource::read(service.native_import_scope()?, &index)?.prepare_pvd(|bytes| {
+            match bytes {
+                [1] => decode(&[0]),
+                _ => decode(bytes),
+            }
+        })?;
+    let series = preview.series.as_ref().ok_or("missing series preview")?;
+    assert!(series.next[0].points.is_none());
+    assert!(series.next[1].points.is_some());
+    assert!(series.requires_coordinate_scale());
+    assert!(
+        series.next[0]
+            .validate_coordinates(&preview.data.topology, None, || true)
+            .is_err()
+    );
+    let request = service.begin_indexed_import(preview, false, Some(1.0))?;
+    let record = wait_for_commit(&mut service, request)?;
+    assert_eq!(service.imported_vtu_times(&record.id), [0.0, 0.125, 1.25]);
+    let fields = service.imported_vtu_fields_at(&record.id, 1);
+    assert_eq!(fields[0].name, "fill_fraction");
+    Ok(())
+}
