@@ -27,7 +27,7 @@ struct FrameSource {
 
 struct PreparedFrame {
     source: FrameSource,
-    points: Vec<[f64; 3]>,
+    points: Option<Vec<[f64; 3]>>,
     millimetres_per_unit: Option<f64>,
     fields: Vec<ScalarField>,
     skipped_arrays: Vec<String>,
@@ -70,7 +70,7 @@ impl NativeImportSource {
         let mut source_bytes = 0;
         let mut read = |entry| read_frame(&root, entry, &mut source_bytes, cancelled, &mut decode);
         let (first_source, first) = read(first_entry)?;
-        let mut decoded_bytes = retained_bytes(&first.dataset, true);
+        let mut decoded_bytes = retained_bytes(&first.dataset, true, true);
         check_decoded_budget(decoded_bytes, &first_source)?;
         let summary = first
             .dataset
@@ -87,11 +87,14 @@ impl NativeImportSource {
             if ids.0 != first_ids.0 || ids.1 != first_ids.1 {
                 return Err(source.parse_error("point or cell numbering changed"));
             }
-            decoded_bytes = decoded_bytes.saturating_add(retained_bytes(&decoded.dataset, false));
+            // 采用相同比例时，首帧归一化后的坐标同时代表原始坐标相同的帧。
+            let keep_points = !share_coordinates(&first.dataset, &decoded.dataset, cancelled)?;
+            decoded_bytes =
+                decoded_bytes.saturating_add(retained_bytes(&decoded.dataset, false, keep_points));
             check_decoded_budget(decoded_bytes, &source)?;
             next.push(PreparedFrame {
                 source,
-                points: decoded.dataset.topology.points,
+                points: keep_points.then_some(decoded.dataset.topology.points),
                 millimetres_per_unit: decoded.dataset.millimetres_per_unit,
                 fields: decoded.dataset.fields,
                 skipped_arrays: decoded.dataset.skipped_arrays,
@@ -167,7 +170,14 @@ impl PreparedFrame {
                         .context("Select a length unit for the grid coordinates"),
                 )
             })?;
-        for (base, points) in mesh.points.chunks(4096).zip(self.points.chunks(4096)) {
+        let Some(points) = &self.points else {
+            return if cancelled() {
+                Err(import::import_cancelled())
+            } else {
+                Ok(())
+            };
+        };
+        for (base, points) in mesh.points.chunks(4096).zip(points.chunks(4096)) {
             if cancelled() {
                 return Err(import::import_cancelled());
             }
@@ -289,6 +299,31 @@ fn frame_context(entry: &Frame, detail: &str) -> String {
     format!("PVD frame {} ({}): {detail}", entry.time_s, entry.file)
 }
 
+fn share_coordinates(
+    first: &GridDataset,
+    frame: &GridDataset,
+    cancelled: impl Fn() -> bool,
+) -> Result<bool, ProjectError> {
+    if frame.millimetres_per_unit != first.millimetres_per_unit {
+        return Ok(false);
+    }
+    // validate_fixed_topology 已核对两个点数组的长度。
+    for (first_chunk, frame_chunk) in first
+        .topology
+        .points
+        .chunks(4096)
+        .zip(frame.topology.points.chunks(4096))
+    {
+        if cancelled() {
+            return Err(import::import_cancelled());
+        }
+        if first_chunk != frame_chunk {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 fn validate_fixed_topology(
     first: &IndexedMesh,
     next: &IndexedMesh,
@@ -371,7 +406,7 @@ fn identity_arrays<'a>(
     Ok(identities)
 }
 
-fn retained_bytes(data: &GridDataset, keep_topology: bool) -> usize {
+fn retained_bytes(data: &GridDataset, keep_topology: bool, keep_points: bool) -> usize {
     let fields = data
         .fields
         .iter()
@@ -388,7 +423,11 @@ fn retained_bytes(data: &GridDataset, keep_topology: bool) -> usize {
             .saturating_add(size_of::<String>())
             .saturating_add(name.len())
     });
-    let points = size_of_val(data.topology.points.as_slice());
+    let points = if keep_points {
+        size_of_val(data.topology.points.as_slice())
+    } else {
+        0
+    };
     let cells = if keep_topology {
         size_of_val(data.topology.cells.as_slice())
     } else {
