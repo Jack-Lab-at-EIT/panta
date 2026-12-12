@@ -38,7 +38,7 @@ fn computed() -> Result<MeshWorkerResult, Box<dyn Error>> {
             boundary_group_count: 1,
         },
         metadata: MeshWorkerMetadata {
-            recipe: recipe_id(configured_threads(0)?)?,
+            recipe: recipe_id_for(configured_thread_allocation(0, 0)?)?,
             surface: MeshSurfaceStrategy::Remeshed,
         },
     })
@@ -50,8 +50,13 @@ fn publish_with_lease(
     part: &str,
     size_mm: f64,
 ) -> Result<(ProjectState, String), Box<dyn Error>> {
-    let mut input =
-        VolumeGenerationInput::new(&candidate, part, 0, size_mm, configured_threads(0)?)?;
+    let mut input = VolumeGenerationInput::new(
+        &candidate,
+        part,
+        0,
+        size_mm,
+        configured_thread_allocation(0, 0)?,
+    )?;
     let result = computed()?;
     input.generation.surface_strategy = Some(result.metadata.surface);
     Ok(mesh_assets::publish_encoded_volume(
@@ -112,8 +117,18 @@ fn verified_repeat_skips_computation_and_uses_the_latest_readable_revision()
     let lease = WriteLease::acquire(&state)?;
     let (state, later) = publish_with_lease(state, &lease, &part, SIZE_MM)?;
     drop(lease);
-    let other_threads = if configured_threads(0)? == 1 { 2 } else { 1 };
-    let other_profile = VolumeGenerationInput::new(&state, &part, 0, SIZE_MM, other_threads)?;
+    let current = configured_thread_allocation(0, 0)?;
+    let other_threads = if current.boundary == 1 { 2 } else { 1 };
+    let other_profile = VolumeGenerationInput::new(
+        &state,
+        &part,
+        0,
+        SIZE_MM,
+        MeshThreadAllocation {
+            boundary: other_threads,
+            ..current
+        },
+    )?;
     assert!(
         other_profile
             .verify_candidates(&state, || Ok(()))?

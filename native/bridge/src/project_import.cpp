@@ -9,6 +9,7 @@
 #include <QVariantMap>
 #include <QtCore/qtmetamacros.h>
 #include <cmath>
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -185,7 +186,8 @@ bool ProjectViewModel::inspectPart(const QString& rawPath) {
         return fail(conversionError);
     }
     const auto result = panta::ffi::project_service_begin_import_preview(
-        *m_service, path, std::make_unique<NativeFileExchangeBackend>());
+        *m_service, path, std::make_unique<NativeFileExchangeBackend>(),
+        m_occtPreviewThreads > 0 ? static_cast<std::uint32_t>(m_occtPreviewThreads) : 0U);
     if (!result.error.code.empty()) {
         return fail(result.error);
     }

@@ -1,5 +1,6 @@
 //! 精确几何导入以及工程几何的版本、引用和持久化。
 
+use super::compute_budget::{AdmissionError, budget, resolve_thread_preference};
 use super::mesh_assets::{self, MeshAssetPublication};
 use super::native_import::{NativeImportScope, NativeImportSource};
 use super::{ImportRecord, ProjectError, ProjectService, resolve_asset_path};
@@ -21,7 +22,44 @@ pub struct PreparedGeometryImport {
     summary: SurfaceSummary,
 }
 
+/// 返回 OCCT 预览支持的线程上限及 Auto 档位。
+pub fn occt_preview_thread_limits() -> (u32, u32) {
+    let maximum = budget().limit().min(2);
+    let automatic = crate::settings::cpu_thread_preset().occt_preview.get();
+    (maximum, maximum.min(automatic))
+}
+
 impl NativeImportSource {
+    /// 在后台解码冻结的 STEP 或 IGES 快照，并为调用及 OCCT 内部线程持有额度。
+    /// 回调只在本次调用中借用快照，返回或失败后归还额度。
+    ///
+    /// # Errors
+    ///
+    /// 来源格式不支持、等待额度时取消、额度不可用或解码失败时返回诊断。
+    pub fn decode_geometry<T>(
+        &self,
+        preference: u32,
+        decode: impl FnOnce(ImportFormat, &[u8], u32) -> Result<T, ProjectError>,
+    ) -> Result<T, ProjectError> {
+        let format = self.format();
+        if !matches!(format, ImportFormat::Step | ImportFormat::Iges) {
+            return Err(ProjectError::ImportInvalidFile(
+                self.snapshot.path.display().to_string(),
+            ));
+        }
+        let cancellation = self.scope.cancellation();
+        let cpu = budget();
+        let (limit, automatic) = occt_preview_thread_limits();
+        let preferred = resolve_thread_preference(preference, limit, automatic);
+        let permit = cpu
+            .reserve(1, preferred, || cancellation.is_cancelled())
+            .map_err(|error| match error {
+                AdmissionError::Cancelled => super::import::import_cancelled(),
+                _ => ProjectError::ImportParseFailed(format!("OCCT CPU budget: {error}")),
+            })?;
+        decode(format, self.bytes(), permit.threads())
+    }
+
     pub fn prepare_geometry(
         self,
         input: GeometryImportInput,

@@ -39,7 +39,10 @@ UserSettingsRecord expectedRecord(qsizetype index) {
                         {QStringLiteral("fraction"), QStringLiteral("cividis")}},
             index == 1,
             index == 2,
-            static_cast<quint32>(index + 2)};
+            static_cast<quint32>(index + 2),
+            static_cast<quint32>(index + 3),
+            static_cast<quint32>(index + 4),
+            static_cast<quint32>(index + 5)};
 }
 
 class NativeSettingsCleanup final {
@@ -101,26 +104,44 @@ class UserSettingsStoreTest final : public QObject {
         }
     }
 
-    void legacy_snapshot_defaults_missing_mesh_threads_to_auto() {
+    void legacy_snapshot_defaults_missing_thread_fields_to_auto() {
         QTemporaryDir temporaryDirectory;
         QVERIFY(temporaryDirectory.isValid());
         const QString fileName = temporaryDirectory.filePath(QStringLiteral("settings.ini"));
         UserSettingsStore store(fileName, QSettings::IniFormat);
         QString error;
-        UserSettingsRecord legacy{
-            1, QStringLiteral("light"), QStringLiteral("en"), 1280, 720, true, {}, {}, {}, {}, {}};
+        UserSettingsRecord legacy{1,
+                                  QStringLiteral("light"),
+                                  QStringLiteral("en"),
+                                  1280,
+                                  720,
+                                  true,
+                                  {},
+                                  {},
+                                  {},
+                                  {},
+                                  {},
+                                  {},
+                                  {},
+                                  {}};
         QVERIFY2(store.save(legacy, &error), qPrintable(error));
         UserSettingsRecord loaded;
         bool found = false;
         QVERIFY2(store.load(&loaded, &found, &error), qPrintable(error));
         QVERIFY(found);
         QVERIFY(!loaded.meshThreads.has_value());
+        QVERIFY(!loaded.occtPreviewThreads.has_value());
+        QVERIFY(!loaded.tetQualityThreads.has_value());
+        QVERIFY(!loaded.meshVolumeThreads.has_value());
     }
 
     void invalid_mesh_thread_values_are_rejected() {
         QTemporaryDir temporaryDirectory;
         QVERIFY(temporaryDirectory.isValid());
         const QString fileName = temporaryDirectory.filePath(QStringLiteral("settings.ini"));
+        const QList<QString> fields{
+            QStringLiteral("meshThreads"), QStringLiteral("occtPreviewThreads"),
+            QStringLiteral("tetQualityThreads"), QStringLiteral("meshVolumeThreads")};
         const QList<QString> invalidValues{QStringLiteral("-1"), QStringLiteral("1.5"),
                                            QStringLiteral("\"4\""), QStringLiteral("4294967296"),
                                            QStringLiteral("true")};
@@ -128,18 +149,20 @@ class UserSettingsStoreTest final : public QObject {
         UserSettingsRecord record;
         bool found = false;
         QString error;
-        for (const auto& value : invalidValues) {
-            QSettings settings(fileName, QSettings::IniFormat);
-            settings.setValue(QStringLiteral("preferences/snapshot"),
-                              QStringLiteral("{\"schemaVersion\":1,\"themeId\":\"light\","
-                                             "\"language\":\"en\",\"windowWidth\":1280,"
-                                             "\"windowHeight\":720,\"windowMaximized\":true,"
-                                             "\"recentProjectPaths\":[],\"meshThreads\":%1}")
-                                  .arg(value));
-            settings.sync();
-            QVERIFY(!store.load(&record, &found, &error));
-            QVERIFY(found);
-            QCOMPARE(error, QStringLiteral("settings.invalid_stored_type"));
+        for (const auto& field : fields) {
+            for (const auto& value : invalidValues) {
+                QSettings settings(fileName, QSettings::IniFormat);
+                settings.setValue(QStringLiteral("preferences/snapshot"),
+                                  QStringLiteral("{\"schemaVersion\":1,\"themeId\":\"light\","
+                                                 "\"language\":\"en\",\"windowWidth\":1280,"
+                                                 "\"windowHeight\":720,\"windowMaximized\":true,"
+                                                 "\"recentProjectPaths\":[],\"%1\":%2}")
+                                      .arg(field, value));
+                settings.sync();
+                QVERIFY(!store.load(&record, &found, &error));
+                QVERIFY(found);
+                QCOMPARE(error, QStringLiteral("settings.invalid_stored_type"));
+            }
         }
     }
 
@@ -178,6 +201,9 @@ class UserSettingsStoreTest final : public QObject {
                                               1280,
                                               720,
                                               true,
+                                              {},
+                                              {},
+                                              {},
                                               {},
                                               {},
                                               {},

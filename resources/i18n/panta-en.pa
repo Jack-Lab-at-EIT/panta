@@ -2393,21 +2393,57 @@ default-colormap:
   src: %1 (default)
   tr: %1 (default)
 
-meshing:
-  src: Meshing
-  tr: Meshing
+cpu-threads:
+  src: CPU threads
+  tr: CPU threads
 
-mesh-threads:
-  src: Mesh threads
-  tr: Mesh threads
+automatic-thread-defaults:
+  src: Automatic defaults are based on benchmark results.
+  tr: Automatic defaults are based on benchmark results.
 
-auto-mesh-threads:
+single-thread:
+  src: Single thread
+  tr: Single thread
+
+portable-thread-choice:
+  src: %1 saved, limited to %2 here
+  tr: %1 saved, limited to %2 here
+
+gmsh-boundary-threads:
+  src: Gmsh boundary threads
+  tr: Gmsh boundary threads
+
+auto-threads:
   src: Auto (up to %1)
   tr: Auto (up to %1)
 
-mesh-threads-help:
-  src: Applies to new mesh generation jobs.
-  tr: Applies to new mesh generation jobs.
+gmsh-boundary-threads-help:
+  src: Applies to edges and surfaces of new meshes.
+  tr: Applies to edges and surfaces of new meshes.
+
+gmsh-volume-threads:
+  src: Gmsh volume threads
+  tr: Gmsh volume threads
+
+gmsh-volume-threads-help:
+  src: Applies to 3D volume meshing. Auto uses one thread by default because traditional Delaunay meshing gets little speedup from more threads.
+  tr: Applies to 3D volume meshing. Auto uses one thread by default because traditional Delaunay meshing gets little speedup from more threads.
+
+occt-preview-threads:
+  src: OCCT preview threads
+  tr: OCCT preview threads
+
+occt-preview-threads-help:
+  src: Applies to new STEP and IGES previews.
+  tr: Applies to new STEP and IGES previews.
+
+tet4-quality-threads:
+  src: Tet4 quality threads
+  tr: Tet4 quality threads
+
+tet4-quality-threads-help:
+  src: Used by the panta mesh quality command.
+  tr: Used by the panta mesh quality command.
 
 result-colormaps-unavailable:
   src: Result colormap settings are unavailable in this build.

@@ -27,17 +27,22 @@ pub(super) fn prepare_import(
     scope: project::NativeImportScope,
     filename: &Path,
     backend: &bridge::FileExchangeBackend,
+    preferred_preview_threads: u32,
 ) -> Result<PreparedImport, ProjectError> {
     let source = project::NativeImportSource::read(scope, filename)?;
     let parse_error =
         |error: cxx::Exception| ProjectError::ImportParseFailed(error.what().to_owned());
     let preview = match source.format() {
         ImportFormat::Step | ImportFormat::Iges => {
-            let data = if source.format() == ImportFormat::Step {
-                backend.decode_step(source.bytes()).map_err(parse_error)?
-            } else {
-                backend.decode_iges(source.bytes()).map_err(parse_error)?
-            };
+            let data =
+                source.decode_geometry(preferred_preview_threads, |format, bytes, threads| {
+                    if format == ImportFormat::Step {
+                        backend.decode_step(bytes, threads)
+                    } else {
+                        backend.decode_iges(bytes, threads)
+                    }
+                    .map_err(parse_error)
+                })?;
             PreparedImport::Geometry(Box::new(prepare_geometry(source, data)?))
         }
         ImportFormat::Vtu
@@ -179,6 +184,7 @@ pub(super) fn begin_import_preview(
     service: &mut crate::ProjectService,
     source: &str,
     backend: cxx::UniquePtr<bridge::FileExchangeBackend>,
+    preferred_preview_threads: u32,
 ) -> bridge::ImportRequestResult {
     let source = Path::new(source);
     service
@@ -189,7 +195,7 @@ pub(super) fn begin_import_preview(
                     "native file exchange backend unavailable".to_owned(),
                 )
             })?;
-            prepare_import(scope, source, backend)
+            prepare_import(scope, source, backend, preferred_preview_threads)
         })
         .into()
 }

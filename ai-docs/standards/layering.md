@@ -47,7 +47,7 @@ STEP shape 仓库由 Native 几何适配持有（126）。Rust 的 `panta-mesh` 
 |---|---|---|---|
 | Native L1：适配与基础服务 | `panta_foundation`、`panta_geometry`、`panta_qt_adapter`、`panta_i18n`、`panta_vtk_io`、`panta_visualization` | 各自依赖职责范围内的 Qt、OCCT、VTK 或平台库。`panta_vtk_io` 私有链接 `VTK::IOXML`、`VTK::IOXMLParser`、`VTK::FiltersGeometry`，用于 XML 文件交换和结果表面提取（无 Qt / WebGPU） | 无 Rust/C++ 依赖逆转 |
 | Native L2：领域适配与 UI bridge | `panta_bridge` / `panta::bridge`、`panta_shell` / `Panta.Shell` | Bridge → `panta::visualization`、`panta::vtk_io`、`panta::qt_adapter`、`panta::geometry`。Shell → `panta::qt_adapter` 与 Rust FFI staticlib。启用 Bridge 的 QML module 依赖 `panta_bridge`、`panta_visualization` | Bridge 和 Shell 主题 ViewModel 通过 Rust FFI staticlib 调用 Rust。QML 只经 ViewModel 使用服务 |
-| Native L3：可执行入口 | `panta_native_app` 和 `panta_mesh` | 桌面 → `panta::foundation`、`panta::shell`、`panta_shellplugin`、`panta::i18n`，启用 Bridge 时链接对应适配和插件。网格 worker → `panta::geometry`、`gmsh::shared` 和 Rust FFI staticlib | 桌面与 CLI 通过 Rust 监督独立 worker。worker 在进程内通过 CXX 调用 Rust 网格验证 |
+| Native L3：可执行入口 | `panta_native_app` 和 `panta_mesh` | 桌面 → `panta::foundation`、`panta::shell`、`panta_shellplugin`、`panta::i18n`，CLI 经 `panta::qt_adapter` 读取用户偏好，启用 Bridge 时链接对应适配和插件。网格 worker → `panta::geometry`、`gmsh::shared` 和 Rust FFI staticlib | 桌面与 CLI 通过 Rust 监督独立 worker。worker 在进程内通过 CXX 调用 Rust 网格验证 |
 | 测试与性能（生产层外） | native test、benchmark targets | 可依赖被测生产 target，不进入生产依赖图 | 性能基准由单独入口运行 |
 
 Rust/CMake/QML 的当前允许边据实际清单核对；新增边须先更新分层归属和相应任务，lint 尚未更新时不得用“当前能构建”替代架构评审。跨语言链接须登记在边界表中，不能以新增反向依赖消除构建问题。

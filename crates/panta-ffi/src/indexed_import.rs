@@ -5,6 +5,7 @@ use panta_core::project::{
     self, DecodedXmlGrid, GridDataset, ImportFormat, ProjectError, VtuAssociation, VtuCell,
     VtuField, VtuTopology,
 };
+use std::mem::size_of;
 
 pub struct VtuDisplayInput(project::VtuDisplayInput);
 pub struct VtuDisplay(project::ImportedVtuDisplay);
@@ -21,12 +22,57 @@ pub(super) fn indexed_import_prepare(
         ImportFormat::Vtk => source.prepare_vtk(),
         ImportFormat::Pvd => source
             .prepare_pvd(|bytes| decoded_xml_grid(decode_xml(backend, ImportFormat::Vtu, bytes)?)),
-        ImportFormat::Pvtu | ImportFormat::Pvtp => source.prepare_parallel(|format, bytes| {
-            decoded_xml_grid(decode_xml(backend, format, bytes)?)
-        }),
+        ImportFormat::Pvtu | ImportFormat::Pvtp => {
+            source.prepare_parallel(|format, bytes, remaining_bytes| {
+                decoded_xml_grid(decode_parallel_xml(
+                    backend,
+                    format,
+                    bytes,
+                    remaining_bytes,
+                )?)
+            })
+        }
         _ => unreachable!("indexed import dispatch requires a grid format"),
     }?;
     Ok(Box::new(prepared))
+}
+
+fn decode_parallel_xml(
+    backend: &bridge::FileExchangeBackend,
+    format: ImportFormat,
+    bytes: &[u8],
+    remaining_bytes: usize,
+) -> Result<bridge::GridImportData, ProjectError> {
+    let remaining_bytes = u64::try_from(remaining_bytes).map_err(|_| {
+        ProjectError::ImportParseFailed("parallel VTK payload budget is invalid".to_owned())
+    })?;
+    let point_bytes = payload_slot_bytes(size_of::<[f64; 3]>())?;
+    let cell_bytes = payload_slot_bytes(size_of::<panta_mesh::IndexedCell>())?;
+    let scalar_bytes = payload_slot_bytes(size_of::<Option<f64>>())?;
+    match format {
+        ImportFormat::Vtu => backend.decode_vtu_bounded(
+            bytes,
+            remaining_bytes,
+            point_bytes,
+            cell_bytes,
+            scalar_bytes,
+        ),
+        ImportFormat::Vtp => backend.decode_vtp_bounded(
+            bytes,
+            remaining_bytes,
+            point_bytes,
+            cell_bytes,
+            scalar_bytes,
+        ),
+        _ => unreachable!("parallel XML decoding requires a serial piece format"),
+    }
+    .map_err(|error| ProjectError::ImportParseFailed(error.what().to_owned()))
+}
+
+fn payload_slot_bytes(size: usize) -> Result<u64, ProjectError> {
+    u64::try_from(size).map_err(|_| {
+        ProjectError::ImportParseFailed("parallel VTK payload slot size is invalid".to_owned())
+    })
 }
 
 fn decode_xml(

@@ -1,4 +1,5 @@
-/// QSettings 存储 DTO；只包含 Qt 持久化层可读写的值，不承载 schema 校验。
+/// QSettings 存储 DTO；只包含 Qt 持久化层可读写的值，不承载 schema 校验。缺失的线程字段按 Auto
+/// 默认处理。
 #pragma once
 
 #include <QString>
@@ -21,6 +22,9 @@ struct UserSettingsRecord {
     std::optional<bool> invertRotationX;
     std::optional<bool> invertRotationY;
     std::optional<quint32> meshThreads;
+    std::optional<quint32> occtPreviewThreads;
+    std::optional<quint32> tetQualityThreads;
+    std::optional<quint32> meshVolumeThreads;
     friend bool operator==(const UserSettingsRecord&, const UserSettingsRecord&) = default;
 };
 

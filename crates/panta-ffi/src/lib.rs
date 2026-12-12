@@ -463,6 +463,7 @@ mod project_bridge {
         algorithm_3d: f64,
         surface: MeshWorkerSurface,
         threads: u32,
+        volume_threads: u32,
     }
 
     /// 工程模型命令种类；新增值必须同步 Rust 映射与失败测试。
@@ -612,10 +613,34 @@ mod project_bridge {
 
         fn cpp_prefix() -> String;
         type FileExchangeBackend;
-        fn decode_step(self: &FileExchangeBackend, bytes: &[u8]) -> Result<GeometryImportData>;
-        fn decode_iges(self: &FileExchangeBackend, bytes: &[u8]) -> Result<GeometryImportData>;
+        fn decode_step(
+            self: &FileExchangeBackend,
+            bytes: &[u8],
+            threads: u32,
+        ) -> Result<GeometryImportData>;
+        fn decode_iges(
+            self: &FileExchangeBackend,
+            bytes: &[u8],
+            threads: u32,
+        ) -> Result<GeometryImportData>;
         fn decode_vtu(self: &FileExchangeBackend, bytes: &[u8]) -> Result<GridImportData>;
         fn decode_vtp(self: &FileExchangeBackend, bytes: &[u8]) -> Result<GridImportData>;
+        fn decode_vtu_bounded(
+            self: &FileExchangeBackend,
+            bytes: &[u8],
+            available_bytes: u64,
+            point_bytes: u64,
+            cell_bytes: u64,
+            scalar_bytes: u64,
+        ) -> Result<GridImportData>;
+        fn decode_vtp_bounded(
+            self: &FileExchangeBackend,
+            bytes: &[u8],
+            available_bytes: u64,
+            point_bytes: u64,
+            cell_bytes: u64,
+            scalar_bytes: u64,
+        ) -> Result<GridImportData>;
         fn encode_step(self: &FileExchangeBackend, brep: &[u8]) -> Result<UniquePtr<CxxString>>;
         fn encode_fill_vtu(
             self: &FileExchangeBackend,
@@ -789,6 +814,7 @@ mod project_bridge {
             service: &mut ProjectService,
             source: &str,
             backend: UniquePtr<FileExchangeBackend>,
+            preferred_preview_threads: u32,
         ) -> ImportRequestResult;
         #[rust_name = "project_service_finish_import_preview_response"]
         fn project_service_finish_import_preview(
@@ -906,6 +932,7 @@ mod project_bridge {
             ordinal: u32,
             size_mm: f64,
             preferred_threads: u32,
+            preferred_volume_threads: u32,
         ) -> Result<Box<VolumeMeshRequest>>;
         /// 后台消费已准入请求，返回已查重的生成请求或可直接收尾的结果。
         fn volume_mesh_check_existing(request: Box<VolumeMeshRequest>) -> Box<VolumeMeshPreflight>;
@@ -927,7 +954,7 @@ mod project_bridge {
         fn mesh_worker_cad_is_step(input: &MeshWorkerInputHandle) -> bool;
         fn mesh_worker_max_size_mm(input: &MeshWorkerInputHandle) -> f64;
         fn mesh_worker_threads(input: &MeshWorkerInputHandle) -> u32;
-        fn mesh_worker_threads_3d(input: &MeshWorkerInputHandle) -> Result<u32>;
+        fn mesh_worker_threads_3d(input: &MeshWorkerInputHandle) -> u32;
         fn mesh_worker_algorithm_3d(input: &MeshWorkerInputHandle) -> Result<f64>;
         fn mesh_worker_take_surface_points(input: &mut MeshWorkerInputHandle) -> Vec<f64>;
         fn mesh_worker_take_surface_triangles(input: &mut MeshWorkerInputHandle) -> Vec<u32>;

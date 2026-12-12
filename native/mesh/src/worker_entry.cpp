@@ -47,7 +47,7 @@ using ThreadLimits = std::array<std::uint32_t, kThreadOptions.size()>;
 ThreadLimits thread_limits(const panta::ffi::MeshWorkerInputHandle& input) {
     const auto threads = panta::ffi::mesh_worker_threads(input);
     const auto threads_3d = panta::ffi::mesh_worker_threads_3d(input);
-    // 1D/2D 的显式上限优先于全局值。传统 Delaunay 的 3D 路径使用全局值，见任务 221。
+    // 1D/2D 的显式上限优先于全局值。传统 Delaunay 的部分后处理使用全局值，见任务 221。
     return {threads_3d, threads, threads, threads_3d};
 }
 
@@ -62,7 +62,8 @@ void set_thread_limits(const ThreadLimits& limits) {
                 break;
         }
         if (!options)
-            throw std::runtime_error("Gmsh SDK lacks OpenMP. Set PANTA_MESH_THREADS=1.");
+            throw std::runtime_error(
+                "Gmsh SDK lacks OpenMP. Use one thread for both boundary and volume meshing.");
     }
     for (std::size_t index = 0; index < kThreadOptions.size(); ++index)
         gmsh::option::setNumber(kThreadOptions[index], limits[index]);
@@ -123,7 +124,7 @@ void extract_mesh(const std::vector<int>& face_tags, int volume_tag,
     gmsh::option::getNumber("Mesh.Algorithm3D", algorithm_3d);
     const panta::ffi::MeshWorkerAppliedSettings applied{
         rust::String(gmsh_version.data(), gmsh_version.size()), algorithm_3d, surface,
-        panta::ffi::mesh_worker_threads(input)};
+        panta::ffi::mesh_worker_threads(input), panta::ffi::mesh_worker_threads_3d(input)};
     panta::ffi::mesh_worker_write_mesh(
         input, applied, rust::Slice<const std::size_t>(node_tags.data(), node_tags.size()),
         rust::Slice<const double>(points.data(), points.size()),

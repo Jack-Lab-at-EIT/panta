@@ -53,6 +53,21 @@ TEST(VtpImport, PreservesOriginalPointAndCellIdentities) {
     EXPECT_EQ(grid.fields[2].values, (std::vector<double>{101, 202, 303}));
 }
 
+TEST(VtpImport, ChecksTheRequiredOutputLowerBoundBeforeArrayUpdate) {
+    const auto xml = fixture_xml();
+    ASSERT_FALSE(xml.empty());
+    const panta::vtk_io::GridPayloadBudget too_small{
+        .available_bytes = 347, .point_bytes = 24, .cell_bytes = 20, .scalar_bytes = 16};
+    EXPECT_THROW(static_cast<void>(panta::vtk_io::read_vtp_bounded(xml, max_bytes, too_small)),
+                 std::runtime_error);
+
+    const panta::vtk_io::GridPayloadBudget sufficient{
+        .available_bytes = 348, .point_bytes = 24, .cell_bytes = 20, .scalar_bytes = 16};
+    const auto grid = panta::vtk_io::read_vtp_bounded(xml, max_bytes, sufficient);
+    EXPECT_EQ(grid.points.size(), 6U);
+    EXPECT_EQ(grid.cells.size(), 3U);
+}
+
 TEST(VtpImport, ReadsDeclaredCoordinateScale) {
     auto xml = fixture_xml();
     const auto position = xml.find("</FieldData>");

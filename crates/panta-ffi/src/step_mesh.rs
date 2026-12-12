@@ -18,13 +18,20 @@ pub(super) fn step_mesh_generate(
     service: &mut StepMeshProject,
     source: &str,
     size_mm: &str,
+    boundary_threads: u32,
+    volume_threads: u32,
 ) -> Result<String, ProjectError> {
     let size_mm = size_mm.parse::<f64>().map_err(|_| {
         ProjectError::CommandInvalid("maximum mesh size must be a number in millimeters".to_owned())
     })?;
     service
         .service
-        .generate_step_mesh(Path::new(source), size_mm)
+        .generate_step_mesh_with_threads(
+            Path::new(source),
+            size_mm,
+            boundary_threads,
+            volume_threads,
+        )
         .map(|record| record.id)
 }
 
@@ -43,8 +50,11 @@ pub(super) fn step_mesh_list(service: &StepMeshProject) -> Result<String, Projec
 pub(super) fn step_mesh_quality(
     service: &StepMeshProject,
     asset_id: &str,
+    quality_threads: u32,
 ) -> Result<String, ProjectError> {
-    let (quality, volume, count) = service.service.generated_step_mesh_quality(asset_id)?;
+    let (quality, volume, count) = service
+        .service
+        .generated_step_mesh_quality_with_threads(asset_id, quality_threads)?;
     let distribution = |name, data: QualityDistribution| {
         format!(
             "{name} min={} p05={} p50={} p95={} max={}",
@@ -127,7 +137,7 @@ mod tests {
         let source_bytes = include_bytes!("../../../tests/fixtures/geometry/box_mm.step");
         fs::write(&source, source_bytes)?;
         let source_path = source.display().to_string();
-        assert!(step_mesh_generate(&mut service, &source_path, "not-a-number").is_err());
+        assert!(step_mesh_generate(&mut service, &source_path, "not-a-number", 0, 0).is_err());
         let request = service.service.prepare_step_mesh(&source, 2.5)?;
         assert_eq!(request.source(), source_bytes);
         assert_eq!(request.max_length_mm(), 2.5);
@@ -139,7 +149,7 @@ mod tests {
         let listed = step_mesh_list(&reopened)?;
         assert!(listed.starts_with("asset_id\trevision\tsource_sha256\n"));
         assert!(listed.contains(&format!("{asset}\t")));
-        let quality = step_mesh_quality(&reopened, &asset)?;
+        let quality = step_mesh_quality(&reopened, &asset, 1)?;
         assert!(quality.contains("tetrahedra=1\n"));
         let volume: f64 = quality
             .lines()

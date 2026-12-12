@@ -27,14 +27,15 @@ fn installed_worker_handles_frozen_geometry() -> Result<(), Box<dyn Error>> {
     };
     let mut stage = Stage::create()?;
     write_new(&stage.path.join(CAD_FILE), WORKER_FIXTURE)?;
-    let threads = configured_threads(0)?;
+    let allocation = configured_thread_allocation(0, 0)?;
     let request = Request {
         version: PROTOCOL_VERSION,
         request_id: stage.id.clone(),
         source: SourceKind::Brep,
         max_size_mm: 8.0,
-        threads,
-        recipe: recipe_id(threads)?,
+        threads: allocation.boundary,
+        volume_threads: allocation.volume,
+        recipe: recipe_id_for(allocation)?,
         surface_digest: None,
     };
     let mut command = Command::new(worker.clone());
@@ -229,6 +230,7 @@ fn surface_request(stage: &Stage, digest: String, max_size_mm: f64) -> io::Resul
         source: SourceKind::Surface,
         max_size_mm,
         threads: 1,
+        volume_threads: 1,
         recipe: recipe_id(1)?,
         surface_digest: Some(digest),
     })

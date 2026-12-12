@@ -49,7 +49,7 @@ fn rejects_missing_duplicate_and_invalid_pieces() -> Result<(), Box<dyn std::err
             )),
         )?;
         let result = NativeImportSource::read(service.native_import_scope()?, &source)?
-            .prepare_parallel(decode);
+            .prepare_parallel(|format, bytes, _| decode(format, bytes));
         let Err(error) = result else {
             panic!("accepted {reference}");
         };
@@ -59,6 +59,24 @@ fn rejects_missing_duplicate_and_invalid_pieces() -> Result<(), Box<dyn std::err
             "{actual}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn passes_remaining_payload_budget_to_piece_decoder() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = temp_directory::Fixture::new()?;
+    let mut service = ProjectService::new();
+    service.create(&fixture.root, "Partitioned")?;
+    let source = fixture.root.join("index.pvtp");
+    fs::write(fixture.root.join("first.vtp"), b"triangle")?;
+    fs::write(&source, index("<Piece Source='first.vtp'/>"))?;
+
+    let result = NativeImportSource::read(service.native_import_scope()?, &source)?
+        .prepare_parallel(|format, bytes, budget| {
+            assert_eq!(budget, MAX_DECODED_PIECE_BYTES);
+            decode(format, bytes)
+        });
+    assert!(result.is_ok());
     Ok(())
 }
 
@@ -76,7 +94,7 @@ fn rejects_a_symlink_outside_the_index_directory() -> Result<(), Box<dyn std::er
     std::os::unix::fs::symlink(outside, directory.join("link.vtp"))?;
     fs::write(&source, index("<Piece Source='link.vtp'/>"))?;
     let result = NativeImportSource::read(service.native_import_scope()?, &source)?
-        .prepare_parallel(|_, _| panic!("must not decode an outside file"));
+        .prepare_parallel(|_, _, _| panic!("must not decode an outside file"));
     assert!(
         matches!(result, Err(ProjectError::ImportInvalidFile(detail))
         if detail.contains("link.vtp") && detail.contains("outside"))
@@ -98,7 +116,7 @@ fn verifies_every_piece_before_committing() -> Result<(), Box<dyn std::error::Er
         index("<Piece Source='first.vtp'/><Piece Source='last.vtp'/>"),
     )?;
     let preview = NativeImportSource::read(service.native_import_scope()?, &source)?
-        .prepare_parallel(decode)?;
+        .prepare_parallel(|format, bytes, _| decode(format, bytes))?;
     fs::write(&last, b"modified")?;
     let result = preview.prepare_commit(1, false, Some(1.0), || false);
     assert!(

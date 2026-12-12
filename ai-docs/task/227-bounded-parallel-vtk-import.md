@@ -36,8 +36,19 @@
 | 4 | 45.99 ms | 179 ms | 3.24× |
 | 8 | 41.25 ms | 289 ms | 相对 4 worker 缩短 4.74 ms |
 
-- 整次程序峰值 RSS 为 128,684 KiB。它运行了所有四档，每档顺序重用 8 个输入，不能解释为某个 worker 档单次解码驻留；计时回合内同时最多 8 块。源码结构上，每块仍可声明 10,000,000 点、10,000,000 单元与 32,000,000 个 field scalar 值；按当前 `GridImportData` 类型下界估算，单块 Rust 侧坐标约 240 MB、连接约 200 MB、标量值约 256 MB，合计约 696 MB，尚未计 native VTK 数组、源快照与转移重叠。这是按独立数组限额计算的容量下界，实际组合可在解析声明后精确估算。512 MiB 总解码限额在解码完成后累计检查，不能防止瞬时峰值超预算。并行实现需按 XML 声明数组、tuple、类型宽度和 VTK 暂存估计做事前 reservation，并同时计入来源字节和 Rust 输出拷贝；额度允许时才启动下一块，无法估算或额度不足时顺序解码或拒绝超限输入。计时结果未测读取及顺序合并，不主张该倍数是 PVTU 整体加速比。
+- 整次程序峰值 RSS 为 128,684 KiB。它运行了所有四档，每档顺序重用 8 个输入，不能解释为某个 worker 档单次解码驻留；计时回合内同时最多 8 块。源码结构上，每块仍可声明 10,000,000 点、10,000,000 单元与 32,000,000 个 field scalar 值；按当前 Rust 输出槽位估算，坐标约 240 MB、`IndexedCell` 约 200 MB、`Option<f64>` 标量约 512 MB，合计约 952 MB，尚未计 native VTK 数组、源快照与转移重叠。旧的 696 MB 粗算按每个标量 8 字节计，少算了 Rust 可空字段槽位。此组合是逻辑输出载荷容量，不代表进程峰值；当前串行预检只用确认必然保留的数据计算超限下界。512 MiB 总解码限额在解码完成后累计检查，不能防止瞬时峰值超预算。未来并行实现仍需按 XML 声明和 VTK 暂存估计峰值 reservation，并同时计入来源字节和 Rust 输出拷贝；额度允许时才启动下一块，无法估算或额度不足时顺序解码或拒绝超限输入。计时结果未测读取及顺序合并，不主张该倍数是 PVTU 整体加速比。
 
 - 复测夹具为临时程序 `/tmp/panta-task227-bench/generate.py`、`build.py`、`bench.cpp` 及 `pieces/`。VTU 使用 20,000 个线性四面体逐块、明确的全局 ID 和压力单元场。先执行 `python3 /tmp/panta-task227-bench/generate.py` 生成 fixture，再执行 `python3 /tmp/panta-task227-bench/build.py`，它使用仓库 Release `compile_commands.json` 编译并链接现有 `panta_vtk_io` 与锁定 VTK SDK。运行命令为 `flock /tmp/panta-quick-wins-perf.lock env LD_LIBRARY_PATH="$PWD/.toolchain/deps/sdk/vtk/9.7.2/linux-x86_64/lib" /usr/bin/time -f 'max_rss_kib=%M wall=%e user=%U system=%S' /tmp/panta-task227-bench/bench /tmp/panta-task227-bench/pieces`。单次结果和完整命令记录在 `/tmp/panta-task227-bench/final.log`。夹具没有放进仓库，也没有启用生产并行导入。
 
-当前的最小可行实现范围是让 Rust 并发读取/解码各 `PieceSource`，worker 专属 CXX backend，并在完成后严格以 PVTU/PVTP 声明序号执行 `ParallelGrid::append/finish`。固定索引来源解析、拒绝重复 canonical path、源总字节累计、来源 hash 与二次校验，取消，PVTP 三角面校验及按最早块号选择错误都需保留。多块结果仍受总 512 MiB 解码上限约束。共享点/单元 ID、ghost 过滤、重复值冲突和字段重排由串行 merge 保留原语义。现有测试覆盖这些小样本语义、缺失/重复/越界/损坏块和来源替换，但尚未比较串行与并行归并结果；也没有不均衡大块、取消/worker panic 回收、峰值并发内存或 native TSan 证据。三项原验收均未完成，本任务保持 in-progress。
+### 串行预算预检实现验证（2026-12-12）
+
+- `cargo test --locked -p panta-core parallel_import --lib`：4 项通过，覆盖来源检查和剩余额度向 decoder 传递。
+- `cargo test --locked -p panta-ffi --lib`：43 项通过，CXX backend 与 Rust budget 参数链路通过编译和链接。
+- Release `panta_vtk_io_xml_import_test`：预算恰好 211 / 212 字节的 VTU 边界、重复名称字段回退；Release `VTP` fixture 的 347 / 348 字节边界均通过。重复名称输入由 VTK 保留首个数组，预检跳过此类不确定声明，没有提前拒绝。
+- 小/中 PVTU 片段串行微基准：预热后 15 轮交错配对，源数据预读，包含 piece decoder，不含磁盘读取或 merge；中样本 8 × 20,000 Tet4（18.7 MB）预算路径 p50 比普通读取低 0.78%，小样本 4 × 500 Tet4（188 KB）高 0.37%，变化在运行噪声范围内。预检复用正式 reader 的 `UpdateInformation()` 结果，无第二次 reader metadata parse。
+
+本次实施只增加串行解码前的保守输出下界检查，并复用正式解码 reader：VTK 在 `UpdateInformation()` 后、`Update()` 前检查声明的点数、单元数，以及名称唯一、单分量的 `Float32` / `Float64` 点场和单元场元组数；Rust 传入最终输出中坐标、单元和 `Option<f64>` 字段槽位的大小。重复字段名或无法可靠计数时跳过提前拒绝，正式解码和现有解码后限额继续负责兼容行为。仅当已解码块的实际载荷加当前块必需输出下界超过现有 512 MiB 逻辑载荷限额时提前拒绝。这不是进程峰值内存估算，也不证明 reader 可并发调用。相关实现位于 `native/vtk-io/src/xml_grid_import.cpp`、`native/bridge/src/file_exchange_backend.*`、`crates/panta-ffi` 与 `crates/panta-core/src/project/parallel_import.rs`。原生小样本覆盖预算边界；并行解码仍未启用。
+
+预算路径与普通读取路径使用相同的 VTK reader，额外工作只扫描一次已解析的 PointData / CellData 声明。Release 构建上以 15 轮交错配对、预热后测量预读字节的串行解码：4 块 × 500 Tet4（约 188 KB）普通路径 p50 1.747 ms，预算路径 1.754 ms（+0.37%）；8 块 × 20,000 Tet4（约 18.7 MB）普通路径 148.783 ms，预算路径 147.618 ms（-0.78%，视为测量噪声范围）。该测量不含文件读取及并行合并，不是多线程收益。复用 `/tmp/panta-task227-bench/pieces` 大样本；小样本由同目录生成器改为 4 块 × 500 Tet4，输出在 `/tmp/panta-task227-bench-small/pieces`。二者均直接调用锁定 SDK 的 `panta::vtk_io`，使用 24 / 20 / 16 字节的点、单元及字段槽位预算。
+
+后续才可实现块间并行：为每个 worker 创建独占 CXX backend，并在所有分块解码完成后严格按 PVTU/PVTP 声明序号执行 `ParallelGrid::append/finish`。固定索引来源解析、拒绝重复 canonical path、源总字节累计、来源 hash 与二次校验，取消，PVTP 三角面校验及按最早块号选择错误都需保留。共享点/单元 ID、ghost 过滤、重复值冲突和字段重排由串行 merge 保留原语义。当前测试还未比较串行与并行归并结果；也没有不均衡大块、取消/worker panic 回收、并发峰值 RSS 或 native TSan 证据。三项原验收均未完成，本任务保持 in-progress。

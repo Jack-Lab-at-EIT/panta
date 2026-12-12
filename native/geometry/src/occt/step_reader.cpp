@@ -142,16 +142,16 @@ GeometryImportResult import_step_solid(std::istream& source) {
     });
 }
 
-GeometryProjectAsset prepare_step_asset(std::istream& source) {
+GeometryProjectAsset prepare_step_asset(std::istream& source, std::uint32_t preview_threads) {
     return detail::run_import<GeometryProjectAsset>("unknown exception while preparing STEP", [&] {
-        return detail::build_geometry_asset(read_step(
-                                                [&](STEPControl_Reader& reader) {
-                                                    const DESTEP_Parameters parameters;
-                                                    return reader.ReadStream("source.step",
-                                                                             parameters, source);
-                                                },
-                                                true),
-                                            "STEP");
+        return detail::build_geometry_asset(
+            read_step(
+                [&](STEPControl_Reader& reader) {
+                    const DESTEP_Parameters parameters;
+                    return reader.ReadStream("source.step", parameters, source);
+                },
+                true),
+            "STEP", detail::PreviewNormals::kCadSurface, preview_threads);
     });
 }
 

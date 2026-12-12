@@ -122,6 +122,8 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
     Q_PROPERTY(bool volumeMeshBusy READ volumeMeshBusy NOTIFY volumeMeshChanged)
     Q_PROPERTY(bool volumeGenerating READ volumeGenerating NOTIFY volumeMeshChanged)
     Q_PROPERTY(int meshThreads MEMBER m_meshThreads)
+    Q_PROPERTY(int meshVolumeThreads MEMBER m_meshVolumeThreads)
+    Q_PROPERTY(int occtPreviewThreads MEMBER m_occtPreviewThreads)
     Q_PROPERTY(bool volumeWriting READ volumeWriting NOTIFY volumeMeshChanged)
     Q_PROPERTY(QString volumeMeshStatus READ volumeMeshStatus NOTIFY volumeMeshChanged)
     Q_PROPERTY(QString previewedVolumeMesh READ previewedVolumeMesh NOTIFY volumeMeshChanged)
@@ -678,6 +680,8 @@ class ProjectViewModel : public panta::visualization::MeshSource, private Projec
     std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> m_activeMesh;
     VolumeMeshDisplay m_volumePreview;
     int m_meshThreads = 0;
+    int m_meshVolumeThreads = 0;
+    int m_occtPreviewThreads = 0;
     std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> m_repairSourceMesh;
     std::shared_ptr<const panta::visualization::SurfaceMeshSnapshot> m_repairCandidateMesh;
     std::optional<rust::Box<panta::ffi::GeometryRepairCandidate>> m_repairCandidate;

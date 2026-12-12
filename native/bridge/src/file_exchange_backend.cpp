@@ -126,14 +126,16 @@ ffi::GridImportData grid_import_data(const vtk_io::GridImportData& asset) {
 } // namespace
 
 ffi::GeometryImportData
-NativeFileExchangeBackend::decode_step(rust::Slice<const std::uint8_t> bytes) const {
+NativeFileExchangeBackend::decode_step(rust::Slice<const std::uint8_t> bytes,
+                                       std::uint32_t threads) const {
     std::istringstream snapshot(
         std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
-    return geometry_import_data(geometry::prepare_step_asset(snapshot));
+    return geometry_import_data(geometry::prepare_step_asset(snapshot, threads));
 }
 
 ffi::GeometryImportData
-NativeFileExchangeBackend::decode_iges(rust::Slice<const std::uint8_t> bytes) const {
+NativeFileExchangeBackend::decode_iges(rust::Slice<const std::uint8_t> bytes,
+                                       std::uint32_t threads) const {
     // OCCT 8.0.1 的 IGES reader 需要路径。临时文件只包含 Rust 已读取的来源快照。
     QTemporaryFile snapshot(QDir::temp().filePath(QStringLiteral("panta-iges-XXXXXX.igs")));
     if (!snapshot.open())
@@ -146,7 +148,7 @@ NativeFileExchangeBackend::decode_iges(rust::Slice<const std::uint8_t> bytes) co
                                  snapshot.errorString().toStdString());
     const auto path = snapshot.fileName().toUtf8();
     snapshot.close();
-    return geometry_import_data(geometry::prepare_iges_asset(path.toStdString()));
+    return geometry_import_data(geometry::prepare_iges_asset(path.toStdString(), threads));
 }
 
 ffi::GridImportData
@@ -159,6 +161,22 @@ ffi::GridImportData
 NativeFileExchangeBackend::decode_vtp(rust::Slice<const std::uint8_t> bytes) const {
     return grid_import_data(vtk_io::read_vtp(
         {reinterpret_cast<const char*>(bytes.data()), bytes.size()}, ffi::vtu_source_byte_limit()));
+}
+
+ffi::GridImportData NativeFileExchangeBackend::decode_vtu_bounded(
+    rust::Slice<const std::uint8_t> bytes, std::uint64_t available_bytes, std::uint64_t point_bytes,
+    std::uint64_t cell_bytes, std::uint64_t scalar_bytes) const {
+    return grid_import_data(vtk_io::read_vtu_bounded(
+        {reinterpret_cast<const char*>(bytes.data()), bytes.size()}, ffi::vtu_source_byte_limit(),
+        {available_bytes, point_bytes, cell_bytes, scalar_bytes}));
+}
+
+ffi::GridImportData NativeFileExchangeBackend::decode_vtp_bounded(
+    rust::Slice<const std::uint8_t> bytes, std::uint64_t available_bytes, std::uint64_t point_bytes,
+    std::uint64_t cell_bytes, std::uint64_t scalar_bytes) const {
+    return grid_import_data(vtk_io::read_vtp_bounded(
+        {reinterpret_cast<const char*>(bytes.data()), bytes.size()}, ffi::vtu_source_byte_limit(),
+        {available_bytes, point_bytes, cell_bytes, scalar_bytes}));
 }
 
 std::unique_ptr<std::string>

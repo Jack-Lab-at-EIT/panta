@@ -29,6 +29,21 @@ pub(super) fn settings_service_mesh_thread_limits() -> crate::bridge::MeshThread
     crate::bridge::MeshThreadLimits { maximum, automatic }
 }
 
+pub(super) fn settings_service_occt_preview_thread_limits() -> crate::bridge::MeshThreadLimits {
+    let (maximum, automatic) = panta_core::project::occt_preview_thread_limits();
+    crate::bridge::MeshThreadLimits { maximum, automatic }
+}
+
+pub(super) fn settings_service_tet_quality_thread_limits() -> crate::bridge::MeshThreadLimits {
+    let (maximum, automatic) = panta_core::project::tet_quality_thread_limits();
+    crate::bridge::MeshThreadLimits { maximum, automatic }
+}
+
+pub(super) fn settings_service_mesh_volume_thread_limits() -> crate::bridge::MeshThreadLimits {
+    let (maximum, automatic) = panta_core::project::mesh_worker::mesh_volume_thread_limits();
+    crate::bridge::MeshThreadLimits { maximum, automatic }
+}
+
 fn owned_strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| (*value).to_owned()).collect()
 }
@@ -85,6 +100,9 @@ fn from_snapshot(snapshot: &crate::bridge::UserSettingsSnapshot) -> UserSettings
         invert_rotation_x: snapshot.invert_rotation_x,
         invert_rotation_y: snapshot.invert_rotation_y,
         mesh_threads: snapshot.mesh_threads,
+        mesh_volume_threads: snapshot.mesh_volume_threads,
+        occt_preview_threads: snapshot.occt_preview_threads,
+        tet_quality_threads: snapshot.tet_quality_threads,
         window_width: snapshot.window_width,
         window_height: snapshot.window_height,
         window_maximized: snapshot.window_maximized,
@@ -103,6 +121,9 @@ fn to_snapshot(settings: &UserSettings) -> crate::bridge::UserSettingsSnapshot {
         invert_rotation_x: settings.invert_rotation_x,
         invert_rotation_y: settings.invert_rotation_y,
         mesh_threads: settings.mesh_threads,
+        mesh_volume_threads: settings.mesh_volume_threads,
+        occt_preview_threads: settings.occt_preview_threads,
+        tet_quality_threads: settings.tet_quality_threads,
         window_width: settings.window_width,
         window_height: settings.window_height,
         window_maximized: settings.window_maximized,

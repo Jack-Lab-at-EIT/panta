@@ -42,6 +42,9 @@ Item {
     property bool candidateInvertRotationX: false
     property bool candidateInvertRotationY: false
     property int candidateMeshThreads: 0
+    property int candidateMeshVolumeThreads: 0
+    property int candidateOcctPreviewThreads: 0
+    property int candidateTetQualityThreads: 0
     property string preferencesError: ""
 
     signal accepted
@@ -88,6 +91,9 @@ Item {
         candidateInvertRotationX = settingsService?.invertRotationX ?? false;
         candidateInvertRotationY = settingsService?.invertRotationY ?? false;
         candidateMeshThreads = settingsService?.meshThreads ?? 0;
+        candidateMeshVolumeThreads = settingsService?.meshVolumeThreads ?? 0;
+        candidateOcctPreviewThreads = settingsService?.occtPreviewThreads ?? 0;
+        candidateTetQualityThreads = settingsService?.tetQualityThreads ?? 0;
         languageError = "";
         preferencesError = "";
     }
@@ -97,9 +103,12 @@ Item {
             const colorsChanged = Object.keys(candidateColormaps).some(field => candidateColormaps[field] !== settingsService.resultColormaps[field]);
             const rotationChanged = candidateInvertRotationX !== settingsService.invertRotationX || candidateInvertRotationY !== settingsService.invertRotationY;
             const meshThreadsChanged = candidateMeshThreads !== settingsService.meshThreads;
+            const meshVolumeThreadsChanged = candidateMeshVolumeThreads !== settingsService.meshVolumeThreads;
+            const occtPreviewThreadsChanged = candidateOcctPreviewThreads !== settingsService.occtPreviewThreads;
+            const tetQualityThreadsChanged = candidateTetQualityThreads !== settingsService.tetQualityThreads;
             const languageChanged = candidateLanguage !== settingsService.language;
-            const generalChanged = colorsChanged || rotationChanged || meshThreadsChanged;
-            if ((generalChanged || languageChanged) && !settingsService.applyPreferences(candidateLanguage, candidateColormaps, candidateInvertRotationX, candidateInvertRotationY, candidateMeshThreads)) {
+            const generalChanged = colorsChanged || rotationChanged || meshThreadsChanged || meshVolumeThreadsChanged || occtPreviewThreadsChanged || tetQualityThreadsChanged;
+            if ((generalChanged || languageChanged) && !settingsService.applyPreferences(candidateLanguage, candidateColormaps, candidateInvertRotationX, candidateInvertRotationY, candidateMeshThreads, candidateOcctPreviewThreads, candidateTetQualityThreads, candidateMeshVolumeThreads)) {
                 if (generalChanged) {
                     preferencesError = qsTranslate("SettingsDialog", "Could not save your preferences.");
                     activeRouteId = "general";
@@ -125,6 +134,15 @@ Item {
             meshThreads: router.candidateMeshThreads
             meshThreadLimit: router.settingsService?.meshThreadLimit ?? 1
             automaticMeshThreads: router.settingsService?.automaticMeshThreads ?? 1
+            meshVolumeThreads: router.candidateMeshVolumeThreads
+            meshVolumeThreadLimit: router.settingsService?.meshVolumeThreadLimit ?? 1
+            automaticMeshVolumeThreads: router.settingsService?.automaticMeshVolumeThreads ?? 1
+            occtPreviewThreads: router.candidateOcctPreviewThreads
+            occtPreviewThreadLimit: router.settingsService?.occtPreviewThreadLimit ?? 1
+            automaticOcctPreviewThreads: router.settingsService?.automaticOcctPreviewThreads ?? 1
+            tetQualityThreads: router.candidateTetQualityThreads
+            tetQualityThreadLimit: router.settingsService?.tetQualityThreadLimit ?? 1
+            automaticTetQualityThreads: router.settingsService?.automaticTetQualityThreads ?? 1
             errorText: router.preferencesError
             onColormapSelected: (field, colormap) => {
                 const draft = Object.assign({}, router.candidateColormaps);
@@ -142,6 +160,18 @@ Item {
             }
             onMeshThreadsSelected: threads => {
                 router.candidateMeshThreads = threads;
+                router.preferencesError = "";
+            }
+            onMeshVolumeThreadsSelected: threads => {
+                router.candidateMeshVolumeThreads = threads;
+                router.preferencesError = "";
+            }
+            onOcctPreviewThreadsSelected: threads => {
+                router.candidateOcctPreviewThreads = threads;
+                router.preferencesError = "";
+            }
+            onTetQualityThreadsSelected: threads => {
+                router.candidateTetQualityThreads = threads;
                 router.preferencesError = "";
             }
         }

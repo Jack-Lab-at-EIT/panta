@@ -1,0 +1,6 @@
+{
+  "gmsh_boundary": 6,
+  "gmsh_volume": 1,
+  "occt_preview": 2,
+  "tet_quality": 6
+}

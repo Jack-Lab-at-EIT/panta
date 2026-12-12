@@ -1,5 +1,8 @@
 //! 版本化的用户偏好快照；只包含跨平台业务值，不依赖 Qt 或持久化后端。
 
+mod cpu_presets;
+pub use cpu_presets::{CpuThreadPreset, cpu_thread_preset};
+
 use crate::language::LanguageService;
 use std::fmt;
 use std::path::Path;
@@ -30,6 +33,12 @@ pub struct UserSettings {
     pub invert_rotation_y: bool,
     /// 网格线程数；0 表示按主机和 SDK 能力自动选择。
     pub mesh_threads: u32,
+    /// Gmsh 体网格额度；0 使用宿主预设。
+    pub mesh_volume_threads: u32,
+    /// OCCT 预览线程额度；0 使用宿主预设。
+    pub occt_preview_threads: u32,
+    /// 四面体质量线程额度；0 使用宿主预设。
+    pub tet_quality_threads: u32,
     pub window_width: u32,
     pub window_height: u32,
     pub window_maximized: bool,
@@ -48,6 +57,9 @@ impl Default for UserSettings {
             invert_rotation_x: false,
             invert_rotation_y: false,
             mesh_threads: 0,
+            mesh_volume_threads: 0,
+            occt_preview_threads: 0,
+            tet_quality_threads: 0,
             window_width: DEFAULT_WINDOW_WIDTH,
             window_height: DEFAULT_WINDOW_HEIGHT,
             window_maximized: true,

@@ -5,6 +5,15 @@ use std::time::Duration;
 
 const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(20);
 
+/// 将 0 表示的 Auto 档转换为实际偏好，并限制显式档位到后端上限。
+pub(super) fn resolve_thread_preference(preference: u32, maximum: u32, automatic: u32) -> u32 {
+    if preference == 0 {
+        automatic.min(maximum)
+    } else {
+        preference.min(maximum)
+    }
+}
+
 pub(super) fn budget() -> &'static ComputeBudget {
     static BUDGET: OnceLock<ComputeBudget> = OnceLock::new();
     BUDGET.get_or_init(|| {
@@ -161,6 +170,14 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc;
+
+    #[test]
+    fn thread_preference_uses_auto_and_explicit_caps_consistently() {
+        assert_eq!(resolve_thread_preference(0, 8, 6), 6);
+        assert_eq!(resolve_thread_preference(0, 4, 6), 4);
+        assert_eq!(resolve_thread_preference(3, 8, 6), 3);
+        assert_eq!(resolve_thread_preference(8, 4, 6), 4);
+    }
 
     #[test]
     fn exact_worker_and_elastic_computation_share_capacity()

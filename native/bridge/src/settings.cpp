@@ -47,6 +47,16 @@ bool activateTranslation(panta::qt_adapter::TranslationCatalog& translation, con
     return translation.install(catalogResourcePath(locale), error);
 }
 
+int boundedThreadCount(std::uint32_t value) {
+    return static_cast<int>(
+        std::min(value, static_cast<std::uint32_t>(std::numeric_limits<int>::max())));
+}
+
+bool validThreadChoice(int candidate, int limit, std::uint32_t stored) {
+    // 保留未修改的超上限档位，便于在可用额度不同的机器间迁移设置。
+    return candidate >= 0 && (candidate <= limit || candidate == boundedThreadCount(stored));
+}
+
 bool toRustString(const QString& value, rust::String* result, QString* error) {
     return to_rust_string(value, result, error, QStringLiteral("settings.invalid_utf8"));
 }
@@ -148,32 +158,75 @@ QStringList Settings::recentProjectPaths() const {
 }
 
 int Settings::meshThreadLimit() const {
-    const auto maximum = panta::ffi::settings_service_mesh_thread_limits().maximum;
-    return static_cast<int>(
-        std::min(maximum, static_cast<std::uint32_t>(std::numeric_limits<int>::max())));
+    return boundedThreadCount(panta::ffi::settings_service_mesh_thread_limits().maximum);
 }
 
 int Settings::automaticMeshThreads() const {
-    const auto automatic = panta::ffi::settings_service_mesh_thread_limits().automatic;
-    return static_cast<int>(
-        std::min(automatic, static_cast<std::uint32_t>(std::numeric_limits<int>::max())));
+    return boundedThreadCount(panta::ffi::settings_service_mesh_thread_limits().automatic);
 }
 
-int Settings::meshThreads() const {
-    const auto stored = currentSnapshot().mesh_threads;
-    const auto effective =
-        stored == 0 ? 0U : std::min(stored, static_cast<std::uint32_t>(meshThreadLimit()));
-    return static_cast<int>(effective);
+int Settings::meshThreads() const { return boundedThreadCount(currentSnapshot().mesh_threads); }
+
+int Settings::occtPreviewThreads() const {
+    return boundedThreadCount(currentSnapshot().occt_preview_threads);
+}
+
+int Settings::occtPreviewThreadLimit() const {
+    return boundedThreadCount(panta::ffi::settings_service_occt_preview_thread_limits().maximum);
+}
+
+int Settings::automaticOcctPreviewThreads() const {
+    return boundedThreadCount(panta::ffi::settings_service_occt_preview_thread_limits().automatic);
+}
+
+int Settings::tetQualityThreads() const {
+    return boundedThreadCount(currentSnapshot().tet_quality_threads);
+}
+
+int Settings::tetQualityThreadLimit() const {
+    return boundedThreadCount(panta::ffi::settings_service_tet_quality_thread_limits().maximum);
+}
+
+int Settings::automaticTetQualityThreads() const {
+    return boundedThreadCount(panta::ffi::settings_service_tet_quality_thread_limits().automatic);
+}
+
+int Settings::meshVolumeThreads() const {
+    return boundedThreadCount(currentSnapshot().mesh_volume_threads);
+}
+
+int Settings::meshVolumeThreadLimit() const {
+    return boundedThreadCount(panta::ffi::settings_service_mesh_volume_thread_limits().maximum);
+}
+
+int Settings::automaticMeshVolumeThreads() const {
+    return boundedThreadCount(panta::ffi::settings_service_mesh_volume_thread_limits().automatic);
 }
 
 bool Settings::applyPreferences(const QString& locale, const QVariantMap& resultColormaps,
-                                bool invertRotationX, bool invertRotationY, int meshThreads) {
-    auto candidate = currentSnapshot();
+                                bool invertRotationX, bool invertRotationY, int meshThreads,
+                                int occtPreviewThreads, int tetQualityThreads,
+                                int meshVolumeThreads) {
+    const auto current = currentSnapshot();
+    auto candidate = current;
     QString error;
-    const int currentMeshThreads = this->meshThreads();
-    const std::uint32_t storedMeshThreads = candidate.mesh_threads;
-    if (meshThreads < 0 || meshThreads > meshThreadLimit()) {
+    if (!validThreadChoice(meshThreads, meshThreadLimit(), current.mesh_threads)) {
         setSettingsError(QStringLiteral("settings.invalid_mesh_threads"));
+        return false;
+    }
+    if (!validThreadChoice(occtPreviewThreads, occtPreviewThreadLimit(),
+                           current.occt_preview_threads)) {
+        setSettingsError(QStringLiteral("settings.invalid_occt_preview_threads"));
+        return false;
+    }
+    if (!validThreadChoice(tetQualityThreads, tetQualityThreadLimit(),
+                           current.tet_quality_threads)) {
+        setSettingsError(QStringLiteral("settings.invalid_tet_quality_threads"));
+        return false;
+    }
+    if (!validThreadChoice(meshVolumeThreads, meshVolumeThreadLimit(),
+                           current.mesh_volume_threads)) {
+        setSettingsError(QStringLiteral("settings.invalid_mesh_volume_threads"));
         return false;
     }
     if (!toRustString(locale, &candidate.language, &error) ||
@@ -184,9 +237,17 @@ bool Settings::applyPreferences(const QString& locale, const QVariantMap& result
 
     candidate.invert_rotation_x = invertRotationX;
     candidate.invert_rotation_y = invertRotationY;
-    candidate.mesh_threads = static_cast<std::uint32_t>(meshThreads);
-    if (meshThreads == currentMeshThreads && candidate.mesh_threads != storedMeshThreads) {
-        candidate.mesh_threads = storedMeshThreads;
+    if (meshThreads != boundedThreadCount(current.mesh_threads)) {
+        candidate.mesh_threads = static_cast<std::uint32_t>(meshThreads);
+    }
+    if (occtPreviewThreads != boundedThreadCount(current.occt_preview_threads)) {
+        candidate.occt_preview_threads = static_cast<std::uint32_t>(occtPreviewThreads);
+    }
+    if (tetQualityThreads != boundedThreadCount(current.tet_quality_threads)) {
+        candidate.tet_quality_threads = static_cast<std::uint32_t>(tetQualityThreads);
+    }
+    if (meshVolumeThreads != boundedThreadCount(current.mesh_volume_threads)) {
+        candidate.mesh_volume_threads = static_cast<std::uint32_t>(meshVolumeThreads);
     }
     return commitCandidate(candidate);
 }
@@ -297,6 +358,15 @@ bool Settings::commitCandidate(const panta::ffi::UserSettingsSnapshot& candidate
     if (validated.mesh_threads != current.mesh_threads) {
         emit meshThreadsChanged();
     }
+    if (validated.occt_preview_threads != current.occt_preview_threads) {
+        emit occtPreviewThreadsChanged();
+    }
+    if (validated.tet_quality_threads != current.tet_quality_threads) {
+        emit tetQualityThreadsChanged();
+    }
+    if (validated.mesh_volume_threads != current.mesh_volume_threads) {
+        emit meshVolumeThreadsChanged();
+    }
     emit preferencesChanged();
     if (changingLanguage) {
         emit languageChanged();
@@ -370,6 +440,9 @@ Settings::toRecord(const panta::ffi::UserSettingsSnapshot& snapshot) {
     record.invertRotationX = snapshot.invert_rotation_x;
     record.invertRotationY = snapshot.invert_rotation_y;
     record.meshThreads = snapshot.mesh_threads;
+    record.occtPreviewThreads = snapshot.occt_preview_threads;
+    record.tetQualityThreads = snapshot.tet_quality_threads;
+    record.meshVolumeThreads = snapshot.mesh_volume_threads;
     return record;
 }
 
@@ -390,6 +463,12 @@ bool Settings::fromRecord(const panta::qt_adapter::UserSettingsRecord& record,
     snapshot->invert_rotation_x = record.invertRotationX.value_or(snapshot->invert_rotation_x);
     snapshot->invert_rotation_y = record.invertRotationY.value_or(snapshot->invert_rotation_y);
     snapshot->mesh_threads = record.meshThreads.value_or(snapshot->mesh_threads);
+    snapshot->occt_preview_threads =
+        record.occtPreviewThreads.value_or(snapshot->occt_preview_threads);
+    snapshot->tet_quality_threads =
+        record.tetQualityThreads.value_or(snapshot->tet_quality_threads);
+    snapshot->mesh_volume_threads =
+        record.meshVolumeThreads.value_or(snapshot->mesh_volume_threads);
     for (const auto& path : record.recentProjectPaths) {
         rust::String encoded;
         if (!toRustString(path, &encoded, error)) {

@@ -2475,21 +2475,57 @@ default-colormap:
   src: %1 (default)
   tr: %1（默认）
 
-meshing:
-  src: Meshing
-  tr: 网格划分
+cpu-threads:
+  src: CPU threads
+  tr: CPU 线程
 
-mesh-threads:
-  src: Mesh threads
-  tr: 网格线程数
+automatic-thread-defaults:
+  src: Automatic defaults are based on benchmark results.
+  tr: 自动值依据基准测试结果确定。
 
-auto-mesh-threads:
+single-thread:
+  src: Single thread
+  tr: 单线程
+
+portable-thread-choice:
+  src: %1 saved, limited to %2 here
+  tr: 已保存 %1 个线程，此处最多使用 %2 个
+
+gmsh-boundary-threads:
+  src: Gmsh boundary threads
+  tr: Gmsh 边界线程数
+
+auto-threads:
   src: Auto (up to %1)
   tr: 自动（最多 %1）
 
-mesh-threads-help:
-  src: Applies to new mesh generation jobs.
-  tr: 对新启动的网格生成任务生效。
+gmsh-boundary-threads-help:
+  src: Applies to edges and surfaces of new meshes.
+  tr: 用于新网格的边和面。
+
+gmsh-volume-threads:
+  src: Gmsh volume threads
+  tr: Gmsh 体网格线程数
+
+gmsh-volume-threads-help:
+  src: Applies to 3D volume meshing. Auto uses one thread by default because traditional Delaunay meshing gets little speedup from more threads.
+  tr: 用于三维体网格划分。Auto 默认使用一个线程，因为传统 Delaunay 划分增加线程后加速有限。
+
+occt-preview-threads:
+  src: OCCT preview threads
+  tr: OCCT 预览线程数
+
+occt-preview-threads-help:
+  src: Applies to new STEP and IGES previews.
+  tr: 用于新导入的 STEP 和 IGES 预览。
+
+tet4-quality-threads:
+  src: Tet4 quality threads
+  tr: Tet4 质量线程数
+
+tet4-quality-threads-help:
+  src: Used by the panta mesh quality command.
+  tr: 用于 panta mesh quality 命令。
 
 result-colormaps-unavailable:
   src: Result colormap settings are unavailable in this build.

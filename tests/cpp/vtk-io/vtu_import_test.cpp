@@ -59,6 +59,33 @@ TEST(VtuImportTest, ReadVtuDecodesTetrahedronAndScalarFields) {
     EXPECT_FALSE(data.time.has_value());
 }
 
+TEST(VtuImportTest, ChecksRequiredOutputLowerBoundBeforeArrayUpdate) {
+    const panta::vtk_io::GridPayloadBudget too_small{
+        .available_bytes = 211, .point_bytes = 24, .cell_bytes = 20, .scalar_bytes = 16};
+    EXPECT_THROW(static_cast<void>(panta::vtk_io::read_vtu_bounded(kTetVtu, kMaxBytes, too_small)),
+                 std::runtime_error);
+
+    const panta::vtk_io::GridPayloadBudget sufficient{
+        .available_bytes = 212, .point_bytes = 24, .cell_bytes = 20, .scalar_bytes = 16};
+    const auto data = panta::vtk_io::read_vtu_bounded(kTetVtu, kMaxBytes, sufficient);
+    EXPECT_EQ(data.points.size(), 4U);
+    EXPECT_EQ(data.cells.size(), 1U);
+    EXPECT_EQ(data.fields.size(), 3U);
+}
+
+TEST(VtuImportTest, DoesNotCountDuplicateNamedArraysAsRequiredOutput) {
+    std::string duplicate{kTetVtu};
+    const auto end = duplicate.find("</PointData>");
+    ASSERT_NE(end, std::string::npos);
+    duplicate.insert(end, R"(<DataArray type="Float64" Name="temperature_K" format="ascii">
+          500.0 505.0 510.0 515.0
+        </DataArray>)");
+    const panta::vtk_io::GridPayloadBudget budget{
+        .available_bytes = 212, .point_bytes = 24, .cell_bytes = 20, .scalar_bytes = 16};
+    EXPECT_NO_THROW(
+        static_cast<void>(panta::vtk_io::read_vtu_bounded(duplicate, kMaxBytes, budget)));
+}
+
 TEST(VtuImportTest, WriteFillVtuEmbedsMetadataAndUnitsAndRoundTrips) {
     const std::string encoded =
         panta::vtk_io::write_fill_vtu(kTetVtu, {.time_s = 1.25, .revision = 7U}, kMaxBytes);

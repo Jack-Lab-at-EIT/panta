@@ -24,14 +24,17 @@ struct PieceSource {
 }
 
 impl NativeImportSource {
-    /// 按索引顺序解码分块，并准备可原子提交的单一索引网格。
+    /// 按索引声明顺序预检并解码分块，准备可原子提交的单一索引网格。
+    ///
+    /// 解码回调在当前块完成前独占调用，并收到剩余的 Rust 输出载荷预算。VTK 适配器可在同一
+    /// reader 的元数据读取后、数组解码前拒绝必需输出下界超限的块；预算不表示进程峰值。
     ///
     /// # Errors
     ///
     /// 引用缺失、越出索引目录树、数据冲突、超出资源上限或导入取消时返回诊断。
     pub fn prepare_parallel(
         self,
-        mut decode: impl FnMut(ImportFormat, &[u8]) -> Result<DecodedXmlGrid, ProjectError>,
+        mut decode: impl FnMut(ImportFormat, &[u8], usize) -> Result<DecodedXmlGrid, ProjectError>,
     ) -> Result<PreparedIndexedImport, ProjectError> {
         let piece_format = match self.format() {
             ImportFormat::Pvtu => ImportFormat::Vtu,
@@ -84,7 +87,8 @@ impl NativeImportSource {
                     "piece changed while being read",
                 )));
             }
-            let decoded = decode(piece_format, &snapshot.bytes)
+            let remaining_bytes = MAX_DECODED_PIECE_BYTES.saturating_sub(decoded_bytes);
+            let decoded = decode(piece_format, &snapshot.bytes, remaining_bytes)
                 .map_err(|error| parse_error(&error.detail()))?;
             decoded_bytes = decoded_bytes.saturating_add(piece_payload_bytes(&decoded));
             if decoded_bytes > MAX_DECODED_PIECE_BYTES {
