@@ -7,7 +7,7 @@ use super::mesh_results::{
 use super::model::MeshAssetRef;
 use super::native_import::NativeImportSource;
 use super::parallel_import::ParallelSources;
-use super::series_import::{PreparedSeriesImport, SeriesFramePayload};
+use super::series_import::{PreparedSeriesImport, PreparedSeriesPayload, SeriesFramePayload};
 use super::{ImportRecord, ProjectError, ProjectService, resolve_asset_path};
 use panta_file_exchange::import::{ImportInput, ParsedImport, source_digest};
 use panta_file_exchange::parser::grid::{GridDataset, validate_surface_summary};
@@ -35,7 +35,7 @@ pub(super) struct IndexedPayload {
     data: GridDataset,
     coordinate_scale_mm: f64,
     remesh: IndexedRemeshCapability,
-    series: Option<Vec<SeriesFramePayload>>,
+    series: Option<PreparedSeriesPayload>,
 }
 
 /// 一次字段读取持有共享的显示几何和独立的标量值。
@@ -409,31 +409,44 @@ impl IndexedPayload {
         drop(topology);
         let mut publications = Vec::new();
         let (results, fields, series) = match self.series {
-            Some(frames) => {
+            Some(mut frames) => {
                 let first = SeriesFramePayload {
                     time_s: time.ok_or_else(|| invalid("missing indexed mesh result time"))?,
                     fields,
                     skipped_arrays,
                 };
-                let results = std::iter::once(first)
-                    .chain(frames)
-                    .map(|frame| {
-                        check_cancel()?;
-                        let (results, publication) = mesh_results::publish(
-                            root,
-                            surface,
-                            &frame.fields,
-                            &frame.skipped_arrays,
-                            Some(frame.time_s),
-                        )?;
-                        publications.push(publication);
-                        Ok(SeriesResultFrame {
-                            time_s: frame.time_s,
-                            results,
-                            fields: frame.fields.iter().map(MeshResultField::from).collect(),
-                        })
-                    })
-                    .collect::<Result<_, ProjectError>>()?;
+                check_cancel()?;
+                let (first_results, publication) = mesh_results::publish(
+                    root,
+                    surface,
+                    &first.fields,
+                    &first.skipped_arrays,
+                    Some(first.time_s),
+                )?;
+                publications.push(publication);
+                let mut results = Vec::with_capacity(frames.len().saturating_add(1));
+                results.push(SeriesResultFrame {
+                    time_s: first.time_s,
+                    results: first_results,
+                    fields: first.fields.iter().map(MeshResultField::from).collect(),
+                });
+                for index in 0..frames.len() {
+                    let frame = frames.read_frame(index, &check_cancel)?;
+                    check_cancel()?;
+                    let (frame_results, publication) = mesh_results::publish(
+                        root,
+                        surface,
+                        &frame.fields,
+                        &frame.skipped_arrays,
+                        Some(frame.time_s),
+                    )?;
+                    publications.push(publication);
+                    results.push(SeriesResultFrame {
+                        time_s: frame.time_s,
+                        results: frame_results,
+                        fields: frame.fields.iter().map(MeshResultField::from).collect(),
+                    });
+                }
                 (None, Vec::new(), Some(results))
             }
             None => {
