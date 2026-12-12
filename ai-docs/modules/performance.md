@@ -2,7 +2,7 @@
 
 [模块导航](README.md) · [实施任务 048](../task/048-performance-testing.md) · [质量工具链](quality-tooling.md)
 
-多线程扩展性基准、预算及复现要求见 [CAE 多核计算设计](cpu-parallelism.md)。
+多线程的预算及复现要求见 [CAE 多核计算设计](cpu-parallelism.md)。实测结果见 [CAE 单线程与多线程基准](cpu-parallelism-benchmarks.md)。
 
 更新日期：2026-12-02。
 

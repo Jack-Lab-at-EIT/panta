@@ -6,9 +6,9 @@ use super::repository::{WriteLease, bytes_digest};
 use super::step_mesh::StepGeneration;
 use super::{ProjectError, ProjectState, resolve_asset_path};
 use panta_mesh::{
-    MESH_ASSET_FORMAT_VERSION, MeshAsset, MeshAssetRef, TetMesh, VolumeAssetMetadata,
-    VolumeMeshCounts, decode_mesh_asset_with_digest, encode_mesh_asset_ref, orient_cavity_boundary,
-    read_indexed_mesh_counts, read_volume_asset_metadata,
+    DecodedMeshAsset, MESH_ASSET_FORMAT_VERSION, MeshAsset, MeshAssetRef, TetMesh,
+    VolumeAssetMetadata, VolumeMeshCounts, decode_mesh_asset_report, encode_mesh_asset_ref,
+    orient_cavity_boundary, read_indexed_mesh_counts, read_volume_asset_metadata,
 };
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -131,21 +131,28 @@ pub(super) fn read_verified_mesh(
     path: &Path,
     expected_digest: &str,
 ) -> Result<MeshAsset, ProjectError> {
+    read_verified_mesh_report(path, expected_digest).map(|asset| asset.mesh)
+}
+
+pub(super) fn read_verified_mesh_report(
+    path: &Path,
+    expected_digest: &str,
+) -> Result<DecodedMeshAsset, ProjectError> {
     let bytes =
         fs::read(path).map_err(|error| ProjectError::Io(format!("{}: {error}", path.display())))?;
-    let (mesh, digest) = decode_mesh_asset_with_digest(&bytes).map_err(|error| {
+    let asset = decode_mesh_asset_report(&bytes).map_err(|error| {
         ProjectError::CommandInvalid(format!(
             "cannot read mesh asset {}: {error}",
             path.display()
         ))
     })?;
-    if digest != expected_digest {
+    if asset.digest != expected_digest {
         return Err(ProjectError::CommandInvalid(format!(
             "mesh asset {} does not match the manifest",
             path.display()
         )));
     }
-    Ok(mesh)
+    Ok(asset)
 }
 
 pub(super) fn require_volume_file(path: &Path) -> Result<(), ProjectError> {

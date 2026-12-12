@@ -13,10 +13,11 @@ mod indexed;
 mod section;
 mod tet_quality;
 pub use asset::{
-    MESH_ASSET_FORMAT_VERSION, MeshAsset, MeshAssetError, MeshAssetRef, VolumeAssetMetadata,
-    decode_mesh_asset, decode_mesh_asset_with_digest, encode_mesh_asset, encode_mesh_asset_ref,
-    format_asset_digest, mesh_asset_encoded_len, read_indexed_mesh_counts,
-    read_volume_asset_metadata, surface_mesh_expanded_bytes,
+    DecodedMeshAsset, MESH_ASSET_FORMAT_VERSION, MeshAsset, MeshAssetError, MeshAssetRef,
+    VolumeAssetMetadata, decode_mesh_asset, decode_mesh_asset_report,
+    decode_mesh_asset_with_digest, encode_mesh_asset, encode_mesh_asset_ref, format_asset_digest,
+    mesh_asset_encoded_len, read_indexed_mesh_counts, read_volume_asset_metadata,
+    surface_mesh_expanded_bytes,
 };
 pub use cavity_boundary::orient_cavity_boundary;
 pub use gate::{
@@ -32,7 +33,7 @@ pub use indexed::{
     ScalarField,
 };
 pub use section::{TetSection, TetSectionTriangle, section_tet_mesh};
-pub use tet_quality::{QualityDistribution, TetQuality, tet_quality};
+pub use tet_quality::{QualityDistribution, TetQuality, tet_quality, tet_quality_with_threads};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SurfaceMesh {

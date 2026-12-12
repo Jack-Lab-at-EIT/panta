@@ -42,8 +42,17 @@ struct GmshSession {
 
 std::string as_string(rust::Str value) { return {value.data(), value.size()}; }
 
-void set_thread_limits(std::uint32_t threads) {
-    if (threads > 1) {
+using ThreadLimits = std::array<std::uint32_t, kThreadOptions.size()>;
+
+ThreadLimits thread_limits(const panta::ffi::MeshWorkerInputHandle& input) {
+    const auto threads = panta::ffi::mesh_worker_threads(input);
+    const auto threads_3d = panta::ffi::mesh_worker_threads_3d(input);
+    // 1D/2D 的显式上限优先于全局值。传统 Delaunay 的 3D 路径使用全局值，见任务 221。
+    return {threads_3d, threads, threads, threads_3d};
+}
+
+void set_thread_limits(const ThreadLimits& limits) {
+    if (*std::max_element(limits.begin(), limits.end()) > 1) {
         std::string build_options;
         gmsh::option::getString("General.BuildOptions", build_options);
         std::istringstream options(build_options);
@@ -55,19 +64,18 @@ void set_thread_limits(std::uint32_t threads) {
         if (!options)
             throw std::runtime_error("Gmsh SDK lacks OpenMP. Set PANTA_MESH_THREADS=1.");
     }
-    for (const auto* option : kThreadOptions)
-        gmsh::option::setNumber(option, threads);
+    for (std::size_t index = 0; index < kThreadOptions.size(); ++index)
+        gmsh::option::setNumber(kThreadOptions[index], limits[index]);
 }
 
-std::uint32_t checked_thread_limit(const panta::ffi::MeshWorkerInputHandle& input) {
-    const auto threads = panta::ffi::mesh_worker_threads(input);
-    for (const auto* option : kThreadOptions) {
+void verify_thread_limits(const ThreadLimits& limits) {
+    for (std::size_t index = 0; index < kThreadOptions.size(); ++index) {
+        const auto* option = kThreadOptions[index];
         double configured = 0.0;
         gmsh::option::getNumber(option, configured);
-        if (configured != threads)
+        if (configured != limits[index])
             throw std::runtime_error(std::string("Gmsh did not apply ") + option);
     }
-    return threads;
 }
 
 void apply_size(double size_mm) {
@@ -110,11 +118,12 @@ void extract_mesh(const std::vector<int>& face_tags, int volume_tag,
     if (node_tags.empty() || points.size() != node_tags.size() * 3 || tet_nodes.empty())
         throw std::runtime_error("Gmsh produced an empty or malformed volume mesh");
 
+    verify_thread_limits(thread_limits(input));
     double algorithm_3d = 0.0;
     gmsh::option::getNumber("Mesh.Algorithm3D", algorithm_3d);
     const panta::ffi::MeshWorkerAppliedSettings applied{
         rust::String(gmsh_version.data(), gmsh_version.size()), algorithm_3d, surface,
-        checked_thread_limit(input)};
+        panta::ffi::mesh_worker_threads(input)};
     panta::ffi::mesh_worker_write_mesh(
         input, applied, rust::Slice<const std::size_t>(node_tags.data(), node_tags.size()),
         rust::Slice<const double>(points.data(), points.size()),
@@ -278,7 +287,9 @@ int main() {
             if (gmsh_version != expected_version)
                 throw std::runtime_error("expected Gmsh " + std::string(expected_version) +
                                          ", got " + gmsh_version);
-            set_thread_limits(panta::ffi::mesh_worker_threads(*input));
+            const auto limits = thread_limits(*input);
+            set_thread_limits(limits);
+            verify_thread_limits(limits);
             gmsh::option::setNumber("Mesh.Algorithm3D",
                                     panta::ffi::mesh_worker_algorithm_3d(*input));
             const double size_mm = panta::ffi::mesh_worker_max_size_mm(*input);

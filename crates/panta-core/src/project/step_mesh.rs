@@ -1,11 +1,10 @@
 //! 已冻结的 STEP 内容、工程网格发布和只读检查入口。
+use super::compute_budget::budget;
 use super::model::{MeshAssetRef, next_revision};
 use super::{ProjectError, ProjectService, mesh_assets, resolve_asset_path};
 use crate::fsm::open_saved_stl::ActivationCoordinator;
 use panta_file_exchange::export::{self, VtuOutput, VtuProvenance};
-use panta_mesh::{
-    MeshAsset, TetMesh, TetQuality, section_tet_mesh, tet_quality, validate_tet_mesh,
-};
+use panta_mesh::{MeshAsset, TetMesh, TetQuality, section_tet_mesh, tet_quality_with_threads};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs;
@@ -115,9 +114,14 @@ struct StepMeshSource {
 
 impl StepMeshSource {
     fn read(&self) -> Result<TetMesh, ProjectError> {
+        self.read_with_volume().map(|(mesh, _)| mesh)
+    }
+
+    fn read_with_volume(&self) -> Result<(TetMesh, f64), ProjectError> {
         let asset_id = &self.record.id;
         let path = resolve_asset_path(&self.root, &self.relative_path)?;
-        let MeshAsset::Volume(mesh) = mesh_assets::read_verified_mesh(&path, &self.digest)? else {
+        let asset = mesh_assets::read_verified_mesh_report(&path, &self.digest)?;
+        let (MeshAsset::Volume(mesh), Some(volume)) = (asset.mesh, asset.volume_mm3) else {
             return Err(invalid(format!("mesh asset {asset_id} is not a volume")));
         };
         if mesh.region_count != 1
@@ -128,7 +132,7 @@ impl StepMeshSource {
                 "mesh asset {asset_id} does not match the manifest"
             )));
         }
-        Ok(mesh)
+        Ok((mesh, volume))
     }
 }
 
@@ -298,9 +302,27 @@ impl ProjectService {
         &self,
         asset_id: &str,
     ) -> Result<(TetQuality, f64, usize), ProjectError> {
-        let (_, mesh) = self.read_generated_step_mesh(asset_id)?;
-        let volume = validate_tet_mesh(&mesh).volume_mm3;
-        let quality = tet_quality(&mesh).map_err(ProjectError::CommandInvalid)?;
+        let source = self.generated_step_mesh_source(asset_id)?;
+        let acquire = |max_threads| {
+            budget().reserve(1, max_threads, || false).map_err(|error| {
+                invalid(format!(
+                    "cannot reserve CPU for tetrahedron quality: {error}"
+                ))
+            })
+        };
+        let decode = acquire(1)?;
+        let (mesh, volume) = source.read_with_volume()?;
+        // 小网格沿用解码额度。大网格先归还额度，再排队申请并行计算。
+        let permit = if mesh.tets.len() < 10_000 {
+            decode
+        } else {
+            drop(decode);
+            acquire(budget().limit().min(6))?
+        };
+        let threads = std::num::NonZeroUsize::new(permit.threads() as usize)
+            .ok_or_else(|| invalid("CPU permit did not include a calling thread"))?;
+        let quality =
+            tet_quality_with_threads(&mesh, threads).map_err(ProjectError::CommandInvalid)?;
         Ok((quality, volume, mesh.tets.len()))
     }
 
