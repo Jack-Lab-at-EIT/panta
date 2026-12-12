@@ -117,7 +117,7 @@ values:
   dialog-action-width: int = 92
   dialog-action-spacing: int = 5
   settings-dialog-width: int = 760
-  settings-dialog-height: int = 540
+  settings-dialog-height: int = 610
   settings-dialog-sidebar-width: int = 180
   form-control-height: int = 30
   profile-plot-height: int = 140

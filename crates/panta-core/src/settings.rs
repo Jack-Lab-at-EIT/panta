@@ -28,6 +28,8 @@ pub struct UserSettings {
     pub fraction_colormap: String,
     pub invert_rotation_x: bool,
     pub invert_rotation_y: bool,
+    /// 网格线程数；0 表示按主机和 SDK 能力自动选择。
+    pub mesh_threads: u32,
     pub window_width: u32,
     pub window_height: u32,
     pub window_maximized: bool,
@@ -45,6 +47,7 @@ impl Default for UserSettings {
             fraction_colormap: FRACTION_COLORMAPS[0].to_owned(),
             invert_rotation_x: false,
             invert_rotation_y: false,
+            mesh_threads: 0,
             window_width: DEFAULT_WINDOW_WIDTH,
             window_height: DEFAULT_WINDOW_HEIGHT,
             window_maximized: true,
@@ -218,6 +221,7 @@ mod tests {
         assert_eq!(service.current().pressure_colormap, "coolwarm");
         assert_eq!(service.current().temperature_colormap, "inferno");
         assert_eq!(service.current().fraction_colormap, "Blues");
+        assert_eq!(service.current().mesh_threads, 0);
         assert!(service.current().window_maximized);
         assert!(service.current().recent_project_paths.is_empty());
         assert_eq!(
@@ -287,6 +291,7 @@ mod tests {
         candidate.window_width = 1440;
         candidate.window_height = 900;
         candidate.window_maximized = false;
+        candidate.mesh_threads = 4;
         candidate
             .recent_project_paths
             .push(absolute_path("one.panta"));
@@ -299,6 +304,17 @@ mod tests {
             Err(SettingsError::InvalidLanguage("fr".into()))
         );
         assert_eq!(service.current(), &candidate);
+        Ok(())
+    }
+
+    #[test]
+    fn mesh_thread_preference_preserves_portable_values() -> Result<(), SettingsError> {
+        let mut service = SettingsService::default();
+        let mut candidate = service.current().clone();
+        candidate.mesh_threads = u32::MAX;
+        service.commit(candidate.clone())?;
+        assert_eq!(service.current().mesh_threads, u32::MAX);
+        assert_eq!(service.validate(candidate.clone())?, candidate);
         Ok(())
     }
 

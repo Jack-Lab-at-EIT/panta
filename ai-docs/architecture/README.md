@@ -16,6 +16,7 @@
 | 导入模型、网格修订与结果 | [零件工作区 UI/UX 设计](imported-model-workspace.md) | 规划 |
 | STEP、拓扑与 OCCT | [几何模型](geometry.md) | 本仓库 |
 | 外部格式的解析、导入与导出 | [File Exchange 文件交换](file-exchange.md) | 当前支持范围与模块边界 |
+| CAE 多核计算 | [CPU 并行设计](../modules/cpu-parallelism.md) | 规划中的计算预算、线程所有权和复现约束 |
 | Solid 3D 与 Dual Domain、Mesh IR、Gmsh、资产修订与旁置存储 | [网格](mesh.md) | 本仓库；持久化与按需加载见 [088](../task/088-mesh-asset-sidecar-storage.md) |
 | VTK、视口与字段 | [可视化](visualization.md) | 本仓库 |
 | Rust、工程与持久化 | [应用平台与存储](application-and-storage.md) | 本仓库 |

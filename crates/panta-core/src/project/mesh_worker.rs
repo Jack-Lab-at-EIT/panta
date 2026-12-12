@@ -15,7 +15,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use yuki_platform::{filesystem::create_dir_with_unix_mode, process::spawn_background};
 
-const PROTOCOL_VERSION: u32 = 3;
+mod cpu;
+
+const PROTOCOL_VERSION: u32 = 4;
 const WORKER_ENV: &str = "PANTA_MESH_WORKER_EXECUTABLE";
 const REQUEST_FILE: &str = "request.json";
 const RECEIPT_FILE: &str = "receipt.json";
@@ -34,6 +36,7 @@ static NEXT_REQUEST: AtomicU64 = AtomicU64::new(0);
 #[serde(deny_unknown_fields)]
 struct RecipeConfig {
     gmsh_version: String,
+    openmp: bool,
     algorithm: Algorithm3d,
     revision: u32,
 }
@@ -55,6 +58,7 @@ impl Algorithm3d {
 struct Recipe {
     id: String,
     gmsh_version: String,
+    openmp: bool,
     algorithm_3d: f64,
 }
 
@@ -72,6 +76,7 @@ fn recipe() -> io::Result<&'static Recipe> {
             Ok(Recipe {
                 id,
                 gmsh_version: config.gmsh_version,
+                openmp: config.openmp,
                 algorithm_3d,
             })
         })
@@ -79,8 +84,22 @@ fn recipe() -> io::Result<&'static Recipe> {
         .map_err(|error| invalid_data(format!("invalid embedded Gmsh recipe: {error}")))
 }
 
-pub(super) fn current_recipe_id() -> io::Result<&'static str> {
-    Ok(&recipe()?.id)
+/// 返回桌面可选的最大线程数和自动线程数。
+pub fn mesh_thread_limits() -> (u32, u32) {
+    cpu::thread_limits(recipe().is_ok_and(|recipe| recipe.openmp))
+}
+
+pub(super) fn configured_threads(preference: u32) -> io::Result<u32> {
+    cpu::configured_threads(recipe()?.openmp, preference)
+}
+
+pub(super) fn recipe_id(threads: u32) -> io::Result<String> {
+    let recipe = recipe()?;
+    Ok(if threads == 1 {
+        recipe.id.clone()
+    } else {
+        format!("{}-t{threads}", recipe.id)
+    })
 }
 
 /// 计算实际采用的表面处理方式，存入已发布网格的来源记录。
@@ -126,6 +145,7 @@ struct Request {
     request_id: String,
     source: SourceKind,
     max_size_mm: f64,
+    threads: u32,
     recipe: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     surface_digest: Option<String>,
@@ -168,6 +188,8 @@ impl MeshWorkerInput {
             || directory.file_name().and_then(|name| name.to_str()) != Some(&request.request_id)
             || !request.max_size_mm.is_finite()
             || request.max_size_mm <= 0.0
+            || request.threads == 0
+            || request.threads > i32::MAX as u32
         {
             return Err(invalid_data("invalid mesh worker request"));
         }
@@ -181,7 +203,7 @@ impl MeshWorkerInput {
 
     /// 验证冻结输入并准备离散表面数组；调用方负责把错误写入失败回执。
     pub fn prepare(&mut self) -> io::Result<()> {
-        if self.request.recipe != current_recipe_id()? {
+        if self.request.recipe != recipe_id(self.request.threads)? {
             return Err(invalid_data(
                 "mesh worker request has an incompatible recipe",
             ));
@@ -221,6 +243,11 @@ impl MeshWorkerInput {
         self.request.max_size_mm
     }
 
+    /// 父进程在请求中冻结的 Gmsh 全局和阶段线程上限。
+    pub fn threads(&self) -> u32 {
+        self.request.threads
+    }
+
     pub fn algorithm_3d(&self) -> io::Result<f64> {
         Ok(recipe()?.algorithm_3d)
     }
@@ -238,17 +265,18 @@ impl MeshWorkerInput {
     /// 完整写入候选后提交带身份和摘要的成功回执。
     pub fn write_mesh(
         &self,
-        applied: (&str, f64, MeshSurfaceStrategy),
+        applied: (&str, f64, MeshSurfaceStrategy, u32),
         node_tags: &[usize],
         points: &[f64],
         tet_nodes: &[usize],
         tri_nodes: &[usize],
         boundary_group_ends: &[usize],
     ) -> io::Result<()> {
-        let (gmsh_version, algorithm_3d, surface) = applied;
+        let (gmsh_version, algorithm_3d, surface, threads) = applied;
         let recipe = recipe()?;
         if gmsh_version != recipe.gmsh_version
             || algorithm_3d != recipe.algorithm_3d
+            || threads != self.request.threads
             || !self.request.source.accepts_surface_strategy(surface)
         {
             return Err(invalid_data(
@@ -270,7 +298,7 @@ impl MeshWorkerInput {
             artifact: MESH_FILE.to_owned(),
             digest,
             metadata: MeshWorkerMetadata {
-                recipe: recipe.id.clone(),
+                recipe: recipe_id(threads)?,
                 surface,
             },
         })
@@ -320,6 +348,7 @@ fn compute_import(request: &PreparedImportVolumeMesh) -> Result<MeshWorkerResult
         source,
         surface_digest,
         request.max_size_mm(),
+        request.threads(),
         &cancelled,
     )
 }
@@ -333,6 +362,7 @@ pub(super) fn run_step(bytes: &[u8], max_size_mm: f64) -> Result<MeshWorkerResul
         SourceKind::Step,
         None,
         max_size_mm,
+        configured_threads(0).map_err(|error| failure("configure mesh worker", error))?,
         &AtomicBool::new(false),
     )
 }
@@ -342,6 +372,7 @@ fn compute(
     source: SourceKind,
     surface_digest: Option<String>,
     max_size_mm: f64,
+    threads: u32,
     cancelled: &AtomicBool,
 ) -> Result<MeshWorkerResult, ProjectError> {
     let request = Request {
@@ -349,9 +380,8 @@ fn compute(
         request_id: stage.id.clone(),
         source,
         max_size_mm,
-        recipe: current_recipe_id()
-            .map_err(|error| failure("read mesh worker recipe", error))?
-            .to_owned(),
+        threads,
+        recipe: recipe_id(threads).map_err(|error| failure("read mesh worker recipe", error))?,
         surface_digest,
     };
     let executable = resolve_worker_executable()?;
@@ -418,6 +448,13 @@ fn run_worker(
 ) -> Result<Outcome, ProjectError> {
     write_control(&stage.path.join(REQUEST_FILE), request)
         .map_err(|error| failure("write mesh worker request", error))?;
+    stage.cpu = Some(cpu::budget().reserve(request.threads, cancelled)?);
+    let threads = request.threads.to_string();
+    command
+        .env("OMP_NUM_THREADS", &threads)
+        .env("OMP_THREAD_LIMIT", &threads)
+        .env("OMP_DYNAMIC", "FALSE")
+        .env("OMP_MAX_ACTIVE_LEVELS", "1");
     run_process(stage, command, cancelled, timeout)?;
     read_outcome(&stage.path, request).map_err(|error| failure("invalid mesh worker result", error))
 }
@@ -593,6 +630,7 @@ struct Stage {
     id: String,
     path: PathBuf,
     cleanup: bool,
+    cpu: Option<cpu::MeshCpuPermit<'static>>,
 }
 
 impl Stage {
@@ -613,6 +651,7 @@ impl Stage {
                         id,
                         path,
                         cleanup: true,
+                        cpu: None,
                     });
                 }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -628,10 +667,20 @@ impl Stage {
     fn defer_cleanup(&mut self, mut child: Child) {
         self.cleanup = false;
         let path = self.path.clone();
+        let threads = self.cpu.take().map(cpu::MeshCpuPermit::transfer_to_reaper);
         if let Err(error) = std::thread::Builder::new().spawn(move || match child.wait() {
-            Ok(_) => remove_stage(&path),
-            Err(error) => eprintln!("panta mesh worker: cannot reap {}: {error}", child.id()),
+            Ok(_) => {
+                if let Some(threads) = threads {
+                    cpu::budget().release(threads);
+                }
+                remove_stage(&path);
+            }
+            Err(error) => {
+                cpu::budget().disable();
+                eprintln!("panta mesh worker: cannot reap {}: {error}", child.id());
+            }
         }) {
+            cpu::budget().disable();
             eprintln!("panta mesh worker: cannot schedule reaping: {error}");
         }
     }

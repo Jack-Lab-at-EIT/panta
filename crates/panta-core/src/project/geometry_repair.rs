@@ -692,7 +692,8 @@ mod tests {
     fn repaired_unresolved_step_generates_per_ordinal_and_does_not_replace_original_binding()
     -> Result<(), Box<dyn std::error::Error>> {
         use crate::project::mesh_worker::{
-            MeshSurfaceStrategy, MeshWorkerMetadata, MeshWorkerResult, current_recipe_id,
+            MeshSurfaceStrategy, MeshWorkerMetadata, MeshWorkerResult, configured_threads,
+            recipe_id,
         };
         use panta_mesh::{SurfaceTriangle, TetMesh, Tetrahedron};
         let fixture = temp_directory::Fixture::new()?;
@@ -756,11 +757,12 @@ mod tests {
         };
         let mut assets = Vec::new();
         for ordinal in [1, 2] {
-            let prepared = service.begin_import_volume_mesh_from_geometry(&part, ordinal, 1.5)?;
+            let prepared =
+                service.begin_import_volume_mesh_from_geometry(&part, ordinal, 1.5, 0)?;
             let completion = prepared.finish_computed(Ok(MeshWorkerResult {
                 mesh: volume.clone(),
                 metadata: MeshWorkerMetadata {
-                    recipe: current_recipe_id()?.to_owned(),
+                    recipe: recipe_id(configured_threads(0)?)?,
                     surface: MeshSurfaceStrategy::Cad,
                 },
             }));

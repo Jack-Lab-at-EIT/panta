@@ -5,6 +5,9 @@
 #include <QDir>
 #include <QFile>
 #include <QJSEngine>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonParseError>
 #include <QObject>
 #include <QQmlComponent>
 #include <QQmlContext>
@@ -19,6 +22,7 @@
 #include <QtQml/qqml.h>
 #include <QtTest/qtest.h>
 #include <memory>
+#include <panta_platform_ffi.h>
 #include <qcontainerfwd.h>
 #include <qtestcase.h>
 #include <qtmetamacros.h>
@@ -73,14 +77,14 @@ class SettingsTest final : public QObject {
         QVERIFY(errors.isValid());
 
         QVERIFY(!settings->applyPreferences(QStringLiteral("fr"), settings->resultColormaps(),
-                                            false, false));
+                                            false, false, settings->meshThreads()));
         QVERIFY(settings->settingsError().startsWith(QStringLiteral("settings.invalid_language")));
         QCOMPARE(settings->language(), QStringLiteral("en"));
         QCOMPARE(changed.count(), 0);
         QCOMPARE(textObject->property("label").toString(), QStringLiteral("Ready"));
 
         QVERIFY2(settings->applyPreferences(QStringLiteral("zh-CN"), settings->resultColormaps(),
-                                            false, false),
+                                            false, false, settings->meshThreads()),
                  qPrintable(settings->settingsError()));
         QCOMPARE(settings->language(), QStringLiteral("zh-CN"));
         QCOMPARE(changed.count(), 1);
@@ -92,20 +96,20 @@ class SettingsTest final : public QObject {
                  QStringLiteral("请输入有效的工程名称。"));
 
         QVERIFY(!settings->applyPreferences(QStringLiteral("zh_CN"), settings->resultColormaps(),
-                                            false, false));
+                                            false, false, settings->meshThreads()));
         QCOMPARE(settings->language(), QStringLiteral("zh-CN"));
         QCOMPARE(QCoreApplication::translate("App", "Ready"), QStringLiteral("就绪"));
         QCOMPARE(textObject->property("label").toString(), QStringLiteral("就绪"));
 
         const QString invalidEncoding(QChar(0xD800));
         QVERIFY(!settings->applyPreferences(invalidEncoding, settings->resultColormaps(), false,
-                                            false));
+                                            false, settings->meshThreads()));
         QCOMPARE(settings->settingsError(), QStringLiteral("settings.invalid_utf8"));
         QCOMPARE(settings->language(), QStringLiteral("zh-CN"));
         QCOMPARE(textObject->property("label").toString(), QStringLiteral("就绪"));
 
         QVERIFY(settings->applyPreferences(QStringLiteral("en"), settings->resultColormaps(), false,
-                                           false));
+                                           false, settings->meshThreads()));
         QCOMPARE(settings->language(), QStringLiteral("en"));
         QCOMPARE(changed.count(), 2);
         QCOMPARE(QCoreApplication::translate("App", "Ready"), QStringLiteral("Ready"));
@@ -138,7 +142,7 @@ class SettingsTest final : public QObject {
         {
             Settings writer(settingsPath);
             QVERIFY(writer.applyPreferences(QStringLiteral("zh-CN"), writer.resultColormaps(),
-                                            false, false));
+                                            false, false, writer.meshThreads()));
             QCOMPARE(QCoreApplication::translate("App", "Ready"), QStringLiteral("就绪"));
         }
         QCOMPARE(QCoreApplication::translate("App", "Ready"), QStringLiteral("Ready"));
@@ -177,6 +181,7 @@ class SettingsTest final : public QObject {
             QVERIFY(!settings.invertRotationY());
             QCOMPARE(settings.themeId(), QStringLiteral("dark"));
             QCOMPARE(settings.windowWidth(), 1560);
+            QCOMPARE(settings.meshThreads(), 0);
             QCOMPARE(QSettings(file, QSettings::IniFormat).value(key).toString(), original);
             const auto choices = settings.colormapOptions();
             QCOMPARE(choices.keys(), defaults.keys());
@@ -193,7 +198,8 @@ class SettingsTest final : public QObject {
             QSignalSpy rotation_changed(&settings, &Settings::viewportRotationChanged);
             auto invalid = selected;
             invalid[QStringLiteral("pressure")] = QStringLiteral("inferno");
-            QVERIFY(!settings.applyPreferences(QStringLiteral("zh-CN"), invalid, true, true));
+            QVERIFY(!settings.applyPreferences(QStringLiteral("zh-CN"), invalid, true, true,
+                                               settings.meshThreads()));
             QCOMPARE(settings.language(), QStringLiteral("en"));
             QCOMPARE(settings.resultColormaps(), defaults);
             QCOMPARE(QSettings(file, QSettings::IniFormat).value(key).toString(), original);
@@ -202,7 +208,8 @@ class SettingsTest final : public QObject {
             QVERIFY(!settings.invertRotationX());
             QVERIFY(!settings.invertRotationY());
 
-            QVERIFY(settings.applyPreferences(QStringLiteral("zh-CN"), selected, true, false));
+            QVERIFY(settings.applyPreferences(QStringLiteral("zh-CN"), selected, true, false,
+                                              settings.meshThreads()));
             QCOMPARE(settings.language(), QStringLiteral("zh-CN"));
             QCOMPARE(settings.resultColormaps(), selected);
             QCOMPARE(changed.count(), 1);
@@ -221,9 +228,66 @@ class SettingsTest final : public QObject {
         QVERIFY(restored.invertRotationX());
         QVERIFY(!restored.invertRotationY());
         selected[QStringLiteral("pressure")] = QStringLiteral("viridis");
-        QVERIFY(restored.applyPreferences(restored.language(), selected, true, true));
+        QVERIFY(restored.applyPreferences(restored.language(), selected, true, true,
+                                          restored.meshThreads()));
         QCOMPARE(restored.resultColormaps(), selected);
         QVERIFY(restored.invertRotationY());
+    }
+
+    void mesh_thread_preference_validates_round_trips_and_preserves_portable_values() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString file = dir.filePath(QStringLiteral("settings.ini"));
+        const auto limits = panta::ffi::settings_service_mesh_thread_limits();
+        QVERIFY(limits.maximum >= 1);
+        QVERIFY(limits.automatic >= 1);
+        {
+            Settings settings(file);
+            QCOMPARE(settings.meshThreads(), 0);
+            QCOMPARE(settings.meshThreadLimit(), static_cast<int>(limits.maximum));
+            QCOMPARE(settings.automaticMeshThreads(), static_cast<int>(limits.automatic));
+            const int selected = limits.maximum >= 2 ? 2 : 1;
+            QVERIFY(settings.applyPreferences(settings.language(), settings.resultColormaps(),
+                                              settings.invertRotationX(),
+                                              settings.invertRotationY(), selected));
+            QCOMPARE(settings.meshThreads(), selected);
+            QVERIFY(!settings.applyPreferences(settings.language(), settings.resultColormaps(),
+                                               false, false, -1));
+            QVERIFY(!settings.applyPreferences(settings.language(), settings.resultColormaps(),
+                                               false, false, settings.meshThreadLimit() + 1));
+            QCOMPARE(settings.meshThreads(), selected);
+        }
+        {
+            Settings restored(file);
+            QCOMPARE(restored.meshThreads(), limits.maximum >= 2 ? 2 : 1);
+            QVERIFY(restored.settingsError().isEmpty());
+        }
+
+        const QString key = QStringLiteral("preferences/snapshot");
+        {
+            QSettings stored(file, QSettings::IniFormat);
+            QJsonParseError parseError;
+            auto object =
+                QJsonDocument::fromJson(stored.value(key).toString().toUtf8(), &parseError)
+                    .object();
+            QVERIFY(parseError.error == QJsonParseError::NoError);
+            object.insert(QStringLiteral("meshThreads"), static_cast<double>(limits.maximum + 100));
+            stored.setValue(
+                key, QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact)));
+            stored.sync();
+        }
+        {
+            Settings portable(file);
+            QCOMPARE(portable.meshThreads(), portable.meshThreadLimit());
+            QVERIFY(portable.applyPreferences(QStringLiteral("zh-CN"), portable.resultColormaps(),
+                                              portable.invertRotationX(),
+                                              portable.invertRotationY(), portable.meshThreads()));
+            QSettings stored(file, QSettings::IniFormat);
+            const auto object =
+                QJsonDocument::fromJson(stored.value(key).toString().toUtf8()).object();
+            QCOMPARE(object.value(QStringLiteral("meshThreads")).toInt(),
+                     static_cast<int>(limits.maximum + 100));
+        }
     }
 
     void corrupt_colormaps_are_preserved_data() {
@@ -253,7 +317,7 @@ class SettingsTest final : public QObject {
         Settings settings(file);
         QVERIFY(!settings.settingsError().isEmpty());
         QVERIFY(!settings.applyPreferences(QStringLiteral("zh-CN"), settings.resultColormaps(),
-                                           false, false));
+                                           false, false, settings.meshThreads()));
         QCOMPARE(QSettings(file, QSettings::IniFormat).value(key).toString(), original);
     }
 
@@ -295,7 +359,7 @@ class SettingsTest final : public QObject {
         Settings settings(settingsPath);
         QVERIFY(settings.settingsError().isEmpty());
         QVERIFY(settings.applyPreferences(QStringLiteral("zh-CN"), settings.resultColormaps(), true,
-                                          false));
+                                          false, settings.meshThreads()));
         QCOMPARE(settings.language(), QStringLiteral("zh-CN"));
         QCOMPARE(QCoreApplication::translate("App", "Ready"), QStringLiteral("就绪"));
 
@@ -307,7 +371,8 @@ class SettingsTest final : public QObject {
         const auto previousMaps = settings.resultColormaps();
         auto nextMaps = previousMaps;
         nextMaps[QStringLiteral("fraction")] = QStringLiteral("cividis");
-        QVERIFY(!settings.applyPreferences(QStringLiteral("en"), nextMaps, false, true));
+        QVERIFY(!settings.applyPreferences(QStringLiteral("en"), nextMaps, false, true,
+                                           settings.meshThreads()));
         QCOMPARE(settings.resultColormaps(), previousMaps);
         QVERIFY(settings.invertRotationX());
         QVERIFY(!settings.invertRotationY());

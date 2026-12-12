@@ -4,8 +4,10 @@
 #include "shape_repository_internal.hpp"
 #include <TopoDS_Shape.hxx>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -14,6 +16,7 @@
 #include <numbers>
 #include <panta/geometry/geometry_import.hpp>
 #include <rust/cxx.h>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -25,6 +28,8 @@ namespace {
 constexpr int kTriangle3 = 2;
 constexpr int kTetrahedron4 = 4;
 constexpr int kLine2 = 1;
+constexpr std::array kThreadOptions{"General.NumThreads", "Mesh.MaxNumThreads1D",
+                                    "Mesh.MaxNumThreads2D", "Mesh.MaxNumThreads3D"};
 
 struct GmshSession {
     GmshSession() {
@@ -36,6 +41,34 @@ struct GmshSession {
 };
 
 std::string as_string(rust::Str value) { return {value.data(), value.size()}; }
+
+void set_thread_limits(std::uint32_t threads) {
+    if (threads > 1) {
+        std::string build_options;
+        gmsh::option::getString("General.BuildOptions", build_options);
+        std::istringstream options(build_options);
+        std::string option;
+        while (options >> option) {
+            if (option == "OpenMP" || option.starts_with("OpenMP["))
+                break;
+        }
+        if (!options)
+            throw std::runtime_error("Gmsh SDK lacks OpenMP. Set PANTA_MESH_THREADS=1.");
+    }
+    for (const auto* option : kThreadOptions)
+        gmsh::option::setNumber(option, threads);
+}
+
+std::uint32_t checked_thread_limit(const panta::ffi::MeshWorkerInputHandle& input) {
+    const auto threads = panta::ffi::mesh_worker_threads(input);
+    for (const auto* option : kThreadOptions) {
+        double configured = 0.0;
+        gmsh::option::getNumber(option, configured);
+        if (configured != threads)
+            throw std::runtime_error(std::string("Gmsh did not apply ") + option);
+    }
+    return threads;
+}
 
 void apply_size(double size_mm) {
     if (!(size_mm > 0.0) || !std::isfinite(size_mm))
@@ -80,7 +113,8 @@ void extract_mesh(const std::vector<int>& face_tags, int volume_tag,
     double algorithm_3d = 0.0;
     gmsh::option::getNumber("Mesh.Algorithm3D", algorithm_3d);
     const panta::ffi::MeshWorkerAppliedSettings applied{
-        rust::String(gmsh_version.data(), gmsh_version.size()), algorithm_3d, surface};
+        rust::String(gmsh_version.data(), gmsh_version.size()), algorithm_3d, surface,
+        checked_thread_limit(input)};
     panta::ffi::mesh_worker_write_mesh(
         input, applied, rust::Slice<const std::size_t>(node_tags.data(), node_tags.size()),
         rust::Slice<const double>(points.data(), points.size()),
@@ -244,6 +278,7 @@ int main() {
             if (gmsh_version != expected_version)
                 throw std::runtime_error("expected Gmsh " + std::string(expected_version) +
                                          ", got " + gmsh_version);
+            set_thread_limits(panta::ffi::mesh_worker_threads(*input));
             gmsh::option::setNumber("Mesh.Algorithm3D",
                                     panta::ffi::mesh_worker_algorithm_3d(*input));
             const double size_mm = panta::ffi::mesh_worker_max_size_mm(*input);

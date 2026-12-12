@@ -183,6 +183,7 @@ ApplicationWindow {
     ProjectViewModel {
         id: projectViewModel
         objectName: "projectModel"
+        meshThreads: Settings.meshThreads
         fillResultController: fillController
         onPlanSettingsChanged: shellWindow.bindFillPlan()
         onActiveDocumentChanged: shellWindow.bindFillPlan()

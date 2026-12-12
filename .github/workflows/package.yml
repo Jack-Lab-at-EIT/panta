@@ -208,8 +208,15 @@ jobs:
 
           if [[ "$RUNNER_OS" == "macOS" ]]; then
             resource_dir="$PACKAGE_DIR/panta.app/Contents/Resources"
+            test -f "$PACKAGE_DIR/panta.app/Contents/Frameworks/libomp.dylib"
           else
             resource_dir="$PACKAGE_DIR/share/panta"
+            if [[ "$RUNNER_OS" == "Windows" ]]; then
+              test -f "$PACKAGE_DIR/bin/libomp.dll"
+            fi
+          fi
+          if [[ "$RUNNER_OS" != "Linux" ]]; then
+            test -s "$resource_dir/licenses/LLVM-OpenMP/LICENSE.TXT"
           fi
 
           for license in \

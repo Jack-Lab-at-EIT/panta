@@ -6,6 +6,8 @@
   const language = dialog.querySelector("[data-settings-language]");
   const languageError = dialog.querySelector("[data-settings-error]");
   const preferencesError = dialog.querySelector("[data-preferences-error]");
+  const meshThreads = document.getElementById("settings-mesh-threads");
+  const threadLimit = Math.max(1, navigator.hardwareConcurrency - 1);
   const rotationChecks = [...dialog.querySelectorAll('.settings-viewport-rotation input[type="checkbox"]')];
   const template = document.getElementById("colormap-row");
   const pickers = new Map();
@@ -29,6 +31,11 @@
   for (const checkbox of rotationChecks) {
     checkbox.addEventListener("change", () => { preferencesError.hidden = true; });
   }
+  meshThreads.add(new Option(`Auto (up to ${Math.min(6, threadLimit)})`, "0"));
+  for (let count = 1; count <= threadLimit; count++) {
+    meshThreads.add(new Option(String(count), String(count)));
+  }
+  meshThreads.addEventListener("change", () => { preferencesError.hidden = true; });
 
   for (const [field, options] of Object.entries(resultColormaps.options)) {
     const row = template.content.firstElementChild.cloneNode(true);
@@ -59,6 +66,7 @@
       preview();
     }
     for (const checkbox of rotationChecks) checkbox.checked = committedPreferences[checkbox.name];
+    meshThreads.value = String(Math.min(committedPreferences.meshThreads, threadLimit));
     language.value = committedLanguage;
     languageError.hidden = true;
     preferencesError.hidden = true;
@@ -75,6 +83,7 @@
     const draft = [
       ...[...pickers].map(([field, { select }]) => [field, select.value]),
       ...rotationChecks.map(checkbox => [checkbox.name, checkbox.checked]),
+      [meshThreads.name, Number(meshThreads.value)],
     ];
     const changes = draft.filter(([field, value]) => value !== committedPreferences[field]);
     if (changes.length) {

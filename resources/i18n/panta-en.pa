@@ -2393,6 +2393,22 @@ default-colormap:
   src: %1 (default)
   tr: %1 (default)
 
+meshing:
+  src: Meshing
+  tr: Meshing
+
+mesh-threads:
+  src: Mesh threads
+  tr: Mesh threads
+
+auto-mesh-threads:
+  src: Auto (up to %1)
+  tr: Auto (up to %1)
+
+mesh-threads-help:
+  src: Applies to new mesh generation jobs.
+  tr: Applies to new mesh generation jobs.
+
 result-colormaps-unavailable:
   src: Result colormap settings are unavailable in this build.
   tr: Result colormap settings are unavailable in this build.

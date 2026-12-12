@@ -24,6 +24,11 @@ pub(super) fn settings_service_supported_languages() -> Vec<String> {
     owned_strings(panta_core::language::LanguageService::supported_locales())
 }
 
+pub(super) fn settings_service_mesh_thread_limits() -> crate::bridge::MeshThreadLimits {
+    let (maximum, automatic) = panta_core::project::mesh_worker::mesh_thread_limits();
+    crate::bridge::MeshThreadLimits { maximum, automatic }
+}
+
 fn owned_strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| (*value).to_owned()).collect()
 }
@@ -79,6 +84,7 @@ fn from_snapshot(snapshot: &crate::bridge::UserSettingsSnapshot) -> UserSettings
         fraction_colormap: snapshot.fraction_colormap.clone(),
         invert_rotation_x: snapshot.invert_rotation_x,
         invert_rotation_y: snapshot.invert_rotation_y,
+        mesh_threads: snapshot.mesh_threads,
         window_width: snapshot.window_width,
         window_height: snapshot.window_height,
         window_maximized: snapshot.window_maximized,
@@ -96,6 +102,7 @@ fn to_snapshot(settings: &UserSettings) -> crate::bridge::UserSettingsSnapshot {
         fraction_colormap: settings.fraction_colormap.clone(),
         invert_rotation_x: settings.invert_rotation_x,
         invert_rotation_y: settings.invert_rotation_y,
+        mesh_threads: settings.mesh_threads,
         window_width: settings.window_width,
         window_height: settings.window_height,
         window_maximized: settings.window_maximized,
@@ -107,8 +114,8 @@ fn to_snapshot(settings: &UserSettings) -> crate::bridge::UserSettingsSnapshot {
 mod tests {
     use super::{
         settings_service_candidate_recent_project, settings_service_colormap_options,
-        settings_service_commit, settings_service_current, settings_service_new,
-        settings_service_supported_languages, settings_service_validate,
+        settings_service_commit, settings_service_current, settings_service_mesh_thread_limits,
+        settings_service_new, settings_service_supported_languages, settings_service_validate,
     };
     use crate::bridge::UserSettingsSnapshot;
 
@@ -119,7 +126,11 @@ mod tests {
         assert_eq!(original.theme_id, "light");
         assert_eq!(original.language, "en");
         assert!(!original.invert_rotation_x && !original.invert_rotation_y);
+        assert_eq!(original.mesh_threads, 0);
         assert!(settings_service_supported_languages().contains(&"zh-CN".to_owned()));
+        let limits = settings_service_mesh_thread_limits();
+        assert!(limits.maximum >= 1);
+        assert!((1..=limits.maximum).contains(&limits.automatic));
 
         let mut candidate = original.clone();
         candidate.theme_id = "dark".to_owned();
@@ -131,6 +142,7 @@ mod tests {
         candidate.window_width = 1440;
         candidate.window_height = 900;
         candidate.window_maximized = false;
+        candidate.mesh_threads = 4;
         let validated = settings_service_validate(&service, &candidate)?;
         assert_eq!(settings_service_current(&service), original);
         assert_eq!(validated, candidate);

@@ -27,3 +27,4 @@
 | 打包后软件内增量更新、签名、回滚 | [软件内增量更新](incremental-updates.md) | [037](../task/037-incremental-update-foundation.md) |
 | VTK、OCCT 和 Gmsh 预编译 SDK 与受信制品 | [Native 依赖供给](native-dependency-supply.md) | [031](../task/031-prebuilt-native-dependencies.md)、[038](../task/038-native-sdk-artifact-production.md)、[202](../task/202-occt-sdk-upgrade.md) |
 | 性能基线、剖析与回归对比（开发侧，非 CI 门禁） | [性能测试与剖析](performance.md) | [048](../task/048-performance-testing.md) |
+| 多核计算预算、结果复现与库并行（规划） | [CAE 多核计算](cpu-parallelism.md) | [多核性能队列](../task-index.md#多核性能队列) |

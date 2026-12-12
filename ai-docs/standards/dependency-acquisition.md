@@ -25,7 +25,7 @@
 
 Linux x86_64 托管 SDK 以 Ubuntu 24.04 / glibc 2.39 为基线。本地构建的最小宿主前置包括 C 链接器、`pkg-config`、GL、xkbcommon、Wayland client / cursor、协议 XML 和 `wayland-scanner`。在仓库根目录运行 [宿主包检查](../../.github/actions/linux-gl-prereqs/host-packages.sh) 的 `--check`，或用 `--install-command` 查看包管理器命令。命令根据 `/etc/os-release` 识别 Fedora、Ubuntu、Debian、Arch Linux 和 openSUSE Tumbleweed，也接受显式发行版 ID。Debian 需使用满足 glibc 基线的版本，例如 Debian 13。Rustup 和 Git 另按快速开始准备。
 
-桌面运行需要 Wayland 会话、可用的 EGL/OpenGL 驱动和 Vulkan ICD。优先使用发行版为当前 GPU 提供的驱动。AMD/Intel 的 Mesa Vulkan 软件包在 Fedora 和 Ubuntu/Debian 称为 `mesa-vulkan-drivers`，Arch Linux 按 GPU 选择 `vulkan-radeon` 或 `vulkan-intel`，openSUSE 按显卡选择其 Mesa Vulkan 实现。NVIDIA 应使用相应驱动的 ICD。宿主检查覆盖构建工具与开发文件，GPU 渲染由真实窗口单独验收。
+桌面运行需要 Wayland 会话、可用的 EGL/OpenGL 驱动和 Vulkan ICD。优先使用发行版为当前 GPU 提供的驱动。AMD/Intel 的 Mesa Vulkan 软件包在 Fedora 和 Ubuntu/Debian 称为 `mesa-vulkan-drivers`，Arch Linux 按 GPU 选择 `vulkan-radeon` 或 `vulkan-intel`，openSUSE 按显卡选择其 Mesa Vulkan 实现。NVIDIA 应使用相应驱动的 ICD。Gmsh 网格 worker 需要系统 `libgomp.so.1`（Ubuntu 的 `libgomp1`）。宿主检查覆盖构建工具与开发文件，GPU 渲染由真实窗口单独验收。
 
 Qt、VTK、OCCT 和 Gmsh 由锁定的预编译制品提供。Qt 在 GNOME Wayland 中以客户端插件绘制边框。当前托管 Qt 使用 bradient，样式与 Fedora Qt 的 Adwaita 装饰有差异。Adwaita 插件依赖对应版本的 Qt 私有接口。参见 [Qt Wayland 装饰协议](https://doc.qt.io/qt-6/qtwaylandcompositor-attribution-wayland-xdg-decoration-protocol.html)及 [FedoraQt 插件版本说明](https://github.com/FedoraQt/QAdwaitaDecorations)。
 
